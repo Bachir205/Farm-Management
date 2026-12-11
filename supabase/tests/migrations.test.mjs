@@ -1,0 +1,420 @@
+// Checks the database migrations against a throwaway in-memory Postgres (PGlite):
+// constraints, row level security, invitations, the sync push/pull path and the
+// family tree query. Run with: node supabase/tests/migrations.test.mjs
+import { PGlite } from "@electric-sql/pglite";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const migrationsFolder = path.resolve(here, "..", "migrations");
+
+// Minimal stand-in for what a Supabase project provides before migrations run.
+const supabaseBootstrapSql = `
+  create role anon nologin;
+  create role authenticated nologin;
+  create role service_role nologin bypassrls;
+
+  create schema auth;
+  create table auth.users (id uuid primary key, email text);
+  create function auth.uid() returns uuid language sql stable as $$
+    select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+  $$;
+  grant usage on schema auth to anon, authenticated, service_role;
+
+  grant usage on schema public to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+`;
+
+const userA = "aaaaaaaa-0000-4000-8000-000000000001";
+const userB = "bbbbbbbb-0000-4000-8000-000000000002";
+const userC = "cccccccc-0000-4000-8000-000000000003";
+
+async function createDatabase(migrationFiles) {
+  const db = new PGlite();
+  await db.exec(supabaseBootstrapSql);
+  for (const migrationFile of migrationFiles) {
+    await db.exec(readFileSync(migrationFile, "utf8"));
+  }
+  await db.query("insert into auth.users (id, email) values ($1, 'a@test'), ($2, 'b@test'), ($3, 'c@test')", [
+    userA,
+    userB,
+    userC,
+  ]);
+  return db;
+}
+
+// Runs the work inside one transaction as a signed-in user (or as anon), like one API request.
+async function asRole(db, role, userId, work) {
+  await db.exec("begin");
+  try {
+    await db.exec(`set local role ${role}`);
+    await db.query("select set_config('request.jwt.claim.sub', $1, true)", [userId ?? ""]);
+    const result = await work(db);
+    await db.exec("commit");
+    return { ok: true, result };
+  } catch (error) {
+    try {
+      await db.exec("rollback");
+    } catch {
+      // The transaction already ended when the commit failed.
+    }
+    return { ok: false, error: error.message };
+  }
+}
+const asUser = (db, userId, work) => asRole(db, "authenticated", userId, work);
+
+let failures = 0;
+function check(label, condition, detail = "") {
+  if (!condition) {
+    failures += 1;
+  }
+  console.log(`${condition ? "PASS" : "FAIL"}  ${label}${detail ? `  [${detail}]` : ""}`);
+}
+function expectOk(label, outcome) {
+  check(label, outcome.ok, outcome.ok ? "" : outcome.error);
+  return outcome.result;
+}
+function expectError(label, outcome, messagePart) {
+  const matches = !outcome.ok && outcome.error.toLowerCase().includes(messagePart.toLowerCase());
+  check(label, matches, outcome.ok ? "unexpectedly succeeded" : outcome.error);
+}
+
+async function insertSheep(db, row) {
+  const columns = Object.keys(row);
+  const placeholders = columns.map((_, index) => `$${index + 1}`);
+  const inserted = await db.query(
+    `insert into public.sheep (${columns.join(", ")}) values (${placeholders.join(", ")}) returning *`,
+    Object.values(row),
+  );
+  return inserted.rows[0];
+}
+
+// ---------------------------------------------------------------------------
+const migrationFiles = readdirSync(migrationsFolder)
+  .filter((fileName) => fileName.endsWith(".sql"))
+  .sort()
+  .map((fileName) => path.join(migrationsFolder, fileName));
+console.log(`Applying ${migrationFiles.length} migrations from ${migrationsFolder}\n`);
+const db = await createDatabase(migrationFiles);
+
+const farm = expectOk(
+  "owner creates a farm and gets the row back",
+  await asUser(db, userA, async () => (await db.query("insert into public.farms (name) values ('Ferme A') returning *")).rows[0]),
+);
+const ownerMembership = await db.query("select role from public.farm_members where farm_id = $1 and user_id = $2", [farm.id, userA]);
+check("owner is added as a member automatically", ownerMembership.rows[0]?.role === "owner");
+
+const ram = expectOk(
+  "first sheep with unknown parents is accepted",
+  await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "0001", sex: "male" })),
+);
+const ewe = expectOk(
+  "second sheep with unknown parents is accepted",
+  await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "0002", sex: "female" })),
+);
+
+// Server timestamp wins over a device timestamp.
+const backdated = expectOk(
+  "insert with a device timestamp is accepted",
+  await asUser(db, userA, () =>
+    insertSheep(db, { farm_id: farm.id, tag_number: "0003", sex: "female", updated_at: "2000-01-01T00:00:00Z" }),
+  ),
+);
+check("updated_at is set by the server on insert", new Date(backdated.updated_at).getFullYear() > 2020, String(backdated.updated_at));
+
+// A lamb and its new parents in one request, lamb listed first.
+const lambId = "11111111-0000-4000-8000-000000000001";
+const newSireId = "11111111-0000-4000-8000-000000000002";
+const newDamId = "11111111-0000-4000-8000-000000000003";
+expectOk(
+  "lamb and its new parents sync in one request, in any order",
+  await asUser(db, userA, () =>
+    db.query(
+      `insert into public.sheep (id, farm_id, tag_number, sex, sire_id, dam_id) values
+         ($1, $4, '0010', 'female', $2, $3),
+         ($2, $4, '0011', 'male', null, null),
+         ($3, $4, '0012', 'female', null, null)`,
+      [lambId, newSireId, newDamId, farm.id],
+    ),
+  ),
+);
+
+expectError(
+  "sire must be male",
+  await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "0020", sex: "male", sire_id: ewe.id })),
+  "sire must be a male",
+);
+expectError(
+  "dam must be female",
+  await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "0021", sex: "male", dam_id: ram.id })),
+  "dam must be a female",
+);
+expectError(
+  "sire and dam cannot be the same animal",
+  await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "0022", sex: "male", sire_id: ram.id, dam_id: ram.id })),
+  "sheep_sire_not_dam",
+);
+expectError(
+  "an animal cannot be its own sire",
+  await asUser(db, userA, () => db.query("update public.sheep set sire_id = id where id = $1", [ram.id])),
+  "sheep_sire_not_self",
+);
+expectError(
+  "an animal with offspring cannot change sex",
+  await asUser(db, userA, () => db.query("update public.sheep set sex = 'female' where id = $1", [newSireId])),
+  "cannot change sex or farm",
+);
+
+// Tag numbers and soft delete.
+expectError(
+  "duplicate tag number in the same farm is rejected",
+  await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "0001", sex: "female" })),
+  "sheep_tag_key",
+);
+expectOk(
+  "soft-deleting an animal works",
+  await asUser(db, userA, () => db.query("update public.sheep set deleted_at = now() where id = $1", [backdated.id])),
+);
+expectOk(
+  "the tag of a deleted animal can be used again",
+  await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "0003", sex: "male" })),
+);
+const hardDelete = expectOk(
+  "hard delete request does not fail",
+  await asUser(db, userA, () => db.query("delete from public.sheep where id = $1", [ram.id])),
+);
+check("hard delete removes nothing (soft delete only)", hardDelete.affectedRows === 0, `affected ${hardDelete.affectedRows}`);
+
+// Outsider.
+const outsiderFarms = expectOk("outsider can query farms", await asUser(db, userB, () => db.query("select * from public.farms")));
+check("outsider sees no farm", outsiderFarms.rows.length === 0);
+const outsiderSheep = expectOk("outsider can query sheep", await asUser(db, userB, () => db.query("select * from public.sheep")));
+check("outsider sees no sheep", outsiderSheep.rows.length === 0);
+expectError(
+  "outsider cannot add a sheep to the farm",
+  await asUser(db, userB, () => insertSheep(db, { farm_id: farm.id, tag_number: "0099", sex: "male" })),
+  "row-level security",
+);
+
+// Invitations.
+const invite = expectOk(
+  "owner creates an invitation code",
+  await asUser(db, userA, async () => (await db.query("insert into public.farm_invites (farm_id) values ($1) returning *", [farm.id])).rows[0]),
+);
+check("invitation code has 10 characters", invite.code.length === 10, invite.code);
+expectError(
+  "anonymous visitor cannot accept an invitation",
+  await asRole(db, "anon", null, () => db.query("select public.accept_farm_invite($1)", [invite.code])),
+  "permission denied",
+);
+const accepted = expectOk(
+  "worker accepts the invitation",
+  await asUser(db, userB, async () => (await db.query("select public.accept_farm_invite($1) as farm_id", [invite.code.toLowerCase()])).rows[0]),
+);
+check("accepting returns the farm", accepted.farm_id === farm.id);
+const workerSheep = expectOk("worker can read sheep", await asUser(db, userB, () => db.query("select * from public.sheep")));
+check("worker now sees the farm's sheep", workerSheep.rows.length > 0, `${workerSheep.rows.length} rows`);
+expectOk(
+  "worker can add a sheep",
+  await asUser(db, userB, () => insertSheep(db, { farm_id: farm.id, tag_number: "0050", sex: "female" })),
+);
+expectError(
+  "an invitation code works only once",
+  await asUser(db, userC, () => db.query("select public.accept_farm_invite($1)", [invite.code])),
+  "not valid or has expired",
+);
+await db.query("insert into public.farm_invites (farm_id, code, created_by, expires_at) values ($1, 'EXPIRED001', $2, now() - interval '1 day')", [farm.id, userA]);
+expectError(
+  "an expired invitation is rejected",
+  await asUser(db, userC, () => db.query("select public.accept_farm_invite('EXPIRED001')")),
+  "not valid or has expired",
+);
+
+// Worker limits.
+const workerRename = expectOk("worker rename request does not fail", await asUser(db, userB, () => db.query("update public.farms set name = 'Hacked' where id = $1", [farm.id])));
+check("worker cannot rename the farm", workerRename.affectedRows === 0);
+expectError(
+  "worker cannot create invitations",
+  await asUser(db, userB, () => db.query("insert into public.farm_invites (farm_id) values ($1)", [farm.id])),
+  "row-level security",
+);
+const workerRemovesOwner = expectOk(
+  "worker membership update request does not fail",
+  await asUser(db, userB, () => db.query("update public.farm_members set deleted_at = now() where farm_id = $1 and user_id = $2", [farm.id, userA])),
+);
+check("worker cannot remove the owner", workerRemovesOwner.affectedRows === 0);
+
+// Owner limits on membership.
+expectError(
+  "nobody inserts a membership directly",
+  await asUser(db, userA, () => db.query("insert into public.farm_members (farm_id, user_id) values ($1, $2)", [farm.id, userC])),
+  "permission denied",
+);
+expectError(
+  "owner cannot reassign a membership to another user",
+  await asUser(db, userA, () => db.query("update public.farm_members set user_id = $2 where farm_id = $1 and user_id = $3", [farm.id, userC, userB])),
+  "permission denied",
+);
+const ownerRemovesSelf = expectOk(
+  "owner self-removal request does not fail",
+  await asUser(db, userA, () => db.query("update public.farm_members set deleted_at = now() where farm_id = $1 and user_id = $2", [farm.id, userA])),
+);
+check("owner cannot remove their own membership", ownerRemovesSelf.affectedRows === 0);
+
+// Removing and restoring a worker.
+const removal = expectOk(
+  "owner removes the worker",
+  await asUser(db, userA, () => db.query("update public.farm_members set deleted_at = now() where farm_id = $1 and user_id = $2", [farm.id, userB])),
+);
+check("removal changes one row", removal.affectedRows === 1);
+const removedWorkerSheep = expectOk("removed worker can still query", await asUser(db, userB, () => db.query("select * from public.sheep")));
+check("removed worker no longer sees sheep", removedWorkerSheep.rows.length === 0);
+const removedWorkerMembership = expectOk(
+  "removed worker reads own membership",
+  await asUser(db, userB, () => db.query("select deleted_at from public.farm_members where user_id = $1", [userB])),
+);
+check("removed worker sees that the membership was removed", removedWorkerMembership.rows[0]?.deleted_at != null);
+const secondInvite = expectOk(
+  "owner invites the worker again",
+  await asUser(db, userA, async () => (await db.query("insert into public.farm_invites (farm_id) values ($1) returning code", [farm.id])).rows[0]),
+);
+expectOk("worker accepts the second invitation", await asUser(db, userB, () => db.query("select public.accept_farm_invite($1)", [secondInvite.code])));
+const restored = await db.query("select count(*)::int as n, max(deleted_at) as deleted_at from public.farm_members where farm_id = $1 and user_id = $2", [farm.id, userB]);
+check("membership is restored, not duplicated", restored.rows[0].n === 1 && restored.rows[0].deleted_at === null);
+
+// Weight records stay in the animal's farm.
+const otherFarm = expectOk(
+  "owner creates a second farm",
+  await asUser(db, userA, async () => (await db.query("insert into public.farms (name) values ('Ferme B') returning *")).rows[0]),
+);
+expectOk(
+  "weight record in the animal's farm is accepted",
+  await asUser(db, userA, () => db.query("insert into public.sheep_weight_records (farm_id, sheep_id, weight_kg) values ($1, $2, 54.0)", [farm.id, ewe.id])),
+);
+expectError(
+  "weight record pointing at another farm is rejected",
+  await asUser(db, userA, () => db.query("insert into public.sheep_weight_records (farm_id, sheep_id, weight_kg) values ($1, $2, 54.0)", [otherFarm.id, ewe.id])),
+  "sheep_weight_records_sheep_fkey",
+);
+
+// Family tree: child <- (sire, dam) <- four grandparents <- one great-grandparent.
+const tree = {
+  child: "22222222-0000-4000-8000-000000000001",
+  sire: "22222222-0000-4000-8000-000000000002",
+  dam: "22222222-0000-4000-8000-000000000003",
+  sireSire: "22222222-0000-4000-8000-000000000004",
+  sireDam: "22222222-0000-4000-8000-000000000005",
+  damSire: "22222222-0000-4000-8000-000000000006",
+  damDam: "22222222-0000-4000-8000-000000000007",
+  sireSireSire: "22222222-0000-4000-8000-000000000008",
+};
+expectOk(
+  "three-generation family is stored",
+  await asUser(db, userA, () =>
+    db.query(
+      `insert into public.sheep (id, farm_id, tag_number, sex, sire_id, dam_id) values
+         ($1, $9, 'T-child', 'female', $2, $3),
+         ($2, $9, 'T-sire', 'male', $4, $5),
+         ($3, $9, 'T-dam', 'female', $6, $7),
+         ($4, $9, 'T-ss', 'male', $8, null),
+         ($5, $9, 'T-sd', 'female', null, null),
+         ($6, $9, 'T-ds', 'male', null, null),
+         ($7, $9, 'T-dd', 'female', null, null),
+         ($8, $9, 'T-sss', 'male', null, null)`,
+      [tree.child, tree.sire, tree.dam, tree.sireSire, tree.sireDam, tree.damSire, tree.damDam, tree.sireSireSire, farm.id],
+    ),
+  ),
+);
+const ancestors = expectOk(
+  "ancestors query runs for a farm member",
+  await asUser(db, userA, () => db.query("select * from public.sheep_ancestors($1, 2) order by path", [tree.child])),
+);
+const pathById = Object.fromEntries(ancestors.rows.map((row) => [row.sheep_id, row.path]));
+check(
+  "two generations return each ancestor with its place in the tree",
+  ancestors.rows.length === 7 &&
+    pathById[tree.child] === "" &&
+    pathById[tree.sire] === "S" &&
+    pathById[tree.dam] === "D" &&
+    pathById[tree.sireSire] === "SS" &&
+    pathById[tree.sireDam] === "SD" &&
+    pathById[tree.damSire] === "DS" &&
+    pathById[tree.damDam] === "DD",
+  JSON.stringify(ancestors.rows.map((row) => `${row.path || "self"}:${row.relation}:g${row.generation}`)),
+);
+const sireDamRow = ancestors.rows.find((row) => row.sheep_id === tree.sireDam);
+check("each ancestor names the child it belongs to", sireDamRow?.child_id === tree.sire);
+const threeGenerations = expectOk(
+  "ancestors query with the default depth",
+  await asUser(db, userA, () => db.query("select path from public.sheep_ancestors($1)", [tree.child])),
+);
+check(
+  "three generations include the great-grandsire",
+  threeGenerations.rows.length === 8 && threeGenerations.rows.some((row) => row.path === "SSS"),
+  `${threeGenerations.rows.length} rows`,
+);
+const outsiderAncestors = expectOk(
+  "ancestors query for an outsider does not fail",
+  await asUser(db, userC, () => db.query("select * from public.sheep_ancestors($1)", [tree.child])),
+);
+check("outsider gets no family tree", outsiderAncestors.rows.length === 0);
+
+// Sync push path: the app sends changed rows as an upsert on the id.
+const upsertSql = `
+  insert into public.sheep (id, farm_id, tag_number, sex, name, sire_id, dam_id, deleted_at)
+  values ($1, $2, $3, $4, $5, $6, $7, $8)
+  on conflict (id) do update set
+    tag_number = excluded.tag_number,
+    sex = excluded.sex,
+    name = excluded.name,
+    sire_id = excluded.sire_id,
+    dam_id = excluded.dam_id,
+    deleted_at = excluded.deleted_at
+  returning name, updated_at, deleted_at`;
+const pushedLambId = "33333333-0000-4000-8000-000000000001";
+const firstPush = expectOk(
+  "worker pushes a new lamb with parents (upsert)",
+  await asUser(db, userB, async () => (await db.query(upsertSql, [pushedLambId, farm.id, "P-001", "male", "Bélier", tree.sire, tree.dam, null])).rows[0]),
+);
+await new Promise((resolve) => setTimeout(resolve, 20));
+const secondPush = expectOk(
+  "worker pushes an edit of the same lamb (upsert)",
+  await asUser(db, userB, async () => (await db.query(upsertSql, [pushedLambId, farm.id, "P-001", "male", "Bélier 2", tree.sire, tree.dam, null])).rows[0]),
+);
+check(
+  "the edit is stored and the server moves updated_at forward",
+  secondPush?.name === "Bélier 2" && new Date(secondPush.updated_at) > new Date(firstPush.updated_at),
+);
+const deletePush = expectOk(
+  "worker pushes a soft delete (upsert)",
+  await asUser(db, userB, async () => (await db.query(upsertSql, [pushedLambId, farm.id, "P-001", "male", "Bélier 2", tree.sire, tree.dam, new Date().toISOString()])).rows[0]),
+);
+check("the soft delete is stored", deletePush?.deleted_at != null);
+const pullAfterCursor = expectOk(
+  "another device pulls the changes made after its last sync",
+  await asUser(db, userA, () => db.query("select id, deleted_at from public.sheep where farm_id = $1 and updated_at > $2 order by updated_at", [farm.id, firstPush.updated_at])),
+);
+check(
+  "the pull returns the changed row, including its deletion mark",
+  pullAfterCursor.rows.some((row) => row.id === pushedLambId && row.deleted_at != null),
+  `${pullAfterCursor.rows.length} rows`,
+);
+expectError(
+  "outsider cannot overwrite a row through an upsert",
+  await asUser(db, userC, () => db.query(upsertSql, [pushedLambId, farm.id, "P-001", "male", "Hacked", null, null, null])),
+  "row-level security",
+);
+
+// Soft-deleting a farm.
+const farmRemoval = expectOk(
+  "owner soft-deletes the second farm",
+  await asUser(db, userA, () => db.query("update public.farms set deleted_at = now() where id = $1", [otherFarm.id])),
+);
+check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
+
+await db.close();
+console.log(`\n${failures === 0 ? "ALL CHECKS PASSED" : `${failures} CHECK(S) FAILED`}`);
+process.exit(failures === 0 ? 0 : 1);
