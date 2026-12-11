@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Weighing session · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="appbar">
+    <a class="icon-btn" href="animals.html" aria-label="Back"><i data-icon="chevron-left"></i></a>
+    <div class="appbar-title"><h1>Weighing</h1><p>Dec 9 · 12 of 48 weighed</p></div>
+    <a class="appbar-action" href="animals.html">Finish</a>
+  </header>
+
+  <main class="content">
+    <div class="banner banner--warn">
+      <i data-icon="cloud-off"></i><span>Offline · 12 weights saved on this phone</span>
+    </div>
+
+    <div class="form-field">
+      <span class="form-label">Animal</span>
+      <div class="input input--with-button">
+        <i data-icon="search" class="icon--20"></i><span>#0187 · Fatou</span>
+        <button class="icon-btn icon-btn--soft" aria-label="Scan ear tag"><i data-icon="scan"></i></button>
+      </div>
+      <span class="form-hint">Last weight: 61 kg on Nov 9</span>
+    </div>
+
+    <div class="form-field">
+      <span class="form-label">Weight</span>
+      <div class="weight-input"><span>62.5</span><small>kg</small></div>
+      <span class="form-hint is-ok"><i data-icon="trending-up" class="icon--16"></i><span>+1.5 kg since Nov 9</span></span>
+    </div>
+
+    <button class="btn btn--primary btn--block"><i data-icon="check" class="icon--20"></i><span>Save and next animal</span></button>
+
+    <div class="section-title"><h2>Just weighed</h2><a class="link" href="bulk-weighing.html">See all (12)</a></div>
+    <div class="rows">
+      <div class="row row--compact">
+        <span class="badge badge--ok"><i data-icon="check"></i></span>
+        <span class="row-main"><span class="row-title">#0150 · Samba</span><span class="row-sub">Ram · 3 y 1 m</span></span>
+        <span class="trailing"><span class="trailing-value">96 kg</span><span class="trend">+1.0 kg</span></span>
+      </div>
+      <div class="row row--compact">
+        <span class="badge badge--ok"><i data-icon="check"></i></span>
+        <span class="row-main"><span class="row-title">#0231 · Awa</span><span class="row-sub">Ewe · 2 y 3 m</span></span>
+        <span class="trailing"><span class="trailing-value">54 kg</span><span class="trend">+2.1 kg</span></span>
+      </div>
+      <div class="row row--compact">
+        <span class="badge badge--ok"><i data-icon="check"></i></span>
+        <span class="row-main"><span class="row-title">#0302</span><span class="row-sub">Ewe lamb · 6 m</span></span>
+        <span class="trailing"><span class="trailing-value">28 kg</span><span class="trend">+3.4 kg</span></span>
+      </div>
+    </div>
+  </main>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Component states · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="sheet-page">
+  <h1>Component states</h1>
+  <p class="row-sub">States that the screens do not show.</p>
+
+  <p class="caption">Sync status</p>
+  <div><span class="sync"><i data-icon="check-circle" class="icon--16"></i><span>Up to date</span></span></div>
+  <div class="banner banner--neutral"><i data-icon="refresh"></i><span>Sending 3 changes…</span></div>
+  <div class="banner banner--warn"><i data-icon="cloud-off"></i><span>Offline · 3 changes saved on this phone</span></div>
+  <div class="banner banner--danger">
+    <i data-icon="alert"></i>
+    <span><strong>1 change was refused</strong><span>Tag #0231 is already used. Tap to fix it.</span></span>
+    <i data-icon="chevron-right" class="icon--20"></i>
+  </div>
+
+  <p class="caption">Money card: profit, loss, large amounts</p>
+  <section class="card money">
+      <p class="money-title">Money this month</p>
+      <div class="profit">
+        <span class="profit-value">+235,000 FCFA</span>
+        <span class="chip chip--ok"><i data-icon="trending-up" class="icon--16"></i><span>Profit</span></span>
+      </div>
+      <div class="money-split money-split--divided">
+        <div><div class="money-label">Income</div><div class="money-value">1,450,000 FCFA</div></div>
+        <div><div class="money-label">Expenses</div><div class="money-value">1,215,000 FCFA</div></div>
+      </div>
+    </section>
+  <section class="card money">
+    <p class="money-title">Money this month</p>
+    <div class="profit">
+      <span class="profit-value">−120,000 FCFA</span>
+      <span class="chip chip--danger"><i data-icon="trending-down" class="icon--16"></i><span>Loss</span></span>
+    </div>
+    <div class="money-split money-split--divided">
+      <div><div class="money-label">Income</div><div class="money-value">640,000 FCFA</div></div>
+      <div><div class="money-label">Expenses</div><div class="money-value">760,000 FCFA</div></div>
+    </div>
+  </section>
+  <section class="card money">
+    <p class="money-title">Money this month</p>
+    <div class="profit">
+      <span class="profit-value">+12,450,000 FCFA</span>
+      <span class="chip chip--ok"><i data-icon="trending-up" class="icon--16"></i><span>Profit</span></span>
+    </div>
+    <div class="money-split money-split--divided">
+      <div><div class="money-label">Income</div><div class="money-value">48,900,000 FCFA</div></div>
+      <div><div class="money-label">Expenses</div><div class="money-value">36,450,000 FCFA</div></div>
+    </div>
+  </section>
+
+  <p class="caption">Status chips</p>
+  <div class="chips">
+    <span class="chip chip--ok"><i data-icon="check-circle" class="icon--16"></i><span>Up to date</span></span>
+    <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>In 5 days</span></span>
+    <span class="chip chip--danger"><i data-icon="alert" class="icon--16"></i><span>2 days late</span></span>
+    <span class="chip chip--neutral"><i data-icon="calendar" class="icon--16"></i><span>In 22 days</span></span>
+  </div>
+
+  <p class="caption">Pedigree box with a long tag number</p>
+  <div class="pedigree" style="height:48px">
+    <a class="node" href="family-tree.html" style="left:0px;top:0px"><span class="node-tag"><bdo dir="ltr">SN-2024-0231</bdo></span><span class="node-sub"><i data-icon="female" class="icon--14"></i><span>Awa</span></span></a>
+    <a class="node" href="family-tree.html" style="left:120px;top:0px"><span class="node-tag"><bdo dir="ltr">SN-2019-0042-B7</bdo></span><span class="node-sub"><i data-icon="male" class="icon--14"></i><span>Ram</span></span></a>
+    <div class="node node--unknown" style="left:240px;top:0px"><span class="node-tag"><bdo dir="ltr">Unknown</bdo></span><span class="node-sub"><i data-icon="female" class="icon--14"></i><span>Dam</span></span></div>
+  </div>
+
+  <p class="caption">Buttons</p>
+  <button class="btn btn--primary btn--block"><i data-icon="plus" class="icon--20"></i><span>Main action</span></button>
+  <button class="btn btn--soft btn--block">Second action</button>
+  <button class="btn btn--ghost btn--block">Text action</button>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=390, initial-scale=1">
-<title>Health · Farm Management mockup</title>
+<title>Sheep health · Farm Management mockup</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
@@ -12,57 +12,56 @@
 <body>
 <div class="phone">
 <header class="appbar">
-    <a class="icon-btn" href="sheep-profile.html" aria-label="Back"><i data-icon="chevron-left"></i></a>
-    <div class="appbar-title"><h1>Health</h1><p>#0231 · Awa</p></div>
-    <span class="appbar-spacer"></span>
+    <a class="icon-btn" href="animals.html" aria-label="Back"><i data-icon="chevron-left"></i></a>
+    <div class="appbar-title"><h1>#0231 · Awa</h1><p>Ladoum · Ewe</p></div>
+    <button class="icon-btn" aria-label="Edit"><i data-icon="edit"></i></button>
   </header>
 
   <main class="content">
     <div class="tabs" role="tablist">
-      <button class="is-active" role="tab" aria-selected="true">Vaccines</button>
-      <button role="tab" aria-selected="false">Treatments</button>
-      <button role="tab" aria-selected="false">Deworming</button>
-      <button role="tab" aria-selected="false">Vet visits</button>
+      <a role="tab" aria-selected="false" href="sheep-profile.html">Overview</a>
+      <a class="is-active" role="tab" aria-selected="true" href="health.html">Health</a>
+      <a role="tab" aria-selected="false" href="sheep-profile.html">Breeding</a>
+      <a role="tab" aria-selected="false" href="family-tree.html">Family</a>
     </div>
 
-    <div class="banner banner--warn">
+    <div class="banner banner--danger">
       <i data-icon="alert"></i>
       <span><strong>Do not sell before Dec 20</strong><span>Withdrawal period after the Dec 6 treatment</span></span>
     </div>
 
-    <div class="stats">
-      <div class="stat"><span class="stat-top is-ok"><span class="stat-value">3</span><i data-icon="check-circle" class="icon--20"></i></span><span class="stat-label">Up to date</span></div>
-      <div class="stat"><span class="stat-top is-warn"><span class="stat-value">1</span><i data-icon="clock" class="icon--20"></i></span><span class="stat-label">Due soon</span></div>
-      <div class="stat"><span class="stat-top is-muted"><span class="stat-value">0</span><i data-icon="alert" class="icon--20"></i></span><span class="stat-label">Overdue</span></div>
-    </div>
-
+    <div class="section-title"><h2>Vaccines</h2><a class="link" href="health.html">See all (4)</a></div>
     <div class="rows">
       <div class="row">
         <span class="badge badge--warn"><i data-icon="syringe"></i></span>
-        <span class="row-main"><span class="row-title">Sheep pox</span><span class="row-sub">Last given Dec 2025</span><span class="row-sub">Next: Dec 14, 2026</span></span>
+        <span class="row-main"><span class="row-title">Sheep pox</span><span class="row-sub">Next: Dec 14, 2026</span></span>
         <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>In 5 days</span></span>
       </div>
       <div class="row">
         <span class="badge badge--ok"><i data-icon="syringe"></i></span>
-        <span class="row-main"><span class="row-title">PPR</span><span class="row-sub">Given Mar 12, 2026</span><span class="row-sub">Next: Mar 2027</span></span>
+        <span class="row-main"><span class="row-title">PPR</span><span class="row-sub">Next: Mar 2027</span></span>
         <span class="chip chip--ok"><i data-icon="check-circle" class="icon--16"></i><span>Up to date</span></span>
       </div>
       <div class="row">
         <span class="badge badge--ok"><i data-icon="syringe"></i></span>
-        <span class="row-main"><span class="row-title">Enterotoxemia</span><span class="row-sub">Given Oct 2, 2026</span><span class="row-sub">Next: Apr 2027</span></span>
-        <span class="chip chip--ok"><i data-icon="check-circle" class="icon--16"></i><span>Up to date</span></span>
-      </div>
-      <div class="row">
-        <span class="badge badge--ok"><i data-icon="syringe"></i></span>
-        <span class="row-main"><span class="row-title">Pasteurellosis</span><span class="row-sub">Given Nov 5, 2026</span><span class="row-sub">Next: May 2027</span></span>
+        <span class="row-main"><span class="row-title">Enterotoxemia</span><span class="row-sub">Next: Apr 2027</span></span>
         <span class="chip chip--ok"><i data-icon="check-circle" class="icon--16"></i><span>Up to date</span></span>
       </div>
     </div>
 
-    <div class="actions">
-      <button class="btn btn--primary"><i data-icon="plus" class="icon--20"></i><span>Record a vaccination</span></button>
+    <div class="section-title"><h2>Treatments</h2><a class="link" href="health.html">See all (2)</a></div>
+    <div class="rows">
+      <div class="row">
+        <span class="badge badge--danger"><i data-icon="pill"></i></span>
+        <span class="row-main"><span class="row-title">Oxytetracycline</span><span class="row-sub">Dec 6 · foot rot</span></span>
+        <span class="chip chip--danger"><i data-icon="alert" class="icon--16"></i><span>Until Dec 20</span></span>
+      </div>
     </div>
   </main>
+
+  <div class="actionbar">
+    <button class="btn btn--primary"><i data-icon="plus" class="icon--20"></i><span>Record a health event</span></button>
+  </div>
 
   <nav data-nav="animals"></nav>
 </div>

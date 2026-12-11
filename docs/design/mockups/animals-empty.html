@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Animals, empty · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="home-header">
+    <div><p class="eyebrow">No animals yet</p><h1 class="page-title">Animals</h1></div>
+  </header>
+
+  <main class="content">
+    <div class="segmented" role="tablist" aria-label="Species">
+      <button class="segment is-active" role="tab" aria-selected="true"><i data-icon="sheep" class="icon--20"></i><span>Sheep</span></button>
+      <button class="segment" role="tab" aria-selected="false" aria-disabled="true"><i data-icon="egg" class="icon--20"></i><span class="segment-text"><span>Poultry</span><small>Soon</small></span></button>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <a class="is-active" role="tab" aria-selected="true" href="animals.html">List</a>
+      <a role="tab" aria-selected="false" href="breeding.html">Breeding</a>
+      <a role="tab" aria-selected="false" href="bulk-weighing.html">Weighing</a>
+    </div>
+
+    <div class="empty">
+      <span class="empty-icon"><i data-icon="sheep" class="icon--40"></i></span>
+      <h2>Add your first sheep</h2>
+      <p class="row-sub">Enter the tag number yourself or scan the ear tag. You can complete the details later.</p>
+      <a class="btn btn--primary" href="sheep-form.html"><i data-icon="plus" class="icon--20"></i><span>Add a sheep</span></a>
+      <button class="btn btn--soft"><i data-icon="scan" class="icon--20"></i><span>Scan an ear tag</span></button>
+    </div>
+  </main>
+
+  <nav data-nav="animals" data-count="0"></nav>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

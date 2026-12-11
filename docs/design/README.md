@@ -2,88 +2,126 @@
 
 Mockups for the mobile app. They guide the React Native screens: the structure, tokens and components matter more than pixel-exact copies.
 
-![The eight screens](screenshots/overview-en.png)
+![The screens](screenshots/overview-en.png)
 
 ## Files
 
 | Path | Content |
 | --- | --- |
 | `mockups/index.html` | All screens side by side. Open it in a browser. The switch at the top shows the French version. |
-| `mockups/*.html` | One file per screen (390 x 844). The bottom navigation and the main rows are clickable. Add `?lang=fr` for French. |
+| `mockups/*.html` | One file per screen (390 x 844). Navigation, tabs and main rows are clickable. Add `?lang=fr` for French. |
+| `mockups/components.html` | States the screens do not show: sync states, loss and large amounts, long tag numbers. |
 | `mockups/styles.css` | Design tokens and components. |
-| `mockups/mockup.js`, `mockups/translations.js` | Icons, navigation and the French texts. |
-| `screenshots/en`, `screenshots/fr` | PNG of every screen in both languages, plus `overview-en.png` and `overview-fr.png`. |
+| `mockups/mockup.js`, `mockups/translations.js` | System bars, icons, navigation and the French texts. |
+| `screenshots/en`, `screenshots/fr` | PNG of every screen in both languages, plus `overview-en.png`, `overview-fr.png` and `components.png`. |
 
 ## Principles
 
-1. **Farm first, species second.** Home, Feed, Finance, Equipment and Cleaning belong to the farm. A species switcher filters them. Sheep is the first module and poultry fits in without a redesign.
+1. **Farm first, species second.** Home, Tasks, Feed and Finance belong to the farm. Sheep is the first module and poultry fits in without a redesign.
 2. **Usable outdoors with one hand.** Touch targets are at least 44 px, the main action sits at the bottom, body text is at least 13 px and every text and background pair has a contrast of at least 4.5:1.
 3. **A status is never colour alone.** Every status has an icon, a label and a colour.
-4. **Offline is normal.** The sync state is always visible and nothing blocks data entry without a connection.
+4. **Offline is normal.** Nothing blocks data entry without a connection, and the app says so when it is not up to date.
 5. **French and English.** Every screen was checked with the longer French labels.
+6. **Screens scroll.** The mockups keep the status bar and the gesture bar free. Content that does not fit continues under the bottom bars, and the main action stays fixed above the navigation.
 
 ## Navigation
 
-Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**.
+Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The active tab has a filled shape behind its icon and a bold label.
 
-- **Home:** today's tasks, key numbers and the month's money for the farm.
-- **Animals:** the list for the selected species. A sheep profile leads to weight, health, breeding and family.
-- **+:** add a weight, an animal, a vaccination, a feeding or an expense from anywhere.
-- **Tasks:** every reminder in one list (vaccines, lambing, low stock, cleaning, maintenance). The badge counts what is due.
+- **Home:** key numbers, today's tasks and the month's money for the farm.
+- **Animals:** one species at a time, with three sections for the whole herd: **List**, **Breeding** and **Weighing**.
+- **A sheep:** opened from the list, with its own sections: **Overview**, **Health**, **Breeding** and **Family**. Overview is a summary with shortcuts to the other three.
+- **+:** a sheet with the actions for the current species (weight, vaccine or treatment, new sheep, mating, birth, weigh several) and for the farm (feeding, expense, income).
+- **Tasks:** every reminder in one list (late, today, this week). A task for several animals opens a checklist: ticking an animal records the event on its own card. The badge counts what is late or due today.
 - **Farm:** feed, equipment, cleaning, finance, reports, members and settings.
+
+### Herd level and animal level
+
+| Where | What |
+| --- | --- |
+| Animals > Breeding | The herd: pregnant ewes, upcoming lambings, rams in use |
+| Animals > Weighing | A weighing session for many animals: pick or scan, enter the weight, next |
+| Tasks | Health work for a group (vaccinate 6 lambs, deworm 4 ewes) |
+| Sheep > Health, Breeding, Family | One animal only |
+
+## Rules that apply everywhere
+
+- **Species switcher:** always the same segmented control, directly under the header. Farm-level screens (Home, Tasks, Feed, Finance) have **All**, which is the default. Animals has no **All**, because a list shows one species. The switcher filters the whole screen. Items that belong to no species (shared feed, equipment, cleaning) show under every choice.
+- **Sync state:** Home shows a quiet "Up to date" pill in the header. On every screen, a banner appears under the header when the app is offline, sending, or when a change was refused. Settings shows the time of the last sync.
+- **Withdrawal period:** an animal that must not be sold shows it in red on its row in the list and at the top of its profile, not only on the health screen.
+- **Money:** the result has its own line with a sign, an icon and a label ("Profit" in green, "Loss" in red). Income and expenses sit below. Amounts never share a line with a third number, so large FCFA figures fit.
+- **Green fills** are kept for the main action and for selection, not for information cards.
+- **Family tree:** the animal is on the left, its parents and grandparents to the right. Tapping an ancestor moves the tree to that animal, so any depth can be reached. The mating check always looks 3 generations up (parents, grandparents, great-grandparents), like `sheep_ancestors(id, 3)` in the database.
+- **Long tag numbers** are shortened at their start, so the last digits stay visible.
+- **Forms** show the few fields everyone fills first. The rest is in closed sections (parents, measurements, purchase, notes).
 
 ## Tokens
 
 | Token | Value | Use |
 | --- | --- | --- |
 | Background | `#F6F3EC` | Screen background |
-| Card | `#FFFFFF` | Cards, rows, navigation bar |
+| Card | `#FFFFFF` | Cards, rows, inputs, navigation bar |
 | Line | `#E2DDD0` | Card borders and dividers |
-| Primary | `#2F5D3A` | Main buttons, active tab, links, "good" status |
+| Primary | `#2F5D3A` | Main buttons, selection, links, "good" status |
 | Primary soft | `#E3EBDD` | Fill behind primary text and icons |
 | Text | `#1F2A21` | Main text |
 | Secondary text | `#5B6558` | Descriptions and labels |
 | Neutral soft | `#E9E4D6` | Inactive controls, neutral status |
 | Warning | `#9A4408` on `#FBE3CC` | Due soon, low stock, offline |
-| Danger | `#A12A21` on `#F9DDD8` | Overdue, not allowed |
+| Danger | `#A12A21` on `#F9DDD8` | Late, not allowed, loss, refused change |
 
-- **Font:** Inter. Sizes: 26 screen title, 22 key numbers, 17 section title, 15 body, 14 description, 13 chips and labels, 12 tab labels.
-- **Shape:** cards 16 px radius with a 1 px border, chips and buttons fully rounded.
+- **Font:** Inter. Sizes: 26 screen title, 22 to 24 key numbers, 17 section title, 15 to 16 body and inputs, 14 description, 13 chips and labels, 12 tab labels.
+- **Shape:** cards 16 px radius with a 1 px border, inputs 14 px radius, chips and buttons fully rounded.
 - **Spacing:** 20 px screen padding, 12 px between blocks, 8 px between rows.
-- **Sizes:** main button 52 px high, secondary button 44 px, bottom navigation 84 px.
+- **Sizes:** main button 52 px high, secondary button 44 px, input 52 px, bottom navigation 60 px plus the gesture bar.
 
 ## Components
 
 - **Status chip:** icon and label on a soft fill. Four kinds: good, warning, danger, neutral.
-- **Row:** round icon badge, title, description, then a chip or a value on the right.
+- **Row:** round icon badge, title, one-line description, then a chip, a value or an arrow.
 - **Number card:** a large value with a short label. Three per line.
-- **Progress card:** title, chip, bar and a one-line explanation (pregnancy, feed stock).
-- **Species switcher and segmented control:** one selected segment on a neutral track.
-- **Underline tabs:** sections inside a screen. They scroll sideways when labels are long.
-- **Sync status:** a pill when up to date, a full-width banner when offline with the number of changes waiting.
-- **Money card:** green card for amounts in FCFA.
+- **Progress card:** title, chip, bar and a one-line explanation (pregnancy, feed stock, task progress).
+- **Segmented control:** species switcher and two-way choices (sex, sign in or create account).
+- **Underline tabs:** sections inside a screen.
+- **Filter chips:** a row that scrolls sideways, with a fade on the right edge.
+- **Banner:** offline, sending, refused change, withdrawal period.
+- **Money card:** result line with sign and chip, income and expenses below.
+- **Input:** label above, 52 px field, optional button inside (scan, show password).
+- **Action bar:** one or two buttons fixed above the navigation.
+- **Sheet:** quick add, opened by the + button.
+- **Pedigree box:** tag number, then sex icon with the name.
 
 ## Screens
 
 | Screen | File | What it shows |
 | --- | --- | --- |
-| Home | `mockups/home.html` | Farm name, sync state, species switcher, key numbers, today's tasks, month's money |
-| Animals | `mockups/animals.html` | Search with ear-tag scan, filters, list of sheep with weight and status |
-| Sheep profile | `mockups/sheep-profile.html` | Photo with camera button, identity, key numbers, weight curve, vaccines, parents |
-| Family tree | `mockups/family-tree.html` | Three generations with unknown ancestors, offspring, which rams are safe to mate |
-| Health | `mockups/health.html` | Vaccination card, withdrawal warning before sale, other health tabs |
-| Breeding | `mockups/breeding.html` | Pregnant ewes with progress to the expected lambing date |
+| Sign in | `mockups/sign-in.html` | Language, sign in or create an account |
+| Create or join a farm | `mockups/farm-setup.html` | Farm name for an owner, or the 10-character code for a worker |
+| Home, first day | `mockups/home-empty.html` | Checklist of the first steps |
+| Home | `mockups/home.html` | Sync state, species switcher, key numbers, today's tasks, month's money |
+| Tasks | `mockups/tasks.html` | Late, today, this week, with one-tap "Done" |
+| Task for several animals | `mockups/task-batch.html` | Checklist of the animals, scan to tick |
+| Quick add | `mockups/quick-add.html` | Actions for the species and for the farm |
+| Animals: list | `mockups/animals.html` | Search with ear-tag scan, filters, weight and status per animal |
+| Animals: empty | `mockups/animals-empty.html` | First animal |
+| New sheep | `mockups/sheep-form.html` | Photo, tag, sex, birth date, breed, then optional sections |
+| Weighing session | `mockups/bulk-weighing.html` | Pick or scan, weight, save and next |
+| Sheep: overview | `mockups/sheep-profile.html` | Identity, withdrawal warning, weight curve, shortcuts |
+| Sheep: health | `mockups/health.html` | Vaccines, treatments, withdrawal period |
+| Sheep: family | `mockups/family-tree.html` | Pedigree, offspring, which rams are safe to mate |
+| Animals: breeding | `mockups/breeding.html` | Pregnant ewes with progress to the expected lambing date |
 | Feed | `mockups/feed.html` | Farm stock with days left, cost per animal, last feeding |
 | Farm | `mockups/farm.html` | Shared modules, reports, members, settings |
 
 ## Changes from the first mockups
 
-- Home was a sheep screen ("My flock"). It is now the farm's screen, with a species switcher.
-- Feed, equipment, cleaning and finance had no entry in the navigation. They now live under the Farm tab.
-- The sync state is shown, with an offline banner and the number of changes waiting.
-- Task and status colours now always come with an icon and a label, and there is a danger style for overdue items.
-- The animal list is new: search, ear-tag scan and filters.
-- The sheep photo is larger and has a camera button. The weight card has its own "Add weight" button.
-- The mating check lists every ram with its result instead of checking one ram at a time.
-- The health screen warns about the withdrawal period before a sale.
-- Number cards and tabs no longer break with long labels, in English or in French.
+- Home was a sheep screen ("My flock"). It is now the farm's screen.
+- Feed, equipment, cleaning and finance had no entry in the navigation. They live under the Farm tab.
+- One species switcher everywhere, with an explicit **All** on farm-level screens.
+- The withdrawal warning is on the animal's row and profile, in red.
+- The sheep profile opens on an Overview, and herd-level breeding and weighing moved to the Animals tab.
+- The money card is white with the result on its own line. Feed cost is a plain card.
+- The bell is gone: the Tasks tab is the only place for reminders.
+- The family tree is a pedigree read from left to right, with room for long tag numbers and no generation toggle.
+- New screens: sign in, create or join a farm, first-day Home, Tasks, task for several animals, quick add, animal list and its empty state, new sheep, weighing session.
+- The mockups show the phone's status bar and gesture bar, and screens scroll under a fixed action bar.

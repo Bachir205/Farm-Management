@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Tasks · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="home-header">
+    <div><p class="eyebrow">3 to do today</p><h1 class="page-title">Tasks</h1></div>
+  </header>
+
+  <main class="content">
+    <div class="segmented" role="tablist" aria-label="Species">
+      <button class="segment is-active" role="tab" aria-selected="true"><span>All</span></button>
+      <button class="segment" role="tab" aria-selected="false"><i data-icon="sheep" class="icon--20"></i><span>Sheep</span></button>
+      <button class="segment" role="tab" aria-selected="false" aria-disabled="true"><i data-icon="egg" class="icon--20"></i><span class="segment-text"><span>Poultry</span><small>Soon</small></span></button>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <a class="is-active" role="tab" aria-selected="true" href="tasks.html">To do (5)</a>
+      <a role="tab" aria-selected="false" href="tasks.html">Upcoming</a>
+      <a role="tab" aria-selected="false" href="tasks.html" data-fr="Terminées">Done</a>
+    </div>
+
+    <div class="section-title"><h2>Late</h2></div>
+    <div class="rows">
+      <a class="row" href="task-batch.html">
+        <span class="badge badge--danger"><i data-icon="pill"></i></span>
+        <span class="row-main"><span class="row-title">Deworm 4 ewes</span><span class="row-sub">0 of 4 done</span></span>
+        <span class="chip chip--danger"><i data-icon="alert" class="icon--16"></i><span>2 days late</span></span>
+      </a>
+    </div>
+
+    <div class="section-title"><h2>Today</h2></div>
+    <div class="rows">
+      <a class="row" href="task-batch.html">
+        <span class="badge badge--warn"><i data-icon="syringe"></i></span>
+        <span class="row-main"><span class="row-title">Vaccinate 6 lambs</span><span class="row-sub">PPR booster · 2 of 6 done</span></span>
+        <i data-icon="chevron-right" class="icon--20 chevron"></i>
+      </a>
+      <div class="row">
+        <span class="badge badge--neutral"><i data-icon="droplet"></i></span>
+        <span class="row-main"><span class="row-title">Clean shelter A</span><span class="row-sub">Every 14 days</span></span>
+        <button class="btn btn--soft btn--small"><i data-icon="check" class="icon--20"></i><span>Done</span></button>
+      </div>
+    </div>
+
+    <div class="section-title"><h2>This week</h2></div>
+    <div class="rows">
+      <a class="row" href="feed.html">
+        <span class="badge badge--warn"><i data-icon="sack"></i></span>
+        <span class="row-main"><span class="row-title">Order hay</span><span class="row-sub">9 days of stock left</span></span>
+        <span class="chip chip--neutral"><i data-icon="calendar" class="icon--16"></i><span>Before Dec 16</span></span>
+      </a>
+      <a class="row" href="breeding.html">
+        <span class="badge badge--neutral"><i data-icon="heart"></i></span>
+        <span class="row-main"><span class="row-title">Ewe #0231 lambing</span><span class="row-sub">Expected Dec 12</span></span>
+        <span class="chip chip--neutral"><i data-icon="calendar" class="icon--16"></i><span>In 3 days</span></span>
+      </a>
+    </div>
+  </main>
+
+  <nav data-nav="tasks"></nav>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>New sheep · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="appbar">
+    <a class="icon-btn" href="animals.html" aria-label="Close"><i data-icon="x"></i></a>
+    <div class="appbar-title"><h1>New sheep</h1></div>
+    <span class="appbar-spacer"></span>
+  </header>
+
+  <main class="content">
+    <div class="photo-field">
+      <button class="photo-add" aria-label="Take photo"><i data-icon="camera"></i><span>Photo</span></button>
+      <div class="form-field">
+        <span class="form-label">Tag number</span>
+        <div class="input input--with-button is-focused">
+          <span>0313</span>
+          <button class="icon-btn icon-btn--soft" aria-label="Scan ear tag"><i data-icon="scan"></i></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="form-field">
+      <span class="form-label">Sex</span>
+      <div class="segmented" role="radiogroup">
+        <button class="segment is-active" role="radio" aria-checked="true"><i data-icon="female" class="icon--20"></i><span>Ewe</span></button>
+        <button class="segment" role="radio" aria-checked="false"><i data-icon="male" class="icon--20"></i><span>Ram</span></button>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-field">
+        <span class="form-label">Birth date</span>
+        <div class="input"><span>Jun 14, 2026</span><i data-icon="calendar" class="icon--20"></i></div>
+      </div>
+      <div class="form-field">
+        <span class="form-label">Breed</span>
+        <div class="input"><span>Ladoum</span><i data-icon="chevron-down" class="icon--20"></i></div>
+      </div>
+    </div>
+
+    <div class="form-field">
+      <span class="form-label">Name<small>optional</small></span>
+      <div class="input"><span class="placeholder">For example Awa</span></div>
+    </div>
+
+    <section class="card card--list">
+      <div class="line">
+        <i data-icon="tree"></i>
+        <span class="row-main"><span class="row-title">Parents</span><span class="row-sub">Sire and dam</span></span>
+        <i data-icon="chevron-down" class="icon--20 chevron"></i>
+      </div>
+      <div class="line">
+        <i data-icon="scale"></i>
+        <span class="row-main"><span class="row-title">Measurements</span><span class="row-sub">Weight, height, length</span></span>
+        <i data-icon="chevron-down" class="icon--20 chevron"></i>
+      </div>
+      <div class="line">
+        <i data-icon="wallet"></i>
+        <span class="row-main"><span class="row-title">Purchase</span><span class="row-sub">Date and price</span></span>
+        <i data-icon="chevron-down" class="icon--20 chevron"></i>
+      </div>
+      <div class="line">
+        <i data-icon="edit"></i>
+        <span class="row-main"><span class="row-title">Notes</span><span class="row-sub">Colors, traits, remarks</span></span>
+        <i data-icon="chevron-down" class="icon--20 chevron"></i>
+      </div>
+    </section>
+  </main>
+
+  <div class="actionbar actionbar--stack">
+    <a class="btn btn--primary" href="sheep-profile.html">Save</a>
+    <button class="btn btn--ghost">Save and add another</button>
+  </div>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

@@ -18,13 +18,13 @@
   </header>
 
   <main class="content">
-    <div class="filters">
-      <button class="filter is-active">All species</button>
-      <button class="filter"><i data-icon="sheep" class="icon--20"></i><span>Sheep</span></button>
-      <button class="filter is-disabled" aria-disabled="true"><i data-icon="egg" class="icon--20"></i><span>Poultry</span><span class="tag">Soon</span></button>
+    <div class="segmented" role="tablist" aria-label="Species">
+      <button class="segment is-active" role="tab" aria-selected="true"><span>All</span></button>
+      <button class="segment" role="tab" aria-selected="false"><i data-icon="sheep" class="icon--20"></i><span>Sheep</span></button>
+      <button class="segment" role="tab" aria-selected="false" aria-disabled="true"><i data-icon="egg" class="icon--20"></i><span class="segment-text"><span>Poultry</span><small>Soon</small></span></button>
     </div>
 
-    <section class="money money-split">
+    <section class="card card--tight money-split">
       <div><div class="money-label">Feed cost this month</div><div class="money-value money-value--large">96,000 FCFA</div></div>
       <div class="align-right"><div class="money-label">Per sheep</div><div class="money-value">2,000 FCFA</div></div>
     </section>
@@ -37,7 +37,7 @@
           <span class="row-main"><span class="row-title">Hay</span><span class="row-sub">420 kg · 46 kg per day</span></span>
           <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>9 days left</span></span>
         </div>
-        <div class="progress progress--warn" role="img" aria-label="9 days left"><span style="width:20%"></span></div>
+        <div class="progress progress--warn" role="img" aria-label="Order before Dec 16"><span style="width:20%"></span></div>
         <p class="row-sub">Order before Dec 16</p>
       </section>
       <section class="card card--tight">
@@ -45,7 +45,7 @@
           <span class="row-main"><span class="row-title">Concentrate</span><span class="row-sub">300 kg · 12.5 kg per day</span></span>
           <span class="chip chip--ok"><i data-icon="check-circle" class="icon--16"></i><span>24 days left</span></span>
         </div>
-        <div class="progress" role="img" aria-label="24 days left"><span style="width:60%"></span></div>
+        <div class="progress" role="img" aria-label="Enough until Jan 3"><span style="width:60%"></span></div>
         <p class="row-sub">Enough until Jan 3</p>
       </section>
       <section class="card card--tight">
@@ -53,7 +53,7 @@
           <span class="row-main"><span class="row-title">Mineral blocks</span><span class="row-sub">12 blocks · 0.2 per day</span></span>
           <span class="chip chip--ok"><i data-icon="check-circle" class="icon--16"></i><span>60 days left</span></span>
         </div>
-        <div class="progress" role="img" aria-label="60 days left"><span style="width:85%"></span></div>
+        <div class="progress" role="img" aria-label="Enough until Feb 8"><span style="width:85%"></span></div>
         <p class="row-sub">Enough until Feb 8</p>
       </section>
     </div>
@@ -62,12 +62,12 @@
       <span class="badge badge--ok"><i data-icon="check"></i></span>
       <span class="row-main"><span class="row-title">Fed this morning at 7:30</span><span class="row-sub">Hay 23 kg · Concentrate 6 kg</span></span>
     </div>
-
-    <div class="actions">
-      <button class="btn btn--primary"><i data-icon="plus" class="icon--20"></i><span>Feeding</span></button>
-      <button class="btn btn--soft"><i data-icon="plus" class="icon--20"></i><span>Purchase</span></button>
-    </div>
   </main>
+
+  <div class="actionbar">
+    <button class="btn btn--primary"><i data-icon="plus" class="icon--20"></i><span>Feeding</span></button>
+    <button class="btn btn--soft"><i data-icon="plus" class="icon--20"></i><span>Purchase</span></button>
+  </div>
 
   <nav data-nav="farm"></nav>
 </div>

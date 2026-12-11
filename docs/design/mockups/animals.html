@@ -12,17 +12,21 @@
 <body>
 <div class="phone">
 <header class="home-header">
-    <div>
-      <p class="eyebrow">48 animals</p>
-      <button class="title-switch" aria-label="Change species">
-        <h1>Sheep</h1>
-        <i data-icon="chevron-down" class="icon--20"></i>
-      </button>
-    </div>
-    <button class="icon-btn" aria-label="Sort"><i data-icon="filter"></i></button>
+    <div><p class="eyebrow">48 animals</p><h1 class="page-title">Animals</h1></div>
   </header>
 
   <main class="content">
+    <div class="segmented" role="tablist" aria-label="Species">
+      <button class="segment is-active" role="tab" aria-selected="true"><i data-icon="sheep" class="icon--20"></i><span>Sheep</span></button>
+      <button class="segment" role="tab" aria-selected="false" aria-disabled="true"><i data-icon="egg" class="icon--20"></i><span class="segment-text"><span>Poultry</span><small>Soon</small></span></button>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <a class="is-active" role="tab" aria-selected="true" href="animals.html">List</a>
+      <a role="tab" aria-selected="false" href="breeding.html">Breeding</a>
+      <a role="tab" aria-selected="false" href="bulk-weighing.html">Weighing</a>
+    </div>
+
     <div class="banner banner--warn">
       <i data-icon="cloud-off"></i><span>Offline · 3 changes saved on this phone</span>
     </div>
@@ -33,7 +37,7 @@
     </div>
 
     <div class="filters">
-      <button class="filter is-active">All <span class="count">48</span></button>
+      <button class="filter is-active" data-fr="Tous">All <span class="count">48</span></button>
       <button class="filter">Ewes <span class="count">29</span></button>
       <button class="filter">Rams <span class="count">7</span></button>
       <button class="filter">Lambs <span class="count">12</span></button>
@@ -44,10 +48,7 @@
       <a class="row" href="sheep-profile.html">
         <span class="thumb"><i data-icon="sheep"></i></span>
         <span class="row-main"><span class="row-title">#0231 · Awa</span><span class="row-sub">Ewe · 2 y 3 m</span></span>
-        <span class="trailing">
-          <span class="trailing-value">54 kg</span>
-          <span class="chip chip--ok"><i data-icon="heart" class="icon--16"></i><span data-fr="Gestante">Pregnant</span></span>
-        </span>
+        <span class="trailing"><span class="trailing-value">54 kg</span><span class="chip chip--danger"><i data-icon="alert" class="icon--16"></i><span>Do not sell</span></span></span>
       </a>
       <a class="row" href="sheep-profile.html">
         <span class="thumb"><i data-icon="sheep"></i></span>
@@ -57,28 +58,17 @@
       <a class="row" href="sheep-profile.html">
         <span class="thumb"><i data-icon="sheep"></i></span>
         <span class="row-main"><span class="row-title">#0187 · Fatou</span><span class="row-sub">Ewe · 4 y</span></span>
-        <span class="trailing">
-          <span class="trailing-value">61 kg</span>
-          <span class="chip chip--ok"><i data-icon="heart" class="icon--16"></i><span data-fr="Gestante">Pregnant</span></span>
-        </span>
+        <span class="trailing"><span class="trailing-value">61 kg</span><span class="chip chip--ok"><i data-icon="heart" class="icon--16"></i><span data-fr="Gestante">Pregnant</span></span></span>
       </a>
       <a class="row" href="sheep-profile.html">
         <span class="thumb"><i data-icon="sheep"></i></span>
         <span class="row-main"><span class="row-title">#0302</span><span class="row-sub">Ewe lamb · 6 m</span></span>
-        <span class="trailing">
-          <span class="trailing-value">28 kg</span>
-          <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>Vaccine due</span></span>
-        </span>
+        <span class="trailing"><span class="trailing-value">28 kg</span><span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>Vaccine due</span></span></span>
       </a>
       <a class="row" href="sheep-profile.html">
         <span class="thumb"><i data-icon="sheep"></i></span>
         <span class="row-main"><span class="row-title">#0108 · Demba</span><span class="row-sub">Ram · 5 y 2 m</span></span>
         <span class="trailing"><span class="trailing-value">102 kg</span></span>
-      </a>
-      <a class="row" href="sheep-profile.html">
-        <span class="thumb"><i data-icon="sheep"></i></span>
-        <span class="row-main"><span class="row-title">#0094 · Coumba</span><span class="row-sub">Ewe · 6 y</span></span>
-        <span class="trailing"><span class="trailing-value">58 kg</span></span>
       </a>
     </div>
   </main>

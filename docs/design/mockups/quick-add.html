@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Quick add · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="home-header">
+    <div>
+      <p class="eyebrow">Good morning</p>
+      <button class="title-switch" aria-label="Change farm"><h1>Baobab Farm</h1><i data-icon="chevron-down" class="icon--20"></i></button>
+    </div>
+    <a class="sync" href="farm.html"><i data-icon="check-circle" class="icon--16"></i><span>Up to date</span></a>
+  </header>
+
+  <main class="content">
+    <div class="segmented" role="tablist" aria-label="Species">
+      <button class="segment is-active" role="tab" aria-selected="true"><span>All</span></button>
+      <button class="segment" role="tab" aria-selected="false"><i data-icon="sheep" class="icon--20"></i><span>Sheep</span></button>
+      <button class="segment" role="tab" aria-selected="false" aria-disabled="true"><i data-icon="egg" class="icon--20"></i><span class="segment-text"><span>Poultry</span><small>Soon</small></span></button>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><span class="stat-value">48</span><span class="stat-label">Sheep</span></div>
+      <div class="stat"><span class="stat-value">12</span><span class="stat-label">Lambs</span></div>
+      <div class="stat"><span class="stat-value">5</span><span class="stat-label">Pregnant</span></div>
+    </div>
+
+    <div class="section-title"><h2>Today</h2><a class="link" href="tasks.html">See all (5)</a></div>
+
+    <div class="rows">
+      <a class="row" href="task-batch.html">
+        <span class="badge badge--danger"><i data-icon="pill"></i></span>
+        <span class="row-main"><span class="row-title">Deworm 4 ewes</span><span class="row-sub">Planned for Dec 7</span></span>
+        <span class="chip chip--danger"><i data-icon="alert" class="icon--16"></i><span>2 days late</span></span>
+      </a>
+      <a class="row" href="task-batch.html">
+        <span class="badge badge--warn"><i data-icon="syringe"></i></span>
+        <span class="row-main"><span class="row-title">Vaccinate 6 lambs</span><span class="row-sub">PPR booster · 2 of 6</span></span>
+        <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>Today</span></span>
+      </a>
+      <a class="row" href="feed.html">
+        <span class="badge badge--warn"><i data-icon="sack"></i></span>
+        <span class="row-main"><span class="row-title">Hay is running low</span><span class="row-sub" data-fr="Commande à passer">Order before Dec 16</span></span>
+        <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>9 days left</span></span>
+      </a>
+    </div>
+
+    <section class="card money">
+      <p class="money-title">Money this month</p>
+      <div class="profit">
+        <span class="profit-value">+235,000 FCFA</span>
+        <span class="chip chip--ok"><i data-icon="trending-up" class="icon--16"></i><span>Profit</span></span>
+      </div>
+      <div class="money-split money-split--divided">
+        <div><div class="money-label">Income</div><div class="money-value">1,450,000 FCFA</div></div>
+        <div><div class="money-label">Expenses</div><div class="money-value">1,215,000 FCFA</div></div>
+      </div>
+    </section>
+  </main>
+
+  <nav data-nav="home"></nav>
+
+  <div class="scrim"></div>
+  <section class="sheet" role="dialog" aria-label="Quick add">
+    <span class="sheet-handle"></span>
+    <div class="sheet-head">
+      <h2>Quick add</h2>
+      <a class="icon-btn" href="home.html" aria-label="Close"><i data-icon="x"></i></a>
+    </div>
+
+    <p class="sheet-group"><i data-icon="sheep" class="icon--16"></i><span>Sheep</span></p>
+    <div class="action-grid">
+      <a class="action" href="bulk-weighing.html"><span class="badge badge--ok"><i data-icon="scale"></i></span><span data-fr="Pesée">Weight</span></a>
+      <a class="action" href="task-batch.html"><span class="badge badge--ok"><i data-icon="syringe"></i></span><span>Vaccine or treatment</span></a>
+      <a class="action" href="sheep-form.html"><span class="badge badge--ok"><i data-icon="tag"></i></span><span>New sheep</span></a>
+      <a class="action" href="breeding.html"><span class="badge badge--ok"><i data-icon="heart"></i></span><span>Mating</span></a>
+      <a class="action" href="breeding.html"><span class="badge badge--ok"><i data-icon="sheep"></i></span><span>Birth</span></a>
+      <a class="action" href="bulk-weighing.html"><span class="badge badge--ok"><i data-icon="tasks"></i></span><span>Weigh several</span></a>
+    </div>
+
+    <p class="sheet-group"><i data-icon="grid" class="icon--16"></i><span>Farm</span></p>
+    <div class="action-grid">
+      <a class="action" href="feed.html"><span class="badge badge--ok"><i data-icon="sack"></i></span><span>Feeding</span></a>
+      <a class="action" href="farm.html"><span class="badge badge--ok"><i data-icon="minus-circle"></i></span><span>Expense</span></a>
+      <a class="action" href="farm.html"><span class="badge badge--ok"><i data-icon="plus-circle"></i></span><span data-fr="Recette">Income</span></a>
+    </div>
+    <div class="bottom-inset" aria-hidden="true"></div>
+  </section>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

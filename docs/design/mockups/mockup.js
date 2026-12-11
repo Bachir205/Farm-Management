@@ -1,5 +1,5 @@
-// Shared behaviour for the mockup screens: icons, bottom navigation and the
-// French preview (add ?lang=fr to any screen).
+// Shared behaviour for the mockup screens: system bars, icons, bottom navigation
+// and the French preview (add ?lang=fr to any screen).
 (function () {
   "use strict";
 
@@ -11,6 +11,7 @@
       '<ellipse cx="19" cy="11.6" rx="2" ry="2.5" fill="currentColor"/><path d="M9 16v3.5M14 16v3.5"/>',
     egg: '<path d="M12 3.5c3.6 0 6.5 5.2 6.5 9.6a6.5 6.5 0 0 1-13 0c0-4.4 2.9-9.6 6.5-9.6z"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
     tasks: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>',
     grid:
       '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/>' +
@@ -44,6 +45,7 @@
       '<circle cx="12" cy="13" r="3.2"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/>',
     "trending-up": '<path d="M4 16l5-5 4 4 7-8"/><path d="M15 7h5v5"/>',
+    "trending-down": '<path d="M4 8l5 5 4-4 7 8"/><path d="M15 17h5v-5"/>',
     shield: '<path d="M12 3l7 3v5.5c0 4.4-2.9 7.7-7 9.5-4.1-1.8-7-5.1-7-9.5V6l7-3z"/><path d="M12 9v6M9 12h6"/>',
     tree:
       '<circle cx="6" cy="5.5" r="2.2"/><circle cx="18" cy="5.5" r="2.2"/><circle cx="12" cy="18.5" r="2.2"/>' +
@@ -64,15 +66,41 @@
     globe:
       '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/>' +
       '<path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
+    tag: '<path d="M4 4h7.5l8.5 8.5-7.5 7.5L4 11.5V4z"/><circle cx="8.5" cy="8.5" r="1.4"/>',
+    scale: '<path d="M6.5 20l1.3-10.5h8.4L17.5 20z"/><circle cx="12" cy="6.3" r="3"/>',
+    "minus-circle": '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+    "plus-circle": '<circle cx="12" cy="12" r="9"/><path d="M8 12h8M12 8v8"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.1"/>',
   };
 
   const TABS = [
     { id: "home", label: "Home", icon: "home", href: "home.html" },
     { id: "animals", label: "Animals", icon: "sheep", href: "animals.html" },
     { id: "add" },
-    { id: "tasks", label: "Tasks", icon: "tasks", href: "home.html", count: "3" },
+    { id: "tasks", label: "Tasks", icon: "tasks", href: "tasks.html", count: "3" },
     { id: "farm", label: "Farm", icon: "grid", href: "farm.html" },
   ];
+
+  const STATUS_BAR =
+    '<div class="statusbar" aria-hidden="true"><span>9:41</span><span class="statusbar-icons">' +
+    '<svg viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/>' +
+    '<rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>' +
+    '<svg viewBox="0 0 26 12"><rect x="0.75" y="0.75" width="21.5" height="10.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/>' +
+    '<rect x="3" y="3" width="14" height="6" rx="1.5"/><rect x="24" y="4" width="2" height="4" rx="1"/></svg>' +
+    "</span></div>";
+
+  // Space the phone keeps for itself: status bar at the top, gesture bar at the bottom.
+  function renderSystemBars() {
+    const phone = document.querySelector(".phone");
+    if (!phone) {
+      return;
+    }
+    phone.insertAdjacentHTML("afterbegin", STATUS_BAR);
+    if (!phone.querySelector("nav[data-nav]")) {
+      phone.insertAdjacentHTML("beforeend", '<div class="bottom-inset" aria-hidden="true"></div>');
+    }
+  }
 
   function renderNavigation() {
     const navigation = document.querySelector("nav[data-nav]");
@@ -80,18 +108,21 @@
       return;
     }
     const activeTab = navigation.dataset.nav;
-    navigation.classList.add("tabbar");
-    navigation.innerHTML = TABS.map((tab) => {
+    const items = TABS.map((tab) => {
       if (tab.id === "add") {
-        return '<button class="fab" aria-label="Quick add"><i data-icon="plus"></i></button>';
+        return '<a class="fab" href="quick-add.html" aria-label="Quick add"><i data-icon="plus"></i></a>';
       }
       const activeClass = tab.id === activeTab ? " is-active" : "";
-      const count = tab.count ? `<span class="tab-count">${tab.count}</span>` : "";
+      // A screen can set data-count on its <nav> to show another number, or 0 for none.
+      const countValue = tab.count && navigation.dataset.count !== undefined ? navigation.dataset.count : tab.count;
+      const count = countValue && countValue !== "0" ? `<span class="tab-count">${countValue}</span>` : "";
       return (
         `<a class="tab${activeClass}" href="${tab.href}">` +
-        `<i data-icon="${tab.icon}"></i>${count}<span>${tab.label}</span></a>`
+        `<span class="tab-icon"><i data-icon="${tab.icon}"></i>${count}</span><span>${tab.label}</span></a>`
       );
     }).join("");
+    navigation.classList.add("tabbar");
+    navigation.innerHTML = `<div class="tabbar-items">${items}</div><div class="home-indicator" aria-hidden="true"></div>`;
   }
 
   function renderIcons() {
@@ -120,7 +151,7 @@
     textNodes.forEach((node) => {
       const parent = node.parentElement;
       const english = normalise(node.nodeValue);
-      if (!english || parent.closest("script, style")) {
+      if (!english || parent.closest("script, style, .statusbar")) {
         return;
       }
       if (parent.dataset.fr) {
@@ -150,6 +181,7 @@
     });
   }
 
+  renderSystemBars();
   renderNavigation();
   renderIcons();
   if (new URLSearchParams(window.location.search).get("lang") === "fr") {

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Home, first day · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="home-header">
+    <div>
+      <p class="eyebrow">Good morning</p>
+      <button class="title-switch" aria-label="Change farm"><h1>Baobab Farm</h1><i data-icon="chevron-down" class="icon--20"></i></button>
+    </div>
+    <a class="sync" href="farm.html"><i data-icon="check-circle" class="icon--16"></i><span>Up to date</span></a>
+  </header>
+
+  <main class="content">
+    <section class="card">
+      <div class="card-head"><h3>Get your farm ready</h3><span class="chip chip--neutral"><i data-icon="check-circle" class="icon--16"></i><span>1 of 4 done</span></span></div>
+      <div class="progress" role="img" aria-label="1 of 4 done"><span style="width:25%"></span></div>
+      <p class="row-sub">Each step takes about a minute.</p>
+    </section>
+
+    <div class="rows">
+      <div class="row step-done">
+        <span class="checkbox is-checked"><i data-icon="check" class="icon--20"></i></span>
+        <span class="row-main"><span class="row-title">Create your farm</span><span class="row-sub">Baobab Farm</span></span>
+      </div>
+      <a class="row" href="sheep-form.html">
+        <span class="badge badge--ok"><i data-icon="tag"></i></span>
+        <span class="row-main"><span class="row-title">Add your first sheep</span><span class="row-sub">Tag number, sex and a photo</span></span>
+        <i data-icon="chevron-right" class="icon--20 chevron"></i>
+      </a>
+      <a class="row" href="feed.html">
+        <span class="badge badge--neutral"><i data-icon="sack"></i></span>
+        <span class="row-main"><span class="row-title">Add your feed stock</span><span class="row-sub">To know how many days are left</span></span>
+        <i data-icon="chevron-right" class="icon--20 chevron"></i>
+      </a>
+      <a class="row" href="farm.html">
+        <span class="badge badge--neutral"><i data-icon="users"></i></span>
+        <span class="row-main"><span class="row-title">Invite a worker</span><span class="row-sub">Share a code, they join in one step</span></span>
+        <i data-icon="chevron-right" class="icon--20 chevron"></i>
+      </a>
+    </div>
+
+    <div class="banner banner--neutral">
+      <i data-icon="info"></i><span>Everything is saved on this phone first, then sent when you are online.</span>
+    </div>
+  </main>
+
+  <nav data-nav="home" data-count="0"></nav>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

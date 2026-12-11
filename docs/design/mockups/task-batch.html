@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Task for several animals · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="appbar">
+    <a class="icon-btn" href="tasks.html" aria-label="Back"><i data-icon="chevron-left"></i></a>
+    <div class="appbar-title"><h1>Vaccinate 6 lambs</h1><p>PPR booster · Pen B</p></div>
+    <span class="appbar-spacer"></span>
+  </header>
+
+  <main class="content">
+    <section class="card card--tight">
+      <div class="card-head">
+        <span class="row-main"><span class="row-title">2 of 6 done</span><span class="row-sub">Saved on each health card</span></span>
+        <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>Today</span></span>
+      </div>
+      <div class="progress progress--warn" role="img" aria-label="2 of 6 done"><span style="width:33%"></span></div>
+    </section>
+
+    <div class="rows">
+      <div class="row row--compact">
+        <span class="checkbox is-checked"><i data-icon="check" class="icon--20"></i></span>
+        <span class="row-main"><span class="row-title">#0302</span><span class="row-sub">Ewe lamb · 6 m</span></span>
+        <span class="row-sub">Done at 8:10</span>
+      </div>
+      <div class="row row--compact">
+        <span class="checkbox is-checked"><i data-icon="check" class="icon--20"></i></span>
+        <span class="row-main"><span class="row-title">#0305</span><span class="row-sub">Ram lamb · 6 m</span></span>
+        <span class="row-sub">Done at 8:12</span>
+      </div>
+      <div class="row row--compact">
+        <span class="checkbox"><i data-icon="check" class="icon--20"></i></span>
+        <span class="row-main"><span class="row-title">#0306</span><span class="row-sub">Ewe lamb · 5 m</span></span>
+        
+      </div>
+      <div class="row row--compact">
+        <span class="checkbox"><i data-icon="check" class="icon--20"></i></span>
+        <span class="row-main"><span class="row-title">#0307</span><span class="row-sub">Ram lamb · 5 m</span></span>
+        
+      </div>
+      <div class="row row--compact">
+        <span class="checkbox"><i data-icon="check" class="icon--20"></i></span>
+        <span class="row-main"><span class="row-title">#0311</span><span class="row-sub">Ewe lamb · 5 m</span></span>
+        
+      </div>
+      <div class="row row--compact">
+        <span class="checkbox"><i data-icon="check" class="icon--20"></i></span>
+        <span class="row-main"><span class="row-title">#0312</span><span class="row-sub">Ram lamb · 4 m</span></span>
+        
+      </div>
+    </div>
+  </main>
+
+  <div class="actionbar">
+    <button class="btn btn--primary"><i data-icon="check" class="icon--20"></i><span>Mark the 4 others done</span></button>
+    <button class="icon-btn icon-btn--soft icon-btn--large" aria-label="Scan ear tag"><i data-icon="scan"></i></button>
+  </div>
+
+  <nav data-nav="tasks"></nav>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>
