@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+
+# Expo and builds
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+/android
+/ios
+*.apk
+*.aab
+*.ipa
+
+# Environment and credentials
+.env
+.env.*
+!.env.example
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pem
+*.mobileprovision
+
+# Supabase local state
+supabase/.temp/
+supabase/.branches/
+
+# Tests
+coverage/
+
+# Editors and system files
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db
