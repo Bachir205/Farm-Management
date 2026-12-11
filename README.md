@@ -15,7 +15,7 @@ Mobile app to manage a farm. It is built as modules on a shared farm core: the f
 
 ## Stack
 
-- React Native with Expo (TypeScript, Expo Router), one codebase for Android and iOS
+- React Native with Expo (TypeScript, Expo Router, NativeWind), one codebase for Android and iOS
 - Supabase: PostgreSQL with Row Level Security, Auth, Storage, Edge Functions
 - Local SQLite database on the phone, synced with Supabase
 
@@ -27,7 +27,7 @@ Mobile app to manage a farm. It is built as modules on a shared farm core: the f
 | `docs/TASKS.md` | Roadmap and progress |
 | `docs/design/` | Screen mockups, design tokens and components |
 | `supabase/migrations/` | Database schema, one numbered file per change |
-| `supabase/tests/` | Checks for the migrations |
+| `supabase/tests/` | Checks for the migrations (`npm install`, then `npm test`) |
 
 ## Status
 

@@ -1,25 +1,30 @@
 # Tasks
 
-Work from top to bottom, one task at a time. Every schema change is a new numbered file in `supabase/migrations/`.
+Work from top to bottom, one task at a time. Every schema change is a new numbered file in `supabase/migrations/`. Each screen follows its mockup in `docs/design/`.
 
 ## Phase 0: Foundations
 
 ### Project
 - [x] Git repository connected to GitHub, folder layout (`docs/`, `supabase/`)
-- [x] Database migrations for the farm core and the sheep module written and tested
-- [ ] Decide once and keep: sync method (see `docs/SPEC.md`) and UI library (NativeWind or React Native Paper)
-- [ ] Create the Expo project in this folder (TypeScript, Expo Router), `.env.example`
-- [ ] Tooling: ESLint, Prettier, typecheck and test scripts. `npm test` also runs `supabase/tests/migrations.test.mjs`
+- [x] Database migrations for the farm core and the sheep module written and tested (`npm test`)
+- [x] Decisions: our own sync on local SQLite, NativeWind for the UI
+- [x] Design: screens, flows and component states reviewed and revised
+- [ ] Choose the app name and the Android package id
+- [ ] Create the Expo project in this folder (TypeScript, Expo Router, NativeWind), `.env.example`
+- [ ] Tooling: ESLint, Prettier, typecheck. `npm test` runs the app tests and the migration checks
 
 ### Backend
 - [ ] Create the Supabase project, link the CLI, apply `0001_farm_core.sql`
 - [ ] Auth settings: email and password, email confirmation off during development
 
 ### App shell
-- [ ] i18n (fr, en) and base UI kit with the design tokens from `docs/design/`
+- [ ] i18n (fr, en): phone language at first start, French as the fallback, switch in the settings
+- [ ] Base UI kit with the design tokens: chip, row, number card, banner, segmented control, tabs, input, button, action bar
 - [ ] Contexts and custom hooks: `useAuth`, `useFarm`, `useSync`, `useNotifications`
-- [ ] Auth (sign up, sign in, create farm)
-- [ ] Home screen shell with species switcher and bottom navigation
+- [ ] Sign in and create account
+- [ ] Create a farm or join one with a code
+- [ ] Bottom navigation with the quick add sheet
+- [ ] Home shell with the species switcher, and the first-day checklist
 
 ### Device build and push (done early, while the app is still small)
 - [ ] Create the Firebase project (Android app, FCM V1 credentials, App Distribution)
@@ -30,28 +35,33 @@ Work from top to bottom, one task at a time. Every schema change is a new number
 
 ### Offline
 - [ ] Local SQLite database with its own versioned schema, mirroring the server tables
-- [ ] Sync engine: push local changes, pull server changes since the last sync, retry, conflict rule
-- [ ] Sync state in the UI (up to date, syncing, offline with the number of changes waiting) and a "sync now" action
+- [ ] Sync engine, push: changed rows in dependency order, one refused row must not block the others, refused rows kept as "to fix"
+- [ ] Sync engine, pull: pages ordered by `(updated_at, id)`, cursor stored as text exactly as the server returned it
+- [ ] Sync state in the UI: "Up to date" on Home, banner on every screen when offline, sending or refused, "sync now" in the settings
 
 ### Members
-- [ ] Invite a worker with a code, accept an invitation, list and remove members
+- [ ] Invite a worker with a code, list and remove members
 
 ## Phase 1: Sheep core
 - [ ] Apply `0002_sheep.sql`, add the sheep tables to the local database and to the sync
 - [ ] Storage: private bucket for sheep photos with farm-based access rules (new migration)
-- [ ] Sheep: list, search, filters, add and edit
+- [ ] Animals tab: list, search, filters, empty state
+- [ ] New sheep and edit: first fields, then closed sections (parents, measurements, purchase, notes)
 - [ ] Sheep photo with the camera (device feature). Photos taken offline upload on the next sync
 - [ ] Optional: scan the ear-tag barcode to find an animal
-- [ ] Weights: history, add weight, growth chart, bulk weighing
-- [ ] Family tree: parents, tree view, search, ancestors query on the local database, mating check
+- [ ] Sheep profile: overview with the weight curve and shortcuts
+- [ ] Weights: add a weight, list of weights with edit and delete, weighing session for many animals
+- [ ] Family: pedigree, offspring, ancestors query on the local database, mating check over 3 generations
+- [ ] Delete an animal entered by mistake. Offer "sold" or "dead" instead when it has offspring
 
 ## Phase 2: Sheep herd care
 - [ ] Migration: health records (vaccinations, treatments, deworming, vet visits) with next-due dates and withdrawal periods
-- [ ] Health screens and vaccination card, warning when an animal is inside a withdrawal period
+- [ ] Sheep health screen. "Do not sell" on the list row and on the profile during a withdrawal period
 - [ ] Migration: breeding (matings, pregnancies, births)
-- [ ] Breeding: mating, pregnancy, expected lambing date, birth record that creates lambs
+- [ ] Breeding: mating, pregnancy, expected lambing date, birth record that creates lambs. Herd view under Animals
+- [ ] Migration: tasks and reminders
+- [ ] Tasks tab: late, today, this week, done. Task for several animals with its checklist
 - [ ] Reminders: daily scheduled job (Supabase Cron) that calls the Edge Function and sends a push for vaccines due and expected lambings
-- [ ] Tasks screen: every reminder in one list
 
 ## Phase 3: Farm operations (shared)
 - [ ] Migration: feed items, purchases and usage, with the `species` column
@@ -64,7 +74,11 @@ Work from top to bottom, one task at a time. Every schema change is a new number
 - [ ] Dashboard and reports (PDF, Excel export)
 - [ ] Web version
 - [ ] iOS: build and test on a device (needs an Apple Developer account), then distribution
-- [ ] Before real users: custom SMTP for auth emails with email confirmation on, production build profile
+
+## Before delivery
+- [ ] Email confirmation on, with a real email service (custom SMTP) so any address receives the message
+- [ ] Production build profile
+- [ ] Full run on a physical phone: offline use, sync, push, camera, both languages
 
 ## Phase 5: Poultry module
 - [ ] Spec and schema for flocks, eggs, mortality, health (new migration)

@@ -1,35 +1,44 @@
 # Spec
 
-Design: mockups, tokens and components are in `docs/design/` (Home, Animals, Sheep profile, Family tree, Health, Breeding, Feed, Farm). Home, Feed and Finance are farm-level screens with a species filter.
+Design: mockups, tokens and components are in `docs/design/`. The navigation is Home, Animals, quick add, Tasks, Farm.
 
 ## Platforms
-- One codebase for Android and iOS (React Native with Expo). Web comes later from the same code.
+- One codebase for Android and iOS (React Native with Expo, NativeWind for styling). Web comes later from the same code.
 - Only Android is built and distributed for now. iOS must keep working in the code: no Android-only feature without an iOS path, and permission texts for both systems.
 
+## Accounts and language
+- Sign in with email and password. Email confirmation is off during development and must be on, with real email delivery, before the project is delivered.
+- The app starts in the phone's language when it is French or English, and in French otherwise. The user can change it in the settings.
+- A new user either creates a farm (and becomes its owner) or joins one with a code.
+
 ## Farm core (shared, all species)
-- **Farm and users:** farms, members, auth. The owner invites a worker with a short single-use code and can remove a worker.
+- **Farm and users:** farms, members, auth. The owner invites a worker with a 10-character single-use code that expires after 7 days, and can remove a worker.
 - **Feed:** feed items, purchases, usage, stock and days left, low-stock alerts. Usage can target a species or group.
 - **Equipment:** items, status, maintenance log, reminders, consumables stock.
 - **Cleaning:** recurring tasks for shelters and animals, reminders.
 - **Finance:** income and expenses by category, optionally linked to a species, profit per species and per animal, monthly totals.
 - **Dashboard and reports:** counts per species, today's tasks, finance summary, export to PDF or Excel.
-- **Tasks:** every reminder in one list (vaccines, lambing, low stock, cleaning, maintenance).
+- **Tasks:** every reminder in one list (vaccines, lambing, low stock, cleaning, maintenance). A task for several animals is a checklist: ticking an animal records the event on that animal.
+- **Species filter:** farm-level screens (Home, Tasks, Feed, Finance) filter by species, with "All" as the default. Items that belong to no species always show.
 - Works offline, syncs when online. French and English. Notifications. Currency: FCFA.
 
 ## Offline and sync
 - Every screen works without a connection. Data is saved in the phone's database first and sent to the server when a connection is available.
+- Method: our own sync on top of the local SQLite database. It pushes the local changes, then pulls what changed on the server since the last sync.
 - Ids are UUIDs created on the phone. Rows are never hard-deleted: `deleted_at` marks a deletion so the other devices learn about it. `updated_at` is always set by the server.
+- The pull reads pages ordered by `(updated_at, id)` and keeps the last pair as its cursor, exactly as the server returned it. Rows written together have the same `updated_at`, so the id is needed to miss none.
 - If two people change the same record, the last change to reach the server wins.
-- The app always shows the sync state: up to date, syncing, or offline with the number of changes waiting.
+- The server can refuse a change (a tag number already used, a deleted parent). The app keeps the change, marks it "to fix" and tells the user. One refused row must not block the others.
+- The app shows when it is not up to date: offline with the number of changes waiting, sending, or a refused change.
 - Photos taken offline are uploaded on the next sync.
-- Method (proposed): our own sync on top of the local SQLite database. It pushes the local changes, then pulls what changed on the server since the last sync.
 
 ## Sheep module (first)
 - **Animal:** unique ID (tag number), breed, colors and traits, shape (height, body length, width), sex, birth date (age is computed), purchase date and price, sale date and price, death date, status (alive, sold, dead), photo, sire and dam (optional).
-- **Weights:** history per animal, growth chart, bulk weighing.
-- **Family tree:** 2-3 generations, search, offspring, mating check (no shared ancestors in 3 generations). Works offline.
-- **Health:** vaccination card (vaccine, date given, next due), treatments, deworming, vet visits, reminders, withdrawal period before sale.
-- **Breeding:** mating, pregnancy and expected lambing date (about 150 days), birth record that creates lambs with parents linked.
+- **Deleting** is only for an animal entered by mistake. An animal that has offspring cannot be deleted: it is marked sold or dead. A deleted animal cannot be a parent and never appears in a family tree.
+- **Weights:** history per animal, growth chart, weighing session for many animals (pick or scan, enter the weight, next).
+- **Family tree:** the animal with its parents and grandparents, moving up by tapping an ancestor, search, offspring. Mating check: no shared ancestor in 3 generations (parents, grandparents, great-grandparents). Works offline.
+- **Health:** vaccination card (vaccine, date given, next due), treatments, deworming, vet visits, reminders. During a withdrawal period the animal is marked "do not sell" on its row in the list and on its profile.
+- **Breeding:** mating, pregnancy and expected lambing date (about 150 days), birth record that creates lambs with parents linked. The herd view lists pregnant ewes and upcoming lambings.
 
 ## Poultry module (later)
 Tracked by flock or batch, not by individual bird: breed, arrival date, purpose (eggs or meat), head count, daily egg count, mortality, sample weights, vaccination by batch, feed conversion. Reuses the farm core. To be detailed when we reach it.
