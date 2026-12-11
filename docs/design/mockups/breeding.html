@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Breeding · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="appbar">
+    <a class="icon-btn" href="animals.html" aria-label="Back"><i data-icon="chevron-left"></i></a>
+    <div class="appbar-title"><h1>Breeding</h1><p>Sheep · 29 ewes, 7 rams</p></div>
+    <span class="appbar-spacer"></span>
+  </header>
+
+  <main class="content">
+    <div class="stats">
+      <div class="stat"><span class="stat-value">5</span><span class="stat-label">Pregnant</span></div>
+      <div class="stat"><span class="stat-value">1</span><span class="stat-label">Lambing soon</span></div>
+      <div class="stat"><span class="stat-value">2</span><span class="stat-label">Rams in use</span></div>
+    </div>
+
+    <div class="section-title"><h2>Upcoming lambings</h2><a class="link" href="breeding.html">History</a></div>
+
+    <div class="rows">
+      <section class="card card--tight">
+        <div class="card-head">
+          <span class="row-main"><span class="row-title">Ewe #0231 · Awa</span><span class="row-sub">Mated Jul 15 with ram #0150</span></span>
+          <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>In 3 days</span></span>
+        </div>
+        <div class="progress progress--warn" role="img" aria-label="Day 147 of 150"><span style="width:98%"></span></div>
+        <p class="row-sub">Day 147 of 150 · due Dec 12</p>
+      </section>
+      <section class="card card--tight">
+        <div class="card-head">
+          <span class="row-main"><span class="row-title">Ewe #0187 · Fatou</span><span class="row-sub">Mated Aug 3 with ram #0150</span></span>
+          <span class="chip chip--neutral"><i data-icon="calendar" class="icon--16"></i><span>In 22 days</span></span>
+        </div>
+        <div class="progress" role="img" aria-label="Day 128 of 150"><span style="width:85%"></span></div>
+        <p class="row-sub">Day 128 of 150 · due Dec 31</p>
+      </section>
+      <section class="card card--tight">
+        <div class="card-head">
+          <span class="row-main"><span class="row-title">Ewe #0154</span><span class="row-sub">Mated Sep 10 with ram #0121</span></span>
+          <span class="chip chip--neutral"><i data-icon="calendar" class="icon--16"></i><span>In 60 days</span></span>
+        </div>
+        <div class="progress" role="img" aria-label="Day 90 of 150"><span style="width:60%"></span></div>
+        <p class="row-sub">Day 90 of 150 · due Feb 7</p>
+      </section>
+    </div>
+
+    <div class="actions">
+      <button class="btn btn--primary"><i data-icon="plus" class="icon--20"></i><span>Mating</span></button>
+      <button class="btn btn--soft"><i data-icon="plus" class="icon--20"></i><span>Birth</span></button>
+    </div>
+  </main>
+
+  <nav data-nav="animals"></nav>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

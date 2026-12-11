@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Family tree · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="appbar">
+    <a class="icon-btn" href="sheep-profile.html" aria-label="Back"><i data-icon="chevron-left"></i></a>
+    <div class="appbar-title"><h1>Family tree</h1><p>#0231 · Awa</p></div>
+    <button class="icon-btn" aria-label="Search"><i data-icon="search"></i></button>
+  </header>
+
+  <main class="content">
+    <div class="segmented" role="tablist">
+      <button class="segment" role="tab" aria-selected="false">2 generations</button>
+      <button class="segment is-active" role="tab" aria-selected="true">3 generations</button>
+    </div>
+
+    <div class="tree">
+      <svg width="350" height="28" viewBox="0 0 350 28" fill="none" stroke="#9AA796" stroke-width="2" aria-hidden="true" style="top:60px">
+        <path d="M40 0V14H130V0M85 14V28M220 0V14H310V0M265 14V28"/>
+      </svg>
+      <svg width="350" height="28" viewBox="0 0 350 28" fill="none" stroke="#9AA796" stroke-width="2" aria-hidden="true" style="top:148px">
+        <path d="M85 0V14H265V0M175 14V28"/>
+      </svg>
+
+      <a class="node" href="sheep-profile.html" style="left:0;top:0;width:80px">
+        <span class="node-tag"><i data-icon="male" class="icon--16"></i><span>#0042</span></span><span class="node-sub">Ram</span>
+      </a>
+      <a class="node" href="sheep-profile.html" style="left:90px;top:0;width:80px">
+        <span class="node-tag"><i data-icon="female" class="icon--16"></i><span>#0017</span></span><span class="node-sub">Ewe</span>
+      </a>
+      <div class="node node--unknown" style="left:180px;top:0;width:80px">
+        <span class="node-tag"><i data-icon="male" class="icon--16"></i><span>?</span></span><span class="node-sub">Unknown</span>
+      </div>
+      <a class="node" href="sheep-profile.html" style="left:270px;top:0;width:80px">
+        <span class="node-tag"><i data-icon="female" class="icon--16"></i><span>#0021</span></span><span class="node-sub">Ewe</span>
+      </a>
+
+      <a class="node" href="sheep-profile.html" style="left:15px;top:88px;width:140px">
+        <span class="node-tag"><i data-icon="male" class="icon--16"></i><span>#0108</span></span><span class="node-sub">Sire · Demba</span>
+      </a>
+      <a class="node" href="sheep-profile.html" style="left:195px;top:88px;width:140px">
+        <span class="node-tag"><i data-icon="female" class="icon--16"></i><span>#0094</span></span><span class="node-sub">Dam · Coumba</span>
+      </a>
+
+      <div class="node node--selected" style="left:95px;top:176px;width:160px">
+        <span class="node-tag"><i data-icon="female" class="icon--16"></i><span>#0231 · Awa</span></span><span class="node-sub">Ewe · selected</span>
+      </div>
+    </div>
+
+    <a class="row" href="sheep-profile.html">
+      <span class="badge badge--neutral"><i data-icon="sheep"></i></span>
+      <span class="row-main"><span class="row-title">Offspring (1)</span><span class="row-sub">#0302 · Ewe lamb · Born Jun 2026</span></span>
+      <i data-icon="chevron-right" class="icon--20 chevron"></i>
+    </a>
+
+    <section class="card">
+      <div class="card-head"><h3>Which ram can she mate with?</h3></div>
+      <p class="row-sub">Checked over 3 generations</p>
+      <div class="check-list">
+        <div class="check-row">
+          <span class="node-tag"><i data-icon="male" class="icon--16"></i><span>#0150 · Samba</span></span>
+          <span class="chip chip--ok"><i data-icon="check-circle" class="icon--16"></i><span>Safe</span></span>
+        </div>
+        <div class="check-row">
+          <span class="node-tag"><i data-icon="male" class="icon--16"></i><span>#0121 · Modou</span></span>
+          <span class="chip chip--ok"><i data-icon="check-circle" class="icon--16"></i><span>Safe</span></span>
+        </div>
+        <div class="check-row">
+          <span class="node-tag"><i data-icon="male" class="icon--16"></i><span>#0108 · Demba</span></span>
+          <span class="chip chip--danger"><i data-icon="alert" class="icon--16"></i><span>Her sire</span></span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav data-nav="animals"></nav>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

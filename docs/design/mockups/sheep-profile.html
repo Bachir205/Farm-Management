@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Sheep profile · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="appbar">
+    <a class="icon-btn" href="animals.html" aria-label="Back"><i data-icon="chevron-left"></i></a>
+    <div class="appbar-title"><h1>Sheep profile</h1></div>
+    <button class="icon-btn" aria-label="Edit"><i data-icon="edit"></i></button>
+  </header>
+
+  <main class="content">
+    <section class="identity">
+      <div class="photo">
+        <i data-icon="sheep" class="icon--40"></i>
+        <button class="photo-btn" aria-label="Take photo"><i data-icon="camera" class="icon--20"></i></button>
+      </div>
+      <div class="identity-main">
+        <h2>#0231 · Awa</h2>
+        <p class="row-sub">Ladoum · Ewe</p>
+        <p class="row-sub">Born Sep 12, 2024</p>
+        <div class="chips">
+          <span class="chip chip--ok"><i data-icon="check-circle" class="icon--16"></i><span>Alive</span></span>
+          <span class="chip chip--ok"><i data-icon="heart" class="icon--16"></i><span data-fr="Gestante">Pregnant</span></span>
+        </div>
+      </div>
+    </section>
+
+    <div class="stats">
+      <div class="stat"><span class="stat-value">54 kg</span><span class="stat-label">Weight</span></div>
+      <div class="stat"><span class="stat-value">72 cm</span><span class="stat-label">Height</span></div>
+      <div class="stat"><span class="stat-value">2 y 3 m</span><span class="stat-label">Age</span></div>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button class="is-active" role="tab" aria-selected="true">Weight</button>
+      <button role="tab" aria-selected="false">Health</button>
+      <button role="tab" aria-selected="false">Breeding</button>
+      <button role="tab" aria-selected="false">Family</button>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <h3>Weight history</h3>
+        <span class="trend"><i data-icon="trending-up" class="icon--16"></i><span>+2.1 kg this month</span></span>
+      </div>
+      <svg class="chart" viewBox="0 0 318 122" role="img" aria-label="Weight rising from 20 kg in June to 54 kg in December">
+        <path d="M30 26.9H312M30 52.6H312M30 78.3H312" stroke="#E2DDD0" stroke-width="1"/>
+        <path d="M30 104H312" stroke="#CFC8B6" stroke-width="1"/>
+        <text x="0" y="30.9">60</text><text x="0" y="56.6">40</text><text x="0" y="82.3">20</text>
+        <polygon points="40,78.3 84,69.3 128,60.3 172,52.6 216,44.9 260,37.3 304,34.6 304,104 40,104" fill="#E3EBDD" opacity="0.7"/>
+        <polyline points="40,78.3 84,69.3 128,60.3 172,52.6 216,44.9 260,37.3 304,34.6" fill="none" stroke="#2F5D3A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="304" cy="34.6" r="5.5" fill="#2F5D3A" stroke="#FFFFFF" stroke-width="2"/>
+        <text class="chart-value" x="310" y="19" text-anchor="end">54 kg</text>
+        <text x="40" y="120" text-anchor="middle">Jun</text>
+        <text x="172" y="120" text-anchor="middle">Sep</text>
+        <text x="304" y="120" text-anchor="end">Dec</text>
+      </svg>
+      <button class="btn btn--soft btn--small btn--block"><i data-icon="plus" class="icon--20"></i><span>Add weight</span></button>
+    </section>
+
+    <a class="row" href="health.html">
+      <span class="badge badge--warn"><i data-icon="shield"></i></span>
+      <span class="row-main"><span class="row-title">Vaccines</span><span class="row-sub">Sheep pox due Dec 14</span></span>
+      <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>In 5 days</span></span>
+    </a>
+
+    <div class="row">
+      <span class="badge badge--neutral"><i data-icon="tree"></i></span>
+      <span class="row-main"><span class="row-title">Parents</span><span class="row-sub">Sire #0108 · Dam #0094</span></span>
+      <a class="btn btn--soft btn--small" href="family-tree.html">View tree</a>
+    </div>
+  </main>
+
+  <nav data-nav="animals"></nav>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

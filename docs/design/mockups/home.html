@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Home · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="home-header">
+    <div>
+      <p class="eyebrow">Good morning</p>
+      <button class="title-switch" aria-label="Change farm">
+        <h1>Baobab Farm</h1>
+        <i data-icon="chevron-down" class="icon--20"></i>
+      </button>
+    </div>
+    <button class="icon-btn" aria-label="Notifications"><i data-icon="bell"></i><span class="dot"></span></button>
+  </header>
+
+  <main class="content">
+    <div class="sync"><i data-icon="check-circle" class="icon--16"></i><span>Up to date · synced 2 min ago</span></div>
+
+    <div class="segmented" role="tablist" aria-label="Species">
+      <button class="segment is-active" role="tab" aria-selected="true">
+        <i data-icon="sheep" class="icon--20"></i><span>Sheep</span>
+      </button>
+      <button class="segment" role="tab" aria-selected="false" aria-disabled="true">
+        <i data-icon="egg" class="icon--20"></i><span>Poultry</span><span class="tag">Soon</span>
+      </button>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><span class="stat-value">48</span><span class="stat-label">Sheep</span></div>
+      <div class="stat"><span class="stat-value">12</span><span class="stat-label">Lambs</span></div>
+      <div class="stat"><span class="stat-value">5</span><span class="stat-label">Pregnant</span></div>
+    </div>
+
+    <div class="section-title"><h2>Today</h2><a class="link" href="home.html">See all</a></div>
+
+    <div class="rows">
+      <a class="row" href="health.html">
+        <span class="badge badge--danger"><i data-icon="pill"></i></span>
+        <span class="row-main"><span class="row-title">Deworm 4 ewes</span><span class="row-sub">Planned for Dec 7</span></span>
+        <span class="chip chip--danger"><i data-icon="alert" class="icon--16"></i><span>2 days late</span></span>
+      </a>
+      <a class="row" href="health.html">
+        <span class="badge badge--warn"><i data-icon="syringe"></i></span>
+        <span class="row-main"><span class="row-title">Vaccinate 6 lambs</span><span class="row-sub">PPR booster · Pen B</span></span>
+        <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>Today</span></span>
+      </a>
+      <a class="row" href="feed.html">
+        <span class="badge badge--warn"><i data-icon="sack"></i></span>
+        <span class="row-main"><span class="row-title">Hay is running low</span><span class="row-sub">Order before Dec 16</span></span>
+        <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>9 days left</span></span>
+      </a>
+      <a class="row" href="breeding.html">
+        <span class="badge badge--neutral"><i data-icon="heart"></i></span>
+        <span class="row-main"><span class="row-title">Ewe #0231 lambing</span><span class="row-sub">Expected Dec 12</span></span>
+        <span class="chip chip--neutral"><i data-icon="calendar" class="icon--16"></i><span>In 3 days</span></span>
+      </a>
+    </div>
+
+    <section class="money">
+      <div class="money-head"><span>Money this month</span><span>FCFA</span></div>
+      <div class="money-grid">
+        <div><div class="money-label">Income</div><div class="money-value">420,000</div></div>
+        <div><div class="money-label">Expenses</div><div class="money-value">185,000</div></div>
+        <div><div class="money-label">Profit</div><div class="money-value">+235,000</div></div>
+      </div>
+    </section>
+  </main>
+
+  <nav data-nav="home"></nav>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

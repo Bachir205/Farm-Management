@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Farm · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="home-header">
+    <div>
+      <p class="eyebrow">Farm</p>
+      <button class="title-switch" aria-label="Change farm">
+        <h1>Baobab Farm</h1>
+        <i data-icon="chevron-down" class="icon--20"></i>
+      </button>
+    </div>
+    <button class="icon-btn" aria-label="Notifications"><i data-icon="bell"></i><span class="dot"></span></button>
+  </header>
+
+  <main class="content">
+    <div class="tiles">
+      <a class="tile" href="feed.html">
+        <span class="badge badge--warn"><i data-icon="sack"></i></span>
+        <span class="tile-title">Feed</span>
+        <span class="tile-status is-warn"><i data-icon="clock" class="icon--16"></i><span>Hay: 9 days left</span></span>
+      </a>
+      <a class="tile" href="farm.html">
+        <span class="badge badge--warn"><i data-icon="wrench"></i></span>
+        <span class="tile-title">Equipment</span>
+        <span class="tile-status is-warn"><i data-icon="clock" class="icon--16"></i><span>1 service due</span></span>
+      </a>
+      <a class="tile" href="farm.html">
+        <span class="badge badge--neutral"><i data-icon="droplet"></i></span>
+        <span class="tile-title">Cleaning</span>
+        <span class="tile-status"><i data-icon="calendar" class="icon--16"></i><span>Shelter A tomorrow</span></span>
+      </a>
+      <a class="tile" href="farm.html">
+        <span class="badge badge--ok"><i data-icon="wallet"></i></span>
+        <span class="tile-title">Finance</span>
+        <span class="tile-status is-ok"><i data-icon="trending-up" class="icon--16"></i><span>+235,000 FCFA this month</span></span>
+      </a>
+      <a class="tile" href="farm.html">
+        <span class="badge badge--neutral"><i data-icon="chart"></i></span>
+        <span class="tile-title">Reports</span>
+        <span class="tile-status"><span>PDF and Excel</span></span>
+      </a>
+      <a class="tile" href="farm.html">
+        <span class="badge badge--neutral"><i data-icon="users"></i></span>
+        <span class="tile-title">Members</span>
+        <span class="tile-status"><span>3 people</span></span>
+      </a>
+    </div>
+
+    <div class="section-title"><h2>Settings</h2></div>
+
+    <section class="card settings">
+      <div class="setting">
+        <i data-icon="globe"></i><span class="setting-name">Language</span>
+        <span class="setting-value">English</span><i data-icon="chevron-right" class="icon--20 chevron"></i>
+      </div>
+      <div class="setting">
+        <i data-icon="bell"></i><span class="setting-name">Notifications</span>
+        <span class="setting-value">On</span><i data-icon="chevron-right" class="icon--20 chevron"></i>
+      </div>
+      <div class="setting">
+        <i data-icon="refresh"></i><span class="setting-name">Sync</span>
+        <span class="setting-value">Synced 2 min ago</span>
+      </div>
+    </section>
+  </main>
+
+  <nav data-nav="farm"></nav>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

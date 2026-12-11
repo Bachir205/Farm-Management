@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Feed · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="appbar">
+    <a class="icon-btn" href="farm.html" aria-label="Back"><i data-icon="chevron-left"></i></a>
+    <div class="appbar-title"><h1>Feed</h1><p>Farm stock</p></div>
+    <span class="appbar-spacer"></span>
+  </header>
+
+  <main class="content">
+    <div class="filters">
+      <button class="filter is-active">All species</button>
+      <button class="filter"><i data-icon="sheep" class="icon--20"></i><span>Sheep</span></button>
+      <button class="filter is-disabled" aria-disabled="true"><i data-icon="egg" class="icon--20"></i><span>Poultry</span><span class="tag">Soon</span></button>
+    </div>
+
+    <section class="money money-split">
+      <div><div class="money-label">Feed cost this month</div><div class="money-value money-value--large">96,000 FCFA</div></div>
+      <div class="align-right"><div class="money-label">Per sheep</div><div class="money-value">2,000 FCFA</div></div>
+    </section>
+
+    <div class="section-title"><h2>In stock</h2><a class="link" href="feed.html">History</a></div>
+
+    <div class="rows">
+      <section class="card card--tight">
+        <div class="card-head">
+          <span class="row-main"><span class="row-title">Hay</span><span class="row-sub">420 kg · 46 kg per day</span></span>
+          <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>9 days left</span></span>
+        </div>
+        <div class="progress progress--warn" role="img" aria-label="9 days left"><span style="width:20%"></span></div>
+        <p class="row-sub">Order before Dec 16</p>
+      </section>
+      <section class="card card--tight">
+        <div class="card-head">
+          <span class="row-main"><span class="row-title">Concentrate</span><span class="row-sub">300 kg · 12.5 kg per day</span></span>
+          <span class="chip chip--ok"><i data-icon="check-circle" class="icon--16"></i><span>24 days left</span></span>
+        </div>
+        <div class="progress" role="img" aria-label="24 days left"><span style="width:60%"></span></div>
+        <p class="row-sub">Enough until Jan 3</p>
+      </section>
+      <section class="card card--tight">
+        <div class="card-head">
+          <span class="row-main"><span class="row-title">Mineral blocks</span><span class="row-sub">12 blocks · 0.2 per day</span></span>
+          <span class="chip chip--ok"><i data-icon="check-circle" class="icon--16"></i><span>60 days left</span></span>
+        </div>
+        <div class="progress" role="img" aria-label="60 days left"><span style="width:85%"></span></div>
+        <p class="row-sub">Enough until Feb 8</p>
+      </section>
+    </div>
+
+    <div class="row">
+      <span class="badge badge--ok"><i data-icon="check"></i></span>
+      <span class="row-main"><span class="row-title">Fed this morning at 7:30</span><span class="row-sub">Hay 23 kg · Concentrate 6 kg</span></span>
+    </div>
+
+    <div class="actions">
+      <button class="btn btn--primary"><i data-icon="plus" class="icon--20"></i><span>Feeding</span></button>
+      <button class="btn btn--soft"><i data-icon="plus" class="icon--20"></i><span>Purchase</span></button>
+    </div>
+  </main>
+
+  <nav data-nav="farm"></nav>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

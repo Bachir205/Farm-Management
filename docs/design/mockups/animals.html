@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Animals · Farm Management mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="phone">
+<header class="home-header">
+    <div>
+      <p class="eyebrow">48 animals</p>
+      <button class="title-switch" aria-label="Change species">
+        <h1>Sheep</h1>
+        <i data-icon="chevron-down" class="icon--20"></i>
+      </button>
+    </div>
+    <button class="icon-btn" aria-label="Sort"><i data-icon="filter"></i></button>
+  </header>
+
+  <main class="content">
+    <div class="banner banner--warn">
+      <i data-icon="cloud-off"></i><span>Offline · 3 changes saved on this phone</span>
+    </div>
+
+    <div class="field">
+      <i data-icon="search" class="icon--20"></i><span>Search tag or name</span>
+      <button class="icon-btn icon-btn--soft" aria-label="Scan ear tag"><i data-icon="scan"></i></button>
+    </div>
+
+    <div class="filters">
+      <button class="filter is-active">All <span class="count">48</span></button>
+      <button class="filter">Ewes <span class="count">29</span></button>
+      <button class="filter">Rams <span class="count">7</span></button>
+      <button class="filter">Lambs <span class="count">12</span></button>
+      <button class="filter">Pregnant <span class="count">5</span></button>
+    </div>
+
+    <div class="rows">
+      <a class="row" href="sheep-profile.html">
+        <span class="thumb"><i data-icon="sheep"></i></span>
+        <span class="row-main"><span class="row-title">#0231 · Awa</span><span class="row-sub">Ewe · 2 y 3 m</span></span>
+        <span class="trailing">
+          <span class="trailing-value">54 kg</span>
+          <span class="chip chip--ok"><i data-icon="heart" class="icon--16"></i><span data-fr="Gestante">Pregnant</span></span>
+        </span>
+      </a>
+      <a class="row" href="sheep-profile.html">
+        <span class="thumb"><i data-icon="sheep"></i></span>
+        <span class="row-main"><span class="row-title">#0150 · Samba</span><span class="row-sub">Ram · 3 y 1 m</span></span>
+        <span class="trailing"><span class="trailing-value">96 kg</span></span>
+      </a>
+      <a class="row" href="sheep-profile.html">
+        <span class="thumb"><i data-icon="sheep"></i></span>
+        <span class="row-main"><span class="row-title">#0187 · Fatou</span><span class="row-sub">Ewe · 4 y</span></span>
+        <span class="trailing">
+          <span class="trailing-value">61 kg</span>
+          <span class="chip chip--ok"><i data-icon="heart" class="icon--16"></i><span data-fr="Gestante">Pregnant</span></span>
+        </span>
+      </a>
+      <a class="row" href="sheep-profile.html">
+        <span class="thumb"><i data-icon="sheep"></i></span>
+        <span class="row-main"><span class="row-title">#0302</span><span class="row-sub">Ewe lamb · 6 m</span></span>
+        <span class="trailing">
+          <span class="trailing-value">28 kg</span>
+          <span class="chip chip--warn"><i data-icon="clock" class="icon--16"></i><span>Vaccine due</span></span>
+        </span>
+      </a>
+      <a class="row" href="sheep-profile.html">
+        <span class="thumb"><i data-icon="sheep"></i></span>
+        <span class="row-main"><span class="row-title">#0108 · Demba</span><span class="row-sub">Ram · 5 y 2 m</span></span>
+        <span class="trailing"><span class="trailing-value">102 kg</span></span>
+      </a>
+      <a class="row" href="sheep-profile.html">
+        <span class="thumb"><i data-icon="sheep"></i></span>
+        <span class="row-main"><span class="row-title">#0094 · Coumba</span><span class="row-sub">Ewe · 6 y</span></span>
+        <span class="trailing"><span class="trailing-value">58 kg</span></span>
+      </a>
+    </div>
+  </main>
+
+  <nav data-nav="animals"></nav>
+</div>
+<script src="translations.js"></script>
+<script src="mockup.js"></script>
+</body>
+</html>

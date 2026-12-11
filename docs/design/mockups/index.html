@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Farm Management · design mockups</title>
+<style>
+  body {
+    margin: 0;
+    padding: 24px;
+    background: #D9D5CA;
+    color: #1F2A21;
+    font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 22px;
+  }
+  .languages a {
+    display: inline-block;
+    padding: 10px 16px;
+    border-radius: 22px;
+    background: #FFFFFF;
+    color: #1F2A21;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .languages a.is-active {
+    background: #2F5D3A;
+    color: #FFFFFF;
+  }
+  .screens {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px;
+  }
+  figure {
+    margin: 0;
+  }
+  figcaption {
+    margin-bottom: 8px;
+    font-weight: 600;
+  }
+  iframe {
+    display: block;
+    width: 390px;
+    height: 844px;
+    border: 0;
+    border-radius: 24px;
+    box-shadow: 0 8px 24px rgba(31, 42, 33, 0.18);
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Farm Management · design mockups</h1>
+  <nav class="languages" aria-label="Language">
+    <a href="index.html" data-lang="en">English</a>
+    <a href="index.html?lang=fr" data-lang="fr">Français</a>
+  </nav>
+</header>
+
+<main class="screens">
+  <figure><figcaption>Home</figcaption><iframe src="home.html" title="Home"></iframe></figure>
+  <figure><figcaption>Animals</figcaption><iframe src="animals.html" title="Animals"></iframe></figure>
+  <figure><figcaption>Sheep profile</figcaption><iframe src="sheep-profile.html" title="Sheep profile"></iframe></figure>
+  <figure><figcaption>Family tree</figcaption><iframe src="family-tree.html" title="Family tree"></iframe></figure>
+  <figure><figcaption>Health</figcaption><iframe src="health.html" title="Health"></iframe></figure>
+  <figure><figcaption>Breeding</figcaption><iframe src="breeding.html" title="Breeding"></iframe></figure>
+  <figure><figcaption>Feed</figcaption><iframe src="feed.html" title="Feed"></iframe></figure>
+  <figure><figcaption>Farm</figcaption><iframe src="farm.html" title="Farm"></iframe></figure>
+</main>
+
+<script>
+  // Show every screen in the language chosen at the top of the page.
+  const language = new URLSearchParams(window.location.search).get("lang") === "fr" ? "fr" : "en";
+  document.querySelectorAll(".languages a").forEach((link) => {
+    link.classList.toggle("is-active", link.dataset.lang === language);
+  });
+  if (language === "fr") {
+    document.querySelectorAll("iframe").forEach((frame) => {
+      frame.src = frame.getAttribute("src") + "?lang=fr";
+    });
+  }
+</script>
+</body>
+</html>
