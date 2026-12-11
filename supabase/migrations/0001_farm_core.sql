@@ -6,6 +6,8 @@
 --   * updated_at is always set by the server, never trusted from a device
 --   * the app never hard-deletes: deleted_at marks a row as removed, so the
 --     other devices learn about it on their next sync
+--   * a device pulls changes in pages ordered by (updated_at, id): every row
+--     written in one transaction has the same updated_at, so the id breaks ties
 
 -- Server-side timestamp -----------------------------------------------------
 
@@ -43,7 +45,7 @@ create table public.farm_members (
   primary key (farm_id, user_id)
 );
 create index farm_members_user_idx on public.farm_members (user_id);
-create index farm_members_updated_idx on public.farm_members (farm_id, updated_at);
+create index farm_members_updated_idx on public.farm_members (farm_id, updated_at, user_id);
 create trigger farm_members_updated_at before insert or update on public.farm_members
   for each row execute function public.set_updated_at();
 

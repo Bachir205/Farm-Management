@@ -45,26 +45,47 @@ create unique index sheep_tag_key on public.sheep (farm_id, tag_number)
   where deleted_at is null;
 create index sheep_sire_idx on public.sheep (sire_id);
 create index sheep_dam_idx on public.sheep (dam_id);
-create index sheep_updated_idx on public.sheep (farm_id, updated_at);
+create index sheep_updated_idx on public.sheep (farm_id, updated_at, id);
 
--- Parents must be a male (sire) and a female (dam) of the same farm, and an
--- animal that has offspring cannot change sex or farm afterwards.
--- The check runs at the end of the transaction, so a device can send a lamb
--- and its newly created parents in one request, in any order.
+-- Parents must be a male (sire) and a female (dam) of the same farm that are
+-- not deleted. An animal that has offspring cannot change sex or farm, and it
+-- cannot be deleted: it is marked sold or dead instead. So a lineage never
+-- contains a deleted animal.
+-- The check runs at the end of the transaction and looks at the final state,
+-- so a device can send a lamb and its newly created parents in one request, in
+-- any order, or delete a family entered by mistake in one request.
 create function public.check_sheep_parents() returns trigger
 language plpgsql as $$
+declare
+  v_sheep public.sheep;
 begin
-  if new.sire_id is not null and not exists (
+  select * into v_sheep from public.sheep where id = new.id;
+  if not found then
+    return null;
+  end if;
+
+  if v_sheep.deleted_at is not null then
+    if exists (
+      select 1 from public.sheep child
+      where (child.sire_id = v_sheep.id or child.dam_id = v_sheep.id) and child.deleted_at is null
+    ) then
+      raise exception 'an animal that has offspring cannot be deleted, mark it sold or dead instead'
+        using errcode = 'check_violation';
+    end if;
+    return null;
+  end if;
+
+  if v_sheep.sire_id is not null and not exists (
     select 1 from public.sheep
-    where id = new.sire_id and sex = 'male' and farm_id = new.farm_id
+    where id = v_sheep.sire_id and sex = 'male' and farm_id = v_sheep.farm_id and deleted_at is null
   ) then
     raise exception 'sire must be a male animal of the same farm'
       using errcode = 'check_violation';
   end if;
 
-  if new.dam_id is not null and not exists (
+  if v_sheep.dam_id is not null and not exists (
     select 1 from public.sheep
-    where id = new.dam_id and sex = 'female' and farm_id = new.farm_id
+    where id = v_sheep.dam_id and sex = 'female' and farm_id = v_sheep.farm_id and deleted_at is null
   ) then
     raise exception 'dam must be a female animal of the same farm'
       using errcode = 'check_violation';
@@ -72,8 +93,11 @@ begin
 
   if exists (
     select 1 from public.sheep child
-    where (child.sire_id = new.id and (new.sex <> 'male' or child.farm_id <> new.farm_id))
-       or (child.dam_id = new.id and (new.sex <> 'female' or child.farm_id <> new.farm_id))
+    where child.deleted_at is null
+      and (
+        (child.sire_id = v_sheep.id and (v_sheep.sex <> 'male' or child.farm_id <> v_sheep.farm_id))
+        or (child.dam_id = v_sheep.id and (v_sheep.sex <> 'female' or child.farm_id <> v_sheep.farm_id))
+      )
   ) then
     raise exception 'an animal that has offspring cannot change sex or farm'
       using errcode = 'check_violation';
@@ -83,7 +107,7 @@ begin
 end $$;
 
 create constraint trigger sheep_check_parents
-  after insert or update of sire_id, dam_id, sex, farm_id on public.sheep
+  after insert or update of sire_id, dam_id, sex, farm_id, deleted_at on public.sheep
   deferrable initially deferred
   for each row execute function public.check_sheep_parents();
 
@@ -107,7 +131,7 @@ create table public.sheep_weight_records (
     foreign key (sheep_id, farm_id) references public.sheep (id, farm_id) on delete cascade
 );
 create index sheep_weight_records_sheep_idx on public.sheep_weight_records (sheep_id, measured_on);
-create index sheep_weight_records_updated_idx on public.sheep_weight_records (farm_id, updated_at);
+create index sheep_weight_records_updated_idx on public.sheep_weight_records (farm_id, updated_at, id);
 create trigger sheep_weight_records_updated_at before insert or update on public.sheep_weight_records
   for each row execute function public.set_updated_at();
 
@@ -139,7 +163,8 @@ create policy sheep_weight_records_update on public.sheep_weight_records for upd
 -- animal itself). child_id is the descendant the ancestor is attached to, and
 -- path gives its place in the tree: 'S' is the sire, 'D' the dam, 'SD' the
 -- sire's dam, and so on. An ancestor reached through two branches is returned
--- once per branch, which is what an inbreeding check needs.
+-- once per branch, which is what an inbreeding check needs. Deleted animals
+-- are never returned as ancestors.
 -- The app runs the same query on its local database when it is offline.
 create function public.sheep_ancestors(p_sheep uuid, p_max_depth int default 3)
 returns table (sheep_id uuid, child_id uuid, generation int, relation text, path text)
@@ -155,7 +180,7 @@ language sql stable as $$
            anc.path || case when p.id = anc.sire_id then 'S' else 'D' end,
            p.sire_id, p.dam_id
     from anc
-    join public.sheep p on p.id in (anc.sire_id, anc.dam_id)
+    join public.sheep p on p.id in (anc.sire_id, anc.dam_id) and p.deleted_at is null
     where anc.generation < p_max_depth
   )
   select id, child_id, generation, relation, path from anc;

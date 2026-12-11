@@ -1,0 +1,12 @@
+{
+  "name": "farm-management",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test": "npm run test:db",
+    "test:db": "node supabase/tests/migrations.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3"
+  }
+}

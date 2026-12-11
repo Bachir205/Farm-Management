@@ -408,6 +408,96 @@ expectError(
   "row-level security",
 );
 
+// Deleted animals stay out of every lineage.
+const mistakenRamId = "44444444-0000-4000-8000-000000000001";
+const mistakenLambId = "44444444-0000-4000-8000-000000000002";
+expectOk(
+  "a ram and its lamb are stored",
+  await asUser(db, userA, () =>
+    db.query(
+      `insert into public.sheep (id, farm_id, tag_number, sex, sire_id) values
+         ($1, $3, 'M-ram', 'male', null),
+         ($2, $3, 'M-lamb', 'female', $1)`,
+      [mistakenRamId, mistakenLambId, farm.id],
+    ),
+  ),
+);
+expectError(
+  "an animal that has offspring cannot be deleted",
+  await asUser(db, userA, () => db.query("update public.sheep set deleted_at = now() where id = $1", [mistakenRamId])),
+  "cannot be deleted",
+);
+expectOk(
+  "a family entered by mistake can be deleted in one request",
+  await asUser(db, userA, () => db.query("update public.sheep set deleted_at = now() where id in ($1, $2)", [mistakenRamId, mistakenLambId])),
+);
+expectError(
+  "a deleted animal cannot be chosen as a parent",
+  await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "M-new", sex: "female", sire_id: mistakenRamId })),
+  "sire must be a male",
+);
+expectError(
+  "a deleted lamb cannot be restored while its parent is deleted",
+  await asUser(db, userA, () => db.query("update public.sheep set deleted_at = null where id = $1", [mistakenLambId])),
+  "sire must be a male",
+);
+
+// Safety net: even if a deleted ancestor existed, the family tree would not show it.
+await db.exec("alter table public.sheep disable trigger sheep_check_parents");
+await db.query("update public.sheep set deleted_at = now() where id = $1", [tree.sireDam]);
+await db.exec("alter table public.sheep enable trigger sheep_check_parents");
+const ancestorsWithoutDeleted = expectOk(
+  "ancestors query after a forced deletion",
+  await asUser(db, userA, () => db.query("select path from public.sheep_ancestors($1, 2)", [tree.child])),
+);
+check(
+  "a deleted animal is never returned as an ancestor",
+  ancestorsWithoutDeleted.rows.length === 6 && !ancestorsWithoutDeleted.rows.some((row) => row.path === "SD"),
+  ancestorsWithoutDeleted.rows.map((row) => row.path || "self").join(","),
+);
+await db.query("update public.sheep set deleted_at = null where id = $1", [tree.sireDam]);
+
+// Paged pull: rows written in one request share one updated_at, so the cursor is (updated_at, id).
+const writtenTogether = expectOk(
+  "five animals arrive in one request",
+  await asUser(db, userA, () =>
+    db.query(
+      `insert into public.sheep (farm_id, tag_number, sex) values
+         ($1, 'K-1', 'female'), ($1, 'K-2', 'female'), ($1, 'K-3', 'female'), ($1, 'K-4', 'female'), ($1, 'K-5', 'female')
+       returning id, updated_at::text as updated_at`,
+      [farm.id],
+    ),
+  ),
+);
+const sharedTimestamps = new Set(writtenTogether.rows.map((row) => row.updated_at));
+check("rows written together share one updated_at", sharedTimestamps.size === 1);
+
+const pulledIds = [];
+let cursor = { updatedAt: writtenTogether.rows[0].updated_at, id: "00000000-0000-0000-0000-000000000000" };
+for (let page = 0; page < 10; page += 1) {
+  const pageResult = await asUser(db, userA, () =>
+    db.query(
+      `select id, updated_at::text as updated_at from public.sheep
+       where farm_id = $1 and (updated_at, id) > ($2::timestamptz, $3::uuid)
+       order by updated_at, id
+       limit 2`,
+      [farm.id, cursor.updatedAt, cursor.id],
+    ),
+  );
+  if (!pageResult.ok || pageResult.result.rows.length === 0) {
+    break;
+  }
+  const lastRow = pageResult.result.rows[pageResult.result.rows.length - 1];
+  pulledIds.push(...pageResult.result.rows.map((row) => row.id));
+  cursor = { updatedAt: lastRow.updated_at, id: lastRow.id };
+}
+const expectedIds = writtenTogether.rows.map((row) => row.id);
+check(
+  "a paged pull returns every row exactly once",
+  expectedIds.every((id) => pulledIds.filter((pulledId) => pulledId === id).length === 1),
+  `${pulledIds.length} rows in pages of 2`,
+);
+
 // Soft-deleting a farm.
 const farmRemoval = expectOk(
   "owner soft-deletes the second farm",
