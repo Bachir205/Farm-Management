@@ -28,7 +28,10 @@ function TabButton({ icon, label, count = 0, isFocused = false, ref, style, ...p
       accessibilityRole="tab"
       aria-selected={isFocused}
       className="h-[52px] min-w-16 flex-col items-center justify-center gap-0.5">
-      <View className={`h-[30px] w-[54px] items-center justify-center rounded-full ${isFocused ? "bg-primary-soft" : ""}`}>
+      <View className="h-[30px] w-[54px] items-center justify-center">
+        {/* The filled shape is its own element, added when the tab is selected. On Android,
+            a background that arrives later on an element that had none loses its round corners. */}
+        {isFocused ? <View className="absolute inset-0 rounded-full bg-primary-soft" /> : null}
         <Icon name={icon} color={isFocused ? colors.primary : colors["ink-2"]} />
         {count > 0 ? (
           <View className="absolute -top-1 right-0.5 h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warn px-[5px]">
