@@ -55,10 +55,10 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Sync state in the UI: "Up to date" on Home, banner on every screen when offline, sending or refused, "sync now" in the settings. The first-day Home gets its note "Everything is saved on this phone first"
 
 ### Members
+- [ ] Apply `0004_member_names.sql` to the hosted project (written and tested, not applied yet). The owner types the worker's name when making a code and the name follows the code, so the list of members says who is who without showing anyone's email. The server also refuses an empty or very long farm name, as the app already does
 - [ ] Invite a worker with a code, list and remove members
 - [ ] Tell a worker who was removed why the app is back on "Set up your farm" (today the screen just appears)
 - [ ] Someone who belongs to several farms chooses which one to open (the app opens on the first one for now), and can join another farm from the Farm tab
-- [ ] In the next migration: the server refuses an empty or very long farm name, as the app already does
 
 ## Phase 1: Sheep core
 - [ ] Add the sheep tables to the local database and to the sync

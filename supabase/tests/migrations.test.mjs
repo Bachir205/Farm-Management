@@ -1,5 +1,6 @@
 // Checks the database migrations against a throwaway in-memory Postgres (PGlite):
-// privileges, constraints, row level security, invitations, the sync push/pull
+// privileges, constraints, row level security, invitations and the names of
+// members, a migration that arrives on a project with rows, the sync push/pull
 // path and the family tree query. Run with: node supabase/tests/migrations.test.mjs
 import { PGlite } from "@electric-sql/pglite";
 import { readdirSync, readFileSync } from "node:fs";
@@ -52,6 +53,7 @@ const projectDefaults = {
 const userA = "aaaaaaaa-0000-4000-8000-000000000001";
 const userB = "bbbbbbbb-0000-4000-8000-000000000002";
 const userC = "cccccccc-0000-4000-8000-000000000003";
+const userD = "dddddddd-0000-4000-8000-000000000004";
 
 async function createDatabase(migrationFiles, defaultsSql) {
   const db = new PGlite();
@@ -60,11 +62,10 @@ async function createDatabase(migrationFiles, defaultsSql) {
   for (const migrationFile of migrationFiles) {
     await db.exec(readFileSync(migrationFile, "utf8"));
   }
-  await db.query("insert into auth.users (id, email) values ($1, 'a@test'), ($2, 'b@test'), ($3, 'c@test')", [
-    userA,
-    userB,
-    userC,
-  ]);
+  await db.query(
+    "insert into auth.users (id, email) values ($1, 'a@test'), ($2, 'b@test'), ($3, 'c@test'), ($4, 'd@test')",
+    [userA, userB, userC, userD],
+  );
   return db;
 }
 
@@ -284,6 +285,56 @@ for (const projectKind of ["older", "bare"]) {
   await otherDatabase.close();
 }
 
+// The hosted project already had the first three migrations, and maybe rows,
+// when the fourth one arrived. It must apply on top of them and keep them.
+{
+  const firstLater = migrationFiles.findIndex((file) => path.basename(file).startsWith("0004_"));
+  const earlier = await createDatabase(migrationFiles.slice(0, firstLater), projectDefaults.current);
+  const oldInviteSql = "insert into public.farm_invites (farm_id) values ($1) returning code";
+  const oldFarm = await asUser(earlier, userA, async () => (await earlier.query("insert into public.farms (name) values ('Ferme A') returning id")).rows[0]);
+  const usedCode = await asUser(earlier, userA, async () => (await earlier.query(oldInviteSql, [oldFarm.result?.id])).rows[0]);
+  const joinedBefore = await asUser(earlier, userB, () => earlier.query("select public.accept_farm_invite($1)", [usedCode.result?.code]));
+  const waitingCode = await asUser(earlier, userA, async () => (await earlier.query(oldInviteSql, [oldFarm.result?.id])).rows[0]);
+  check(
+    "before the later migrations: a farm, a worker and a code that waits",
+    oldFarm.ok && usedCode.ok && joinedBefore.ok && waitingCode.ok,
+    [oldFarm, usedCode, joinedBefore, waitingCode].map((outcome) => outcome.error).filter(Boolean).join(" ; "),
+  );
+
+  let applied = { ok: true };
+  try {
+    for (const migrationFile of migrationFiles.slice(firstLater)) {
+      await earlier.exec(readFileSync(migrationFile, "utf8"));
+    }
+  } catch (error) {
+    applied = { ok: false, error: error.message };
+  }
+  expectOk("the later migrations apply on a project that already has rows", applied);
+
+  // A migration that failed leaves nothing to look at.
+  if (applied.ok) {
+    const oldInvites = await earlier.query("select member_name from public.farm_invites");
+    check(
+      "codes made before get a plain name",
+      oldInvites.rows.length === 2 && oldInvites.rows.every((row) => row.member_name === "Worker"),
+      JSON.stringify(oldInvites.rows.map((row) => row.member_name)),
+    );
+    const oldMembers = await earlier.query("select role, name from public.farm_members order by role");
+    check(
+      "the owner and the worker who joined before are kept, without a name",
+      oldMembers.rows.length === 2 && oldMembers.rows.every((row) => row.name === null),
+      JSON.stringify(oldMembers.rows.map((row) => `${row.role}:${row.name}`)),
+    );
+    expectOk(
+      "a code made before still lets someone join",
+      await asUser(earlier, userC, () => earlier.query("select public.accept_farm_invite($1)", [waitingCode.result?.code])),
+    );
+    const lateJoiner = await earlier.query("select name from public.farm_members where user_id = $1", [userC]);
+    check("under that plain name", lateJoiner.rows[0]?.name === "Worker", String(lateJoiner.rows[0]?.name));
+  }
+  await earlier.close();
+}
+
 // Everything below runs on a project with the current Supabase defaults.
 const db = await createDatabase(migrationFiles, projectDefaults.current);
 await checkAccess(db, "current");
@@ -410,12 +461,29 @@ expectError(
   "row-level security",
 );
 
-// Invitations.
+// Invitations. The owner names the person a code is for.
+const inviteSql = "insert into public.farm_invites (farm_id, member_name) values ($1, $2) returning *";
+expectError(
+  "an invitation needs the name of the person it is for",
+  await asUser(db, userA, () => db.query("insert into public.farm_invites (farm_id) values ($1)", [farm.id])),
+  'null value in column "member_name"',
+);
+expectError(
+  "an invitation with a blank name is refused",
+  await asUser(db, userA, () => db.query(inviteSql, [farm.id, "   "])),
+  "farm_invites_member_name_length",
+);
+expectError(
+  "an invitation with a name of 61 characters is refused",
+  await asUser(db, userA, () => db.query(inviteSql, [farm.id, "x".repeat(61)])),
+  "farm_invites_member_name_length",
+);
 const invite = expectOk(
-  "owner creates an invitation code",
-  await asUser(db, userA, async () => (await db.query("insert into public.farm_invites (farm_id) values ($1) returning *", [farm.id])).rows[0]),
+  "owner creates an invitation code for a worker",
+  await asUser(db, userA, async () => (await db.query(inviteSql, [farm.id, "Moussa"])).rows[0]),
 );
 check("invitation code has 10 characters", invite.code.length === 10, invite.code);
+check("the invitation keeps the name of the worker", invite.member_name === "Moussa", invite.member_name);
 expectError(
   "anonymous visitor cannot accept an invitation",
   await asRole(db, "anon", null, () => db.query("select public.accept_farm_invite($1)", [invite.code])),
@@ -426,6 +494,20 @@ const accepted = expectOk(
   await asUser(db, userB, async () => (await db.query("select public.accept_farm_invite($1) as farm_id", [invite.code.toLowerCase()])).rows[0]),
 );
 check("accepting returns the farm", accepted.farm_id === farm.id);
+const membersSql = "select user_id, role, name from public.farm_members where farm_id = $1 and deleted_at is null";
+const membersSeenByWorker = expectOk("worker reads the members of the farm", await asUser(db, userB, () => db.query(membersSql, [farm.id])));
+const nameOf = (members, userId) => members.rows.find((member) => member.user_id === userId)?.name;
+check(
+  "the worker joined under the name of the invitation",
+  membersSeenByWorker.rows.length === 2 && nameOf(membersSeenByWorker, userB) === "Moussa",
+  JSON.stringify(membersSeenByWorker.rows.map((member) => `${member.role}:${member.name}`)),
+);
+check("the owner has no name", nameOf(membersSeenByWorker, userA) === null);
+expectError(
+  "nobody changes the name of a member directly",
+  await asUser(db, userA, () => db.query("update public.farm_members set name = 'Someone else' where farm_id = $1 and user_id = $2", [farm.id, userB])),
+  "permission denied",
+);
 const workerSheep = expectOk("worker can read sheep", await asUser(db, userB, () => db.query("select * from public.sheep")));
 check("worker now sees the farm's sheep", workerSheep.rows.length > 0, `${workerSheep.rows.length} rows`);
 expectOk(
@@ -437,19 +519,55 @@ expectError(
   await asUser(db, userC, () => db.query("select public.accept_farm_invite($1)", [invite.code])),
   "not valid or has expired",
 );
-await db.query("insert into public.farm_invites (farm_id, code, created_by, expires_at) values ($1, 'EXPIRED001', $2, now() - interval '1 day')", [farm.id, userA]);
+await db.query(
+  "insert into public.farm_invites (farm_id, member_name, code, created_by, expires_at) values ($1, 'Late', 'EXPIRED001', $2, now() - interval '1 day')",
+  [farm.id, userA],
+);
 expectError(
   "an expired invitation is rejected",
   await asUser(db, userC, () => db.query("select public.accept_farm_invite('EXPIRED001')")),
   "not valid or has expired",
 );
 
+// A code typed by someone who is already in the farm stays good for the person it was made for.
+const acceptSql = "select public.accept_farm_invite($1) as farm_id";
+const spareInvite = expectOk(
+  "owner creates a code for a second worker",
+  await asUser(db, userA, async () => (await db.query(inviteSql, [farm.id, "Awa"])).rows[0]),
+);
+const workerTypesSpare = expectOk(
+  "a worker of the farm who types that code gets the farm back",
+  await asUser(db, userB, async () => (await db.query(acceptSql, [spareInvite.code])).rows[0]),
+);
+const ownerTypesSpare = expectOk(
+  "the owner who types that code gets the farm back",
+  await asUser(db, userA, async () => (await db.query(acceptSql, [spareInvite.code])).rows[0]),
+);
+check("both get the id of their farm", workerTypesSpare?.farm_id === farm.id && ownerTypesSpare?.farm_id === farm.id);
+const membersAfterSpare = await db.query(membersSql, [farm.id]);
+const ownerAfterSpare = membersAfterSpare.rows.find((member) => member.user_id === userA);
+const workerAfterSpare = membersAfterSpare.rows.find((member) => member.user_id === userB);
+check(
+  "neither of them changed role or name",
+  membersAfterSpare.rows.length === 2 &&
+    ownerAfterSpare?.role === "owner" &&
+    ownerAfterSpare?.name === null &&
+    workerAfterSpare?.role === "worker" &&
+    workerAfterSpare?.name === "Moussa",
+  JSON.stringify(membersAfterSpare.rows.map((member) => `${member.role}:${member.name}`)),
+);
+const spareAfterTries = await db.query("select accepted_at from public.farm_invites where id = $1", [spareInvite.id]);
+check("the code was not used up", spareAfterTries.rows[0]?.accepted_at === null);
+expectOk("the second worker joins with that code", await asUser(db, userD, () => db.query(acceptSql, [spareInvite.code])));
+const membersWithSecondWorker = await db.query(membersSql, [farm.id]);
+check("the second worker joined under their own name", nameOf(membersWithSecondWorker, userD) === "Awa");
+
 // Worker limits.
 const workerRename = expectOk("worker rename request does not fail", await asUser(db, userB, () => db.query("update public.farms set name = 'Hacked' where id = $1", [farm.id])));
 check("worker cannot rename the farm", workerRename.affectedRows === 0);
 expectError(
   "worker cannot create invitations",
-  await asUser(db, userB, () => db.query("insert into public.farm_invites (farm_id) values ($1)", [farm.id])),
+  await asUser(db, userB, () => db.query(inviteSql, [farm.id, "A friend"])),
   "row-level security",
 );
 const workerRemovesOwner = expectOk(
@@ -489,12 +607,16 @@ const removedWorkerMembership = expectOk(
 );
 check("removed worker sees that the membership was removed", removedWorkerMembership.rows[0]?.deleted_at != null);
 const secondInvite = expectOk(
-  "owner invites the worker again",
-  await asUser(db, userA, async () => (await db.query("insert into public.farm_invites (farm_id) values ($1) returning code", [farm.id])).rows[0]),
+  "owner invites the worker again, under another name",
+  await asUser(db, userA, async () => (await db.query(inviteSql, [farm.id, "Moussa Diop"])).rows[0]),
 );
-expectOk("worker accepts the second invitation", await asUser(db, userB, () => db.query("select public.accept_farm_invite($1)", [secondInvite.code])));
-const restored = await db.query("select count(*)::int as n, max(deleted_at) as deleted_at from public.farm_members where farm_id = $1 and user_id = $2", [farm.id, userB]);
+expectOk("worker accepts the second invitation", await asUser(db, userB, () => db.query(acceptSql, [secondInvite.code])));
+const restored = await db.query(
+  "select count(*)::int as n, max(deleted_at) as deleted_at, max(name) as name from public.farm_members where farm_id = $1 and user_id = $2",
+  [farm.id, userB],
+);
 check("membership is restored, not duplicated", restored.rows[0].n === 1 && restored.rows[0].deleted_at === null);
+check("the restored worker has the name of the new invitation", restored.rows[0].name === "Moussa Diop", restored.rows[0].name);
 
 // Weight records stay in the animal's farm.
 const otherFarm = expectOk(
@@ -708,6 +830,27 @@ check(
   expectedIds.every((id) => pulledIds.filter((pulledId) => pulledId === id).length === 1),
   `${pulledIds.length} rows in pages of 2`,
 );
+
+// Farm names: the server refuses what the app refuses.
+const createFarmSql = "insert into public.farms (name) values ($1)";
+expectError("a farm without a name is refused", await asUser(db, userA, () => db.query(createFarmSql, [""])), "farms_name_length");
+expectError("a farm with a blank name is refused", await asUser(db, userA, () => db.query(createFarmSql, ["   "])), "farms_name_length");
+expectError(
+  "a farm with a name of 61 characters is refused",
+  await asUser(db, userA, () => db.query(createFarmSql, ["x".repeat(61)])),
+  "farms_name_length",
+);
+const renameFarmSql = "update public.farms set name = $2 where id = $1 returning name";
+expectError(
+  "a farm cannot be renamed to nothing",
+  await asUser(db, userA, () => db.query(renameFarmSql, [otherFarm.id, ""])),
+  "farms_name_length",
+);
+const longestName = expectOk(
+  "a farm takes a name of 60 characters",
+  await asUser(db, userA, () => db.query(renameFarmSql, [otherFarm.id, "x".repeat(60)])),
+);
+check("the 60-character name is stored", longestName.rows[0]?.name.length === 60);
 
 // Soft-deleting a farm.
 const farmRemoval = expectOk(
