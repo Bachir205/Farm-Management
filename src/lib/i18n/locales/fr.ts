@@ -5,5 +5,6 @@ import type { Translations } from "./en";
 export const fr: Translations = {
   common: {
     tagline: "Troupeau, aliments et finances au même endroit",
+    optional: "facultatif",
   },
 };

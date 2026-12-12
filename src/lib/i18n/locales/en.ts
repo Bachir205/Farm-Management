@@ -3,6 +3,7 @@
 export const en = {
   common: {
     tagline: "Your herd, feed and money in one place",
+    optional: "optional",
   },
 };
 

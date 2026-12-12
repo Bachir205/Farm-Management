@@ -1,0 +1,61 @@
+import { ActivityIndicator, Pressable, Text } from "react-native";
+
+import colors from "@/lib/theme/colors.json";
+
+import { Icon } from "./icon";
+import type { IconName } from "./icon-shapes";
+
+const variantStyles = {
+  primary: { container: "bg-primary", text: "text-on-primary", iconColor: colors["on-primary"] },
+  soft: { container: "bg-primary-soft", text: "text-primary", iconColor: colors.primary },
+  ghost: { container: "", text: "text-primary", iconColor: colors.primary },
+} as const;
+
+const sizeStyles = {
+  large: { container: "min-h-[52px] px-5", text: "text-input" },
+  small: { container: "min-h-11 px-4", text: "text-description" },
+} as const;
+
+export type ButtonProps = {
+  label: string;
+  onPress?: () => void;
+  variant?: keyof typeof variantStyles;
+  size?: keyof typeof sizeStyles;
+  icon?: IconName;
+  disabled?: boolean;
+  // Shows a spinner and blocks a second press while something is being saved.
+  loading?: boolean;
+  // For layout only, for example "flex-1" inside an action bar.
+  className?: string;
+};
+
+export function Button({
+  label,
+  onPress,
+  variant = "primary",
+  size = "large",
+  icon,
+  disabled = false,
+  loading = false,
+  className = "",
+}: ButtonProps) {
+  const variantStyle = variantStyles[variant];
+  const sizeStyle = sizeStyles[size];
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
+      disabled={disabled || loading}
+      onPress={onPress}
+      className={`flex-row items-center justify-center gap-2 rounded-full active:opacity-80 ${variantStyle.container} ${
+        sizeStyle.container
+      } ${disabled ? "opacity-50" : ""} ${className}`}>
+      {loading ? <ActivityIndicator color={variantStyle.iconColor} /> : null}
+      {icon && !loading ? <Icon name={icon} size={20} color={variantStyle.iconColor} /> : null}
+      <Text className={`font-semibold ${sizeStyle.text} ${variantStyle.text}`} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}

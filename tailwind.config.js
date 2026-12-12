@@ -2,7 +2,12 @@ const colors = require("./src/lib/theme/colors.json");
 
 /** @type {import('tailwindcss').Config} */
 module.exports = {
-  content: ["./src/**/*.{js,jsx,ts,tsx}"],
+  // The app has one light theme. "class" keeps the phone's dark mode from
+  // switching any style, and it is the mode NativeWind needs on the web.
+  darkMode: "class",
+  // The icon drawings hold no class names, only words such as "filter" or
+  // "grid" that would be mistaken for classes.
+  content: ["./src/**/*.{js,jsx,ts,tsx}", "!./src/lib/ui/icon-shapes.ts"],
   presets: [require("nativewind/preset")],
   theme: {
     // In React Native every weight of a font is its own font file. So the usual
