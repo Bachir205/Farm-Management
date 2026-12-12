@@ -9,9 +9,11 @@ Work from top to bottom, one task at a time. Every schema change is a new number
 - [x] Database migrations for the farm core and the sheep module written and tested (`npm test`)
 - [x] Decisions: our own sync on local SQLite, NativeWind for the UI
 - [x] Design: screens, flows and component states reviewed and revised
-- [ ] Choose the app name and the Android package id
-- [ ] Create the Expo project in this folder (TypeScript, Expo Router, NativeWind), `.env.example`
-- [ ] Tooling: ESLint, Prettier, typecheck. `npm test` runs the app tests and the migration checks
+- [x] Android package id and iOS bundle id: `com.bachir205.farm`
+- [x] Create the Expo project in this folder (TypeScript, Expo Router, NativeWind), `.env.example`
+- [x] ESLint and typecheck (`npm run lint`, `npm run typecheck`)
+- [ ] Prettier, and a test runner for the app code so `npm test` runs it with the migration checks
+- [ ] Choose the final app name ("Farm Management" is a working name), then the icon and splash image
 
 ### Backend
 - [ ] Create the Supabase project, link the CLI, apply `0001_farm_core.sql`

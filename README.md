@@ -19,16 +19,36 @@ Mobile app to manage a farm. It is built as modules on a shared farm core: the f
 - Supabase: PostgreSQL with Row Level Security, Auth, Storage, Edge Functions
 - Local SQLite database on the phone, synced with Supabase
 
+## Run the app
+
+```
+npm install
+npm start
+```
+
+Then scan the QR code with the Expo Go app (Android or iOS), or press `w` for the web preview.
+
+| Command | What it does |
+| --- | --- |
+| `npm start` | Start the development server |
+| `npm run lint` | Check the code with ESLint |
+| `npm run typecheck` | Check the types |
+| `npm test` | Run the database checks |
+
+Copy `.env.example` to `.env` and fill in the Supabase values once the backend exists.
+
 ## Repository layout
 
 | Path | Content |
 | --- | --- |
+| `src/app/` | Screens (Expo Router) |
+| `src/lib/` | Shared code: theme, and later the Supabase client, sync and i18n |
 | `docs/SPEC.md` | What the app does |
 | `docs/TASKS.md` | Roadmap and progress |
 | `docs/design/` | Screen mockups, design tokens and components |
 | `supabase/migrations/` | Database schema, one numbered file per change |
-| `supabase/tests/` | Checks for the migrations (`npm install`, then `npm test`) |
+| `supabase/tests/` | Checks for the migrations |
 
 ## Status
 
-Planning and database foundations are in place. The app code starts with Phase 0 in `docs/TASKS.md`.
+The database foundations and the Expo project are in place. Progress is tracked in `docs/TASKS.md`.

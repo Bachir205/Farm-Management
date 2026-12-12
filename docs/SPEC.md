@@ -4,6 +4,7 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 
 ## Platforms
 - One codebase for Android and iOS (React Native with Expo, NativeWind for styling). Web comes later from the same code.
+- Android package id and iOS bundle id: `com.bachir205.farm`. The name shown to users is set in `app.json` and can change at any time.
 - Only Android is built and distributed for now. iOS must keep working in the code: no Android-only feature without an iOS path, and permission texts for both systems.
 
 ## Accounts and language
