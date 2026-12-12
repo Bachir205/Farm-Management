@@ -1,0 +1,130 @@
+import { useRouter } from "expo-router";
+import { useTranslation } from "react-i18next";
+import { Modal, Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { useFarm, type Species } from "@/features/farm/farm-context";
+import colors from "@/lib/theme/colors.json";
+import { AppText, Badge, Icon, IconButton, type IconName } from "@/lib/ui";
+
+import { farmActions, speciesActions, type QuickAction } from "./quick-add-actions";
+
+const speciesIcons: Record<Species, IconName> = {
+  sheep: "sheep",
+  poultry: "egg",
+};
+
+const actionsPerRow = 3;
+
+function ActionGrid({ actions, onDone }: { actions: QuickAction[]; onDone: () => void }) {
+  const { t } = useTranslation("quickAdd");
+  const router = useRouter();
+
+  const rows: QuickAction[][] = [];
+  for (let start = 0; start < actions.length; start += actionsPerRow) {
+    rows.push(actions.slice(start, start + actionsPerRow));
+  }
+
+  return (
+    <View className="gap-2.5">
+      {rows.map((row) => (
+        <View key={row[0].key} className="flex-row gap-2.5">
+          {row.map((action) => {
+            const href = action.href;
+            return (
+              <Pressable
+                key={action.key}
+                accessibilityRole="button"
+                aria-disabled={!href}
+                disabled={!href}
+                onPress={() => {
+                  if (href) {
+                    onDone();
+                    router.push(href);
+                  }
+                }}
+                className={`min-h-[92px] flex-1 items-center justify-center gap-2 rounded-2xl border border-line bg-card px-1.5 py-2.5 active:opacity-80 ${
+                  href ? "" : "opacity-50"
+                }`}>
+                <Badge tone="ok" icon={action.icon} />
+                <AppText variant="label" className="text-center" numberOfLines={2}>
+                  {t(`actions.${action.key}`)}
+                </AppText>
+              </Pressable>
+            );
+          })}
+          {/* Empty cells keep the last row's tiles the same width as the others. */}
+          {Array.from({ length: actionsPerRow - row.length }, (_, index) => (
+            <View key={index} className="flex-1" />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function GroupLabel({ icon, label }: { icon: IconName; label: string }) {
+  return (
+    <View className="flex-row items-center gap-1.5">
+      <Icon name={icon} size={16} color={colors["ink-2"]} />
+      <AppText variant="label" color="muted">
+        {label}
+      </AppText>
+    </View>
+  );
+}
+
+// The content of the sheet: actions for the current species, then for the farm.
+export function QuickAddPanel({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation("quickAdd");
+  const { t: tCommon } = useTranslation("common");
+  const { t: tSpecies } = useTranslation("species");
+  const { species } = useFarm();
+  // With "All" selected the sheet offers the first species: sheep.
+  const currentSpecies: Species = species === "all" ? "sheep" : species;
+
+  return (
+    <View className="gap-2.5">
+      <View className="h-1 w-10 self-center rounded-full bg-line-strong" />
+      <View className="-mr-3 flex-row items-center justify-between">
+        <AppText variant="subtitle" accessibilityRole="header">
+          {t("title")}
+        </AppText>
+        <IconButton icon="x" accessibilityLabel={tCommon("close")} onPress={onClose} />
+      </View>
+
+      <GroupLabel icon={speciesIcons[currentSpecies]} label={tSpecies(currentSpecies)} />
+      <ActionGrid actions={speciesActions[currentSpecies]} onDone={onClose} />
+
+      <GroupLabel icon="grid" label={t("farmGroup")} />
+      <ActionGrid actions={farmActions} onDone={onClose} />
+    </View>
+  );
+}
+
+export type QuickAddSheetProps = {
+  visible: boolean;
+  onClose: () => void;
+};
+
+// Opened by the + button of the bottom navigation, from any tab.
+export function QuickAddSheet({ visible, onClose }: QuickAddSheetProps) {
+  const { t } = useTranslation("common");
+  const insets = useSafeAreaInsets();
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+      <View className="flex-1 justify-end">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("close")}
+          onPress={onClose}
+          className="absolute inset-0 bg-ink/50"
+        />
+        <View className="rounded-t-3xl bg-background px-5 pt-2" style={{ paddingBottom: insets.bottom + 16 }}>
+          <QuickAddPanel onClose={onClose} />
+        </View>
+      </View>
+    </Modal>
+  );
+}

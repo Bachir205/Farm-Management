@@ -13,6 +13,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 
+import { FarmProvider } from "@/features/farm/farm-context";
 import colors from "@/lib/theme/colors.json";
 
 // Keep the splash screen until the fonts are ready, so text never shows in another font first.
@@ -39,7 +40,7 @@ export default function RootLayout() {
   }
 
   return (
-    <>
+    <FarmProvider>
       <StatusBar style="dark" />
       <Stack
         screenOptions={{
@@ -47,6 +48,6 @@ export default function RootLayout() {
           contentStyle: { backgroundColor: colors.background },
         }}
       />
-    </>
+    </FarmProvider>
   );
 }

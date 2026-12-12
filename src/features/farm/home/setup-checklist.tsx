@@ -1,0 +1,59 @@
+import { useTranslation } from "react-i18next";
+import { View } from "react-native";
+
+import { AppText, Badge, Card, Checkbox, Chip, ProgressBar, Row, type IconName } from "@/lib/ui";
+
+import { useFarm } from "../farm-context";
+import { useSetupProgress, type SetupStepKey } from "../setup-progress";
+
+const stepIcons: Record<SetupStepKey, IconName> = {
+  farm: "home",
+  sheep: "tag",
+  feed: "sack",
+  worker: "users",
+};
+
+// What a new farm sees on Home: the few steps that make the app useful.
+export function SetupChecklist() {
+  const { t } = useTranslation("home");
+  const { farm } = useFarm();
+  const { steps, doneCount, nextStep } = useSetupProgress();
+  const progressLabel = t("setup.progress", { count: doneCount, total: steps.length });
+
+  return (
+    <>
+      <Card>
+        <View className="flex-row items-center justify-between gap-2">
+          <AppText variant="strong" className="flex-1">
+            {t("setup.title")}
+          </AppText>
+          <Chip tone="neutral" icon="check-circle" label={progressLabel} />
+        </View>
+        <View className="mb-1.5 mt-2.5">
+          <ProgressBar value={doneCount / steps.length} accessibilityLabel={progressLabel} />
+        </View>
+        <AppText variant="description" color="muted">
+          {t("setup.hint")}
+        </AppText>
+      </Card>
+
+      <View className="gap-2">
+        {steps.map((step) => (
+          <Row
+            key={step.key}
+            done={step.done}
+            leading={
+              step.done ? (
+                <Checkbox checked />
+              ) : (
+                <Badge tone={step.key === nextStep ? "ok" : "neutral"} icon={stepIcons[step.key]} />
+              )
+            }
+            title={t(`setup.steps.${step.key}.title`)}
+            description={step.key === "farm" && farm ? farm.name : t(`setup.steps.${step.key}.text`)}
+          />
+        ))}
+      </View>
+    </>
+  );
+}
