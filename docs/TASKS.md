@@ -20,8 +20,10 @@ Work from top to bottom, one task at a time. Every schema change is a new number
 - [ ] Auth settings: email and password, email confirmation off during development
 
 ### App shell
-- [ ] i18n (fr, en): phone language at first start, French as the fallback, switch in the settings
-- [ ] Base UI kit with the design tokens: chip, row, number card, banner, segmented control, tabs, input, button, action bar
+- [x] i18n (fr, en): phone language at first start, French as the fallback, translation keys checked by TypeScript
+- [ ] Language switch in the settings, remembered on the phone
+- [x] Design tokens in the styling setup: colours, Inter font in four weights, text sizes, 4 px spacing
+- [ ] Base UI kit: icons, chip, row, number card, banner, segmented control, tabs, input, button, action bar
 - [ ] Contexts and custom hooks: `useAuth`, `useFarm`, `useSync`, `useNotifications`
 - [ ] Sign in and create account
 - [ ] Create a farm or join one with a code
