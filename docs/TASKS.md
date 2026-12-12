@@ -18,7 +18,8 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Choose the final app name ("Farm Management" is a working name), then the icon and splash image
 
 ### Backend
-- [ ] Create the Supabase project, link the CLI, apply `0001_farm_core.sql`
+- [x] Migrations grant their own privileges: a new Supabase project gives the API roles nothing on a new table
+- [ ] Create the Supabase project, put its URL and publishable key in `.env`, link the CLI, apply the two migrations (`supabase db push` sends every pending file)
 - [ ] Auth settings: email and password, email confirmation off during development
 
 ### App shell
@@ -50,7 +51,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Invite a worker with a code, list and remove members
 
 ## Phase 1: Sheep core
-- [ ] Apply `0002_sheep.sql`, add the sheep tables to the local database and to the sync
+- [ ] Add the sheep tables to the local database and to the sync
 - [ ] Storage: private bucket for sheep photos with farm-based access rules (new migration)
 - [ ] Animals tab: list, search, filters, empty state
 - [ ] New sheep and edit: first fields, then closed sections (parents, measurements, purchase, notes)
