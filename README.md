@@ -35,7 +35,20 @@ Then scan the QR code with the Expo Go app (Android or iOS), or press `w` for th
 | `npm run typecheck` | Check the types |
 | `npm test` | Run the database checks |
 
-Copy `.env.example` to `.env` and fill in the Supabase values once the backend exists.
+Copy `.env.example` to `.env` and fill in the two Supabase values. The comments in the file say where to find them.
+
+## Backend
+
+The database schema lives in `supabase/migrations/`. To apply it to a Supabase project, with the Supabase CLI version 3:
+
+```
+npx supabase login
+npx supabase link <project ref>
+npx supabase db push --remote --dry-run
+npx supabase db push --remote
+```
+
+The dry run lists the files that would be applied. During development, turn off "Confirm email" in the project (Authentication, Sign In / Providers, Email), so a new account can sign in at once.
 
 ## Repository layout
 
@@ -52,4 +65,4 @@ Copy `.env.example` to `.env` and fill in the Supabase values once the backend e
 
 ## Status
 
-The database foundations, the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. Accounts, the backend connection and the sheep screens come next. Progress is tracked in `docs/TASKS.md`.
+The Supabase project (schema applied and checked), the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. Accounts, the connection of the app to the backend and the sheep screens come next. Progress is tracked in `docs/TASKS.md`.

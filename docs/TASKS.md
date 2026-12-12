@@ -19,8 +19,9 @@ When a screen is built, link it where the app already announces it: its action i
 
 ### Backend
 - [x] Migrations grant their own privileges: a new Supabase project gives the API roles nothing on a new table
-- [ ] Create the Supabase project, put its URL and publishable key in `.env`, link the CLI, apply the two migrations (`supabase db push` sends every pending file)
-- [ ] Auth settings: email and password, email confirmation off during development
+- [x] Supabase project created, its URL and publishable key in `.env`, CLI linked, `0001_farm_core.sql` and `0002_sheep.sql` applied. Checked on the real project: access per table and function, a visitor is refused, a new account creates a farm, animals and an invitation
+- [x] Auth settings: email and password, email confirmation off during development
+- [ ] Third migration for the warnings of the Supabase Security Advisor: fixed `search_path` on three functions, the two membership tests moved out of the schema the API exposes
 
 ### App shell
 - [x] i18n (fr, en): phone language at first start, French as the fallback, translation keys checked by TypeScript
