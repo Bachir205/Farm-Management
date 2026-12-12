@@ -11,7 +11,8 @@
     "lint": "expo lint",
     "typecheck": "expo customize tsconfig.json && tsc --noEmit",
     "test": "npm run test:db",
-    "test:db": "node supabase/tests/migrations.test.mjs"
+    "test:db": "node supabase/tests/migrations.test.mjs",
+    "db:types": "supabase gen types --remote --schema public > src/lib/supabase/database.types.ts"
   },
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.3",

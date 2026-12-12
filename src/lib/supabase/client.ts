@@ -5,6 +5,10 @@ import "expo-sqlite/localStorage/install";
 
 import { createClient } from "@supabase/supabase-js";
 
+// The tables and functions of the database, as TypeScript sees them. The file is
+// remade from the hosted project with `npm run db:types` after each migration.
+import type { Database } from "./database.types";
+
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const publishableKey = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
@@ -14,7 +18,7 @@ if (!url || !publishableKey) {
   );
 }
 
-export const supabase = createClient(url, publishableKey, {
+export const supabase = createClient<Database>(url, publishableKey, {
   auth: {
     // The session stays on the phone, so the user signs in once.
     storage: localStorage,
