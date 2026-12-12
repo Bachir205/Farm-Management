@@ -1,6 +1,6 @@
 // Checks the database migrations against a throwaway in-memory Postgres (PGlite):
-// constraints, row level security, invitations, the sync push/pull path and the
-// family tree query. Run with: node supabase/tests/migrations.test.mjs
+// privileges, constraints, row level security, invitations, the sync push/pull
+// path and the family tree query. Run with: node supabase/tests/migrations.test.mjs
 import { PGlite } from "@electric-sql/pglite";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -21,20 +21,42 @@ const supabaseBootstrapSql = `
     select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
   $$;
   grant usage on schema auth to anon, authenticated, service_role;
+  grant execute on function auth.uid() to anon, authenticated, service_role;
 
   grant usage on schema public to anon, authenticated, service_role;
+`;
+
+// What the API roles receive on every new object of the public schema depends
+// on the project. The migrations must end with the same access in every case.
+const olderDefaultsSql = `
   alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
   alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
   alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
 `;
+const projectDefaults = {
+  // Supabase since 2026: a new table is closed to the API until a migration
+  // grants access. These are the statements the dashboard runs on a project.
+  current: `${olderDefaultsSql}
+    alter default privileges in schema public
+      revoke select, insert, update, delete on tables from anon, authenticated, service_role;
+    alter default privileges in schema public
+      revoke usage, select on sequences from anon, authenticated, service_role;
+  `,
+  // Older projects, or "Automatically expose new tables" ticked at creation:
+  // every role gets everything on a new table.
+  older: olderDefaultsSql,
+  // Nothing at all, not even Postgres' own rule that anyone may call a new function.
+  bare: "alter default privileges revoke execute on functions from public;",
+};
 
 const userA = "aaaaaaaa-0000-4000-8000-000000000001";
 const userB = "bbbbbbbb-0000-4000-8000-000000000002";
 const userC = "cccccccc-0000-4000-8000-000000000003";
 
-async function createDatabase(migrationFiles) {
+async function createDatabase(migrationFiles, defaultsSql) {
   const db = new PGlite();
   await db.exec(supabaseBootstrapSql);
+  await db.exec(defaultsSql);
   for (const migrationFile of migrationFiles) {
     await db.exec(readFileSync(migrationFile, "utf8"));
   }
@@ -92,13 +114,151 @@ async function insertSheep(db, row) {
   return inserted.rows[0];
 }
 
+// Access ---------------------------------------------------------------------
+const apiRoles = ["anon", "authenticated", "service_role"];
+
+// What each API role may do on each table once the migrations have run. Row
+// Level Security then decides on which rows. A role that is not listed has no
+// access, and a table that is not listed fails: every new table states its access.
+const expectedTableAccess = {
+  farms: { authenticated: ["insert", "select", "update"] },
+  farm_members: { authenticated: ["select"] },
+  farm_invites: { authenticated: ["delete", "insert", "select"] },
+  sheep: { authenticated: ["insert", "select", "update"] },
+  sheep_weight_records: { authenticated: ["insert", "select", "update"] },
+};
+// Single columns a role may write without having the whole table.
+const expectedColumnAccess = ["authenticated may update farm_members.deleted_at"];
+// Roles that may call each function. Nobody calls a trigger function directly.
+const expectedFunctionCallers = {
+  "set_updated_at()": [],
+  "add_owner_as_member()": [],
+  "is_farm_member(uuid)": ["authenticated"],
+  "is_farm_owner(uuid)": ["authenticated"],
+  "accept_farm_invite(text)": ["authenticated"],
+  "check_sheep_parents()": [],
+  "sheep_ancestors(uuid, integer)": ["authenticated"],
+};
+
+const sameList = (first, second) => first.length === second.length && first.every((item, index) => item === second[index]);
+
+// Compares the privileges the database really holds with the lists above.
+async function checkAccess(db, projectKind) {
+  const version = await db.query("select current_setting('server_version_num')::int as number");
+  // MAINTAIN exists since Postgres 17.
+  const tablePrivileges = ["select", "insert", "update", "delete", "truncate", "references", "trigger"];
+  if (version.rows[0].number >= 170000) {
+    tablePrivileges.push("maintain");
+  }
+
+  const tables = await db.query(
+    `select c.relname as table_name, c.relrowsecurity as row_security, r.role_name,
+            array(
+              select p.privilege from unnest($2::text[]) as p(privilege)
+              where has_table_privilege(r.role_name, c.oid, p.privilege)
+              order by p.privilege
+            ) as privileges
+     from pg_class c
+     join pg_namespace n on n.oid = c.relnamespace
+     cross join unnest($1::text[]) as r(role_name)
+     where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm')
+     order by c.relname, r.role_name`,
+    [apiRoles, tablePrivileges],
+  );
+  const tableNames = [...new Set(tables.rows.map((row) => row.table_name))];
+  for (const tableName of tableNames) {
+    const expected = expectedTableAccess[tableName];
+    const rows = tables.rows.filter((row) => row.table_name === tableName);
+    const differences = rows
+      .filter((row) => !sameList(row.privileges, expected?.[row.role_name] ?? []))
+      .map((row) => `${row.role_name} has [${row.privileges.join(", ")}], expected [${(expected?.[row.role_name] ?? []).join(", ")}]`);
+    check(
+      `${projectKind} project: access to ${tableName} is exactly what the app uses`,
+      expected !== undefined && differences.length === 0,
+      expected === undefined ? "this table is missing from expectedTableAccess" : differences.join(" ; "),
+    );
+  }
+  const missingTables = Object.keys(expectedTableAccess).filter((tableName) => !tableNames.includes(tableName));
+  check(`${projectKind} project: every expected table exists`, missingTables.length === 0, missingTables.join(", "));
+  const unprotected = [...new Set(tables.rows.filter((row) => !row.row_security).map((row) => row.table_name))];
+  check(`${projectKind} project: every table has row level security`, unprotected.length === 0, unprotected.join(", "));
+
+  const columns = await db.query(
+    `select r.role_name || ' may ' || p.privilege || ' ' || c.relname || '.' || a.attname as rule
+     from pg_class c
+     join pg_namespace n on n.oid = c.relnamespace
+     join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+     cross join unnest($1::text[]) as r(role_name)
+     cross join unnest(array['select', 'insert', 'update', 'references']) as p(privilege)
+     where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm')
+       and has_column_privilege(r.role_name, c.oid, a.attnum, p.privilege)
+       and not has_table_privilege(r.role_name, c.oid, p.privilege)
+     order by 1`,
+    [apiRoles],
+  );
+  const columnRules = columns.rows.map((row) => row.rule);
+  check(
+    `${projectKind} project: single-column access is exactly what the app uses`,
+    sameList(columnRules, [...expectedColumnAccess].sort()),
+    columnRules.join(" ; ") || "none",
+  );
+
+  const functions = await db.query(
+    `select p.proname || '(' || oidvectortypes(p.proargtypes) || ')' as signature,
+            array(
+              select r.role_name from unnest($1::text[]) as r(role_name)
+              where has_function_privilege(r.role_name, p.oid, 'execute')
+              order by r.role_name
+            ) as callers
+     from pg_proc p
+     join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public'
+     order by 1`,
+    [apiRoles],
+  );
+  for (const row of functions.rows) {
+    const expected = expectedFunctionCallers[row.signature];
+    check(
+      `${projectKind} project: ${row.signature} can be called by the right roles only`,
+      expected !== undefined && sameList(row.callers, expected),
+      expected === undefined
+        ? "this function is missing from expectedFunctionCallers"
+        : `callers [${row.callers.join(", ")}], expected [${expected.join(", ")}]`,
+    );
+  }
+  const signatures = functions.rows.map((row) => row.signature);
+  const missingFunctions = Object.keys(expectedFunctionCallers).filter((signature) => !signatures.includes(signature));
+  check(`${projectKind} project: every expected function exists`, missingFunctions.length === 0, missingFunctions.join(", "));
+}
+
 // ---------------------------------------------------------------------------
 const migrationFiles = readdirSync(migrationsFolder)
   .filter((fileName) => fileName.endsWith(".sql"))
   .sort()
   .map((fileName) => path.join(migrationsFolder, fileName));
 console.log(`Applying ${migrationFiles.length} migrations from ${migrationsFolder}\n`);
-const db = await createDatabase(migrationFiles);
+
+// The migrations must leave the same access whatever the project grants by default.
+for (const projectKind of ["older", "bare"]) {
+  const otherDatabase = await createDatabase(migrationFiles, projectDefaults[projectKind]);
+  await checkAccess(otherDatabase, projectKind);
+  await otherDatabase.close();
+}
+
+// Everything below runs on a project with the current Supabase defaults.
+const db = await createDatabase(migrationFiles, projectDefaults.current);
+await checkAccess(db, "current");
+
+expectError(
+  "a visitor who is not signed in cannot even query farms",
+  await asRole(db, "anon", null, () => db.query("select * from public.farms")),
+  "permission denied",
+);
+expectError(
+  "a visitor who is not signed in cannot query sheep",
+  await asRole(db, "anon", null, () => db.query("select * from public.sheep")),
+  "permission denied",
+);
 
 const farm = expectOk(
   "owner creates a farm and gets the row back",
@@ -182,11 +342,11 @@ expectOk(
   "the tag of a deleted animal can be used again",
   await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "0003", sex: "male" })),
 );
-const hardDelete = expectOk(
-  "hard delete request does not fail",
+expectError(
+  "a hard delete is refused: rows are only ever marked as deleted",
   await asUser(db, userA, () => db.query("delete from public.sheep where id = $1", [ram.id])),
+  "permission denied",
 );
-check("hard delete removes nothing (soft delete only)", hardDelete.affectedRows === 0, `affected ${hardDelete.affectedRows}`);
 
 // Outsider.
 const outsiderFarms = expectOk("outsider can query farms", await asUser(db, userB, () => db.query("select * from public.farms")));

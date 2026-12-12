@@ -135,9 +135,15 @@ create index sheep_weight_records_updated_idx on public.sheep_weight_records (fa
 create trigger sheep_weight_records_updated_at before insert or update on public.sheep_weight_records
   for each row execute function public.set_updated_at();
 
--- Row Level Security ----------------------------------------------------------
--- Farm members read, add and change. There are no delete policies: the app
--- removes a row by setting deleted_at.
+-- Access ------------------------------------------------------------------------
+-- The same two layers as the farm tables: privileges, then Row Level Security.
+-- Farm members read, add and change. There is no delete privilege and no
+-- delete policy: the app removes a row by setting deleted_at.
+
+revoke all on public.sheep, public.sheep_weight_records
+  from anon, authenticated, service_role;
+grant select, insert, update on public.sheep, public.sheep_weight_records
+  to authenticated;
 
 alter table public.sheep enable row level security;
 alter table public.sheep_weight_records enable row level security;
@@ -185,3 +191,12 @@ language sql stable as $$
   )
   select id, child_id, generation, relation, path from anc;
 $$;
+
+-- Only signed-in users ask for a family tree, and they get the animals their
+-- policies let them read. Nobody calls the trigger function directly.
+revoke execute on function
+  public.check_sheep_parents(),
+  public.sheep_ancestors(uuid, int)
+from public, anon, authenticated, service_role;
+
+grant execute on function public.sheep_ancestors(uuid, int) to authenticated;

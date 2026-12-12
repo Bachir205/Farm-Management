@@ -8,6 +8,8 @@
 --     other devices learn about it on their next sync
 --   * a device pulls changes in pages ordered by (updated_at, id): every row
 --     written in one transaction has the same updated_at, so the id breaks ties
+--   * the migration that creates a table or a function also says who may use
+--     it (see "Access" below): nothing is open by default
 
 -- Server-side timestamp -----------------------------------------------------
 
@@ -124,17 +126,27 @@ begin
   return v_invite.farm_id;
 end $$;
 
-revoke execute on function public.accept_farm_invite(text) from public, anon;
-grant execute on function public.accept_farm_invite(text) to authenticated;
+-- Access --------------------------------------------------------------------
+-- Two layers decide what the app can do through the API. Privileges say what
+-- a role may do on a table at all, and Row Level Security says on which rows.
+--   anon           a visitor who is not signed in: nothing
+--   authenticated  a signed-in user: the grants below, on the rows the
+--                  policies allow
+--   service_role   server code that holds the secret key: nothing yet, a later
+--                  migration grants what its server code needs
+-- What a Supabase project gives these roles on a new table has changed over
+-- time. Taking everything back first makes the result the same on any project.
 
--- Row Level Security --------------------------------------------------------
+revoke all on public.farms, public.farm_members, public.farm_invites
+  from anon, authenticated, service_role;
 
 alter table public.farms enable row level security;
 alter table public.farm_members enable row level security;
 alter table public.farm_invites enable row level security;
 
--- Farms: members read, only the owner changes. There is no delete policy:
--- the owner removes a farm by setting deleted_at.
+-- Farms: members read, only the owner changes. There is no delete privilege
+-- and no delete policy: the owner removes a farm by setting deleted_at.
+grant select, insert, update on public.farms to authenticated;
 create policy farms_select on public.farms for select to authenticated
   using (owner_id = (select auth.uid()) or public.is_farm_member(id));
 create policy farms_insert on public.farms for insert to authenticated
@@ -147,19 +159,37 @@ create policy farms_update on public.farms for update to authenticated
 -- the device can react) and the other members of their farms. New members
 -- only join through accept_farm_invite. The owner removes or restores a
 -- worker by changing deleted_at, which is the only column the app may update.
+grant select on public.farm_members to authenticated;
+grant update (deleted_at) on public.farm_members to authenticated;
 create policy members_select on public.farm_members for select to authenticated
   using (user_id = (select auth.uid()) or public.is_farm_member(farm_id));
 create policy members_update on public.farm_members for update to authenticated
   using (public.is_farm_owner(farm_id) and role <> 'owner')
   with check (public.is_farm_owner(farm_id) and role <> 'owner');
 
-revoke insert, update, delete on public.farm_members from anon, authenticated;
-grant update (deleted_at) on public.farm_members to authenticated;
-
 -- Invitations: only the owner of the farm creates, lists and cancels them.
+grant select, insert, delete on public.farm_invites to authenticated;
 create policy invites_select on public.farm_invites for select to authenticated
   using (public.is_farm_owner(farm_id));
 create policy invites_insert on public.farm_invites for insert to authenticated
   with check (public.is_farm_owner(farm_id) and created_by = (select auth.uid()));
 create policy invites_delete on public.farm_invites for delete to authenticated
   using (public.is_farm_owner(farm_id));
+
+-- Functions: Postgres lets every role call a new function, and these live in
+-- the schema the API exposes. Signed-in users call three of them: the two
+-- membership tests, which the policies use, and accept_farm_invite. Nobody
+-- calls a trigger function directly.
+revoke execute on function
+  public.set_updated_at(),
+  public.add_owner_as_member(),
+  public.is_farm_member(uuid),
+  public.is_farm_owner(uuid),
+  public.accept_farm_invite(text)
+from public, anon, authenticated, service_role;
+
+grant execute on function
+  public.is_farm_member(uuid),
+  public.is_farm_owner(uuid),
+  public.accept_farm_invite(text)
+to authenticated;
