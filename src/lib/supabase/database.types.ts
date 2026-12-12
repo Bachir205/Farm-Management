@@ -24,6 +24,7 @@ export type Database = {
           expires_at: string
           farm_id: string
           id: string
+          member_name: string
         }
         ComputedFields: never
         Insert: {
@@ -35,6 +36,7 @@ export type Database = {
           expires_at?: string
           farm_id: string
           id?: string
+          member_name: string
         }
         Update: {
           accepted_at?: string | null
@@ -45,6 +47,7 @@ export type Database = {
           expires_at?: string
           farm_id?: string
           id?: string
+          member_name?: string
         }
         Relationships: [
           {
@@ -61,6 +64,7 @@ export type Database = {
           created_at: string
           deleted_at: string | null
           farm_id: string
+          name: string | null
           role: string
           updated_at: string
           user_id: string
@@ -70,6 +74,7 @@ export type Database = {
           created_at?: string
           deleted_at?: string | null
           farm_id: string
+          name?: string | null
           role?: string
           updated_at?: string
           user_id: string
@@ -78,6 +83,7 @@ export type Database = {
           created_at?: string
           deleted_at?: string | null
           farm_id?: string
+          name?: string | null
           role?: string
           updated_at?: string
           user_id?: string
