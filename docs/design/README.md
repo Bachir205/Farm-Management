@@ -57,6 +57,8 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - **Forms** show the few fields everyone fills first. The rest is in closed sections (parents, measurements, purchase, notes).
 - **Form errors:** a problem with one field is written under that field, with an icon and a red border. A problem with the whole form (wrong password, no connection) is a banner above the button. Messages go away as soon as the user types.
 - **Keyboard:** while the keyboard is open, the field being typed in stays whole above it, together with the rest of the form down to its button when there is room. The button can always be reached by scrolling, and one press on it is enough.
+- **Sending:** while a form is on its way its button shows a spinner, its fields cannot be changed and the other buttons of the screen are switched off. Pressing a button again after a lost connection never does the thing twice.
+- **Codes:** an invitation code can be typed in small letters, with the spaces or dashes of a message. The field keeps its 10 characters and shows them in capitals.
 - **Language button:** with two languages, the button on the sign-in screen names the other language in that language ("Français" on the English screen). One tap switches and the choice is remembered. The mockup shows a menu instead, which is for the day there are more languages.
 
 ## Tokens
@@ -129,3 +131,5 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - The family tree is a pedigree read from left to right, with room for long tag numbers and no generation toggle.
 - New screens: sign in, create or join a farm, first-day Home, Tasks, task for several animals, quick add, animal list and its empty state, new sheep, weighing session.
 - The mockups show the phone's status bar and gesture bar, and screens scroll under a fixed action bar.
+- Create or join a farm also names the account that is signed in and offers to sign out, so nobody is held there with the wrong account. While the app asks the server whether the account already has a farm it shows a short wait. If it cannot ask, it says so and offers to try again: it does not offer to create a farm, which could give a second farm to someone who has one.
+- The invitation code is written in the app's own font, bold and spaced out, where the mockup used a second, typewriter font.

@@ -21,6 +21,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Migrations grant their own privileges: a new Supabase project gives the API roles nothing on a new table
 - [x] Supabase project created, its URL and publishable key in `.env`, CLI linked, `0001_farm_core.sql` and `0002_sheep.sql` applied. Checked on the real project: access per table and function, a visitor is refused, a new account creates a farm, animals and an invitation
 - [x] Auth settings: email and password, email confirmation off during development
+- [x] Database types for TypeScript (`src/lib/supabase/database.types.ts`), remade from the hosted project with `npm run db:types` after each migration
 - [x] `0003_function_safety.sql` applied, for the warnings of the Supabase Security Advisor: fixed `search_path` on three functions, the two membership tests moved to a `private` schema the API does not expose. Three warnings remain on purpose: `accept_farm_invite` is the function a signed-in user calls to join a farm, and two concern a function that belongs to Supabase
 
 ### App shell
@@ -31,12 +32,12 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Base UI kit: icons, text, chip, badge, row, card, number card, banner, segmented control, tabs, text field, button, icon button, action bar, screen and its header, empty state, progress bar, checkbox (preview at `/dev/kit` in development)
 - [x] Bottom navigation (Home, Animals, +, Tasks, Farm) with the quick add sheet. Animals, Tasks and Farm show a placeholder, and the actions of the sheet stay disabled, until their screens exist
 - [x] Home shell with the species switcher, and the first-day checklist
-- [x] `useFarm`: the current farm (none until sign-in exists) and the species the user looks at
+- [x] `useFarm`: the farm of whoever is signed in and the species the user looks at. The farm is remembered on the phone, so the app opens on it without a connection
 - [x] Supabase client and `useAuth`: who is signed in, sign in, create account, sign out. A user who signed in once stays signed in without a connection, and signing out works offline too
 - [ ] Contexts and custom hooks: `useSync`, `useNotifications`
 - [x] Sign in and create account: the screen with a message for each error, in both languages. The app opens on it when nobody is signed in, and "Sign out" is on the Farm tab for now
 - [x] Forms with the keyboard open: the field being typed in and the button stay above the keyboard. Checked on an Android emulator with the sign-in screen: three screen sizes, swipe and three-button navigation, large text, both languages
-- [ ] Create a farm or join one with a code. `useFarm` then holds the real farm and the first step of the checklist is ticked
+- [x] Create a farm or join one with a code: the screen someone without a farm arrives on after signing in. Pressing "Create" twice on a bad connection makes one farm, not two. The first step of the checklist is ticked. Checked on the web build and on an Android emulator, against the real project
 
 ### Device build and push (done early, while the app is still small)
 - [ ] Create the Firebase project (Android app, FCM V1 credentials, App Distribution)
@@ -47,6 +48,7 @@ When a screen is built, link it where the app already announces it: its action i
 
 ### Offline
 - [ ] Local SQLite database with its own versioned schema, mirroring the server tables
+- [ ] Ids made on the phone for every new row, farms included, so that a farm can be created without a connection (it needs one for now, and the server makes its id)
 - [ ] Sync engine, push: changed rows in dependency order, one refused row must not block the others, refused rows kept as "to fix"
 - [ ] Sync engine, pull: pages ordered by `(updated_at, id)`, cursor stored as text exactly as the server returned it
 - [ ] Signing out with changes still waiting: warn first, then empty the local database
@@ -54,6 +56,9 @@ When a screen is built, link it where the app already announces it: its action i
 
 ### Members
 - [ ] Invite a worker with a code, list and remove members
+- [ ] Tell a worker who was removed why the app is back on "Set up your farm" (today the screen just appears)
+- [ ] Someone who belongs to several farms chooses which one to open (the app opens on the first one for now), and can join another farm from the Farm tab
+- [ ] In the next migration: the server refuses an empty or very long farm name, as the app already does
 
 ## Phase 1: Sheep core
 - [ ] Add the sheep tables to the local database and to the sync

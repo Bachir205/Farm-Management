@@ -34,6 +34,7 @@ Then scan the QR code with the Expo Go app (Android or iOS), or press `w` for th
 | `npm run lint` | Check the code with ESLint |
 | `npm run typecheck` | Check the types |
 | `npm test` | Run the database checks |
+| `npm run db:types` | Remake the database types from the linked Supabase project, after a migration |
 
 Copy `.env.example` to `.env` and fill in the two Supabase values. The comments in the file say where to find them. The app does not start without them.
 
@@ -65,4 +66,4 @@ The dry run lists the files that would be applied. During development, turn off 
 
 ## Status
 
-The Supabase project (schema applied and checked), the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. The app is connected to the backend: a user can create an account, sign in and sign out, and stays signed in without a connection. Farms and the sheep screens come next. Progress is tracked in `docs/TASKS.md`.
+The Supabase project (schema applied and checked), the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. The app is connected to the backend: a user can create an account, sign in and sign out, and stays signed in without a connection. A new user then creates a farm or joins one with the code its owner gives. The sheep screens come next. Progress is tracked in `docs/TASKS.md`.
