@@ -31,13 +31,14 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Bottom navigation (Home, Animals, +, Tasks, Farm) with the quick add sheet. Animals, Tasks and Farm show a placeholder, and the actions of the sheet stay disabled, until their screens exist
 - [x] Home shell with the species switcher, and the first-day checklist
 - [x] `useFarm`: the current farm (none until sign-in exists) and the species the user looks at
-- [ ] Contexts and custom hooks: `useAuth`, `useSync`, `useNotifications`
-- [ ] Sign in and create account
+- [x] Supabase client and `useAuth`: who is signed in, sign in, create account, sign out. A user who signed in once stays signed in without a connection, and signing out works offline too
+- [ ] Contexts and custom hooks: `useSync`, `useNotifications`
+- [ ] Sign in and create account: the screen, its texts for each error of `useAuth`, and the app opening on it when nobody is signed in
 - [ ] Create a farm or join one with a code. `useFarm` then holds the real farm and the first step of the checklist is ticked
 
 ### Device build and push (done early, while the app is still small)
 - [ ] Create the Firebase project (Android app, FCM V1 credentials, App Distribution)
-- [ ] EAS `development` build profile, first development build installed on a physical Android phone
+- [ ] EAS `development` build profile, with the two Supabase values as EAS environment variables (`.env` is not in Git, and the app does not start without them), first development build installed on a physical Android phone
 - [ ] `push_tokens` migration (one token per user, farm and device)
 - [ ] Push notifications: permission, token registration, Edge Function that sends a push, test notification on the phone
 - [ ] Distribute the development build with Firebase App Distribution and invite the reviewer
@@ -46,6 +47,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Local SQLite database with its own versioned schema, mirroring the server tables
 - [ ] Sync engine, push: changed rows in dependency order, one refused row must not block the others, refused rows kept as "to fix"
 - [ ] Sync engine, pull: pages ordered by `(updated_at, id)`, cursor stored as text exactly as the server returned it
+- [ ] Signing out with changes still waiting: warn first, then empty the local database
 - [ ] Sync state in the UI: "Up to date" on Home, banner on every screen when offline, sending or refused, "sync now" in the settings. The first-day Home gets its note "Everything is saved on this phone first"
 
 ### Members
@@ -86,7 +88,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] iOS: build and test on a device (needs an Apple Developer account), then distribution
 
 ## Before delivery
-- [ ] Email confirmation on, with a real email service (custom SMTP) so any address receives the message
+- [ ] Email confirmation on, with a real email service (custom SMTP) so any address receives the message. "Forgot password?" needs the same service
 - [ ] Production build profile
 - [ ] Full run on a physical phone: offline use, sync, push, camera, both languages
 

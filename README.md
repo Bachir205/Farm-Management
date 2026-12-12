@@ -35,7 +35,7 @@ Then scan the QR code with the Expo Go app (Android or iOS), or press `w` for th
 | `npm run typecheck` | Check the types |
 | `npm test` | Run the database checks |
 
-Copy `.env.example` to `.env` and fill in the two Supabase values. The comments in the file say where to find them.
+Copy `.env.example` to `.env` and fill in the two Supabase values. The comments in the file say where to find them. The app does not start without them.
 
 ## Backend
 
@@ -55,8 +55,8 @@ The dry run lists the files that would be applied. During development, turn off 
 | Path | Content |
 | --- | --- |
 | `src/app/` | Routes and layouts (Expo Router). The screens themselves live in `src/features/` |
-| `src/features/` | Screens and logic by module: `farm` (shared by every species), `shell` (bottom navigation, quick add), then `sheep` |
-| `src/lib/` | Shared code: theme, French and English texts, UI kit, and later the Supabase client and the sync |
+| `src/features/` | Screens and logic by module: `auth` (who is signed in), `farm` (shared by every species), `shell` (bottom navigation, quick add), then `sheep` |
+| `src/lib/` | Shared code: theme, French and English texts, UI kit, Supabase client, and later the sync |
 | `docs/SPEC.md` | What the app does |
 | `docs/TASKS.md` | Roadmap and progress |
 | `docs/design/` | Screen mockups, design tokens and components |
@@ -65,4 +65,4 @@ The dry run lists the files that would be applied. During development, turn off 
 
 ## Status
 
-The Supabase project (schema applied and checked), the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. Accounts, the connection of the app to the backend and the sheep screens come next. Progress is tracked in `docs/TASKS.md`.
+The Supabase project (schema applied and checked), the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. The app is connected to the backend and knows who is signed in. The sign-in screen, farms and the sheep screens come next. Progress is tracked in `docs/TASKS.md`.
