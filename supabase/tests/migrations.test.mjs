@@ -116,29 +116,37 @@ async function insertSheep(db, row) {
 
 // Access ---------------------------------------------------------------------
 const apiRoles = ["anon", "authenticated", "service_role"];
+// The schemas the migrations own. The API only exposes the first one.
+const apiSchema = "public";
+const privateSchema = "private";
+const ownSchemas = [apiSchema, privateSchema];
 
 // What each API role may do on each table once the migrations have run. Row
 // Level Security then decides on which rows. A role that is not listed has no
 // access, and a table that is not listed fails: every new table states its access.
 const expectedTableAccess = {
-  farms: { authenticated: ["insert", "select", "update"] },
-  farm_members: { authenticated: ["select"] },
-  farm_invites: { authenticated: ["delete", "insert", "select"] },
-  sheep: { authenticated: ["insert", "select", "update"] },
-  sheep_weight_records: { authenticated: ["insert", "select", "update"] },
+  "public.farms": { authenticated: ["insert", "select", "update"] },
+  "public.farm_members": { authenticated: ["select"] },
+  "public.farm_invites": { authenticated: ["delete", "insert", "select"] },
+  "public.sheep": { authenticated: ["insert", "select", "update"] },
+  "public.sheep_weight_records": { authenticated: ["insert", "select", "update"] },
 };
 // Single columns a role may write without having the whole table.
-const expectedColumnAccess = ["authenticated may update farm_members.deleted_at"];
+const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at"];
 // Roles that may call each function. Nobody calls a trigger function directly.
 const expectedFunctionCallers = {
-  "set_updated_at()": [],
-  "add_owner_as_member()": [],
-  "is_farm_member(uuid)": ["authenticated"],
-  "is_farm_owner(uuid)": ["authenticated"],
-  "accept_farm_invite(text)": ["authenticated"],
-  "check_sheep_parents()": [],
-  "sheep_ancestors(uuid, integer)": ["authenticated"],
+  "public.set_updated_at()": [],
+  "public.add_owner_as_member()": [],
+  "private.is_farm_member(uuid)": ["authenticated"],
+  "private.is_farm_owner(uuid)": ["authenticated"],
+  "public.accept_farm_invite(text)": ["authenticated"],
+  "public.check_sheep_parents()": [],
+  "public.sheep_ancestors(uuid, integer)": ["authenticated"],
 };
+// Functions that run with the rights of their owner and that the app itself
+// calls, so they stay in the schema the API exposes. Any other function of
+// that kind belongs in the private schema.
+const ownerRightsFunctionsInTheApi = ["public.accept_farm_invite(text)"];
 
 const sameList = (first, second) => first.length === second.length && first.every((item, index) => item === second[index]);
 
@@ -152,7 +160,7 @@ async function checkAccess(db, projectKind) {
   }
 
   const tables = await db.query(
-    `select c.relname as table_name, c.relrowsecurity as row_security, r.role_name,
+    `select n.nspname || '.' || c.relname as table_name, c.relrowsecurity as row_security, r.role_name,
             array(
               select p.privilege from unnest($2::text[]) as p(privilege)
               where has_table_privilege(r.role_name, c.oid, p.privilege)
@@ -161,9 +169,9 @@ async function checkAccess(db, projectKind) {
      from pg_class c
      join pg_namespace n on n.oid = c.relnamespace
      cross join unnest($1::text[]) as r(role_name)
-     where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm')
-     order by c.relname, r.role_name`,
-    [apiRoles, tablePrivileges],
+     where n.nspname = any($3::text[]) and c.relkind in ('r', 'p', 'v', 'm')
+     order by 1, r.role_name`,
+    [apiRoles, tablePrivileges, ownSchemas],
   );
   const tableNames = [...new Set(tables.rows.map((row) => row.table_name))];
   for (const tableName of tableNames) {
@@ -184,17 +192,17 @@ async function checkAccess(db, projectKind) {
   check(`${projectKind} project: every table has row level security`, unprotected.length === 0, unprotected.join(", "));
 
   const columns = await db.query(
-    `select r.role_name || ' may ' || p.privilege || ' ' || c.relname || '.' || a.attname as rule
+    `select r.role_name || ' may ' || p.privilege || ' ' || n.nspname || '.' || c.relname || '.' || a.attname as rule
      from pg_class c
      join pg_namespace n on n.oid = c.relnamespace
      join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
      cross join unnest($1::text[]) as r(role_name)
      cross join unnest(array['select', 'insert', 'update', 'references']) as p(privilege)
-     where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm')
+     where n.nspname = any($2::text[]) and c.relkind in ('r', 'p', 'v', 'm')
        and has_column_privilege(r.role_name, c.oid, a.attnum, p.privilege)
        and not has_table_privilege(r.role_name, c.oid, p.privilege)
      order by 1`,
-    [apiRoles],
+    [apiRoles, ownSchemas],
   );
   const columnRules = columns.rows.map((row) => row.rule);
   check(
@@ -204,7 +212,12 @@ async function checkAccess(db, projectKind) {
   );
 
   const functions = await db.query(
-    `select p.proname || '(' || oidvectortypes(p.proargtypes) || ')' as signature,
+    `select n.nspname as schema_name,
+            n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')' as signature,
+            p.prosecdef as runs_with_owner_rights,
+            exists (
+              select 1 from unnest(coalesce(p.proconfig, '{}')) as setting where setting like 'search_path=%'
+            ) as sets_search_path,
             array(
               select r.role_name from unnest($1::text[]) as r(role_name)
               where has_function_privilege(r.role_name, p.oid, 'execute')
@@ -212,9 +225,9 @@ async function checkAccess(db, projectKind) {
             ) as callers
      from pg_proc p
      join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'public'
-     order by 1`,
-    [apiRoles],
+     where n.nspname = any($2::text[])
+     order by 2`,
+    [apiRoles, ownSchemas],
   );
   for (const row of functions.rows) {
     const expected = expectedFunctionCallers[row.signature];
@@ -229,6 +242,32 @@ async function checkAccess(db, projectKind) {
   const signatures = functions.rows.map((row) => row.signature);
   const missingFunctions = Object.keys(expectedFunctionCallers).filter((signature) => !signatures.includes(signature));
   check(`${projectKind} project: every expected function exists`, missingFunctions.length === 0, missingFunctions.join(", "));
+
+  // The two rules the Supabase Security Advisor checks on functions.
+  const withoutSearchPath = functions.rows.filter((row) => !row.sets_search_path).map((row) => row.signature);
+  check(`${projectKind} project: every function sets its search_path`, withoutSearchPath.length === 0, withoutSearchPath.join(", "));
+  const ownerRightsInTheApi = functions.rows
+    .filter((row) => row.schema_name === apiSchema && row.runs_with_owner_rights && row.callers.length > 0)
+    .map((row) => row.signature);
+  check(
+    `${projectKind} project: the API only offers the intended functions that run with their owner's rights`,
+    sameList(ownerRightsInTheApi, [...ownerRightsFunctionsInTheApi].sort()),
+    ownerRightsInTheApi.join(", ") || "none",
+  );
+
+  const privateSchemaAccess = await db.query(
+    `select r.role_name || ' has ' || p.privilege as rule
+     from unnest($1::text[]) as r(role_name)
+     cross join unnest(array['usage', 'create']) as p(privilege)
+     where has_schema_privilege(r.role_name, $2, p.privilege)
+     order by 1`,
+    [apiRoles, privateSchema],
+  );
+  check(
+    `${projectKind} project: no API role can use the private schema`,
+    privateSchemaAccess.rows.length === 0,
+    privateSchemaAccess.rows.map((row) => row.rule).join(" ; "),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -258,6 +297,18 @@ expectError(
   "a visitor who is not signed in cannot query sheep",
   await asRole(db, "anon", null, () => db.query("select * from public.sheep")),
   "permission denied",
+);
+
+// The membership tests serve the policies. Nobody can call them by name.
+expectError(
+  "a signed-in user cannot call a membership test by name",
+  await asUser(db, userA, () => db.query("select private.is_farm_member($1)", [userA])),
+  "permission denied for schema private",
+);
+expectError(
+  "the membership tests are gone from the schema the API exposes",
+  await asUser(db, userA, () => db.query("select public.is_farm_member($1)", [userA])),
+  "does not exist",
 );
 
 const farm = expectOk(
