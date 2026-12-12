@@ -45,7 +45,8 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled: disabled || loading, busy: loading }}
+      aria-disabled={disabled || loading}
+      aria-busy={loading}
       disabled={disabled || loading}
       onPress={onPress}
       className={`flex-row items-center justify-center gap-2 rounded-full active:opacity-80 ${variantStyle.container} ${

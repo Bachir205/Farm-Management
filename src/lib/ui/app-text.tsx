@@ -4,10 +4,12 @@ import { Text, type TextProps } from "react-native";
 // every text in the app goes through this component.
 const variantClasses = {
   title: "font-bold text-title",
+  subtitle: "font-bold text-subtitle",
   number: "font-bold text-number",
   heading: "font-bold text-heading",
   strong: "font-semibold text-body",
   body: "font-regular text-body",
+  eyebrow: "font-medium text-description",
   description: "font-regular text-description",
   field: "font-semibold text-description",
   label: "font-semibold text-label",

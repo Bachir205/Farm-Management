@@ -11,11 +11,13 @@ export type RowProps = {
   // Usually a Chip, a value or an arrow.
   trailing?: ReactNode;
   compact?: boolean;
+  // A finished step: the title is greyed and struck through.
+  done?: boolean;
   onPress?: () => void;
 };
 
 // A list entry in its own card: what it is on the left, its status on the right.
-export function Row({ title, description, leading, trailing, compact = false, onPress }: RowProps) {
+export function Row({ title, description, leading, trailing, compact = false, done = false, onPress }: RowProps) {
   const containerClasses = `flex-row items-center gap-3 rounded-2xl border border-line bg-card px-3 ${
     compact ? "min-h-14 py-[7px]" : "min-h-16 py-2.5"
   }`;
@@ -23,7 +25,9 @@ export function Row({ title, description, leading, trailing, compact = false, on
     <>
       {leading}
       <View className="flex-1">
-        <AppText variant="strong">{title}</AppText>
+        <AppText variant="strong" color={done ? "muted" : "ink"} className={done ? "line-through" : ""}>
+          {title}
+        </AppText>
         {description ? (
           <AppText variant="description" color="muted">
             {description}

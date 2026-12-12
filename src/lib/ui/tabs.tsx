@@ -21,7 +21,7 @@ export function Tabs<Value extends string>({ tabs, value, onChange }: TabsProps<
           <Pressable
             key={tab.value}
             accessibilityRole="tab"
-            accessibilityState={{ selected }}
+            aria-selected={selected}
             onPress={() => onChange(tab.value)}
             className="min-h-11 justify-center">
             <Text className={`font-semibold text-body ${selected ? "text-primary" : "text-ink-2"}`}>{tab.label}</Text>

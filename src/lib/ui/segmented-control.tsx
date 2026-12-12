@@ -39,7 +39,8 @@ export function SegmentedControl<Value extends string>({
           <Pressable
             key={segment.value}
             accessibilityRole="tab"
-            accessibilityState={{ selected, disabled: segment.disabled }}
+            aria-selected={selected}
+            aria-disabled={segment.disabled}
             disabled={segment.disabled}
             onPress={() => onChange(segment.value)}
             className={`min-h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl ${

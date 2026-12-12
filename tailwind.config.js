@@ -26,6 +26,7 @@ module.exports = {
       // Text sizes of the design, as [size, line height]: text-title, text-body and so on.
       fontSize: {
         title: ["26px", "34px"],
+        subtitle: ["20px", "26px"],
         number: ["22px", "28px"],
         heading: ["17px", "24px"],
         input: ["16px", "22px"],
