@@ -1,11 +1,43 @@
 import "@/global.css";
+import "@/lib/i18n";
 
+// Each weight is imported from its own folder so that only these four font
+// files are packed into the app, not the whole Inter family.
+import { Inter_400Regular } from "@expo-google-fonts/inter/400Regular";
+import { Inter_500Medium } from "@expo-google-fonts/inter/500Medium";
+import { Inter_600SemiBold } from "@expo-google-fonts/inter/600SemiBold";
+import { Inter_700Bold } from "@expo-google-fonts/inter/700Bold";
+import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
+import { useEffect } from "react";
 
 import colors from "@/lib/theme/colors.json";
 
+// Keep the splash screen until the fonts are ready, so text never shows in another font first.
+SplashScreen.preventAutoHideAsync();
+
 export default function RootLayout() {
+  const [fontsLoaded, fontError] = useFonts({
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+  });
+  // If the fonts cannot load, the app still opens with the system font.
+  const ready = fontsLoaded || fontError !== null;
+
+  useEffect(() => {
+    if (ready) {
+      SplashScreen.hide();
+    }
+  }, [ready]);
+
+  if (!ready) {
+    return null;
+  }
+
   return (
     <>
       <StatusBar style="dark" />
