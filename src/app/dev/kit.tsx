@@ -190,6 +190,14 @@ export default function KitScreen() {
             placeholder="For example Awa"
             hint="Shown beside the tag number"
           />
+          <TextField label="Email" value="awa@farm" editable={false} error="This email address does not look right." />
+          <TextField
+            label="Password"
+            value="baobab-2026"
+            editable={false}
+            secureTextEntry
+            trailing={<IconButton icon="eye" accessibilityLabel="Show password" />}
+          />
         </Section>
 
         <Section title="Buttons">

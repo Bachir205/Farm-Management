@@ -184,6 +184,11 @@ export const iconShapes = {
     { kind: "path", d: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" },
     { kind: "circle", cx: 12, cy: 12, r: 3 },
   ],
+  "eye-off": [
+    { kind: "path", d: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" },
+    { kind: "circle", cx: 12, cy: 12, r: 3 },
+    { kind: "path", d: "M4.5 3.5l15 17" },
+  ],
   info: [
     { kind: "circle", cx: 12, cy: 12, r: 9 },
     { kind: "path", d: "M12 11v5.5M12 7.5v.1" },

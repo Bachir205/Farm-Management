@@ -16,5 +16,5 @@ export { Screen, ScreenHeader, type ScreenHeaderProps } from "./screen";
 export { SegmentedControl, type Segment, type SegmentedControlProps } from "./segmented-control";
 export { StatCard, type StatCardProps } from "./stat-card";
 export { Tabs, type TabItem, type TabsProps } from "./tabs";
-export { TextField, type TextFieldProps } from "./text-field";
+export { TextField, type TextFieldInput, type TextFieldProps } from "./text-field";
 export { type Tone } from "./tones";
