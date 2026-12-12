@@ -20,11 +20,17 @@ alter table public.farm_invites
     check (length(btrim(member_name)) between 1 and 60);
 
 -- Empty for the owner, and for a worker who joined before this migration.
--- The app reads this column and cannot write it: only accept_farm_invite does.
+-- accept_farm_invite writes it when a worker joins.
 alter table public.farm_members
   add column name text,
   add constraint farm_members_name_length
     check (name is null or length(btrim(name)) between 1 and 60);
+
+-- The owner can correct it afterwards: a typing mistake, or a second Moussa
+-- joins. The update policy of 0001 already says who may change a membership
+-- and which one: the owner of the farm, on the rows of its workers. So a
+-- worker renames nobody, and the owner's own row keeps no name.
+grant update (name) on public.farm_members to authenticated;
 
 -- The function of 0001, with two changes.
 --   * The name goes from the invitation to the membership.

@@ -133,7 +133,10 @@ const expectedTableAccess = {
   "public.sheep_weight_records": { authenticated: ["insert", "select", "update"] },
 };
 // Single columns a role may write without having the whole table.
-const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at"];
+const expectedColumnAccess = [
+  "authenticated may update public.farm_members.deleted_at",
+  "authenticated may update public.farm_members.name",
+];
 // Roles that may call each function. Nobody calls a trigger function directly.
 const expectedFunctionCallers = {
   "public.set_updated_at()": [],
@@ -480,10 +483,10 @@ expectError(
 );
 const invite = expectOk(
   "owner creates an invitation code for a worker",
-  await asUser(db, userA, async () => (await db.query(inviteSql, [farm.id, "Moussa"])).rows[0]),
+  await asUser(db, userA, async () => (await db.query(inviteSql, [farm.id, "Mousa"])).rows[0]),
 );
 check("invitation code has 10 characters", invite.code.length === 10, invite.code);
-check("the invitation keeps the name of the worker", invite.member_name === "Moussa", invite.member_name);
+check("the invitation keeps the name of the worker", invite.member_name === "Mousa", invite.member_name);
 expectError(
   "anonymous visitor cannot accept an invitation",
   await asRole(db, "anon", null, () => db.query("select public.accept_farm_invite($1)", [invite.code])),
@@ -499,15 +502,45 @@ const membersSeenByWorker = expectOk("worker reads the members of the farm", awa
 const nameOf = (members, userId) => members.rows.find((member) => member.user_id === userId)?.name;
 check(
   "the worker joined under the name of the invitation",
-  membersSeenByWorker.rows.length === 2 && nameOf(membersSeenByWorker, userB) === "Moussa",
+  membersSeenByWorker.rows.length === 2 && nameOf(membersSeenByWorker, userB) === "Mousa",
   JSON.stringify(membersSeenByWorker.rows.map((member) => `${member.role}:${member.name}`)),
 );
 check("the owner has no name", nameOf(membersSeenByWorker, userA) === null);
+
+// The owner corrects the name of a worker. Nobody else changes a name.
+const renameSql = "update public.farm_members set name = $3 where farm_id = $1 and user_id = $2";
+const workerRenamesSelf = expectOk(
+  "worker request to change their own name does not fail",
+  await asUser(db, userB, () => db.query(renameSql, [farm.id, userB, "The boss"])),
+);
+check("a worker cannot change a name, not even their own", workerRenamesSelf.affectedRows === 0);
+const outsiderRenames = expectOk(
+  "outsider request to change a name does not fail",
+  await asUser(db, userC, () => db.query(renameSql, [farm.id, userB, "Hacked"])),
+);
+check("an outsider cannot change a name", outsiderRenames.affectedRows === 0);
+const ownerNamesSelf = expectOk(
+  "owner request to name their own row does not fail",
+  await asUser(db, userA, () => db.query(renameSql, [farm.id, userA, "The owner"])),
+);
+check("the owner's own row keeps no name", ownerNamesSelf.affectedRows === 0);
 expectError(
-  "nobody changes the name of a member directly",
-  await asUser(db, userA, () => db.query("update public.farm_members set name = 'Someone else' where farm_id = $1 and user_id = $2", [farm.id, userB])),
+  "a worker cannot be given a blank name",
+  await asUser(db, userA, () => db.query(renameSql, [farm.id, userB, "   "])),
+  "farm_members_name_length",
+);
+expectError(
+  "the owner cannot make a worker an owner",
+  await asUser(db, userA, () => db.query("update public.farm_members set role = 'owner' where farm_id = $1 and user_id = $2", [farm.id, userB])),
   "permission denied",
 );
+const correction = expectOk(
+  "owner corrects the name of the worker",
+  await asUser(db, userA, () => db.query(renameSql, [farm.id, userB, "Moussa"])),
+);
+check("the correction changes one row", correction.affectedRows === 1);
+const membersAfterCorrection = await db.query(membersSql, [farm.id]);
+check("the corrected name is stored", nameOf(membersAfterCorrection, userB) === "Moussa", String(nameOf(membersAfterCorrection, userB)));
 const workerSheep = expectOk("worker can read sheep", await asUser(db, userB, () => db.query("select * from public.sheep")));
 check("worker now sees the farm's sheep", workerSheep.rows.length > 0, `${workerSheep.rows.length} rows`);
 expectOk(
