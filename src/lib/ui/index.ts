@@ -7,6 +7,7 @@ export { Card, type CardProps } from "./card";
 export { Checkbox } from "./checkbox";
 export { Chip, type ChipProps } from "./chip";
 export { EmptyState, type EmptyStateProps } from "./empty-state";
+export { AboveKeyboard, FormScrollView } from "./form-scroll-view";
 export { Icon, type IconProps } from "./icon";
 export { IconButton, type IconButtonProps } from "./icon-button";
 export { iconNames, type IconName } from "./icon-shapes";

@@ -1,10 +1,11 @@
-import { useState, type ComponentRef, type ReactNode, type Ref } from "react";
+import { useRef, useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { TextInput, View, type TextInputProps } from "react-native";
 
 import colors from "@/lib/theme/colors.json";
 
 import { AppText } from "./app-text";
+import { useFormScroll } from "./form-scroll-view";
 import { Icon } from "./icon";
 
 // What a ref to a TextField points at: the input itself, to give it the cursor.
@@ -37,6 +38,9 @@ export function TextField({
 }: TextFieldProps) {
   const { t } = useTranslation();
   const [focused, setFocused] = useState(false);
+  // Inside a FormScrollView, the field says when it has the cursor, to be kept above the keyboard.
+  const form = useFormScroll();
+  const wholeField = useRef<ComponentRef<typeof View>>(null);
 
   // The thicker border takes 1 px from the padding, so the text does not move.
   const thick = focused || Boolean(error);
@@ -45,7 +49,7 @@ export function TextField({
   const rightPaddingClasses = trailing ? (thick ? "pr-[5px]" : "pr-1.5") : thick ? "pr-[13px]" : "pr-3.5";
 
   return (
-    <View className="gap-1.5">
+    <View ref={wholeField} className="gap-1.5">
       <View className="flex-row items-baseline gap-1.5">
         <AppText variant="field">
           {label}
@@ -68,10 +72,12 @@ export function TextField({
           className="flex-1 py-0 font-regular text-[16px] text-ink web:outline-none [&::-ms-reveal]:hidden"
           onFocus={(event) => {
             setFocused(true);
+            form?.fieldFocused(wholeField.current);
             onFocus?.(event);
           }}
           onBlur={(event) => {
             setFocused(false);
+            form?.fieldBlurred(wholeField.current);
             onBlur?.(event);
           }}
           {...inputProps}

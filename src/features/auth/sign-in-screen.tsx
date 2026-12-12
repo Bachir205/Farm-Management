@@ -1,13 +1,15 @@
 import Constants from "expo-constants";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import { View } from "react-native";
 
 import colors from "@/lib/theme/colors.json";
 import {
+  AboveKeyboard,
   AppText,
   Banner,
   Button,
+  FormScrollView,
   Icon,
   IconButton,
   Screen,
@@ -103,43 +105,44 @@ export function SignInScreen() {
 
   return (
     <Screen>
-      <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="gap-3 px-5 pb-8 pt-1.5">
-          <View className="items-end">
-            <LanguagePill />
-          </View>
+      <FormScrollView contentContainerClassName="gap-3 px-5 pb-8 pt-1.5">
+        <View className="items-end">
+          <LanguagePill />
+        </View>
 
-          <View className="items-center gap-2 pb-1.5 pt-4">
-            <View className="h-[72px] w-[72px] items-center justify-center rounded-[22px] bg-primary">
-              <Icon name="sheep" size={40} color={colors["on-primary"]} />
-            </View>
-            <AppText variant="title" accessibilityRole="header" className="text-center">
-              {Constants.expoConfig?.name ?? "Farm Management"}
-            </AppText>
-            <AppText variant="description" color="muted" className="text-center">
-              {tCommon("tagline")}
-            </AppText>
+        <View className="items-center gap-2 pb-1.5 pt-4">
+          <View className="h-[72px] w-[72px] items-center justify-center rounded-[22px] bg-primary">
+            <Icon name="sheep" size={40} color={colors["on-primary"]} />
           </View>
+          <AppText variant="title" accessibilityRole="header" className="text-center">
+            {Constants.expoConfig?.name ?? "Farm Management"}
+          </AppText>
+          <AppText variant="description" color="muted" className="text-center">
+            {tCommon("tagline")}
+          </AppText>
+        </View>
 
-          <SegmentedControl
-            accessibilityLabel={t("modeLabel")}
-            value={mode}
-            onChange={changeMode}
-            segments={[
-              { value: "signIn", label: t("signIn") },
-              { value: "createAccount", label: t("createAccount") },
-            ]}
+        <SegmentedControl
+          accessibilityLabel={t("modeLabel")}
+          value={mode}
+          onChange={changeMode}
+          segments={[
+            { value: "signIn", label: t("signIn") },
+            { value: "createAccount", label: t("createAccount") },
+          ]}
+        />
+
+        {confirmationSentTo ? (
+          <Banner
+            tone="neutral"
+            icon="info"
+            title={t("confirmEmail.title")}
+            text={t("confirmEmail.text", { email: confirmationSentTo })}
           />
+        ) : null}
 
-          {confirmationSentTo ? (
-            <Banner
-              tone="neutral"
-              icon="info"
-              title={t("confirmEmail.title")}
-              text={t("confirmEmail.text", { email: confirmationSentTo })}
-            />
-          ) : null}
-
+        {/* With the keyboard open, the field being typed in and the button below it stay in view. */}
+        <AboveKeyboard className="gap-3">
           <TextField
             label={t("email")}
             value={email}
@@ -198,11 +201,12 @@ export function SignInScreen() {
           ) : null}
 
           <Button label={creating ? t("createAccount") : t("signIn")} loading={sending} onPress={submit} />
-          <AppText variant="description" color="muted" className="text-center">
-            {t("offlineNote")}
-          </AppText>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </AboveKeyboard>
+
+        <AppText variant="description" color="muted" className="text-center">
+          {t("offlineNote")}
+        </AppText>
+      </FormScrollView>
     </Screen>
   );
 }
