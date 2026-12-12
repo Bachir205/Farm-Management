@@ -55,6 +55,8 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - **Family tree:** the animal is on the left, its parents and grandparents to the right. Tapping an ancestor moves the tree to that animal, so any depth can be reached. The mating check always looks 3 generations up (parents, grandparents, great-grandparents), like `sheep_ancestors(id, 3)` in the database.
 - **Long tag numbers** are shortened at their start, so the last digits stay visible.
 - **Forms** show the few fields everyone fills first. The rest is in closed sections (parents, measurements, purchase, notes).
+- **Form errors:** a problem with one field is written under that field, with an icon and a red border. A problem with the whole form (wrong password, no connection) is a banner above the button. Messages go away as soon as the user types.
+- **Language button:** with two languages, the button on the sign-in screen names the other language in that language ("Français" on the English screen). One tap switches and the choice is remembered. The mockup shows a menu instead, which is for the day there are more languages.
 
 ## Tokens
 

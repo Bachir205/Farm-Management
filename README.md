@@ -65,4 +65,4 @@ The dry run lists the files that would be applied. During development, turn off 
 
 ## Status
 
-The Supabase project (schema applied and checked), the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. The app is connected to the backend and knows who is signed in. The sign-in screen, farms and the sheep screens come next. Progress is tracked in `docs/TASKS.md`.
+The Supabase project (schema applied and checked), the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. The app is connected to the backend: a user can create an account, sign in and sign out, and stays signed in without a connection. Farms and the sheep screens come next. Progress is tracked in `docs/TASKS.md`.
