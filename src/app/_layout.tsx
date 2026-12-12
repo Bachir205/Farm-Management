@@ -13,6 +13,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 
+import { AuthProvider } from "@/features/auth/auth-context";
 import { FarmProvider } from "@/features/farm/farm-context";
 import colors from "@/lib/theme/colors.json";
 
@@ -40,14 +41,16 @@ export default function RootLayout() {
   }
 
   return (
-    <FarmProvider>
-      <StatusBar style="dark" />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: colors.background },
-        }}
-      />
-    </FarmProvider>
+    <AuthProvider>
+      <FarmProvider>
+        <StatusBar style="dark" />
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: colors.background },
+          }}
+        />
+      </FarmProvider>
+    </AuthProvider>
   );
 }

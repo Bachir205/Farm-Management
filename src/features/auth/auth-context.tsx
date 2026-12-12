@@ -1,0 +1,147 @@
+import { isAuthRetryableFetchError, type User } from "@supabase/supabase-js";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { AppState, Platform } from "react-native";
+
+import { supabase } from "@/lib/supabase/client";
+
+import { toAuthErrorCode, type AuthErrorCode } from "./auth-errors";
+import { forgetUser, readRememberedUser, rememberUser, type AuthUser } from "./remembered-user";
+
+export type SignInResult = { ok: true } | { ok: false; error: AuthErrorCode };
+
+// confirmEmail: the account exists, but the user must open the link sent by
+// email before the first sign-in.
+export type SignUpResult = { ok: true; confirmEmail: boolean } | { ok: false; error: AuthErrorCode };
+
+// "loading" only lasts while the phone's storage is read, at start.
+type AuthState =
+  | { status: "loading"; user: null }
+  | { status: "signedOut"; user: null }
+  | { status: "signedIn"; user: AuthUser };
+
+type AuthContextValue = AuthState & {
+  signIn: (email: string, password: string) => Promise<SignInResult>;
+  signUp: (email: string, password: string) => Promise<SignUpResult>;
+  // Ends the session on this phone only. It works without a connection.
+  signOut: () => Promise<void>;
+};
+
+const signedOut: AuthState = { status: "signedOut", user: null };
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  // Someone who signed in before starts signed in, with or without a
+  // connection: the remembered user is read at once.
+  const [state, setState] = useState<AuthState>(() => {
+    const user = readRememberedUser();
+    return user ? { status: "signedIn", user } : { status: "loading", user: null };
+  });
+
+  useEffect(() => {
+    let mounted = true;
+
+    const showSignedIn = (sessionUser: User) => {
+      const user: AuthUser = { id: sessionUser.id, email: sessionUser.email ?? "" };
+      rememberUser(user);
+      // A renewed session of the same user changes nothing for the screens.
+      setState((current) =>
+        current.user?.id === user.id && current.user.email === user.email ? current : { status: "signedIn", user },
+      );
+    };
+    const showSignedOut = () => {
+      forgetUser();
+      setState(signedOut);
+    };
+
+    // Everything that happens to the session later: sign in, renewal, and a
+    // sign out decided here or by the server (account removed, session revoked).
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT") {
+        showSignedOut();
+      } else if (session) {
+        showSignedIn(session.user);
+      }
+    });
+
+    // What the stored session says, once at start.
+    supabase.auth
+      .getSession()
+      .then(({ data: { session }, error }) => {
+        if (!mounted) {
+          return;
+        }
+        if (session) {
+          showSignedIn(session.user);
+        } else if (error && isAuthRetryableFetchError(error)) {
+          // The session has expired and there is no connection to renew it. It
+          // is still on the phone: whoever was signed in stays signed in.
+          setState((current) => (current.status === "loading" ? signedOut : current));
+        } else {
+          showSignedOut();
+        }
+      })
+      .catch(() => {
+        // The storage could not be read. Keep what is already known.
+        if (mounted) {
+          setState((current) => (current.status === "loading" ? signedOut : current));
+        }
+      });
+
+    return () => {
+      mounted = false;
+      data.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === "web") {
+      return;
+    }
+    // A browser tells Supabase when its tab is in front. A phone app has to say
+    // it itself, so the session is renewed only while the app is open.
+    const subscription = AppState.addEventListener("change", (appState) => {
+      if (appState === "active") {
+        supabase.auth.startAutoRefresh();
+      } else {
+        supabase.auth.stopAutoRefresh();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
+
+  const signIn = async (email: string, password: string): Promise<SignInResult> => {
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    return error ? { ok: false, error: toAuthErrorCode(error) } : { ok: true };
+  };
+
+  const signUp = async (email: string, password: string): Promise<SignUpResult> => {
+    const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
+    if (error) {
+      return { ok: false, error: toAuthErrorCode(error) };
+    }
+    return { ok: true, confirmEmail: data.session === null };
+  };
+
+  const signOut = async () => {
+    try {
+      // "local" removes the session from this phone first, then tells the
+      // server if it can. A second phone of the same user stays signed in.
+      await supabase.auth.signOut({ scope: "local" });
+    } finally {
+      forgetUser();
+      setState(signedOut);
+    }
+  };
+
+  return <AuthContext.Provider value={{ ...state, signIn, signUp, signOut }}>{children}</AuthContext.Provider>;
+}
+
+// Who is signed in on this phone, and how to sign in, create an account and sign out.
+export function useAuth() {
+  const value = useContext(AuthContext);
+  if (!value) {
+    throw new Error("useAuth must be used inside <AuthProvider>.");
+  }
+  return value;
+}
