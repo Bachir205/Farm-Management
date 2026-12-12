@@ -1,8 +1,8 @@
 import { Redirect } from "expo-router";
 import { useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { QuickAddPanel } from "@/features/shell/quick-add-sheet";
 import colors from "@/lib/theme/colors.json";
 import {
   ActionBar,
@@ -11,11 +11,16 @@ import {
   Banner,
   Button,
   Card,
+  Checkbox,
   Chip,
+  EmptyState,
   Icon,
   IconButton,
   iconNames,
+  ProgressBar,
   Row,
+  Screen,
+  ScreenHeader,
   SegmentedControl,
   StatCard,
   Tabs,
@@ -37,7 +42,6 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 // on a phone. Open it at /dev/kit. The sample texts are fixed and are not part
 // of the app, so they do not go through the translation files.
 export default function KitScreen() {
-  const insets = useSafeAreaInsets();
   const [species, setSpecies] = useState<"all" | "sheep" | "poultry">("all");
   const [section, setSection] = useState<"overview" | "health" | "breeding" | "family">("overview");
   const [tagNumber, setTagNumber] = useState("0313");
@@ -48,10 +52,9 @@ export default function KitScreen() {
   }
 
   return (
-    <View className="flex-1 bg-background" style={{ paddingTop: insets.top }}>
+    <Screen>
+      <ScreenHeader eyebrow="Development only" title="UI kit" />
       <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-2">
-        <AppText variant="title">UI kit</AppText>
-
         <Section title="Text">
           <AppText variant="title">Title 26</AppText>
           <AppText variant="number">Number 22</AppText>
@@ -95,6 +98,35 @@ export default function KitScreen() {
             description="Sire #0108 · Dam #0094"
             trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
           />
+        </Section>
+
+        <Section title="Progress and finished step">
+          <Card>
+            <View className="flex-row items-center justify-between gap-2">
+              <AppText variant="strong">Get your farm ready</AppText>
+              <Chip tone="neutral" icon="check-circle" label="1 of 4 done" />
+            </View>
+            <View className="mb-1.5 mt-2.5">
+              <ProgressBar value={0.25} accessibilityLabel="1 of 4 done" />
+            </View>
+            <AppText variant="description" color="muted">
+              Each step takes about a minute.
+            </AppText>
+          </Card>
+          <Card>
+            <View className="flex-row items-center justify-between gap-2">
+              <AppText variant="strong">Pregnant</AppText>
+              <Chip tone="warn" icon="clock" label="Lambing in 3 days" />
+            </View>
+            <View className="mb-1.5 mt-2.5">
+              <ProgressBar value={0.98} tone="warn" accessibilityLabel="Day 147 of 150" />
+            </View>
+            <AppText variant="description" color="muted">
+              Day 147 of 150
+            </AppText>
+          </Card>
+          <Row done leading={<Checkbox checked />} title="Create your farm" description="Baobab Farm" />
+          <Row leading={<Checkbox checked={false} />} title="#0306" description="Ewe lamb · 5 m" compact />
         </Section>
 
         <Section title="Number cards">
@@ -185,6 +217,20 @@ export default function KitScreen() {
           </Card>
         </Section>
 
+        <Section title="Empty state">
+          <Card>
+            <EmptyState icon="sheep" title="Add your first sheep" text="Enter the tag number yourself or scan the ear tag.">
+              <Button icon="plus" label="Add a sheep" />
+            </EmptyState>
+          </Card>
+        </Section>
+
+        <Section title="Quick add sheet (content)">
+          <Card padding="none" className="px-5 pb-4 pt-2">
+            <QuickAddPanel onClose={() => {}} />
+          </Card>
+        </Section>
+
         <Section title={`Icons (${iconNames.length})`}>
           <View className="flex-row flex-wrap gap-y-3">
             {iconNames.map((iconName) => (
@@ -203,6 +249,6 @@ export default function KitScreen() {
         <Button className="flex-1" icon="plus" label="Mating" />
         <Button className="flex-1" variant="soft" icon="plus" label="Birth" />
       </ActionBar>
-    </View>
+    </Screen>
   );
 }
