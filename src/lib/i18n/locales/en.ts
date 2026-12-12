@@ -89,6 +89,40 @@ export const en = {
       unknown: "Something went wrong. Try again.",
     },
   },
+  farmSetup: {
+    welcome: "Welcome",
+    title: "Set up your farm",
+    create: {
+      title: "Create my farm",
+      text: "You are the owner and can invite workers",
+      name: "Farm name",
+      namePlaceholder: "For example Baobab Farm",
+      button: "Create farm",
+    },
+    or: "or",
+    join: {
+      title: "Join a farm",
+      text: "Enter the 10-character code from the owner",
+      code: "Invitation code",
+      codePlaceholder: "A1B2C 3D4E5",
+      button: "Join with this code",
+    },
+    signedInAs: "Signed in as",
+    checking: "One moment…",
+    notChecked: {
+      title: "No connection",
+      text: "The app could not check whether you already have a farm.",
+      retry: "Try again",
+    },
+    errors: {
+      nameRequired: "Give your farm a name.",
+      codeRequired: "Enter the code.",
+      codeTooShort: "The code has {{length}} characters.",
+      invalidCode: "This code is not valid or has expired. Ask the owner for a new one.",
+      offline: "No connection. Check your network and try again.",
+      unknown: "Something went wrong. Try again.",
+    },
+  },
 };
 
 export type Translations = typeof en;

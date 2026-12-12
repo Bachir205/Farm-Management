@@ -14,7 +14,7 @@ import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 
 import { AuthProvider, useAuth } from "@/features/auth/auth-context";
-import { FarmProvider } from "@/features/farm/farm-context";
+import { FarmProvider, useFarm } from "@/features/farm/farm-context";
 import colors from "@/lib/theme/colors.json";
 
 // Keep the splash screen until the first screen can be drawn as it will stay:
@@ -33,6 +33,7 @@ export default function RootLayout() {
 
 function RootNavigator() {
   const { status } = useAuth();
+  const { status: farmStatus } = useFarm();
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
@@ -53,6 +54,12 @@ function RootNavigator() {
   }
 
   const signedIn = status === "signedIn";
+  const hasFarm = signedIn && farmStatus === "ready";
+  // Where this person belongs. Exactly one of the three is open at a time, and
+  // the other two lead to it, whatever address was asked for. Without
+  // `redirectTo` the router would pick the open route with the shortest name,
+  // which can be a development screen.
+  const place = !signedIn ? "sign-in" : hasFarm ? "(tabs)" : "farm-setup";
 
   return (
     <>
@@ -62,15 +69,19 @@ function RootNavigator() {
           headerShown: false,
           contentStyle: { backgroundColor: colors.background },
         }}>
-        {/* The app itself, for someone who is signed in. */}
-        <Stack.Protected guard={signedIn}>
+        {/* The app itself, for someone who is signed in and has a farm. */}
+        <Stack.Protected guard={place === "(tabs)"} redirectTo={place}>
           <Stack.Screen name="(tabs)" />
         </Stack.Protected>
-        {/* Anyone else lands on the sign-in screen, whatever address they asked for. */}
-        <Stack.Protected guard={!signedIn}>
+        {/* Signed in without a farm yet: create one or join one. */}
+        <Stack.Protected guard={place === "farm-setup"} redirectTo={place}>
+          <Stack.Screen name="farm-setup" />
+        </Stack.Protected>
+        {/* Nobody is signed in. */}
+        <Stack.Protected guard={place === "sign-in"} redirectTo={place}>
           <Stack.Screen name="sign-in" />
         </Stack.Protected>
-        {/* The other routes (dev/kit) are open to both. */}
+        {/* The other routes (dev/kit) are open to everyone. */}
       </Stack>
     </>
   );

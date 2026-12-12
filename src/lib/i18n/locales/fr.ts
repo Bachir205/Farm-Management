@@ -91,4 +91,38 @@ export const fr: Translations = {
       unknown: "Un problème est survenu. Réessayez.",
     },
   },
+  farmSetup: {
+    welcome: "Bienvenue",
+    title: "Configurer la ferme",
+    create: {
+      title: "Créer ma ferme",
+      text: "Vous êtes propriétaire et pouvez inviter des employés",
+      name: "Nom de la ferme",
+      namePlaceholder: "Par exemple Ferme Baobab",
+      button: "Créer la ferme",
+    },
+    or: "ou",
+    join: {
+      title: "Rejoindre une ferme",
+      text: "Saisissez le code à 10 caractères du propriétaire",
+      code: "Code d'invitation",
+      codePlaceholder: "A1B2C 3D4E5",
+      button: "Rejoindre avec ce code",
+    },
+    signedInAs: "Connecté avec",
+    checking: "Un instant…",
+    notChecked: {
+      title: "Pas de réseau",
+      text: "L'application n'a pas pu vérifier si vous avez déjà une ferme.",
+      retry: "Réessayer",
+    },
+    errors: {
+      nameRequired: "Donnez un nom à votre ferme.",
+      codeRequired: "Saisissez le code.",
+      codeTooShort: "Le code compte {{length}} caractères.",
+      invalidCode: "Ce code n'est pas valide ou a expiré. Demandez-en un nouveau au propriétaire.",
+      offline: "Pas de réseau. Vérifiez votre connexion et réessayez.",
+      unknown: "Un problème est survenu. Réessayez.",
+    },
+  },
 };
