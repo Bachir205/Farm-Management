@@ -43,8 +43,11 @@ export function SegmentedControl<Value extends string>({
             aria-disabled={segment.disabled}
             disabled={segment.disabled}
             onPress={() => onChange(segment.value)}
+            // Every segment carries a shadow class from its first render, "none" when it
+            // is not selected. On a phone, a class that brings a shadow later forces the
+            // segment to be rebuilt, and in development that shows an error screen.
             className={`min-h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl ${
-              selected ? "bg-card shadow-sm" : ""
+              selected ? "bg-card shadow-sm" : "shadow-none"
             }`}>
             {segment.icon ? (
               <Icon name={segment.icon} size={20} color={selected ? colors.ink : colors["ink-2"]} />
