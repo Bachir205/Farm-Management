@@ -56,6 +56,7 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - **Long tag numbers** are shortened at their start, so the last digits stay visible.
 - **Forms** show the few fields everyone fills first. The rest is in closed sections (parents, measurements, purchase, notes).
 - **Form errors:** a problem with one field is written under that field, with an icon and a red border. A problem with the whole form (wrong password, no connection) is a banner above the button. Messages go away as soon as the user types.
+- **Keyboard:** while the keyboard is open, the field being typed in stays whole above it, together with the rest of the form down to its button when there is room. The button can always be reached by scrolling, and one press on it is enough.
 - **Language button:** with two languages, the button on the sign-in screen names the other language in that language ("Français" on the English screen). One tap switches and the choice is remembered. The mockup shows a menu instead, which is for the day there are more languages.
 
 ## Tokens

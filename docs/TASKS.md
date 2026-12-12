@@ -35,6 +35,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Supabase client and `useAuth`: who is signed in, sign in, create account, sign out. A user who signed in once stays signed in without a connection, and signing out works offline too
 - [ ] Contexts and custom hooks: `useSync`, `useNotifications`
 - [x] Sign in and create account: the screen with a message for each error, in both languages. The app opens on it when nobody is signed in, and "Sign out" is on the Farm tab for now
+- [x] Forms with the keyboard open: the field being typed in and the button stay above the keyboard. Checked on an Android emulator with the sign-in screen: three screen sizes, swipe and three-button navigation, large text, both languages
 - [ ] Create a farm or join one with a code. `useFarm` then holds the real farm and the first step of the checklist is ticked
 
 ### Device build and push (done early, while the app is still small)
