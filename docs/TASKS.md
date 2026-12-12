@@ -2,6 +2,8 @@
 
 Work from top to bottom, one task at a time. Every schema change is a new numbered file in `supabase/migrations/`. Each screen follows its mockup in `docs/design/`.
 
+When a screen is built, link it where the app already announces it: its action in the quick add sheet (`src/features/shell/quick-add-actions.ts`) and its step in the first-day checklist on Home.
+
 ## Phase 0: Foundations
 
 ### Project
@@ -23,12 +25,13 @@ Work from top to bottom, one task at a time. Every schema change is a new number
 - [x] i18n (fr, en): phone language at first start, French as the fallback, translation keys checked by TypeScript
 - [ ] Language switch in the settings, remembered on the phone
 - [x] Design tokens in the styling setup: colours, Inter font in four weights, text sizes, 4 px spacing
-- [x] Base UI kit: icons, text, chip, badge, row, card, number card, banner, segmented control, tabs, text field, button, icon button, action bar (preview at `/dev/kit` in development)
-- [ ] Contexts and custom hooks: `useAuth`, `useFarm`, `useSync`, `useNotifications`
+- [x] Base UI kit: icons, text, chip, badge, row, card, number card, banner, segmented control, tabs, text field, button, icon button, action bar, screen and its header, empty state, progress bar, checkbox (preview at `/dev/kit` in development)
+- [x] Bottom navigation (Home, Animals, +, Tasks, Farm) with the quick add sheet. Animals, Tasks and Farm show a placeholder, and the actions of the sheet stay disabled, until their screens exist
+- [x] Home shell with the species switcher, and the first-day checklist
+- [x] `useFarm`: the current farm (none until sign-in exists) and the species the user looks at
+- [ ] Contexts and custom hooks: `useAuth`, `useSync`, `useNotifications`
 - [ ] Sign in and create account
-- [ ] Create a farm or join one with a code
-- [ ] Bottom navigation with the quick add sheet
-- [ ] Home shell with the species switcher, and the first-day checklist
+- [ ] Create a farm or join one with a code. `useFarm` then holds the real farm and the first step of the checklist is ticked
 
 ### Device build and push (done early, while the app is still small)
 - [ ] Create the Firebase project (Android app, FCM V1 credentials, App Distribution)
@@ -41,7 +44,7 @@ Work from top to bottom, one task at a time. Every schema change is a new number
 - [ ] Local SQLite database with its own versioned schema, mirroring the server tables
 - [ ] Sync engine, push: changed rows in dependency order, one refused row must not block the others, refused rows kept as "to fix"
 - [ ] Sync engine, pull: pages ordered by `(updated_at, id)`, cursor stored as text exactly as the server returned it
-- [ ] Sync state in the UI: "Up to date" on Home, banner on every screen when offline, sending or refused, "sync now" in the settings
+- [ ] Sync state in the UI: "Up to date" on Home, banner on every screen when offline, sending or refused, "sync now" in the settings. The first-day Home gets its note "Everything is saved on this phone first"
 
 ### Members
 - [ ] Invite a worker with a code, list and remove members
@@ -76,6 +79,7 @@ Work from top to bottom, one task at a time. Every schema change is a new number
 ## Phase 4: Money and polish
 - [ ] Finance: migration, income and expenses by category, profit per species and per animal
 - [ ] Dashboard and reports (PDF, Excel export)
+- [ ] Quick add sheet: slides up from the bottom and closes with a swipe down (it fades in and closes with its button, a tap outside or the back button for now)
 - [ ] Web version
 - [ ] iOS: build and test on a device (needs an Apple Developer account), then distribution
 

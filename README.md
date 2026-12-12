@@ -41,8 +41,9 @@ Copy `.env.example` to `.env` and fill in the Supabase values once the backend e
 
 | Path | Content |
 | --- | --- |
-| `src/app/` | Screens (Expo Router) |
-| `src/lib/` | Shared code: theme, and later the Supabase client, sync and i18n |
+| `src/app/` | Routes and layouts (Expo Router). The screens themselves live in `src/features/` |
+| `src/features/` | Screens and logic by module: `farm` (shared by every species), `shell` (bottom navigation, quick add), then `sheep` |
+| `src/lib/` | Shared code: theme, French and English texts, UI kit, and later the Supabase client and the sync |
 | `docs/SPEC.md` | What the app does |
 | `docs/TASKS.md` | Roadmap and progress |
 | `docs/design/` | Screen mockups, design tokens and components |
@@ -51,4 +52,4 @@ Copy `.env.example` to `.env` and fill in the Supabase values once the backend e
 
 ## Status
 
-The database foundations and the Expo project are in place. Progress is tracked in `docs/TASKS.md`.
+The database foundations, the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. Accounts, the backend connection and the sheep screens come next. Progress is tracked in `docs/TASKS.md`.
