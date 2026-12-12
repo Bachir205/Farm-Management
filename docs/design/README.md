@@ -14,6 +14,7 @@ Mockups for the mobile app. They guide the React Native screens: the structure, 
 | `mockups/styles.css` | Design tokens and components. |
 | `mockups/mockup.js`, `mockups/translations.js` | System bars, icons, navigation and the French texts. |
 | `screenshots/en`, `screenshots/fr` | PNG of every screen in both languages, plus `overview-en.png`, `overview-fr.png` and `components.png`. |
+| `screenshots/app-ui-kit.png` | The components as built in the app (`src/lib/ui`), taken from the development screen `/dev/kit`. |
 
 ## Principles
 
