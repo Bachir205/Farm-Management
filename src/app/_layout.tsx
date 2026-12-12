@@ -13,14 +13,26 @@ import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 
-import { AuthProvider } from "@/features/auth/auth-context";
+import { AuthProvider, useAuth } from "@/features/auth/auth-context";
 import { FarmProvider } from "@/features/farm/farm-context";
 import colors from "@/lib/theme/colors.json";
 
-// Keep the splash screen until the fonts are ready, so text never shows in another font first.
+// Keep the splash screen until the first screen can be drawn as it will stay:
+// in its own font, and knowing whether someone is signed in.
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
+  return (
+    <AuthProvider>
+      <FarmProvider>
+        <RootNavigator />
+      </FarmProvider>
+    </AuthProvider>
+  );
+}
+
+function RootNavigator() {
+  const { status } = useAuth();
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
@@ -28,7 +40,7 @@ export default function RootLayout() {
     Inter_700Bold,
   });
   // If the fonts cannot load, the app still opens with the system font.
-  const ready = fontsLoaded || fontError !== null;
+  const ready = (fontsLoaded || fontError !== null) && status !== "loading";
 
   useEffect(() => {
     if (ready) {
@@ -40,17 +52,26 @@ export default function RootLayout() {
     return null;
   }
 
+  const signedIn = status === "signedIn";
+
   return (
-    <AuthProvider>
-      <FarmProvider>
-        <StatusBar style="dark" />
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: colors.background },
-          }}
-        />
-      </FarmProvider>
-    </AuthProvider>
+    <>
+      <StatusBar style="dark" />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: colors.background },
+        }}>
+        {/* The app itself, for someone who is signed in. */}
+        <Stack.Protected guard={signedIn}>
+          <Stack.Screen name="(tabs)" />
+        </Stack.Protected>
+        {/* Anyone else lands on the sign-in screen, whatever address they asked for. */}
+        <Stack.Protected guard={!signedIn}>
+          <Stack.Screen name="sign-in" />
+        </Stack.Protected>
+        {/* The other routes (dev/kit) are open to both. */}
+      </Stack>
+    </>
   );
 }

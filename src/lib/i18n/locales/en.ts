@@ -59,6 +59,36 @@ export const en = {
     title: "Not built yet",
     text: "This part of the app arrives in a later step.",
   },
+  auth: {
+    signIn: "Sign in",
+    createAccount: "Create account",
+    modeLabel: "Sign in or create an account",
+    email: "Email",
+    emailPlaceholder: "name@example.com",
+    password: "Password",
+    passwordHint: "At least {{length}} characters",
+    showPassword: "Show password",
+    hidePassword: "Hide password",
+    offlineNote: "After the first sign-in the app also works without a connection.",
+    confirmEmail: {
+      title: "Check your email",
+      text: "We sent a link to {{email}}. Open it, then sign in.",
+    },
+    account: "Your account",
+    signOut: "Sign out",
+    errors: {
+      emailRequired: "Enter your email.",
+      passwordRequired: "Enter your password.",
+      invalidEmail: "This email address does not look right.",
+      weakPassword: "Use at least {{length}} characters.",
+      emailTaken: "This email already has an account. Sign in instead.",
+      invalidCredentials: "Wrong email or password.",
+      offline: "No connection. Check your network and try again.",
+      emailNotConfirmed: "Open the link we sent to your email, then sign in.",
+      tooManyAttempts: "Too many attempts. Wait a minute and try again.",
+      unknown: "Something went wrong. Try again.",
+    },
+  },
 };
 
 export type Translations = typeof en;

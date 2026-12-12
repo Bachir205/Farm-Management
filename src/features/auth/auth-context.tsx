@@ -88,8 +88,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       });
 
+    // The answer normally comes at once. It can be slow when a session has to
+    // be renewed over a bad connection and nobody is remembered: do not keep
+    // the splash screen up for that. If the session arrives later, the app opens.
+    const patience = setTimeout(() => {
+      setState((current) => (current.status === "loading" ? signedOut : current));
+    }, 3000);
+
     return () => {
       mounted = false;
+      clearTimeout(patience);
       data.subscription.unsubscribe();
     };
   }, []);
