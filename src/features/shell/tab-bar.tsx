@@ -32,7 +32,10 @@ function TabButton({ icon, label, count = 0, isFocused = false, ref, style, ...p
         {/* The filled shape is its own element, added when the tab is selected. On Android,
             a background that arrives later on an element that had none loses its round corners. */}
         {isFocused ? <View className="absolute inset-0 rounded-full bg-primary-soft" /> : null}
-        <Icon name={icon} color={isFocused ? colors.primary : colors["ink-2"]} />
+        {/* The icon has an element of its own: a browser paints the filled shape over a bare drawing. */}
+        <View>
+          <Icon name={icon} color={isFocused ? colors.primary : colors["ink-2"]} />
+        </View>
         {count > 0 ? (
           <View className="absolute -top-1 right-0.5 h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warn px-[5px]">
             <Text className="font-bold text-[11px] leading-[14px] text-on-primary">{count}</Text>
