@@ -198,6 +198,7 @@ export default function KitScreen() {
             secureTextEntry
             trailing={<IconButton icon="eye" accessibilityLabel="Show password" />}
           />
+          <TextField variant="code" label="Invitation code" labelHidden value="7F3A9C21B0" editable={false} />
         </Section>
 
         <Section title="Buttons">

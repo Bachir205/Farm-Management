@@ -11,8 +11,18 @@ import { Icon } from "./icon";
 // What a ref to a TextField points at: the input itself, to give it the cursor.
 export type TextFieldInput = ComponentRef<typeof TextInput>;
 
+// "code" is for a short code typed one character at a time: large, bold, spaced out and centred.
+const inputClasses = {
+  text: "font-regular text-[16px]",
+  code: "text-center font-bold text-[20px] tracking-[3.6px]",
+} as const;
+
 export type TextFieldProps = Omit<TextInputProps, "style"> & {
   label: string;
+  // The label is not shown, only read out by a screen reader: for a field whose
+  // card already says what to type.
+  labelHidden?: boolean;
+  variant?: keyof typeof inputClasses;
   // Shows "optional" beside the label.
   optional?: boolean;
   hint?: string;
@@ -27,6 +37,8 @@ export type TextFieldProps = Omit<TextInputProps, "style"> & {
 // Label above, 52 px field. The border turns green and thicker while typing.
 export function TextField({
   label,
+  labelHidden = false,
+  variant = "text",
   optional = false,
   hint,
   error,
@@ -39,7 +51,7 @@ export function TextField({
   const { t } = useTranslation();
   const [focused, setFocused] = useState(false);
   // Inside a FormScrollView, the field says when it has the cursor, to be kept above the keyboard.
-  const form = useFormScroll();
+  const formScroll = useFormScroll();
   const wholeField = useRef<ComponentRef<typeof View>>(null);
 
   // The thicker border takes 1 px from the padding, so the text does not move.
@@ -50,16 +62,16 @@ export function TextField({
 
   return (
     <View ref={wholeField} className="gap-1.5">
-      <View className="flex-row items-baseline gap-1.5">
-        <AppText variant="field">
-          {label}
-        </AppText>
-        {optional ? (
-          <AppText variant="caption" color="muted">
-            {t("optional")}
-          </AppText>
-        ) : null}
-      </View>
+      {labelHidden ? null : (
+        <View className="flex-row items-baseline gap-1.5">
+          <AppText variant="field">{label}</AppText>
+          {optional ? (
+            <AppText variant="caption" color="muted">
+              {t("optional")}
+            </AppText>
+          ) : null}
+        </View>
+      )}
       <View
         className={`min-h-[52px] flex-row items-center gap-2.5 rounded-[14px] bg-card ${borderClasses} ${rightPaddingClasses}`}>
         <TextInput
@@ -69,15 +81,15 @@ export function TextField({
           // The last two classes only matter in a browser: the field's border already
           // shows the focus, so the browser's own ring is removed, and so is the
           // "show password" button that Edge adds by itself.
-          className="flex-1 py-0 font-regular text-[16px] text-ink web:outline-none [&::-ms-reveal]:hidden"
+          className={`flex-1 py-0 text-ink web:outline-none [&::-ms-reveal]:hidden ${inputClasses[variant]}`}
           onFocus={(event) => {
             setFocused(true);
-            form?.fieldFocused(wholeField.current);
+            formScroll.fieldFocused(wholeField.current);
             onFocus?.(event);
           }}
           onBlur={(event) => {
             setFocused(false);
-            form?.fieldBlurred(wholeField.current);
+            formScroll.fieldBlurred(wholeField.current);
             onBlur?.(event);
           }}
           {...inputProps}

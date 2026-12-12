@@ -13,17 +13,25 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 type ViewElement = ComponentRef<typeof View>;
 
 type FormScroll = {
-  // The block that ends the form, set by AboveKeyboard.
-  formEnd: RefObject<ViewElement | null>;
-  // A field tells when the cursor enters and leaves it.
-  fieldFocused: (field: ViewElement | null) => void;
+  // A field tells when the cursor enters it, with the block it belongs to, and when the cursor leaves.
+  fieldFocused: (field: ViewElement | null, block: ViewElement | null) => void;
   fieldBlurred: (field: ViewElement | null) => void;
 };
 
 const FormScrollContext = createContext<FormScroll | null>(null);
+// The AboveKeyboard block around a field, if any.
+const FormBlockContext = createContext<RefObject<ViewElement | null> | null>(null);
 
-// For a field: the scrolling form it sits in, if any.
-export const useFormScroll = () => useContext(FormScrollContext);
+// For a field: how to tell the scrolling form it sits in, if any, where the cursor is.
+export function useFormScroll() {
+  const form = useContext(FormScrollContext);
+  const block = useContext(FormBlockContext);
+
+  return {
+    fieldFocused: (field: ViewElement | null) => form?.fieldFocused(field, block?.current ?? null),
+    fieldBlurred: (field: ViewElement | null) => form?.fieldBlurred(field),
+  };
+}
 
 // Space kept between the keyboard and what sits just above it.
 const gapAboveKeyboard = 12;
@@ -37,7 +45,7 @@ const gapAboveField = 8;
 // a plain ScrollView leaves its lower half out of reach there.
 //
 // It also moves by itself, as little as possible: the field being typed in is
-// shown whole, and with it the rest of the form down to the button when that
+// shown whole, and with it the rest of its block down to the button when that
 // fits above the keyboard.
 export function FormScrollView({ children, onLayout, onScroll, onContentSizeChange, ...scrollViewProps }: ScrollViewProps) {
   const insets = useSafeAreaInsets();
@@ -46,8 +54,8 @@ export function FormScrollView({ children, onLayout, onScroll, onContentSizeChan
   // Height of the scrolling area. It shrinks while the keyboard is open.
   const room = useRef(0);
   const scrolledBy = useRef(0);
-  const focusedField = useRef<ViewElement | null>(null);
-  const formEnd = useRef<ViewElement | null>(null);
+  // The field that has the cursor, and the block whose end should show with it.
+  const focused = useRef<{ field: ViewElement; block: ViewElement | null } | null>(null);
 
   const scrollTo = (y: number) => {
     // One frame later: the phone applies a new height after the layout event,
@@ -58,18 +66,18 @@ export function FormScrollView({ children, onLayout, onScroll, onContentSizeChan
   };
 
   const keepFieldInView = () => {
-    const field = focusedField.current;
     const inside = content.current;
-    if (!field || !inside || !Keyboard.isVisible()) {
+    if (!focused.current || !inside || !Keyboard.isVisible()) {
       return;
     }
+    const { field, block } = focused.current;
     field.measureLayout(inside, (_left, fieldTop, _width, fieldHeight) => {
       const fieldBottom = fieldTop + fieldHeight;
 
-      const place = (formBottom: number) => {
-        // From the field down to the end of the form when that fits, the field alone when it does not.
-        const fits = formBottom - fieldTop <= room.current;
-        const end = fits ? Math.max(formBottom, fieldBottom) : fieldBottom;
+      const place = (blockBottom: number) => {
+        // From the field down to the end of its block when that fits, the field alone when it does not.
+        const fits = blockBottom - fieldTop <= room.current;
+        const end = fits ? Math.max(blockBottom, fieldBottom) : fieldBottom;
         const gap = Math.min(gapAboveKeyboard, Math.max(room.current - (end - fieldTop), 0));
         const wanted = end + gap - room.current;
         if (wanted > scrolledBy.current + 1) {
@@ -82,8 +90,8 @@ export function FormScrollView({ children, onLayout, onScroll, onContentSizeChan
         // Otherwise it is all in view. The person may have scrolled by hand: nothing moves.
       };
 
-      if (formEnd.current) {
-        formEnd.current.measureLayout(inside, (_endLeft, endTop, _endWidth, endHeight) => place(endTop + endHeight));
+      if (block) {
+        block.measureLayout(inside, (_blockLeft, blockTop, _blockWidth, blockHeight) => place(blockTop + blockHeight));
       } else {
         place(fieldBottom);
       }
@@ -99,15 +107,14 @@ export function FormScrollView({ children, onLayout, onScroll, onContentSizeChan
   }, []);
 
   const form: FormScroll = {
-    formEnd,
-    fieldFocused: (field) => {
-      focusedField.current = field;
+    fieldFocused: (field, block) => {
+      focused.current = field ? { field, block } : null;
       // The keyboard may already be open, when the cursor moves from one field to the next.
       keepFieldInView();
     },
     fieldBlurred: (field) => {
-      if (focusedField.current === field) {
-        focusedField.current = null;
+      if (focused.current?.field === field) {
+        focused.current = null;
       }
     },
   };
@@ -143,11 +150,16 @@ export function FormScrollView({ children, onLayout, onScroll, onContentSizeChan
   );
 }
 
-// Wraps the end of a form: its last fields and its button. When the keyboard
-// opens on a field, FormScrollView brings everything from that field down to
-// the end of this block above the keyboard, if there is room. One per screen.
+// Wraps fields that belong together with their button: a whole form, or one
+// card of a screen that has several. When the keyboard opens on one of its
+// fields, FormScrollView brings everything from that field down to the end of
+// this block above the keyboard, if there is room.
 export function AboveKeyboard(viewProps: ViewProps) {
-  const form = useFormScroll();
+  const block = useRef<ViewElement>(null);
 
-  return <View {...viewProps} ref={form?.formEnd} />;
+  return (
+    <FormBlockContext.Provider value={block}>
+      <View {...viewProps} ref={block} />
+    </FormBlockContext.Provider>
+  );
 }
