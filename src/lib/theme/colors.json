@@ -1,0 +1,16 @@
+{
+  "background": "#F6F3EC",
+  "card": "#FFFFFF",
+  "line": "#E2DDD0",
+  "line-strong": "#CFC8B6",
+  "primary": "#2F5D3A",
+  "primary-soft": "#E3EBDD",
+  "on-primary": "#FFFFFF",
+  "ink": "#1F2A21",
+  "ink-2": "#5B6558",
+  "neutral-soft": "#E9E4D6",
+  "warn": "#9A4408",
+  "warn-soft": "#FBE3CC",
+  "danger": "#A12A21",
+  "danger-soft": "#F9DDD8"
+}

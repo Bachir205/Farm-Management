@@ -6,8 +6,12 @@ node_modules/
 dist/
 web-build/
 expo-env.d.ts
+.metro-health-check*
+*.tsbuildinfo
 /android
 /ios
+.kotlin/
+*.orig.*
 *.apk
 *.aab
 *.ipa
@@ -24,6 +28,7 @@ GoogleService-Info.plist
 *.p8
 *.p12
 *.pem
+*.key
 *.mobileprovision
 
 # Supabase local state
