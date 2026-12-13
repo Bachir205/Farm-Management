@@ -2,10 +2,11 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView } from "react-native";
 
-import { NotSentBanner } from "@/features/sync/not-sent-banner";
+import { SyncBanner, UpToDateChip } from "@/features/sync/sync-banner";
 import { Screen, ScreenHeader } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
+import { RefusedChanges } from "../refused-changes";
 import { SpeciesSwitcher } from "../species-switcher";
 import { greetingKey } from "./greeting";
 import { SetupChecklist } from "./setup-checklist";
@@ -20,10 +21,10 @@ export function HomeScreen() {
 
   return (
     <Screen>
-      <ScreenHeader eyebrow={t(greeting)} title={farm?.name ?? t("myFarm")} />
+      <ScreenHeader eyebrow={t(greeting)} title={farm?.name ?? t("myFarm")} trailing={<UpToDateChip />} />
+      <SyncBanner />
       <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
-        {/* A farm made without a connection opens here: it is on this phone, and not on the server yet. */}
-        <NotSentBanner />
+        <RefusedChanges />
         <SpeciesSwitcher includeAll />
         <SetupChecklist />
       </ScrollView>

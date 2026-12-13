@@ -35,6 +35,7 @@ export const fr: Translations = {
       progress_one: "{{count}} sur {{total}} faite",
       progress_other: "{{count}} sur {{total}} faites",
       hint: "Chaque étape prend environ une minute.",
+      savedFirst: "Tout est d'abord enregistré sur ce téléphone, puis envoyé dès que vous êtes en ligne.",
       steps: {
         farm: { title: "Créez votre ferme", text: "Donnez-lui un nom, vous en devenez propriétaire" },
         sheep: { title: "Ajoutez votre premier mouton", text: "Numéro de boucle, sexe et photo" },
@@ -74,8 +75,30 @@ export const fr: Translations = {
     },
   },
   sync: {
+    upToDate: "À jour",
+    sending_one: "Envoi de {{count}} modification…",
+    sending_other: "Envoi de {{count}} modifications…",
+    waiting_one: "{{count}} modification en attente d'envoi",
+    waiting_other: "{{count}} modifications en attente d'envoi",
+    offlineEmpty: "Hors ligne · Données enregistrées sur ce téléphone",
     offline_one: "Hors ligne · {{count}} modification gardée sur ce téléphone",
     offline_other: "Hors ligne · {{count}} modifications gardées sur ce téléphone",
+    errorEmpty: "Synchronisation impossible. Appuyez pour réessayer.",
+    error_one: "Synchronisation impossible · {{count}} modification gardée sur ce téléphone",
+    error_other: "Synchronisation impossible · {{count}} modifications gardées sur ce téléphone",
+    refused_one: "{{count}} modification refusée",
+    refused_other: "{{count}} modifications refusées",
+    reviewMembers: "Ouvrez Membres pour voir les modifications en rouge.",
+    reviewBelow: "Vous pouvez annuler les modifications en rouge ci-dessous.",
+    notAccepted: "Les modifications en rouge ne sont enregistrées que sur ce téléphone.",
+    farm: {
+      refused: "La ferme n'a pas été créée sur le serveur. Appuyez pour voir les options.",
+      question: "Retirer {{name}} de ce téléphone ?",
+      onlyHere: "C'est la seule copie de la ferme. Si vous la retirez, vous ne pourrez pas la récupérer.",
+      keep: "Garder la ferme",
+      remove: "Retirer du téléphone",
+      notRemoved: "Impossible de retirer la ferme. Elle est toujours sur ce téléphone.",
+    },
   },
   auth: {
     signIn: "Se connecter",
@@ -117,6 +140,7 @@ export const fr: Translations = {
   farmSetup: {
     welcome: "Bienvenue",
     title: "Configurer la ferme",
+    offlineHint: "Hors ligne · Vous pouvez créer une ferme. Pour en rejoindre une, il faut du réseau.",
     create: {
       title: "Créer ma ferme",
       text: "Vous êtes propriétaire et pouvez inviter des employés",

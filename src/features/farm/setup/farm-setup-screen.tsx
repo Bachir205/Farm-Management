@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ActivityIndicator, Platform, View } from "react-native";
 
 import { useAuth } from "@/features/auth/auth-context";
+import { SyncBanner } from "@/features/sync/sync-banner";
 import colors from "@/lib/theme/colors.json";
 import {
   AboveKeyboard,
@@ -147,6 +148,7 @@ function SetupForms() {
   return (
     <Screen>
       <ScreenHeader eyebrow={t("welcome")} title={t("title")} />
+      <SyncBanner offlineText={t("offlineHint")} />
       <FormScrollView contentContainerClassName="gap-3 px-5 pb-8 pt-1.5">
         {/* Each card is a form of its own: with the keyboard open, the field being typed in and the button of its card stay in view. */}
         <AboveKeyboard>

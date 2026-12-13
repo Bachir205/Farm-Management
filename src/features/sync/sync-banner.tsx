@@ -1,0 +1,50 @@
+import { useTranslation } from "react-i18next";
+import { View } from "react-native";
+
+import { Banner, Chip, type BannerProps } from "@/lib/ui";
+
+import { useSync } from "./sync-context";
+
+// The only positive message about the sync, in the header of Home.
+export function UpToDateChip() {
+  const { t } = useTranslation("sync");
+  const { status } = useSync();
+
+  return status === "upToDate" ? <Chip tone="ok" icon="check-circle" label={t("upToDate")} /> : null;
+}
+
+type SyncBannerProps = {
+  // A screen can refresh more than the sync itself (the invitation codes).
+  onRetry?: () => void;
+  // A screen can have a more specific message, or know that its own data is stale.
+  offlineText?: string;
+  stale?: boolean;
+};
+
+// Just under the header, outside the scroll: a person editing the last row
+// of a long list still sees what is being sent. Press a warning to retry now.
+export function SyncBanner({ onRetry, offlineText, stale = false }: SyncBannerProps) {
+  const { t } = useTranslation("sync");
+  const { status, waiting: count, syncNow } = useSync();
+  const retry = onRetry ?? syncNow;
+
+  let banner: BannerProps;
+  if (status === "sending") {
+    banner = { tone: "neutral", icon: "refresh", text: t("sending", { count }) };
+  } else if (status === "waiting") {
+    banner = { tone: "neutral", icon: "clock", text: t("waiting", { count }), onPress: retry };
+  } else if (status === "error") {
+    const text = count ? t("error", { count }) : t("errorEmpty");
+    banner = { tone: "warn", icon: "alert", text, onPress: retry };
+  } else if (status === "offline" || stale) {
+    const text = count ? t("offline", { count }) : (offlineText ?? t("offlineEmpty"));
+    banner = { tone: "warn", icon: "cloud-off", text, onPress: retry };
+  } else {
+    return null;
+  }
+  return (
+    <View className="px-5 py-1.5">
+      <Banner {...banner} />
+    </View>
+  );
+}

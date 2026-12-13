@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ActivityIndicator, Platform, RefreshControl, Share, View } from "react-native";
 
 import { useAuth } from "@/features/auth/auth-context";
-import { NotSentBanner, useNotSentCount } from "@/features/sync/not-sent-banner";
+import { SyncBanner } from "@/features/sync/sync-banner";
 import { formatDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import type { RequestErrorCode } from "@/lib/supabase/request-tools";
@@ -25,6 +25,7 @@ import {
 } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
+import { RefusedChanges } from "../refused-changes";
 import { spacedInviteCode } from "../setup/invite-code";
 import { useMembers, type Invite, type Member } from "./members-context";
 
@@ -51,8 +52,15 @@ export function MembersScreen() {
   const { t } = useTranslation("members");
   const { t: tCommon } = useTranslation("common");
   const { farm } = useFarm();
-  const { status, refresh } = useMembers();
+  const { status, outOfDate, refresh } = useMembers();
   const goBack = useGoBack("/farm");
+  const [pulled, setPulled] = useState(false);
+
+  const readAgain = async () => {
+    setPulled(true);
+    await refresh();
+    setPulled(false);
+  };
 
   // Someone may have joined since the server was last asked.
   useOnScreenFocus(() => {
@@ -62,7 +70,8 @@ export function MembersScreen() {
   return (
     <Screen>
       <BackHeader title={t("title")} subtitle={farm?.name} backLabel={tCommon("back")} onBack={goBack} />
-      {status === "loading" ? <Loading /> : <Lists />}
+      <SyncBanner onRetry={readAgain} offlineText={t("outOfDate")} stale={outOfDate} />
+      {status === "loading" ? <Loading /> : <Lists pulled={pulled} readAgain={readAgain} />}
     </Screen>
   );
 }
@@ -86,13 +95,11 @@ function Loading() {
   );
 }
 
-function Lists() {
+function Lists({ pulled, readAgain }: { pulled: boolean; readAgain: () => void }) {
   const { t } = useTranslation("members");
   const { farm } = useFarm();
   const { user } = useAuth();
-  const { members, invites, outOfDate, refresh } = useMembers();
-  // What was done on this phone and could not be sent yet.
-  const notSent = useNotSentCount() > 0;
+  const { members, invites } = useMembers();
   const isOwner = farm?.role === "owner";
 
   const [busy, setBusy] = useState<Busy | null>(null);
@@ -100,13 +107,6 @@ function Lists() {
   const [opened, setOpened] = useState<Opened | null>(null);
   // The code the form just gave: it is scrolled into view, on a small screen too.
   const [justMade, setJustMade] = useState<string | null>(null);
-  const [pulled, setPulled] = useState(false);
-
-  const readAgain = async () => {
-    setPulled(true);
-    await refresh();
-    setPulled(false);
-  };
   const close = () => setOpened(null);
 
   return (
@@ -116,11 +116,7 @@ function Lists() {
       refreshControl={
         <RefreshControl refreshing={pulled} onRefresh={readAgain} colors={[colors.primary]} tintColor={colors.primary} />
       }>
-      {notSent ? (
-        <NotSentBanner onPress={readAgain} />
-      ) : outOfDate ? (
-        <Banner tone="warn" icon="cloud-off" text={t("outOfDate")} onPress={readAgain} />
-      ) : null}
+      <RefusedChanges inMembers />
 
       {isOwner ? (
         <AboveKeyboard>

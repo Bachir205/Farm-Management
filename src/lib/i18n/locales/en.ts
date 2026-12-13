@@ -33,6 +33,7 @@ export const en = {
       progress_one: "{{count}} of {{total}} done",
       progress_other: "{{count}} of {{total}} done",
       hint: "Each step takes about a minute.",
+      savedFirst: "Everything is saved on this phone first, then sent when you are online.",
       steps: {
         farm: { title: "Create your farm", text: "Give it a name, you become its owner" },
         sheep: { title: "Add your first sheep", text: "Tag number, sex and a photo" },
@@ -72,8 +73,30 @@ export const en = {
     },
   },
   sync: {
+    upToDate: "Up to date",
+    sending_one: "Sending {{count}} change…",
+    sending_other: "Sending {{count}} changes…",
+    waiting_one: "{{count}} change waiting to be sent",
+    waiting_other: "{{count}} changes waiting to be sent",
+    offlineEmpty: "Offline · Showing data saved on this phone",
     offline_one: "Offline · {{count}} change saved on this phone",
     offline_other: "Offline · {{count}} changes saved on this phone",
+    errorEmpty: "Could not sync. Tap to try again.",
+    error_one: "Could not sync · {{count}} change saved on this phone",
+    error_other: "Could not sync · {{count}} changes saved on this phone",
+    refused_one: "{{count}} change was refused",
+    refused_other: "{{count}} changes were refused",
+    reviewMembers: "Open Members to review the changes marked in red.",
+    reviewBelow: "You can undo the changes marked in red below.",
+    notAccepted: "Only this phone has the changes marked in red.",
+    farm: {
+      refused: "This farm was not created on the server. Tap to review.",
+      question: "Remove {{name}} from this phone?",
+      onlyHere: "This is the only copy of the farm. Removing it cannot be undone.",
+      keep: "Keep farm",
+      remove: "Remove from phone",
+      notRemoved: "The farm could not be removed. It is still on this phone.",
+    },
   },
   auth: {
     signIn: "Sign in",
@@ -115,6 +138,7 @@ export const en = {
   farmSetup: {
     welcome: "Welcome",
     title: "Set up your farm",
+    offlineHint: "Offline · You can create a farm. Joining needs a connection.",
     create: {
       title: "Create my farm",
       text: "You are the owner and can invite workers",

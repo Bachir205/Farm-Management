@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
 import colors from "@/lib/theme/colors.json";
-import { AppText, Badge, Card, Checkbox, Chip, Icon, ProgressBar, Row, type IconName } from "@/lib/ui";
+import { AppText, Badge, Banner, Card, Checkbox, Chip, Icon, ProgressBar, Row, type IconName } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
 import { useSetupProgress, type SetupStepKey } from "../setup-progress";
@@ -63,6 +63,8 @@ export function SetupChecklist() {
           );
         })}
       </View>
+
+      <Banner tone="neutral" icon="info" text={t("setup.savedFirst")} />
     </>
   );
 }
