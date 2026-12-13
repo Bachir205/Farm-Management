@@ -64,7 +64,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Someone who belongs to several farms chooses which one to open (the app opens on the first one for now), and can join another farm from the Farm tab
 
 ## Phase 1: Sheep core
-- [ ] Migration: move `purchase_price` and `sale_price` out of `public.sheep` into an owner-only table (RLS via `is_farm_owner`) so workers have no access to animal prices. Written and tested as `0005_sheep_prices.sql`, not applied to the hosted project yet
+- [x] Migration: move `purchase_price` and `sale_price` out of `public.sheep` into an owner-only table (RLS via `is_farm_owner`) so workers have no access to animal prices. Applied as `0005_sheep_prices.sql`, and checked on the real project with an owner and a worker
 - [ ] Add the sheep tables to the local database and to the sync (workers skip owner-only price tables)
 - [ ] Storage: private bucket for sheep photos with farm-based access rules (new migration)
 - [ ] Animals tab: list, search, filters, empty state

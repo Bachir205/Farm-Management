@@ -143,9 +143,7 @@ export type Database = {
           notes: string | null
           photo_path: string | null
           purchase_date: string | null
-          purchase_price: number | null
           sale_date: string | null
-          sale_price: number | null
           sex: Database["public"]["Enums"]["sheep_sex"]
           sire_id: string | null
           status: Database["public"]["Enums"]["sheep_status"]
@@ -171,9 +169,7 @@ export type Database = {
           notes?: string | null
           photo_path?: string | null
           purchase_date?: string | null
-          purchase_price?: number | null
           sale_date?: string | null
-          sale_price?: number | null
           sex: Database["public"]["Enums"]["sheep_sex"]
           sire_id?: string | null
           status?: Database["public"]["Enums"]["sheep_status"]
@@ -198,9 +194,7 @@ export type Database = {
           notes?: string | null
           photo_path?: string | null
           purchase_date?: string | null
-          purchase_price?: number | null
           sale_date?: string | null
-          sale_price?: number | null
           sex?: Database["public"]["Enums"]["sheep_sex"]
           sire_id?: string | null
           status?: Database["public"]["Enums"]["sheep_status"]
@@ -230,6 +224,52 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "sheep"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      sheep_prices: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          farm_id: string
+          purchase_price: number | null
+          sale_price: number | null
+          sheep_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id: string
+          purchase_price?: number | null
+          sale_price?: number | null
+          sheep_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id?: string
+          purchase_price?: number | null
+          sale_price?: number | null
+          sheep_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sheep_prices_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sheep_prices_sheep_fkey"
+            columns: ["sheep_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "sheep"
+            referencedColumns: ["id", "farm_id"]
           },
         ]
       }
