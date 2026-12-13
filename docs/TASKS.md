@@ -35,7 +35,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Home shell with the species switcher, and the first-day checklist
 - [x] `useFarm`: the farm of whoever is signed in and the species the user looks at. The farm is remembered on the phone, so the app opens on it without a connection
 - [x] Supabase client and `useAuth`: who is signed in, sign in, create account, sign out. A user who signed in once stays signed in without a connection, and signing out works offline too
-- [ ] Contexts and custom hooks: `useSync`, `useNotifications`
+- [ ] Contexts and custom hooks: `useSync`, `useNotifications` (`useSync` exists and brings the server's rows to the phone; it does not send yet)
 - [x] Sign in and create account: the screen with a message for each error, in both languages. The app opens on it when nobody is signed in, and "Sign out" is on the Farm tab for now
 - [x] Forms with the keyboard open: the field being typed in and the button stay above the keyboard. Checked on an Android emulator with the sign-in screen: three screen sizes, swipe and three-button navigation, large text, both languages
 - [x] Create a farm or join one with a code: the screen someone without a farm arrives on after signing in. Pressing "Create" twice on a bad connection makes one farm, not two. The first step of the checklist is ticked. Checked on the web build and on an Android emulator, against the real project
@@ -52,15 +52,15 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Local SQLite database with its own versioned schema, mirroring the server tables. It opens before the app is drawn and holds the farm and its members for now: each feature adds its own tables as a new version. If it cannot be opened the app says so and offers to try again. Checked on the web build and on an Android emulator
 - [ ] Ids made on the phone for every new row, farms included, so that a farm can be created without a connection (it needs one for now, and the server makes its id)
 - [ ] Sync engine, push: changed rows in dependency order, one refused row must not block the others, refused rows kept as "to fix"
-- [ ] Sync engine, pull: pages ordered by `(updated_at, id)`, cursor stored as text exactly as the server returned it
-- [ ] Signing out with changes still waiting: warn first, then empty the local database
+- [x] Sync engine, pull: pages ordered by `(updated_at, id)`, cursor stored as text exactly as the server returned it. Each pull starts half a minute before its cursor, for the rows that show up late. The farm and its members are read from the phone, so the app opens on the farm and lists its people without a connection, and a worker who is removed loses the farm at the next pull. Checked against the real project, on the web build and on an Android emulator
+- [ ] Signing out with changes still waiting: warn first, then empty the local database (signing out already empties it, and so does another account signing in on the phone; the warning comes with the push, since nothing can wait before it)
 - [ ] Sync state in the UI: "Up to date" on Home, banner on every screen when offline, sending or refused, "sync now" in the settings. The first-day Home gets its note "Everything is saved on this phone first"
 
 ### Members
 - [x] Members: the owner invites a worker by name with a code, shares or cancels the code, sees who is in the farm and removes a worker. A worker sees the list only. Pressing "Create a code" twice on a bad connection makes one code. The step "Invite a worker" of the checklist opens the screen and is ticked once a code exists. Checked on the web build and on an Android emulator, against the real project
 - [ ] Correct a worker's name from the members screen (the server already lets the owner do it)
-- [ ] The list of members without a connection (it is read from the server for now, and comes to the phone with the local database)
-- [ ] Tell a worker who was removed why the app is back on "Set up your farm" (today the screen just appears)
+- [x] The list of members without a connection: it is read from the phone's database, with a warning when the server could not be asked. The codes that wait, and what the owner changes, still need a connection
+- [ ] Tell a worker who was removed why the app is back on "Set up your farm" (today the screen just appears; the phone now knows it, from the membership that has ended)
 - [ ] Someone who belongs to several farms chooses which one to open (the app opens on the first one for now), and can join another farm from the Farm tab
 
 ## Phase 1: Sheep core

@@ -28,6 +28,9 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 - Method: our own sync on top of the local SQLite database. It pushes the local changes, then pulls what changed on the server since the last sync.
 - Ids are UUIDs created on the phone. Rows are never hard-deleted: `deleted_at` marks a deletion so the other devices learn about it. `updated_at` is always set by the server.
 - The pull reads pages ordered by `(updated_at, id)` and keeps the last pair as its cursor, exactly as the server returned it. Rows written together have the same `updated_at`, so the id is needed to miss none.
+- Each pull starts half a minute before its cursor. A request writes its rows with the moment it began and they only show once it has ended, so a row can show up with an `updated_at` that a phone has already passed. Reading that last stretch again costs little and changes nothing.
+- A row the phone has changed and not yet sent is never overwritten by a pull.
+- The phone holds the data of one account. Signing out removes it from the phone, and so does another account signing in. A worker who is removed from a farm loses its data at the next pull.
 - If two people change the same record, the last change to reach the server wins.
 - The server can refuse a change (a tag number already used, a deleted parent). The app keeps the change, marks it "to fix" and tells the user. One refused row must not block the others.
 - The app shows when it is not up to date: offline with the number of changes waiting, sending, or a refused change.
