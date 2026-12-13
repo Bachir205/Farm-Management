@@ -6,6 +6,7 @@
 import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { belongsTo } from "../../lib/db/account.ts";
+import { addExpectedRow, addRow } from "../../lib/sync/local-changes.ts";
 import { wasPulled } from "../../lib/sync/pull.ts";
 import { feedsOfFarm, membershipsOf } from "../../lib/sync/tables.ts";
 
@@ -86,11 +87,61 @@ export async function readMyFarms(database: LocalDatabase, userId: string): Prom
   });
 }
 
+const chooseFarmSql = "insert into local_meta (key, value) values (?, ?) on conflict (key) do update set value = excluded.value";
+
 // Makes this farm the one the app opens on.
 export async function chooseFarm(database: LocalDatabase, farmId: string): Promise<void> {
-  await database.run("insert into local_meta (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", [
-    currentFarmKey,
-    farmId,
-  ]);
+  await database.run(chooseFarmSql, [currentFarmKey, farmId]);
   database.changed(["local_meta"]);
+}
+
+// The longest name a farm can have, in characters. The server has the same rule.
+export const longestFarmName = 60;
+
+export type NewFarm = {
+  // Made on the phone (see newId): the farm keeps it on the server.
+  id: string;
+  name: string;
+  ownerId: string;
+  // The moment by the phone's clock, which stands in until the server gives its own.
+  at?: string;
+};
+
+// Creates this person's farm, on the phone: it is theirs at once, with or
+// without a connection, and the sync sends it when it can. The app opens on it.
+//
+// The server adds the owner to the members of a farm it takes. The phone
+// writes that membership ahead of it, so that the farm opens and lists its
+// owner in the meantime: the server's own row takes its place at the next
+// reading. (A farm that is ever taken off the phone before the server has it
+// takes that membership with it.)
+//
+// False when the phone's database is not this person's: they have signed out.
+// It throws for a name the server would refuse, which the screen checks first.
+export async function createFarm(database: LocalDatabase, farm: NewFarm): Promise<boolean> {
+  const name = farm.name.trim();
+  // Counted as the server counts: a letter with an accent, or a sign made of two halves, is one.
+  const length = [...name].length;
+  if (length === 0 || length > longestFarmName) {
+    throw new Error(`The name of a farm has 1 to ${longestFarmName} characters.`);
+  }
+  const at = farm.at ?? new Date().toISOString();
+
+  return database.inOneTransaction(async (transaction) => {
+    if (!(await belongsTo(transaction, farm.ownerId))) {
+      return false;
+    }
+    await addRow(transaction, "farms", { id: farm.id, name, owner_id: farm.ownerId, created_at: at, deleted_at: null });
+    await addExpectedRow(transaction, "farm_members", {
+      farm_id: farm.id,
+      user_id: farm.ownerId,
+      role: "owner",
+      name: null,
+      created_at: at,
+      deleted_at: null,
+    });
+    await transaction.run(chooseFarmSql, [currentFarmKey, farm.id]);
+    transaction.changed(["local_meta"]);
+    return true;
+  });
 }

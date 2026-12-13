@@ -1,12 +1,13 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 
 import { useAuth } from "@/features/auth/auth-context";
 import { useSync } from "@/features/sync/sync-context";
 import { useDatabase } from "@/lib/db/database-context";
+import { newId } from "@/lib/db/new-id";
 import { useLocalQuery } from "@/lib/db/use-local-query";
 
-import { chooseFarm, farmTables, readMyFarms, type Farm, type MyFarms } from "./farm-records";
-import { createFarm as createFarmOnServer, joinFarm as joinFarmOnServer, type FarmAnswer, type FarmErrorCode } from "./farm-requests";
+import { chooseFarm, createFarm as createFarmOnPhone, farmTables, readMyFarms, type Farm, type MyFarms } from "./farm-records";
+import { joinFarm as joinFarmOnServer, type FarmAnswer, type FarmErrorCode } from "./farm-requests";
 
 export type { Farm, FarmRole } from "./farm-records";
 export type { FarmErrorCode } from "./farm-requests";
@@ -31,7 +32,9 @@ type FarmContextValue = {
   status: FarmStatus;
   // null until the user has created or joined a farm.
   farm: Farm | null;
-  // Both need a connection, and both open the app on the farm when they succeed.
+  // Both open the app on the farm when they succeed. A farm is created on
+  // this phone, with or without a connection, and sent when there is one.
+  // Joining needs a connection: the code is the server's to check.
   createFarm: (name: string) => Promise<FarmResult>;
   joinFarm: (code: string) => Promise<FarmResult>;
   // Asks the server again, after "unknown".
@@ -56,6 +59,8 @@ export function FarmProvider({ children }: { children: ReactNode }) {
   const { syncing, lastResult, syncNow, syncAfterChange } = useSync();
   const userId = user?.id ?? null;
   const [species, setSpecies] = useState<SpeciesFilter>("all");
+  // The farm that is being created, if one is: see createFarm.
+  const creating = useRef<Promise<FarmResult> | null>(null);
 
   const mine = useLocalQuery(
     farmTables,
@@ -77,7 +82,7 @@ export function FarmProvider({ children }: { children: ReactNode }) {
     status = !syncing && lastResult && !lastResult.ok ? "unknown" : "loading";
   }
 
-  // After the server has created or joined the farm: bring it to the phone, and open on it.
+  // After the server has let this person into a farm: bring it to the phone, and open on it.
   const openOn = async (answer: FarmAnswer): Promise<FarmResult> => {
     if (!userId) {
       return { ok: false, error: "unknown" };
@@ -95,8 +100,33 @@ export function FarmProvider({ children }: { children: ReactNode }) {
     return (await readMyFarms(database, userId)).farm ? { ok: true } : { ok: false, error: "unknown" };
   };
 
-  const createFarm = async (name: string): Promise<FarmResult> =>
-    userId ? openOn(await createFarmOnServer(userId, name)) : { ok: false, error: "unknown" };
+  // The farm is written on this phone, under an id made here, and is on screen
+  // when this ends. The sync sends it, which nobody waits for: without a
+  // connection it goes later, and the same id cannot make a second farm.
+  const createOnPhone = async (ownerId: string, name: string): Promise<FarmResult> => {
+    try {
+      if (!(await createFarmOnPhone(database, { id: newId(), name, ownerId }))) {
+        return { ok: false, error: "unknown" };
+      }
+    } catch {
+      // The phone could not write it.
+      return { ok: false, error: "unknown" };
+    }
+    await mine.reload();
+    void syncAfterChange();
+    return { ok: true };
+  };
+
+  const createFarm = (name: string): Promise<FarmResult> => {
+    if (!userId) {
+      return Promise.resolve({ ok: false, error: "unknown" });
+    }
+    // A second press while the first is being written gets the answer of the first: one farm, not two.
+    creating.current ??= createOnPhone(userId, name).finally(() => {
+      creating.current = null;
+    });
+    return creating.current;
+  };
 
   const joinFarm = async (code: string): Promise<FarmResult> =>
     userId ? openOn(await joinFarmOnServer(userId, code)) : { ok: false, error: "unknown" };

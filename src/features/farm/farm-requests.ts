@@ -42,45 +42,9 @@ export async function loadMyFarms(userId: string, { retry }: { retry: boolean })
   return { ok: true, farms };
 }
 
-// Creates the farm of this user, who becomes its owner.
-export async function createFarm(userId: string, name: string): Promise<FarmAnswer> {
-  // On a bad connection the farm may already exist: an earlier try reached the
-  // server and only its answer was lost. Trying again must not make a second one.
-  const existing = await loadMyFarms(userId, { retry: false });
-  if (!existing.ok) {
-    return existing;
-  }
-  const owned = existing.farms.find((farm) => farm.role === "owner");
-  if (owned) {
-    return { ok: true, farm: await renamed(owned, name) };
-  }
-
-  const limit = withPatience();
-  // The server sets the owner (the signed-in user) and adds them to the members.
-  const { data, error, status } = await supabase
-    .from("farms")
-    .insert({ name })
-    .select("id, name")
-    .abortSignal(limit.signal)
-    .single();
-  limit.done();
-  if (error) {
-    return failure(status);
-  }
-  return { ok: true, farm: { id: data.id, name: data.name, role: "owner" } };
-}
-
-// Gives the farm the name that was just typed, if it has another one. A farm
-// that keeps its first name is not a failure: it can be renamed later.
-async function renamed(farm: Farm, name: string): Promise<Farm> {
-  if (farm.name === name) {
-    return farm;
-  }
-  const limit = withPatience();
-  const { error } = await supabase.from("farms").update({ name }).eq("id", farm.id).abortSignal(limit.signal);
-  limit.done();
-  return error ? farm : { ...farm, name };
-}
+// A farm is not created here: it is written on the phone under an id made
+// there, and the sync sends it (see createFarm in farm-records.ts). Joining a
+// farm is the server's to decide, so it is asked.
 
 // Joins the farm an invitation code belongs to. A code works once.
 export async function joinFarm(userId: string, code: string): Promise<FarmAnswer> {

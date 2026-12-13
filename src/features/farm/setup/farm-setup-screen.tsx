@@ -20,10 +20,8 @@ import {
 } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
+import { longestFarmName } from "../farm-records";
 import { inviteCodeLength, toInviteCode } from "./invite-code";
-
-// The longest name a farm can be given here.
-const longestName = 60;
 
 // A problem with one field is shown under that field. The others are shown
 // above the button of their card.
@@ -32,7 +30,9 @@ type CodeProblem = "codeRequired" | "codeTooShort" | "invalidCode";
 type RequestProblem = "offline" | "unknown";
 
 // Where someone who is signed in and has no farm yet arrives: they create
-// their farm, or join one with the code its owner gave them.
+// their farm, or join one with the code its owner gave them. Creating needs
+// no connection once the server has said that this account has no farm:
+// joining always does.
 export function FarmSetupScreen() {
   const { status } = useFarm();
 
@@ -93,11 +93,12 @@ function SetupForms() {
 
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  // Which of the two requests is on its way. The app leaves this screen by itself when one succeeds.
+  // Which of the two is under way. The app leaves this screen by itself when one succeeds.
   const [sending, setSending] = useState<"create" | "join" | null>(null);
   const [nameProblem, setNameProblem] = useState<NameProblem | null>(null);
   const [codeProblem, setCodeProblem] = useState<CodeProblem | null>(null);
-  const [createProblem, setCreateProblem] = useState<RequestProblem | null>(null);
+  // The phone could not save the farm. A farm needs no connection: it is saved here and sent later.
+  const [notCreated, setNotCreated] = useState(false);
   const [joinProblem, setJoinProblem] = useState<RequestProblem | null>(null);
 
   const create = async () => {
@@ -105,7 +106,7 @@ function SetupForms() {
       return;
     }
     const typedName = name.trim();
-    setCreateProblem(null);
+    setNotCreated(false);
     setNameProblem(typedName === "" ? "nameRequired" : null);
     if (typedName === "") {
       return;
@@ -115,7 +116,7 @@ function SetupForms() {
     const result = await createFarm(typedName);
     if (!result.ok) {
       setSending(null);
-      setCreateProblem(result.error === "offline" ? "offline" : "unknown");
+      setNotCreated(true);
     }
   };
 
@@ -157,19 +158,19 @@ function SetupForms() {
               onChangeText={(text) => {
                 setName(text);
                 setNameProblem(null);
-                setCreateProblem(null);
+                setNotCreated(false);
               }}
               placeholder={t("create.namePlaceholder")}
               error={nameProblem ? t(`errors.${nameProblem}`) : undefined}
               editable={!sending}
-              maxLength={longestName}
+              maxLength={longestFarmName}
               autoCapitalize="words"
               autoCorrect={false}
               autoComplete="off"
               returnKeyType="done"
               onSubmitEditing={create}
             />
-            {createProblem ? <RequestBanner problem={createProblem} /> : null}
+            {notCreated ? <RequestBanner problem="unknown" /> : null}
             <Button
               label={t("create.button")}
               loading={sending === "create"}

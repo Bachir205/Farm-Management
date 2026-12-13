@@ -1,7 +1,8 @@
 // Checks what the screens read about the farm and its people in the phone's
 // database, on a real SQLite (Node's own): which farm the app opens on, when
-// "no farm" is known and when it is only not known yet, the order of the
-// people, and what the owner changes about them before the server knows.
+// "no farm" is known and when it is only not known yet, a farm created on the
+// phone, the order of the people, and what the owner changes about them before
+// the server knows.
 // Run with: npm run test:local
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
@@ -11,8 +12,11 @@ import { createLocalDatabase } from "../../lib/db/local-database.ts";
 import { migrate } from "../../lib/db/migrate.ts";
 import { localSchema } from "../../lib/db/schema.ts";
 import { openNodeDatabase } from "../../lib/db/testing/node-sqlite.mjs";
+import { countWaiting } from "../../lib/sync/local-changes.ts";
 import { pullAccount } from "../../lib/sync/pull.ts";
-import { chooseFarm, farmTables, readMyFarms } from "./farm-records.ts";
+import { syncAccount } from "../../lib/sync/sync.ts";
+import { changesFor, newServer, pagesFor, phoneRows, serverRows } from "../../lib/sync/testing/phone-and-server.mjs";
+import { chooseFarm, createFarm, farmTables, longestFarmName, readMyFarms } from "./farm-records.ts";
 import { membersTables, readMembers, removeMember, renameMember, undoMemberChange } from "./members/members-records.ts";
 
 const awa = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -211,6 +215,116 @@ describe("the farm the app opens on", () => {
     assert.deepEqual(await Promise.all(readings), [{ farm: null, asked: false }]);
     assert.equal(await belongsTo(database, awa), false);
     assert.equal((await database.first("select count(*) as count from local_meta")).count, 0, "nothing says whose the phone was");
+  });
+});
+
+describe("a farm created on this phone", () => {
+  const noon = "2026-12-13T12:00:00.000Z";
+  // Someone the server has answered about: they have no farm.
+  async function openWithoutFarm() {
+    const database = await openPhone();
+    await pullAccount(database, serverWithNothing, awa);
+    assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: true });
+    return database;
+  }
+
+  test("is the person's own at once: the app opens on it, its owner is in its people, and it waits to be sent", async () => {
+    const database = await openWithoutFarm();
+    let told = 0;
+    database.onChange(farmTables, () => {
+      told += 1;
+    });
+
+    assert.equal(await createFarm(database, { id: baobab, name: "  Baobab Farm  ", ownerId: awa, at: noon }), true);
+
+    assert.equal(told, 1, "the screens are told once, when all of it is written");
+    assert.deepEqual((await readMyFarms(database, awa)).farm, { id: baobab, name: "Baobab Farm", role: "owner" }, "without the spaces typed around the name");
+    assert.deepEqual(await readMembers(database, baobab), [{ userId: awa, role: "owner", name: null, refused: false }]);
+    assert.deepEqual(await database.first("select owner_id, created_at, updated_at, deleted_at, local_state from farms where id = ?", [baobab]), {
+      owner_id: awa,
+      created_at: noon,
+      updated_at: null,
+      deleted_at: null,
+      local_state: "pending",
+    });
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 1, refused: 0 });
+
+    // Closed and opened again without a connection: it is still there.
+    assert.deepEqual((await readMyFarms(database, awa)).farm, { id: baobab, name: "Baobab Farm", role: "owner" });
+  });
+
+  test("without a moment given, it is made now by the phone's clock", async () => {
+    const database = await openWithoutFarm();
+    await createFarm(database, { id: baobab, name: "Baobab Farm", ownerId: awa });
+
+    const madeAt = (await database.first("select created_at from farms where id = ?", [baobab])).created_at;
+    assert.match(madeAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.ok(Math.abs(Date.parse(madeAt) - Date.now()) < 5000);
+  });
+
+  test("the app opens on the farm that was just made, also for someone who is in another one", async () => {
+    const database = await openPhone();
+    await addFarm(database, { id: niayes, name: "Ferme des Niayes" });
+    await addMember(database, { farmId: niayes, userId: awa, role: "worker", name: "Awa", joined: 2 });
+    assert.equal((await readMyFarms(database, awa)).farm.name, "Ferme des Niayes");
+
+    await createFarm(database, { id: baobab, name: "Baobab Farm", ownerId: awa, at: noon });
+
+    assert.deepEqual((await readMyFarms(database, awa)).farm, { id: baobab, name: "Baobab Farm", role: "owner" });
+  });
+
+  test("a name the server would refuse is not written", async () => {
+    const database = await openWithoutFarm();
+
+    for (const name of ["", "   ", "B".repeat(longestFarmName + 1)]) {
+      await assert.rejects(createFarm(database, { id: baobab, name, ownerId: awa }), /1 to 60 characters/, JSON.stringify(name));
+    }
+    assert.equal((await database.first("select count(*) as count from farms")).count, 0);
+    assert.equal((await database.first("select count(*) as count from farm_members")).count, 0);
+
+    // The longest name, counted in characters as the server counts them.
+    const longest = "é".repeat(longestFarmName - 1) + "🐑";
+    assert.equal(await createFarm(database, { id: baobab, name: longest, ownerId: awa }), true);
+    assert.equal((await readMyFarms(database, awa)).farm.name, longest);
+  });
+
+  test("nothing is written on a phone that is not this person's", async () => {
+    const database = await openWithoutFarm();
+
+    // Moussa signs in, and presses before his first run of the sync has made the phone his.
+    assert.equal(await createFarm(database, { id: baobab, name: "Baobab Farm", ownerId: moussa }), false);
+    // Awa has signed out.
+    await forgetAccount(database);
+    assert.equal(await createFarm(database, { id: baobab, name: "Baobab Farm", ownerId: awa }), false);
+
+    assert.equal((await database.first("select count(*) as count from farms")).count, 0);
+    assert.equal((await database.first("select count(*) as count from farm_members")).count, 0);
+    assert.equal((await database.first("select count(*) as count from local_meta")).count, 0);
+  });
+
+  test("the sync sends it: the server has the farm under the phone's id, with its owner, and the phone has the server's rows", async () => {
+    const server = await newServer();
+    const database = await openPhone();
+    const calls = { fetchPage: pagesFor(server, awa), sendChange: changesFor(server, awa) };
+    assert.deepEqual(await syncAccount(database, calls, awa), { ok: true });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: true });
+
+    await createFarm(database, { id: baobab, name: "Baobab Farm", ownerId: awa });
+    const before = await readMyFarms(database, awa);
+    assert.deepEqual(await syncAccount(database, calls, awa), { ok: true });
+
+    const farms = await serverRows(server, "farms");
+    assert.deepEqual(
+      farms.map((farm) => [farm.id, farm.name, farm.owner_id]),
+      [[baobab, "Baobab Farm", awa]],
+    );
+    assert.deepEqual(await phoneRows(database, "farms"), farms);
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 0, refused: 0 });
+    assert.deepEqual((await readMyFarms(database, awa)).farm, before.farm, "nothing changes for the screens");
+    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "owner" }, asked: true });
+    assert.deepEqual(await readMembers(database, baobab), [{ userId: awa, role: "owner", name: null, refused: false }]);
+    await server.close();
   });
 });
 
