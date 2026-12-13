@@ -14,7 +14,7 @@ import { addExpectedRow, addRow, changeRow, countWaiting, dropChanges, forgetUnl
 import { pullAccount, pullClaimed } from "./pull.ts";
 import { answerOfFailure, noSuchRow, pushChanges } from "./push.ts";
 import { isMadeHere } from "./rows.ts";
-import { syncAccount } from "./sync.ts";
+import { lastSyncOf, lastSyncTables, syncAccount } from "./sync.ts";
 import { pushedTables, syncedTables } from "./tables.ts";
 import {
   changesFor,
@@ -710,6 +710,98 @@ describe("one whole run of the sync", () => {
     assert.deepEqual(await pullClaimed(database, pages.call, userA), { ok: false, error: "stopped" });
     assert.equal(await belongsTo(database, userA), false);
     assert.deepEqual(await phoneRows(database, "farm_members"), []);
+    await server.close();
+  });
+
+  test("a run that went through leaves its moment, and a run that failed does not move it", async () => {
+    const { server, database, moussa, awa } = await farmWithWorkers();
+    const { pages, changes, calls } = serverFor(server, userA);
+    const heard = listenTo(database, lastSyncTables);
+    const at = (moment) => ({ now: () => moment });
+    const later = "2026-12-13T13:00:00.000Z";
+
+    // The reading that filled this phone was not a whole run.
+    assert.equal(await lastSyncOf(database, userA), null);
+
+    assert.deepEqual(await syncAccount(database, calls, userA, at(noon)), { ok: true });
+    assert.equal(await lastSyncOf(database, userA), noon);
+    assert.deepEqual(heard, { local_meta: 1 }, "the screen that shows it is told");
+
+    // No connection for the sending: the run ends there.
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    changes.answerInstead(() => ({ ok: false, error: "offline" }));
+    assert.deepEqual(await syncAccount(database, calls, userA, at(later)), { ok: false, error: "offline" });
+    assert.equal(await lastSyncOf(database, userA), noon);
+
+    // An error of the server on the change: the reading went through, the run did not.
+    changes.answerInstead(() => ({ ok: false, error: "unknown" }));
+    assert.deepEqual(await syncAccount(database, calls, userA, at(later)), { ok: false, error: "unknown" });
+    assert.equal(await lastSyncOf(database, userA), noon);
+
+    // The change goes, the reading does not.
+    changes.answerInstead(null);
+    pages.answerInstead(() => ({ ok: false, error: "offline" }));
+    assert.deepEqual(await syncAccount(database, calls, userA, at(later)), { ok: false, error: "offline" });
+    assert.equal((await onServer(server, userB)).name, "Moussa Diop");
+    assert.equal(await lastSyncOf(database, userA), noon);
+    assert.deepEqual(heard, { local_meta: 1 });
+
+    // A change the server refuses waits for the person, not for a connection: the run went through.
+    pages.answerInstead(null);
+    await changeRow(database, "farm_members", awa, { name: "A".repeat(61) });
+    assert.deepEqual(await syncAccount(database, calls, userA, at(later)), { ok: true });
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 1 });
+    assert.equal(await lastSyncOf(database, userA), later);
+    assert.deepEqual(heard, { local_meta: 2 });
+
+    // Nobody else reads it, and it leaves the phone with the account.
+    assert.equal(await lastSyncOf(database, userB), null);
+    await forgetAccount(database);
+    assert.equal(await lastSyncOf(database, userA), null);
+    await server.close();
+  });
+
+  test("without a clock handed in, the moment is now, by the phone's clock", async () => {
+    const { server, database } = await farmWithWorkers();
+    const before = Date.now();
+
+    assert.deepEqual(await syncAccount(database, serverFor(server, userA).calls, userA), { ok: true });
+
+    const moment = await lastSyncOf(database, userA);
+    assert.match(moment, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.ok(Date.parse(moment) >= before && Date.parse(moment) <= Date.now(), moment);
+    await server.close();
+  });
+
+  test("signed out at the very end, a run leaves no moment on the phone", async () => {
+    const { server, database } = await farmWithWorkers();
+    const { calls } = serverFor(server, userA);
+
+    // How many pieces of work a whole run is, on this phone: the last one notes the moment.
+    let transactions = 0;
+    let signOutAfter = Infinity;
+    const phone = {
+      ...database,
+      inOneTransaction: async (work) => {
+        const result = await database.inOneTransaction(work);
+        transactions += 1;
+        if (transactions === signOutAfter) {
+          await forgetAccount(database);
+        }
+        return result;
+      },
+    };
+    assert.deepEqual(await syncAccount(phone, calls, userA), { ok: true });
+    const wholeRun = transactions;
+
+    // The same run again, and the account signs out when everything is read.
+    transactions = 0;
+    signOutAfter = wholeRun - 1;
+    assert.deepEqual(await syncAccount(phone, calls, userA), { ok: false, error: "stopped" });
+
+    assert.equal(transactions, wholeRun, "the run went as far as its last piece of work");
+    assert.equal((await database.first("select count(*) as count from local_meta")).count, 0, "which wrote nothing");
+    assert.equal(await lastSyncOf(database, userA), null);
     await server.close();
   });
 });
