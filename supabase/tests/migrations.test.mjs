@@ -6,27 +6,18 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { createDatabase, listMigrationFiles, migrationsFolder, projectDefaults, userA, userB, userC, userD } from "./server-database.mjs";
-
-// Runs the work inside one transaction as a signed-in user (or as anon), like one API request.
-async function asRole(db, role, userId, work) {
-  await db.exec("begin");
-  try {
-    await db.exec(`set local role ${role}`);
-    await db.query("select set_config('request.jwt.claim.sub', $1, true)", [userId ?? ""]);
-    const result = await work(db);
-    await db.exec("commit");
-    return { ok: true, result };
-  } catch (error) {
-    try {
-      await db.exec("rollback");
-    } catch {
-      // The transaction already ended when the commit failed.
-    }
-    return { ok: false, error: error.message };
-  }
-}
-const asUser = (db, userId, work) => asRole(db, "authenticated", userId, work);
+import {
+  asRole,
+  asUser,
+  createDatabase,
+  listMigrationFiles,
+  migrationsFolder,
+  projectDefaults,
+  userA,
+  userB,
+  userC,
+  userD,
+} from "./server-database.mjs";
 
 let failures = 0;
 function check(label, condition, detail = "") {

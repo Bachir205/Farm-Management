@@ -74,3 +74,23 @@ export async function createDatabase(migrationFiles, defaultsSql) {
   );
   return db;
 }
+
+// Runs the work inside one transaction as a signed-in user (or as anon), like one API request.
+export async function asRole(db, role, userId, work) {
+  await db.exec("begin");
+  try {
+    await db.exec(`set local role ${role}`);
+    await db.query("select set_config('request.jwt.claim.sub', $1, true)", [userId ?? ""]);
+    const result = await work(db);
+    await db.exec("commit");
+    return { ok: true, result };
+  } catch (error) {
+    try {
+      await db.exec("rollback");
+    } catch {
+      // The transaction already ended when the commit failed.
+    }
+    return { ok: false, error: error.message };
+  }
+}
+export const asUser = (db, userId, work) => asRole(db, "authenticated", userId, work);
