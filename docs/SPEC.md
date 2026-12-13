@@ -39,9 +39,10 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 - If two people change the same value of a record, the last change to reach the server wins.
 - The server can refuse a change (a tag number already used, a deleted parent). The app keeps the change, marks it "to fix" and tells the user. One refused row must not block the others.
 - A failure that says nothing about the record (no connection, a server error, a session to renew) refuses nothing: the change waits and is sent again. While something waits the app tries again by itself, less and less often, a minute apart at most.
+- The settings tell when the phone was last in step with the server: the last time everything could be sent and read. The phone keeps that moment, also through a restart, and it goes with the rest when the account signs out. "Sync now" asks the server at once.
 - Signing out with changes that could not be sent asks first: they would be lost.
 - A successful run can still leave work for the next one, such as a new row changed after its first sending. The phone keeps trying while changes wait, whatever the last answer was.
-- Home says "Up to date" only after a successful run with no waiting or refused changes. All farm screens show when changes are being sent or waiting and when the phone is offline, even with nothing to send. A tap on a warning tries again. A server error is not called a lost connection.
+- Home and the settings say "Up to date" only after a successful run with no waiting or refused changes. All farm screens show when changes are being sent or waiting and when the phone is offline, even with nothing to send. A tap on a warning tries again. A server error is not called a lost connection.
 - A refusal stays visible while other changes go through. The owner can undo a refused change to a worker in Members. If the server refused a new farm, its owner can keep it on the phone or confirm removing that local copy. Only an unaccepted farm with no other records can be taken back this way.
 - Photos taken offline are uploaded on the next sync.
 

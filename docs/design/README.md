@@ -16,6 +16,7 @@ Mockups for the mobile app. They guide the React Native screens: the structure, 
 | `screenshots/en`, `screenshots/fr` | PNG of every screen in both languages, plus `overview-en.png`, `overview-fr.png` and `components.png`. |
 | `screenshots/app-ui-kit.png` | The components as built in the app (`src/lib/ui`), taken from the development screen `/dev/kit`. |
 | `screenshots/app-members.png` | The Farm tab and the members screen as built in the app, with a name being corrected and a change that waits for a connection. They have no mockup of their own. |
+| `screenshots/app-settings.png` | The settings as built in the app: up to date, an hour after the last sync, after a "Sync now" without a connection, the question before signing out with a change that was not sent, and in French. They have no mockup of their own. |
 
 ## Principles
 
@@ -36,7 +37,8 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - **+:** a sheet with the actions for the current species (weight, vaccine or treatment, new sheep, mating, birth, weigh several) and for the farm (feeding, expense, income).
 - **Tasks:** every reminder in one list (late, today, this week). A task for several animals opens a checklist: ticking an animal records the event on its own card. The badge counts what is late or due today.
 - **Farm:** feed, equipment, cleaning, finance, reports, members and settings. A part that is not built yet is shown dimmed, with "Soon". Money is the owner's business: a worker's Farm tab has no Finance.
-- **A screen opened from another one** (Members, from the Farm tab) has a back button and its title in the middle, with the name of what it belongs to under it. The bottom navigation stays, and pressing its tab again leads back to the tab's own screen.
+- **A screen opened from another one** (Members and Settings, from the Farm tab) has a back button and its title in the middle. What belongs to the farm has the farm's name under it. The bottom navigation stays, and pressing its tab again leads back to the tab's own screen.
+- **Settings** are one row under the tiles of the Farm tab. They hold what belongs to the person and the phone, not to the farm: the language, when the phone last synced with "Sync now", the account and "Sign out".
 
 ### Herd level and animal level
 
@@ -50,7 +52,8 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 ## Rules that apply everywhere
 
 - **Species switcher:** always the same segmented control, directly under the header. Farm-level screens (Home, Tasks, Feed, Finance) have **All**, which is the default. Animals has no **All**, because a list shows one species. The switcher filters the whole screen. Items that belong to no species (shared feed, equipment, cleaning) show under every choice.
-- **Sync state:** only Home has the quiet green "Up to date" pill, after a successful check with nothing waiting or refused. Under the header of each farm screen, a neutral banner counts changes being sent or waiting. It stays in view as the list scrolls. An orange warning says when the phone is offline, even with no changes, or when the server could not complete the sync. Press it to try again. A refusal has its own red banner at the start of the list, even while the next change is being sent. The time of the last sync and "Sync now" belong in Settings when it is built.
+- **Sync state:** only Home and the settings have the quiet green "Up to date" pill, after a successful check with nothing waiting or refused. Under the header of each farm screen, a neutral banner counts changes being sent or waiting. It stays in view as the list scrolls. An orange warning says when the phone is offline, even with no changes, or when the server could not complete the sync. Press it to try again. A refusal has its own red banner at the start of the list, even while the next change is being sent.
+- **Last sync:** the settings tell when everything was last sent and read, in words that stay right while the screen is open: "Just now", then the minutes for an hour ("12 minutes ago"), then the day and the time as the language writes them ("Today at 2:32 PM", "Yesterday at 2:32 PM", "December 13 at 2:32 PM"; "Aujourd'hui à 14:32" in French). "Sync now" is the main button of that card. When it could not sync, it says why just above the button, in orange like the banner: nothing is lost.
 - **Withdrawal period:** an animal that must not be sold shows it in red on its row in the list and at the top of its profile, not only on the health screen.
 - **Money:** the result has its own line with a sign, an icon and a label ("Profit" in green, "Loss" in red). Income and expenses sit below. Amounts never share a line with a third number, so large FCFA figures fit.
 - **Green fills** are kept for the main action and for selection, not for information cards.
@@ -67,7 +70,7 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - **A change is saved on the phone first**, and so is what is created there (a farm). It shows at once, with or without a connection. The first-day checklist explains this. If the server refuses a change to a worker, the banner leads to Members, where the row says so in red and offers to undo it. For a refused farm the owner can keep it or confirm removing the local copy.
 - **Signing out with changes that could not be sent** asks first, where the "Sign out" button was: "Stay signed in" (soft) or "Sign out anyway" (red).
 - **What a press makes appear** (a new code, a question) is scrolled into view by itself, also on a small screen.
-- **Language button:** with two languages, the button on the sign-in screen names the other language in that language ("Français" on the English screen). One tap switches and the choice is remembered. The mockup shows a menu instead, which is for the day there are more languages.
+- **Language button:** with two languages, the button on the sign-in screen names the other language in that language ("Français" on the English screen). One tap switches and the choice is remembered. The mockup shows a menu instead, which is for the day there are more languages. In the settings both languages show side by side, each under its own name, and the one in use is selected.
 
 ## Tokens
 
@@ -129,6 +132,7 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 | Feed | `mockups/feed.html` | Farm stock with days left, cost per animal, last feeding |
 | Farm | `mockups/farm.html` | Shared modules, reports, members, settings |
 | Members | no mockup, see `screenshots/app-members.png` | Who is in the farm. The owner invites a worker by name, shares or cancels the code, corrects a worker's name, removes a worker |
+| Settings | no mockup, see `screenshots/app-settings.png` | The language, when the phone last synced with "Sync now", the account and "Sign out" |
 | The app cannot open its data | no mockup, an empty state of the kit in the middle of the screen | Shown in place of the whole app when the phone's database cannot be opened: what to do and "Try again", or "Update the app" when the data was saved by a newer version |
 
 ## Changes from the first mockups
@@ -145,5 +149,5 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - The mockups show the phone's status bar and gesture bar, and screens scroll under a fixed action bar.
 - Create or join a farm also names the account that is signed in and offers to sign out, so nobody is held there with the wrong account. While the app asks the server whether the account already has a farm it shows a short wait. If it cannot ask, it says so and offers to try again: it does not offer to create a farm, which could give a second farm to someone who has one. Once the server has said that the account has no farm, creating one needs no connection: Home opens on it at once, and its banner says that the farm has not been sent yet.
 - The invitation code is written in the app's own font, bold and spaced out, where the mockup used a second, typewriter font.
-- The Farm tab has no settings list yet: the account and "Sign out" sit under its tiles for now. Its header has no farm switcher.
+- The Farm tab has one row under its tiles where the mockup lists the settings. It opens a screen of its own, built from the components: the language as a choice of two, the last sync with "Sync now", then the account and "Sign out". Notifications are not there yet. The header of the Farm tab has no farm switcher.
 - Members was only a tile in the mockups. Its screen was built from the components: a card to invite a worker by name, the codes that were not used yet (with "Share" and "Cancel code"), then the people of the farm, each worker with a pencil to correct the name and "Remove". A worker sees the people only.

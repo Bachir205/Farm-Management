@@ -28,7 +28,7 @@ When a screen is built, link it where the app already announces it: its action i
 ### App shell
 - [x] i18n (fr, en): phone language at first start, French as the fallback, translation keys checked by TypeScript
 - [x] Language chosen in the app and remembered on the phone, with a button on the sign-in screen
-- [ ] Language switch in the settings, when that screen exists
+- [x] Language switch in the settings: both languages side by side, each under its own name. One press changes every screen, and the choice is kept on the phone
 - [x] Design tokens in the styling setup: colours, Inter font in four weights, text sizes, 4 px spacing
 - [x] Base UI kit: icons, text, chip, badge, row, card, number card, banner, segmented control, tabs, text field, button, icon button, action bar, screen and its header, empty state, progress bar, checkbox (preview at `/dev/kit` in development)
 - [x] Bottom navigation (Home, Animals, +, Tasks, Farm) with the quick add sheet. Animals and Tasks show a placeholder, and the actions of the sheet stay disabled, until their screens exist
@@ -36,10 +36,11 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] `useFarm`: the farm of whoever is signed in and the species the user looks at. The farm is remembered on the phone, so the app opens on it without a connection
 - [x] Supabase client and `useAuth`: who is signed in, sign in, create account, sign out. A user who signed in once stays signed in without a connection, and signing out works offline too
 - [ ] Contexts and custom hooks: `useSync`, `useNotifications` (`useSync` exists: it sends what was changed on the phone and brings the server's rows)
-- [x] Sign in and create account: the screen with a message for each error, in both languages. The app opens on it when nobody is signed in, and "Sign out" is on the Farm tab for now
+- [x] Sign in and create account: the screen with a message for each error, in both languages. The app opens on it when nobody is signed in, and "Sign out" is in the settings
 - [x] Forms with the keyboard open: the field being typed in and the button stay above the keyboard. Checked on an Android emulator with the sign-in screen: three screen sizes, swipe and three-button navigation, large text, both languages
 - [x] Create a farm or join one with a code: the screen someone without a farm arrives on after signing in. Pressing "Create" twice on a bad connection makes one farm, not two. The first step of the checklist is ticked. Checked on the web build and on an Android emulator, against the real project
-- [x] Farm tab: the parts of the farm as tiles. Only Members opens for now, the others are dimmed until they are built, and a worker has no Finance. The account and "Sign out" stay there until the settings exist
+- [x] Farm tab: the parts of the farm as tiles. Only Members opens for now, the others are dimmed until they are built, and a worker has no Finance. A row under the tiles opens the settings
+- [x] Settings, opened from the Farm tab: the language, when the phone last synced with "Sync now", the account and "Sign out", which still asks before it loses a change that was not sent. The same for an owner and a worker. Checked on the web build and on an Android emulator, against the real project
 
 ### Device build and push (done early, while the app is still small)
 - [ ] Create the Firebase project (Android app, FCM V1 credentials, App Distribution)
@@ -55,7 +56,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Sync engine, pull: pages ordered by `(updated_at, id)`, cursor stored as text exactly as the server returned it. Each pull starts half a minute before its cursor, for the rows that show up late. The farm and its members are read from the phone, so the app opens on the farm and lists its people without a connection, and a worker who is removed loses the farm at the next pull. Checked against the real project, on the web build and on an Android emulator
 - [x] Signing out with changes still waiting: the app first tries to send them, then asks before it throws them away ("Stay signed in" or "Sign out anyway"). Signing out empties the local database, and so does another account signing in on the phone
 - [x] Sync state in the UI: "Up to date" on Home and a note on the first-day checklist. All farm screens show sending, waiting, offline and refused changes. Tap a warning to try again or review a refusal. Changes still waiting at the end of a successful run are retried too
-- [ ] Settings: "Sync now" and the time of the last successful sync
+- [x] Settings: "Sync now" and the time of the last successful sync. The phone keeps the moment of the last run in which everything could be sent and read, so it is still told after a restart without a connection: "Just now", the minutes for an hour, then the day and the time. A sync that could not go through says why beside the button
 
 ### Members
 - [x] Members: the owner invites a worker by name with a code, shares or cancels the code, sees who is in the farm and removes a worker. A worker sees the list only. Pressing "Create a code" twice on a bad connection makes one code. The step "Invite a worker" of the checklist opens the screen and is ticked once a code exists. Checked on the web build and on an Android emulator, against the real project
