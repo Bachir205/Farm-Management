@@ -107,6 +107,77 @@ describe("the farm the app opens on", () => {
     assert.equal((await readMyFarms(database, awa)).farm, null);
   });
 
+  // The rows of one farm as the server gives them, and a server that answers
+  // the readings of the sync from them: the person's memberships, then the
+  // farm, then its people. `reachable` can cut the connection for some of them.
+  const membershipOf = (farmId, { deletedAt = null } = {}) => ({
+    farm_id: farmId,
+    user_id: awa,
+    role: "owner",
+    name: null,
+    created_at: day(1),
+    updated_at: day(2),
+    deleted_at: deletedAt,
+  });
+  const farmCalled = (id, name, { deletedAt = null } = {}) => ({ id, name, owner_id: awa, created_at: day(1), updated_at: day(2), deleted_at: deletedAt });
+  const serverWith = ({ memberships, farms }, reachable = () => true) =>
+    async ({ feed }) => {
+      if (!reachable(feed)) {
+        return { ok: false, error: "offline" };
+      }
+      if (feed.table === "farms") {
+        return { ok: true, rows: farms.filter((farm) => farm.id === feed.scope.value) };
+      }
+      return { ok: true, rows: memberships.filter((membership) => membership[feed.scope.column] === feed.scope.value) };
+    };
+  const isTheirMemberships = (feed) => feed.table === "farm_members" && feed.scope.column === "user_id";
+
+  test("a farm the phone has heard of and not received yet is not \"no farm\"", async () => {
+    const database = await openPhone();
+    const onServer = { memberships: [membershipOf(baobab)], farms: [farmCalled(baobab, "Baobab Farm")] };
+
+    // Someone who has a farm signs in on a new phone, and the connection drops
+    // between the answer about their memberships and the farm itself.
+    assert.deepEqual(await pullAccount(database, serverWith(onServer, isTheirMemberships), awa), { ok: false, error: "offline" });
+    assert.equal((await database.first("select count(*) as count from farm_members")).count, 1, "the membership arrived");
+    assert.deepEqual(
+      await readMyFarms(database, awa),
+      { farm: null, asked: false },
+      "the phone knows of a farm it does not have: it must not offer to create one",
+    );
+
+    // The connection is back: the farm arrives.
+    assert.deepEqual(await pullAccount(database, serverWith(onServer), awa), { ok: true });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "owner" }, asked: true });
+  });
+
+  test("with two farms, the one that arrived opens while the other is still on its way", async () => {
+    const database = await openPhone();
+    const onServer = {
+      memberships: [membershipOf(baobab), { ...membershipOf(niayes), role: "worker", name: "Awa", created_at: day(5) }],
+      farms: [farmCalled(baobab, "Baobab Farm"), farmCalled(niayes, "Ferme des Niayes")],
+    };
+
+    // The connection drops after the first farm.
+    const untilTheSecondFarm = (feed) => feed.scope.value !== niayes;
+    assert.deepEqual(await pullAccount(database, serverWith(onServer, untilTheSecondFarm), awa), { ok: false, error: "offline" });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "owner" }, asked: false });
+  });
+
+  test("a farm that was asked for and is gone, or left, is \"no farm\"", async () => {
+    // Its owner has deleted it: the farm arrives, marked as deleted.
+    const deleted = await openPhone();
+    const gone = { memberships: [membershipOf(baobab)], farms: [farmCalled(baobab, "Baobab Farm", { deletedAt: day(9) })] };
+    assert.deepEqual(await pullAccount(deleted, serverWith(gone), awa), { ok: true });
+    assert.deepEqual(await readMyFarms(deleted, awa), { farm: null, asked: true });
+
+    // The membership has ended: the phone does not even ask for that farm.
+    const left = await openPhone();
+    const ended = { memberships: [membershipOf(baobab, { deletedAt: day(8) })], farms: [farmCalled(baobab, "Baobab Farm")] };
+    assert.deepEqual(await pullAccount(left, serverWith(ended), awa), { ok: true });
+    assert.deepEqual(await readMyFarms(left, awa), { farm: null, asked: true });
+  });
+
   test("what another account left on the phone is not shown, and a reading takes nothing over", async () => {
     const database = await openPhone(awa);
     await addFarm(database, { id: baobab, name: "Baobab Farm" });

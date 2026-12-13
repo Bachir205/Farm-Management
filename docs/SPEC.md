@@ -33,6 +33,7 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 - The push sends one changed record at a time, with only the values the phone changed: what someone else changed in the rest of the record is kept. The server answers with the record as it now is, and the phone takes it.
 - A value the phone has changed and not yet sent is never overwritten by a pull: the pull brings the rest of the record.
 - The phone holds the data of one account. Signing out removes it from the phone, and so does another account signing in. A worker who is removed from a farm loses its data at the next pull.
+- Someone who signs in on a new phone is only told "no farm" once the server has answered for their memberships and for each farm they belong to. If the connection drops in between, the app says it could not check: it never offers to create a farm to someone who has one.
 - If two people change the same value of a record, the last change to reach the server wins.
 - The server can refuse a change (a tag number already used, a deleted parent). The app keeps the change, marks it "to fix" and tells the user. One refused row must not block the others.
 - A failure that says nothing about the record (no connection, a server error, a session to renew) refuses nothing: the change waits and is sent again. While something waits the app tries again by itself, less and less often, a minute apart at most.

@@ -3,11 +3,11 @@
 // Like every "...-records.ts" file, this one is run by the tests in Node on a
 // real SQLite: it imports types with "import type", and values from files
 // named by their path with the ".ts" at the end (see src/lib/sync/tables.ts).
-import type { LocalDatabase } from "@/lib/db/local-database";
+import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { belongsTo } from "../../lib/db/account.ts";
 import { wasPulled } from "../../lib/sync/pull.ts";
-import { membershipsOf } from "../../lib/sync/tables.ts";
+import { feedsOfFarm, membershipsOf } from "../../lib/sync/tables.ts";
 
 export type FarmRole = "owner" | "worker";
 
@@ -22,8 +22,9 @@ export type MyFarms = {
   // The farm the app is on: the one chosen on this phone if the person still
   // belongs to it, else their first one. null when they have none.
   farm: Farm | null;
-  // True once the server has said which farms this person has. Before that,
-  // "none on this phone" only means that it is not known yet.
+  // True once the server has said which farms this person has, and has been
+  // asked for each of them. Before that, "none on this phone" only means that
+  // it is not known yet.
   asked: boolean;
 };
 
@@ -32,6 +33,29 @@ export const farmTables = ["farms", "farm_members", "local_meta", "sync_cursors"
 
 // The row of local_meta that holds the farm this phone is on.
 const currentFarmKey = "current-farm";
+
+// The server answers in several requests: this person's memberships first,
+// then each farm. A connection that drops in between leaves a phone that knows
+// of a farm and does not have it. That is not "no farm": someone who signs in
+// on a new phone with a bad connection must be told that the app could not
+// check, never be offered to create the farm they already have. So the server
+// has only "said" once it has also been asked for the farm of every membership
+// that still holds.
+async function serverHasSaid(calls: DatabaseCalls, userId: string): Promise<boolean> {
+  if (!(await wasPulled(calls, membershipsOf(userId)))) {
+    return false;
+  }
+  const memberships = await calls.all<{ farm_id: string }>("select farm_id from farm_members where user_id = ? and deleted_at is null", [userId]);
+  for (const membership of memberships) {
+    for (const feed of feedsOfFarm(membership.farm_id)) {
+      // The feed that brings the farm itself.
+      if (feed.table === "farms" && !(await wasPulled(calls, feed))) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 export async function readMyFarms(database: LocalDatabase, userId: string): Promise<MyFarms> {
   return database.inOneTransaction(async (transaction) => {
@@ -57,7 +81,7 @@ export async function readMyFarms(database: LocalDatabase, userId: string): Prom
 
     return {
       farm: current ? { id: current.id, name: current.name, role: current.role === "owner" ? "owner" : "worker" } : null,
-      asked: await wasPulled(transaction, membershipsOf(userId)),
+      asked: await serverHasSaid(transaction, userId),
     };
   });
 }
