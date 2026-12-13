@@ -126,6 +126,7 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 | Feed | `mockups/feed.html` | Farm stock with days left, cost per animal, last feeding |
 | Farm | `mockups/farm.html` | Shared modules, reports, members, settings |
 | Members | no mockup, see `screenshots/app-members.png` | Who is in the farm. The owner invites a worker by name, shares or cancels the code, removes a worker |
+| The app cannot open its data | no mockup, an empty state of the kit in the middle of the screen | Shown in place of the whole app when the phone's database cannot be opened: what to do and "Try again", or "Update the app" when the data was saved by a newer version |
 
 ## Changes from the first mockups
 

@@ -49,7 +49,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Distribute the development build with Firebase App Distribution and invite the reviewer
 
 ### Offline
-- [ ] Local SQLite database with its own versioned schema, mirroring the server tables
+- [x] Local SQLite database with its own versioned schema, mirroring the server tables. It opens before the app is drawn and holds the farm and its members for now: each feature adds its own tables as a new version. If it cannot be opened the app says so and offers to try again. Checked on the web build and on an Android emulator
 - [ ] Ids made on the phone for every new row, farms included, so that a farm can be created without a connection (it needs one for now, and the server makes its id)
 - [ ] Sync engine, push: changed rows in dependency order, one refused row must not block the others, refused rows kept as "to fix"
 - [ ] Sync engine, pull: pages ordered by `(updated_at, id)`, cursor stored as text exactly as the server returned it

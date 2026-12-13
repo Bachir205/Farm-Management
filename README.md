@@ -33,10 +33,12 @@ Then scan the QR code with the Expo Go app (Android or iOS), or press `w` for th
 | `npm start` | Start the development server |
 | `npm run lint` | Check the code with ESLint |
 | `npm run typecheck` | Check the types |
-| `npm test` | Run the database checks |
+| `npm test` | Run the checks of the two databases: the server's schema (`npm run test:db`) and the phone's own (`npm run test:local`) |
 | `npm run db:types` | Remake the database types from the linked Supabase project, after a migration |
 
 Copy `.env.example` to `.env` and fill in the two Supabase values. The comments in the file say where to find them. The app does not start without them.
+
+The tests need Node 22.18 or newer: they run the TypeScript files as they are and use Node's own SQLite.
 
 ## Backend
 
@@ -51,13 +53,23 @@ npx supabase db push --remote
 
 The dry run lists the files that would be applied. During development, turn off "Confirm email" in the project (Authentication, Sign In / Providers, Email), so a new account can sign in at once.
 
+## Database on the phone
+
+The app keeps its data in a SQLite database on the phone and opens it before it draws anything. The code is in `src/lib/db/`:
+
+- `schema.ts` lists the versions of the schema as steps. A step that has been released is never edited: a change is a new step at the end, and a phone runs the steps it lacks when the app starts.
+- A table that mirrors a table of the server has the same name, columns and primary key, plus three columns for the sync. `npm test` compares the two and fails when a migration adds a column or a table that the phone does not know.
+- Ids of new rows are made on the phone (`newId()`), so a row can be created without a connection.
+
+On the web the database runs as WebAssembly. The server that hosts the web build must send two headers, as `metro.config.js` does for the development server: `Cross-Origin-Embedder-Policy: credentialless` and `Cross-Origin-Opener-Policy: same-origin`.
+
 ## Repository layout
 
 | Path | Content |
 | --- | --- |
 | `src/app/` | Routes and layouts (Expo Router). The screens themselves live in `src/features/` |
 | `src/features/` | Screens and logic by module: `auth` (who is signed in), `farm` (shared by every species), `shell` (bottom navigation, quick add), then `sheep` |
-| `src/lib/` | Shared code: theme, French and English texts, UI kit, Supabase client, and later the sync |
+| `src/lib/` | Shared code: theme, French and English texts, UI kit, Supabase client, the phone's database (`db/`), and later the sync |
 | `docs/SPEC.md` | What the app does |
 | `docs/TASKS.md` | Roadmap and progress |
 | `docs/design/` | Screen mockups, design tokens and components |
@@ -66,4 +78,4 @@ The dry run lists the files that would be applied. During development, turn off 
 
 ## Status
 
-The Supabase project (schema applied and checked), the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. The app is connected to the backend: a user can create an account, sign in and sign out, and stays signed in without a connection. A new user then creates a farm or joins one with the code its owner gives. The owner invites workers by name from the Farm tab, sees who is in the farm and can remove a worker. The sheep screens come next. Progress is tracked in `docs/TASKS.md`.
+The Supabase project (schema applied and checked), the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. The app is connected to the backend: a user can create an account, sign in and sign out, and stays signed in without a connection. A new user then creates a farm or joins one with the code its owner gives. The owner invites workers by name from the Farm tab, sees who is in the farm and can remove a worker. The phone has its own database, ready for the farm and its members: the sync with the server comes next, then the sheep screens. Progress is tracked in `docs/TASKS.md`.
