@@ -1,0 +1,76 @@
+// The server's database for the tests: a throwaway in-memory Postgres (PGlite)
+// with what a Supabase project provides, then the migrations of this folder.
+import { PGlite } from "@electric-sql/pglite";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const migrationsFolder = path.resolve(here, "..", "migrations");
+
+// Every migration file, in the order a project applies them.
+export function listMigrationFiles() {
+  return readdirSync(migrationsFolder)
+    .filter((fileName) => fileName.endsWith(".sql"))
+    .sort()
+    .map((fileName) => path.join(migrationsFolder, fileName));
+}
+
+// Minimal stand-in for what a Supabase project provides before migrations run.
+const supabaseBootstrapSql = `
+  create role anon nologin;
+  create role authenticated nologin;
+  create role service_role nologin bypassrls;
+
+  create schema auth;
+  create table auth.users (id uuid primary key, email text);
+  create function auth.uid() returns uuid language sql stable as $$
+    select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+  $$;
+  grant usage on schema auth to anon, authenticated, service_role;
+  grant execute on function auth.uid() to anon, authenticated, service_role;
+
+  grant usage on schema public to anon, authenticated, service_role;
+`;
+
+// What the API roles receive on every new object of the public schema depends
+// on the project. The migrations must end with the same access in every case.
+const olderDefaultsSql = `
+  alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+`;
+export const projectDefaults = {
+  // Supabase since 2026: a new table is closed to the API until a migration
+  // grants access. These are the statements the dashboard runs on a project.
+  current: `${olderDefaultsSql}
+    alter default privileges in schema public
+      revoke select, insert, update, delete on tables from anon, authenticated, service_role;
+    alter default privileges in schema public
+      revoke usage, select on sequences from anon, authenticated, service_role;
+  `,
+  // Older projects, or "Automatically expose new tables" ticked at creation:
+  // every role gets everything on a new table.
+  older: olderDefaultsSql,
+  // Nothing at all, not even Postgres' own rule that anyone may call a new function.
+  bare: "alter default privileges revoke execute on functions from public;",
+};
+
+export const userA = "aaaaaaaa-0000-4000-8000-000000000001";
+export const userB = "bbbbbbbb-0000-4000-8000-000000000002";
+export const userC = "cccccccc-0000-4000-8000-000000000003";
+export const userD = "dddddddd-0000-4000-8000-000000000004";
+
+export async function createDatabase(migrationFiles, defaultsSql) {
+  const db = new PGlite();
+  await db.exec(supabaseBootstrapSql);
+  await db.exec(defaultsSql);
+  for (const migrationFile of migrationFiles) {
+    await db.exec(readFileSync(migrationFile, "utf8"));
+  }
+  await db.query(
+    "insert into auth.users (id, email) values ($1, 'a@test'), ($2, 'b@test'), ($3, 'c@test'), ($4, 'd@test')",
+    [userA, userB, userC, userD],
+  );
+  return db;
+}

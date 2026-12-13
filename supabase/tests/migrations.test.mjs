@@ -3,72 +3,10 @@
 // members, prices that only the owner sees, a migration that arrives on a
 // project with rows, the sync push/pull path and the family tree query.
 // Run with: node supabase/tests/migrations.test.mjs
-import { PGlite } from "@electric-sql/pglite";
-import { readdirSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const migrationsFolder = path.resolve(here, "..", "migrations");
-
-// Minimal stand-in for what a Supabase project provides before migrations run.
-const supabaseBootstrapSql = `
-  create role anon nologin;
-  create role authenticated nologin;
-  create role service_role nologin bypassrls;
-
-  create schema auth;
-  create table auth.users (id uuid primary key, email text);
-  create function auth.uid() returns uuid language sql stable as $$
-    select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
-  $$;
-  grant usage on schema auth to anon, authenticated, service_role;
-  grant execute on function auth.uid() to anon, authenticated, service_role;
-
-  grant usage on schema public to anon, authenticated, service_role;
-`;
-
-// What the API roles receive on every new object of the public schema depends
-// on the project. The migrations must end with the same access in every case.
-const olderDefaultsSql = `
-  alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
-  alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
-  alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
-`;
-const projectDefaults = {
-  // Supabase since 2026: a new table is closed to the API until a migration
-  // grants access. These are the statements the dashboard runs on a project.
-  current: `${olderDefaultsSql}
-    alter default privileges in schema public
-      revoke select, insert, update, delete on tables from anon, authenticated, service_role;
-    alter default privileges in schema public
-      revoke usage, select on sequences from anon, authenticated, service_role;
-  `,
-  // Older projects, or "Automatically expose new tables" ticked at creation:
-  // every role gets everything on a new table.
-  older: olderDefaultsSql,
-  // Nothing at all, not even Postgres' own rule that anyone may call a new function.
-  bare: "alter default privileges revoke execute on functions from public;",
-};
-
-const userA = "aaaaaaaa-0000-4000-8000-000000000001";
-const userB = "bbbbbbbb-0000-4000-8000-000000000002";
-const userC = "cccccccc-0000-4000-8000-000000000003";
-const userD = "dddddddd-0000-4000-8000-000000000004";
-
-async function createDatabase(migrationFiles, defaultsSql) {
-  const db = new PGlite();
-  await db.exec(supabaseBootstrapSql);
-  await db.exec(defaultsSql);
-  for (const migrationFile of migrationFiles) {
-    await db.exec(readFileSync(migrationFile, "utf8"));
-  }
-  await db.query(
-    "insert into auth.users (id, email) values ($1, 'a@test'), ($2, 'b@test'), ($3, 'c@test'), ($4, 'd@test')",
-    [userA, userB, userC, userD],
-  );
-  return db;
-}
+import { createDatabase, listMigrationFiles, migrationsFolder, projectDefaults, userA, userB, userC, userD } from "./server-database.mjs";
 
 // Runs the work inside one transaction as a signed-in user (or as anon), like one API request.
 async function asRole(db, role, userId, work) {
@@ -277,10 +215,7 @@ async function checkAccess(db, projectKind) {
 }
 
 // ---------------------------------------------------------------------------
-const migrationFiles = readdirSync(migrationsFolder)
-  .filter((fileName) => fileName.endsWith(".sql"))
-  .sort()
-  .map((fileName) => path.join(migrationsFolder, fileName));
+const migrationFiles = listMigrationFiles();
 console.log(`Applying ${migrationFiles.length} migrations from ${migrationsFolder}\n`);
 
 // The migrations must leave the same access whatever the project grants by default.
