@@ -8,7 +8,8 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 import { belongsTo } from "../../lib/db/account.ts";
 import { addExpectedRow, addRow } from "../../lib/sync/local-changes.ts";
 import { wasPulled } from "../../lib/sync/pull.ts";
-import { feedsOfFarm, membershipsOf } from "../../lib/sync/tables.ts";
+import { isMadeHere } from "../../lib/sync/rows.ts";
+import { feedsOfFarm, membershipsOf, syncedTables } from "../../lib/sync/tables.ts";
 
 export type FarmRole = "owner" | "worker";
 
@@ -17,6 +18,8 @@ export type Farm = {
   name: string;
   // What the signed-in user is on this farm.
   role: FarmRole;
+  // Only on a farm made on this phone that the server would not accept.
+  creationRefused?: true;
 };
 
 export type MyFarms = {
@@ -70,8 +73,8 @@ export async function readMyFarms(database: LocalDatabase, userId: string): Prom
     }
     // The oldest membership first. A farm its owner has deleted is still on
     // the phone, marked as deleted: it no longer counts.
-    const farms = await transaction.all<{ id: string; name: string; role: string }>(
-      `select farms.id, farms.name, farm_members.role
+    const farms = await transaction.all<{ id: string; name: string; role: string; local_state: string; updated_at: string | null }>(
+      `select farms.id, farms.name, farm_members.role, farms.local_state, farms.updated_at
        from farm_members join farms on farms.id = farm_members.farm_id
        where farm_members.user_id = ? and farm_members.deleted_at is null and farms.deleted_at is null
        order by farm_members.created_at, farms.id`,
@@ -80,10 +83,13 @@ export async function readMyFarms(database: LocalDatabase, userId: string): Prom
     const chosen = await transaction.first<{ value: string }>("select value from local_meta where key = ?", [currentFarmKey]);
     const current = farms.find((farm) => farm.id === chosen?.value) ?? farms.at(0);
 
-    return {
-      farm: current ? { id: current.id, name: current.name, role: current.role === "owner" ? "owner" : "worker" } : null,
-      asked: await serverHasSaid(transaction, userId),
-    };
+    const farm: Farm | null = current
+      ? { id: current.id, name: current.name, role: current.role === "owner" ? "owner" : "worker" }
+      : null;
+    if (farm?.role === "owner" && current?.local_state === "refused" && isMadeHere(syncedTables.farms, current)) {
+      farm.creationRefused = true;
+    }
+    return { farm, asked: await serverHasSaid(transaction, userId) };
   });
 }
 
@@ -142,6 +148,53 @@ export async function createFarm(database: LocalDatabase, farm: NewFarm): Promis
     });
     await transaction.run(chooseFarmSql, [currentFarmKey, farm.id]);
     transaction.changed(["local_meta"]);
+    return true;
+  });
+}
+
+// Undo a refused creation, after the owner confirms. This is not deletion of
+// a farm on the server. Check again in the transaction: the server may have
+// sent its own row since the question was shown. Never strand other work.
+export async function discardRefusedFarm(database: LocalDatabase, farmId: string, ownerId: string): Promise<boolean> {
+  return database.inOneTransaction(async (transaction) => {
+    if (!(await belongsTo(transaction, ownerId))) {
+      return false;
+    }
+    const creation = await transaction.first(
+      `select 1 from farms f join farm_members m on m.farm_id = f.id and m.user_id = f.owner_id
+       where f.id = ? and f.owner_id = ? and f.local_state = 'refused' and f.updated_at is null
+         and m.role = 'owner' and m.local_state = 'synced' and m.updated_at is null`,
+      [farmId, ownerId],
+    );
+    if (!creation) {
+      return false;
+    }
+    const feeds = feedsOfFarm(farmId);
+    for (const feed of feeds) {
+      if (feed.table === "farms") {
+        continue;
+      }
+      // Only the owner's membership, written ahead of the server, can go with the farm.
+      const members = feed.table === "farm_members";
+      const other = await transaction.first(
+        `select 1 from ${feed.table} where ${feed.scope.column} = ?${members ? " and user_id <> ?" : ""} limit 1`,
+        members ? [farmId, ownerId] : [farmId],
+      );
+      if (other) {
+        return false;
+      }
+    }
+    await transaction.run("delete from farm_members where farm_id = ? and user_id = ?", [farmId, ownerId]);
+    await transaction.run("delete from farms where id = ?", [farmId]);
+    await transaction.run("delete from local_meta where key = ? and value = ?", [currentFarmKey, farmId]);
+    for (const feed of feeds) {
+      await transaction.run("delete from sync_cursors where table_name = ? and scope_column = ? and scope_value = ?", [
+        feed.table,
+        feed.scope.column,
+        farmId,
+      ]);
+    }
+    transaction.changed(farmTables);
     return true;
   });
 }

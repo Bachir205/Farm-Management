@@ -6,7 +6,15 @@ import { useDatabase } from "@/lib/db/database-context";
 import { newId } from "@/lib/db/new-id";
 import { useLocalQuery } from "@/lib/db/use-local-query";
 
-import { chooseFarm, createFarm as createFarmOnPhone, farmTables, readMyFarms, type Farm, type MyFarms } from "./farm-records";
+import {
+  chooseFarm,
+  createFarm as createFarmOnPhone,
+  discardRefusedFarm as discardOnPhone,
+  farmTables,
+  readMyFarms,
+  type Farm,
+  type MyFarms,
+} from "./farm-records";
 import { joinFarm as joinFarmOnServer, type FarmAnswer, type FarmErrorCode } from "./farm-requests";
 
 export type { Farm, FarmRole } from "./farm-records";
@@ -37,6 +45,8 @@ type FarmContextValue = {
   // Joining needs a connection: the code is the server's to check.
   createFarm: (name: string) => Promise<FarmResult>;
   joinFarm: (code: string) => Promise<FarmResult>;
+  // Takes back a new farm the server refused, only after confirmation.
+  discardRefusedFarm: () => Promise<boolean>;
   // Asks the server again, after "unknown".
   checkAgain: () => void;
   species: SpeciesFilter;
@@ -131,13 +141,23 @@ export function FarmProvider({ children }: { children: ReactNode }) {
   const joinFarm = async (code: string): Promise<FarmResult> =>
     userId ? openOn(await joinFarmOnServer(userId, code)) : { ok: false, error: "unknown" };
 
+  const discardRefusedFarm = async (): Promise<boolean> => {
+    const farm = mine.data?.farm;
+    if (!userId || !farm?.creationRefused) {
+      return false;
+    }
+    const removed = await discardOnPhone(database, farm.id, userId).catch(() => false);
+    await mine.reload();
+    return removed;
+  };
+
   const checkAgain = () => {
     void syncNow();
   };
 
   return (
     <FarmContext.Provider
-      value={{ status, farm: mine.data?.farm ?? null, createFarm, joinFarm, checkAgain, species, setSpecies }}>
+      value={{ status, farm: mine.data?.farm ?? null, createFarm, joinFarm, discardRefusedFarm, checkAgain, species, setSpecies }}>
       {children}
     </FarmContext.Provider>
   );

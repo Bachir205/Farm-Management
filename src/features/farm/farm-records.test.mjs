@@ -16,7 +16,7 @@ import { countWaiting } from "../../lib/sync/local-changes.ts";
 import { pullAccount } from "../../lib/sync/pull.ts";
 import { syncAccount } from "../../lib/sync/sync.ts";
 import { changesFor, newServer, pagesFor, phoneRows, serverRows } from "../../lib/sync/testing/phone-and-server.mjs";
-import { chooseFarm, createFarm, farmTables, longestFarmName, readMyFarms } from "./farm-records.ts";
+import { chooseFarm, createFarm, discardRefusedFarm, farmTables, longestFarmName, readMyFarms } from "./farm-records.ts";
 import { membersTables, readMembers, removeMember, renameMember, undoMemberChange } from "./members/members-records.ts";
 
 const awa = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -227,6 +227,77 @@ describe("a farm created on this phone", () => {
     assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: true });
     return database;
   }
+
+  // The server refuses the farm but still answers the rest of the sync.
+  async function refusedCreation() {
+    const database = await openWithoutFarm();
+    await createFarm(database, { id: baobab, name: "Baobab Farm", ownerId: awa });
+    const server = {
+      fetchPage: serverWithNothing,
+      sendChange: async () => ({ ok: false, refused: { code: "23514", message: "name not accepted" } }),
+    };
+    assert.deepEqual(await syncAccount(database, server, awa), { ok: true });
+    return database;
+  }
+
+  test("a refused farm still opens, marked for its owner, until they give it up with its membership", async () => {
+    const database = await refusedCreation();
+    assert.deepEqual((await readMyFarms(database, awa)).farm, { id: baobab, name: "Baobab Farm", role: "owner", creationRefused: true });
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 0, refused: 1 });
+    const farmPlaces = () => database.all("select table_name from sync_cursors where scope_value = ?", [baobab]);
+    assert.ok((await farmPlaces()).length > 0);
+
+    let told = 0;
+    database.onChange(farmTables, () => {
+      told += 1;
+    });
+    assert.equal(await discardRefusedFarm(database, baobab, awa), true);
+    assert.equal(told, 1, "nothing appears half removed");
+    assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: true }, "the account's own feed stays");
+    assert.deepEqual(await readMembers(database, baobab), []);
+    assert.deepEqual(await farmPlaces(), []);
+    assert.deepEqual(await database.all("select key from local_meta where value = ?", [baobab]), []);
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 0, refused: 0 });
+    assert.equal(await discardRefusedFarm(database, baobab, awa), false, "a second press changes nothing");
+  });
+
+  test("only the owner's own refused creation can be taken off this phone", async () => {
+    const database = await refusedCreation();
+    await createFarm(database, { id: niayes, name: "Ferme des Niayes", ownerId: awa });
+    assert.equal(await discardRefusedFarm(database, niayes, awa), false, "this one is pending, not refused");
+    assert.equal(await discardRefusedFarm(database, baobab, moussa), false, "another account");
+    assert.equal(await discardRefusedFarm(database, baobab, awa), true);
+    assert.equal((await readMyFarms(database, awa)).farm.id, niayes);
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 1, refused: 0 });
+    assert.equal((await database.first("select value from local_meta where key = 'current-farm'")).value, niayes);
+  });
+
+  test("a late confirmation cannot throw away a farm the server knows or leave other rows behind", async () => {
+    for (const change of [
+      "update farms set updated_at = '2026-12-13T00:00:00Z'",
+      "update farm_members set updated_at = '2026-12-13T00:00:00Z'",
+      "update farm_members set local_state = 'pending'",
+      "update farms set owner_id = 'someone-else'",
+    ]) {
+      const database = await refusedCreation();
+      await database.run(change);
+      assert.equal(await discardRefusedFarm(database, baobab, awa), false, change);
+      assert.equal((await readMembers(database, baobab)).length, 1);
+      assert.equal((await readMyFarms(database, awa)).farm.id, baobab);
+    }
+    const database = await refusedCreation();
+    await addMember(database, { farmId: baobab, userId: moussa, role: "worker", name: "Moussa", joined: 2 });
+    assert.equal(await discardRefusedFarm(database, baobab, awa), false);
+    assert.equal((await readMembers(database, baobab)).length, 2);
+  });
+
+  test("if removing the farm fails, its membership and its place are kept too", async () => {
+    const database = await refusedCreation();
+    await database.exec("create trigger stop before delete on farms begin select raise(abort, 'stop'); end");
+    await assert.rejects(discardRefusedFarm(database, baobab, awa), /stop/);
+    assert.equal((await readMyFarms(database, awa)).farm.creationRefused, true);
+    assert.equal((await readMembers(database, baobab)).length, 1);
+  });
 
   test("is the person's own at once: the app opens on it, its owner is in its people, and it waits to be sent", async () => {
     const database = await openWithoutFarm();
