@@ -73,6 +73,10 @@ export function FormScrollView({
   // The field that has the cursor, and the block whose end should show with it.
   const focused = useRef<{ field: ViewElement; block: ViewElement | null } | null>(null);
 
+  // What scrolls: positions are measured inside it. A browser's ScrollView does
+  // not hand it over through `innerViewRef`, and is asked for it instead.
+  const insideOf = (): ViewElement | null => content.current ?? scrollView.current?.getInnerViewRef?.() ?? null;
+
   const scrollTo = (y: number) => {
     // One frame later: the phone applies a new height after the layout event,
     // and a scroll asked before that is cut to the old height.
@@ -82,7 +86,7 @@ export function FormScrollView({
   };
 
   const keepFieldInView = () => {
-    const inside = content.current;
+    const inside = insideOf();
     if (!focused.current || !inside || !Keyboard.isVisible()) {
       return;
     }
@@ -134,7 +138,7 @@ export function FormScrollView({
       }
     },
     show: (element) => {
-      const inside = content.current;
+      const inside = insideOf();
       if (!element || !inside) {
         return;
       }
