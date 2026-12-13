@@ -71,6 +71,10 @@ export const en = {
       text: "The data on this phone was saved by a newer version of the app. Update the app to open it.",
     },
   },
+  sync: {
+    offline_one: "Offline · {{count}} change saved on this phone",
+    offline_other: "Offline · {{count}} changes saved on this phone",
+  },
   auth: {
     signIn: "Sign in",
     createAccount: "Create account",
@@ -88,6 +92,13 @@ export const en = {
     },
     account: "Your account",
     signOut: "Sign out",
+    unsent: {
+      title_one: "{{count}} change has not been sent yet",
+      title_other: "{{count}} changes have not been sent yet",
+      text: "What has not been sent is only on this phone. Signing out removes it.",
+      stay: "Stay signed in",
+      leave: "Sign out anyway",
+    },
     errors: {
       emailRequired: "Enter your email.",
       passwordRequired: "Enter your password.",
@@ -174,12 +185,23 @@ export const en = {
       owner: "Owner",
       worker: "Worker",
     },
+    rename: {
+      button: "Correct the name of {{name}}",
+      title: "Correct the name",
+      text: "Everyone in the farm sees this name.",
+      save: "Save",
+      cancel: "Cancel",
+    },
     remove: {
       button: "Remove",
       title: "Remove {{name}} from the farm?",
       text: "They will no longer see the farm. You can invite them again later.",
       confirm: "Remove",
       keep: "Keep",
+    },
+    refused: {
+      text: "The last change to this person was refused.",
+      undo: "Undo this change",
     },
     ownerOnly: "Only the owner can invite or remove people.",
     errors: {

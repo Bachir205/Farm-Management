@@ -6,14 +6,15 @@ import { useLocalQuery } from "@/lib/db/use-local-query";
 import type { RequestFailure } from "@/lib/supabase/request-tools";
 
 import { useFarm } from "../farm-context";
-import { membersTables, noteRemoved, readMembers, type Member } from "./members-records";
 import {
-  cancelInvite as cancelInviteOnServer,
-  createInvite,
-  loadInvites,
-  removeMember as removeMemberOnServer,
-  type Invite,
-} from "./members-requests";
+  membersTables,
+  readMembers,
+  removeMember as removeMemberOnPhone,
+  renameMember as renameMemberOnPhone,
+  undoMemberChange,
+  type Member,
+} from "./members-records";
+import { cancelInvite as cancelInviteOnServer, createInvite, loadInvites, type Invite } from "./members-requests";
 
 export type { Member } from "./members-records";
 export type { Invite } from "./members-requests";
@@ -45,10 +46,15 @@ type MembersContextValue = {
   outOfDate: boolean;
   // Asks the server again. A screen calls it when it comes into view.
   refresh: () => Promise<void>;
-  // The three things the owner does. Each needs a connection.
+  // What the owner does with the codes. Both need a connection.
   invite: (memberName: string) => Promise<InviteResult>;
   cancelInvite: (inviteId: string) => Promise<MemberResult>;
+  // What the owner does with a worker. Both are written on this phone, show at
+  // once and are sent when there is a connection: they never wait for one.
+  renameMember: (userId: string, name: string) => Promise<MemberResult>;
   removeMember: (userId: string) => Promise<MemberResult>;
+  // Gives up a change to this person that the server has refused.
+  undoChange: (userId: string) => Promise<void>;
 };
 
 const MembersContext = createContext<MembersContextValue | null>(null);
@@ -60,8 +66,9 @@ const noCodes = (farmId: string | null): Codes => ({ farmId, invites: [], notRea
 // many people there are, and the members screen lists and changes them.
 //
 // The members are read from the phone's own database, which the sync keeps up
-// to date: the list is there without a connection. The codes are asked of the
-// server, and so is every change the owner makes, for now.
+// to date: the list is there without a connection, and what the owner changes
+// about a worker is written there first. The codes are asked of the server:
+// they are made and used with a connection.
 export function MembersProvider({ children }: { children: ReactNode }) {
   const database = useDatabase();
   const { farm } = useFarm();
@@ -148,20 +155,26 @@ export function MembersProvider({ children }: { children: ReactNode }) {
     return answer;
   };
 
-  const removeMember = async (userId: string): Promise<MemberResult> => {
-    if (!farmId) {
+  // A change to a worker: written on this phone, on screen when this ends,
+  // and on its way to the server, which the caller does not wait for.
+  const changeMember = async (change: (ofFarm: string) => Promise<boolean>): Promise<MemberResult> => {
+    if (!farmId || !(await change(farmId))) {
       return { ok: false, error: "unknown" };
     }
-    const answer = await removeMemberOnServer(farmId, userId);
-    if (!answer.ok) {
-      return answer;
-    }
-    // The server has accepted it: the phone's list says so at once, and the
-    // next reading of the server brings the row as the server wrote it.
-    await noteRemoved(database, farmId, userId, answer.removedAt);
     await people.reload();
     void syncAfterChange();
     return { ok: true };
+  };
+
+  const renameMember = (userId: string, name: string) => changeMember((ofFarm) => renameMemberOnPhone(database, ofFarm, userId, name));
+
+  const removeMember = (userId: string) => changeMember((ofFarm) => removeMemberOnPhone(database, ofFarm, userId));
+
+  const undoChange = async (userId: string): Promise<void> => {
+    if (farmId) {
+      await undoMemberChange(database, farmId, userId);
+      await people.reload();
+    }
   };
 
   return (
@@ -174,7 +187,9 @@ export function MembersProvider({ children }: { children: ReactNode }) {
         refresh,
         invite,
         cancelInvite,
+        renameMember,
         removeMember,
+        undoChange,
       }}>
       {children}
     </MembersContext.Provider>

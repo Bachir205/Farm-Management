@@ -1,7 +1,7 @@
 // Checks what the screens read about the farm and its people in the phone's
 // database, on a real SQLite (Node's own): which farm the app opens on, when
 // "no farm" is known and when it is only not known yet, the order of the
-// people, and the removal noted before the server's row arrives.
+// people, and what the owner changes about them before the server knows.
 // Run with: npm run test:local
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
@@ -13,7 +13,7 @@ import { localSchema } from "../../lib/db/schema.ts";
 import { openNodeDatabase } from "../../lib/db/testing/node-sqlite.mjs";
 import { pullAccount } from "../../lib/sync/pull.ts";
 import { chooseFarm, farmTables, readMyFarms } from "./farm-records.ts";
-import { membersTables, noteRemoved, readMembers } from "./members/members-records.ts";
+import { membersTables, readMembers, removeMember, renameMember, undoMemberChange } from "./members/members-records.ts";
 
 const awa = "aaaaaaaa-0000-4000-8000-000000000001";
 const moussa = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -157,29 +157,87 @@ describe("the people of a farm", () => {
     const database = await openWithPeople();
 
     assert.deepEqual(await readMembers(database, baobab), [
-      { userId: awa, role: "owner", name: null },
-      { userId: moussa, role: "worker", name: "Moussa" },
-      { userId: ibrahima, role: "worker", name: "Ibrahima" },
+      { userId: awa, role: "owner", name: null, refused: false },
+      { userId: moussa, role: "worker", name: "Moussa", refused: false },
+      { userId: ibrahima, role: "worker", name: "Ibrahima", refused: false },
     ]);
     assert.deepEqual(await readMembers(database, "33333333-0000-4000-8000-00000000000c"), []);
   });
 
-  test("a removal the server has accepted shows at once, and the screens are told", async () => {
+  const names = async (database, farmId = baobab) => (await readMembers(database, farmId)).map((person) => person.name);
+  const rowOf = (database, userId, farmId = baobab) =>
+    database.first("select name, deleted_at, local_state, local_changes from farm_members where farm_id = ? and user_id = ?", [farmId, userId]);
+
+  test("a new name shows at once and waits for the server, and the screens are told", async () => {
     const database = await openWithPeople();
     let told = 0;
     database.onChange(membersTables, () => {
       told += 1;
     });
 
-    await noteRemoved(database, baobab, moussa, "2026-12-13T09:30:00.000Z");
+    assert.equal(await renameMember(database, baobab, moussa, "Moussa Diop"), true);
 
     assert.equal(told, 1);
-    assert.deepEqual(
-      (await readMembers(database, baobab)).map((member) => member.name),
-      [null, "Ibrahima"],
-    );
+    assert.deepEqual(await names(database), [null, "Moussa Diop", "Ibrahima"]);
+    assert.deepEqual(await rowOf(database, moussa), {
+      name: "Moussa Diop",
+      deleted_at: null,
+      local_state: "pending",
+      local_changes: '{"name":"Moussa"}',
+    });
+    assert.equal(await renameMember(database, baobab, "33333333-0000-4000-8000-00000000000c", "Nobody"), false);
+  });
+
+  test("a worker who is removed leaves the list at once, in that farm only", async () => {
+    const database = await openWithPeople();
+    let told = 0;
+    database.onChange(membersTables, () => {
+      told += 1;
+    });
+
+    assert.equal(await removeMember(database, baobab, moussa, "2026-12-13T09:30:00.000Z"), true);
+
+    assert.equal(told, 1);
+    assert.deepEqual(await names(database), [null, "Ibrahima"]);
     assert.equal((await readMembers(database, niayes)).length, 1, "the same person in another farm is left alone");
-    const row = await database.first("select deleted_at, local_state from farm_members where farm_id = ? and user_id = ?", [baobab, moussa]);
-    assert.deepEqual(row, { deleted_at: "2026-12-13T09:30:00.000Z", local_state: "synced" });
+    assert.deepEqual(await rowOf(database, moussa), {
+      name: "Moussa",
+      deleted_at: "2026-12-13T09:30:00.000Z",
+      local_state: "pending",
+      local_changes: '{"deleted_at":null}',
+    });
+
+    // Without a moment given, it is now by the phone's clock, written as the server reads it.
+    await removeMember(database, baobab, ibrahima);
+    const removedAt = (await rowOf(database, ibrahima)).deleted_at;
+    assert.match(removedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    assert.ok(Math.abs(Date.parse(removedAt) - Date.now()) < 5000);
+  });
+
+  test("a change the server refuses is shown on the person, and can be given up", async () => {
+    const database = await openWithPeople();
+    await removeMember(database, baobab, moussa, "2026-12-13T09:30:00.000Z");
+    await renameMember(database, baobab, ibrahima, "Ibou");
+    // What the sync writes when the server says no.
+    await database.run("update farm_members set local_state = 'refused', local_error = '{}' where farm_id = ? and user_id in (?, ?)", [
+      baobab,
+      moussa,
+      ibrahima,
+    ]);
+
+    assert.deepEqual(await readMembers(database, baobab), [
+      { userId: awa, role: "owner", name: null, refused: false },
+      { userId: moussa, role: "worker", name: "Moussa", refused: true },
+      { userId: ibrahima, role: "worker", name: "Ibou", refused: true },
+    ]);
+
+    assert.equal(await undoMemberChange(database, baobab, moussa), true);
+    assert.equal(await undoMemberChange(database, baobab, ibrahima), true);
+    assert.deepEqual(await readMembers(database, baobab), [
+      { userId: awa, role: "owner", name: null, refused: false },
+      { userId: moussa, role: "worker", name: "Moussa", refused: false },
+      { userId: ibrahima, role: "worker", name: "Ibrahima", refused: false },
+    ]);
+    assert.deepEqual(await rowOf(database, moussa), { name: "Moussa", deleted_at: null, local_state: "synced", local_changes: null });
   });
 });

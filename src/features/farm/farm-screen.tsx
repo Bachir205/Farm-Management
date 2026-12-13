@@ -1,10 +1,10 @@
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 
 import { AccountCard } from "@/features/auth/account-card";
 import { useOnScreenFocus } from "@/lib/navigation";
-import { AppText, Screen, ScreenHeader, Tile, type IconName } from "@/lib/ui";
+import { AppText, FormScrollView, Screen, ScreenHeader, Tile, type IconName } from "@/lib/ui";
 
 import { useFarm } from "./farm-context";
 import { useMembers } from "./members/members-context";
@@ -50,7 +50,8 @@ export function FarmScreen() {
   return (
     <Screen>
       <ScreenHeader eyebrow={tTabs("farm")} title={farm?.name ?? tHome("myFarm")} />
-      <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+      {/* The account card can ask a question at the end of the screen: this kind of scrolling brings it into view. */}
+      <FormScrollView aboveTabBar contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
         <View className="gap-2.5">
           {rows.map((row) => (
             <View key={row[0].key} className="flex-row gap-2.5">
@@ -87,7 +88,7 @@ export function FarmScreen() {
           {t("account")}
         </AppText>
         <AccountCard />
-      </ScrollView>
+      </FormScrollView>
     </Screen>
   );
 }

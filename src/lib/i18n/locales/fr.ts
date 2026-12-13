@@ -73,6 +73,10 @@ export const fr: Translations = {
       text: "Les données de ce téléphone ont été enregistrées par une version plus récente de l'application. Mettez-la à jour pour les ouvrir.",
     },
   },
+  sync: {
+    offline_one: "Hors ligne · {{count}} modification gardée sur ce téléphone",
+    offline_other: "Hors ligne · {{count}} modifications gardées sur ce téléphone",
+  },
   auth: {
     signIn: "Se connecter",
     createAccount: "Créer un compte",
@@ -90,6 +94,13 @@ export const fr: Translations = {
     },
     account: "Votre compte",
     signOut: "Se déconnecter",
+    unsent: {
+      title_one: "{{count}} modification n'a pas encore été envoyée",
+      title_other: "{{count}} modifications n'ont pas encore été envoyées",
+      text: "Ce qui n'a pas été envoyé n'existe que sur ce téléphone. Se déconnecter l'efface.",
+      stay: "Rester connecté",
+      leave: "Se déconnecter quand même",
+    },
     errors: {
       emailRequired: "Saisissez votre e-mail.",
       passwordRequired: "Saisissez votre mot de passe.",
@@ -176,12 +187,23 @@ export const fr: Translations = {
       owner: "Propriétaire",
       worker: "Employé",
     },
+    rename: {
+      button: "Corriger le nom de {{name}}",
+      title: "Corriger le nom",
+      text: "Toute la ferme voit ce nom.",
+      save: "Enregistrer",
+      cancel: "Annuler",
+    },
     remove: {
       button: "Retirer",
       title: "Retirer {{name}} de la ferme ?",
       text: "Cette personne ne verra plus la ferme. Vous pourrez l'inviter de nouveau.",
       confirm: "Retirer",
       keep: "Garder",
+    },
+    refused: {
+      text: "La dernière modification de cette personne a été refusée.",
+      undo: "Annuler cette modification",
     },
     ownerOnly: "Seul le propriétaire peut inviter ou retirer des personnes.",
     errors: {

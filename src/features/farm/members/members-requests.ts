@@ -1,9 +1,9 @@
 import { supabase } from "@/lib/supabase/client";
 import { requestFailure as failure, withPatience, type RequestFailure } from "@/lib/supabase/request-tools";
 
-// The people of a farm are read from the phone's own database (see
-// members-records.ts). What is here needs the server: the codes, which are
-// made and used with a connection, and for now what the owner changes.
+// The people of a farm are read from the phone's own database, and what the
+// owner changes about them is written there (see members-records.ts). What is
+// here needs the server: the codes, which are made and used with a connection.
 
 // A code that waits for the person it was made for.
 export type Invite = {
@@ -18,8 +18,6 @@ export type Invite = {
 export type InvitesAnswer = { ok: true; invites: Invite[] } | RequestFailure;
 export type InviteAnswer = { ok: true; invite: Invite; alreadyWaiting: boolean } | RequestFailure;
 export type DoneAnswer = { ok: true } | RequestFailure;
-// `removedAt` is the moment the server was given for the removal.
-export type RemovedAnswer = { ok: true; removedAt: string } | RequestFailure;
 
 // Every request here is behind a screen someone is looking at, so none is sent
 // again by itself when the connection drops: the answer "no connection" comes at once.
@@ -99,21 +97,4 @@ export async function cancelInvite(inviteId: string): Promise<DoneAnswer> {
     .abortSignal(limit.signal);
   limit.done();
   return error ? failure(status) : { ok: true };
-}
-
-// Removes a worker from the farm. The row stays, marked as removed, so that
-// the worker's phone learns about it. The server refuses this to anyone but
-// the owner, and on the owner's own row.
-export async function removeMember(farmId: string, userId: string): Promise<RemovedAnswer> {
-  const removedAt = new Date().toISOString();
-  const limit = withPatience();
-  const { error, status } = await supabase
-    .from("farm_members")
-    .update({ deleted_at: removedAt })
-    .eq("farm_id", farmId)
-    .eq("user_id", userId)
-    .is("deleted_at", null)
-    .abortSignal(limit.signal);
-  limit.done();
-  return error ? failure(status) : { ok: true, removedAt };
 }
