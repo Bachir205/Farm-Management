@@ -416,7 +416,7 @@ const notOnThePhone = {
 // The fingerprint of each step that has left this PC. A step that phones have
 // run is never edited: add a new step instead. Add the fingerprint of a new
 // step here when it is committed (the failing check prints it).
-const releasedSteps = ["f6d6f5e9ac35", "142298550f5a"];
+const releasedSteps = ["f6d6f5e9ac35", "142298550f5a", "12c5b5dc7803"];
 
 const fingerprint = (step) => createHash("sha256").update(step.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 12);
 
@@ -452,6 +452,21 @@ describe("the app's schema", () => {
 
   test("the database reaches the last version", async () => {
     assert.equal(await readSchemaVersion(database), localSchema.length);
+  });
+
+  test("a phone at any earlier version reaches the last one and keeps its rows", async () => {
+    const expected = await readStructure(database);
+    const farm = { id: "farm-1", name: "Baobab Farm", owner_id: "owner-1", created_at: "2026-12-13T08:00:00+00:00" };
+
+    for (let version = 1; version < localSchema.length; version += 1) {
+      const older = openDatabase().database;
+      await migrate(older, localSchema.slice(0, version));
+      await older.run("insert into farms (id, name, owner_id, created_at) values (?, ?, ?, ?)", Object.values(farm));
+
+      assert.deepEqual(await migrate(older, localSchema), { from: version, to: localSchema.length });
+      assert.deepEqual(await readStructure(older), expected, `from version ${version}`);
+      assert.deepEqual(await older.all("select id, name, owner_id, created_at, local_state from farms"), [{ ...farm, local_state: "synced" }]);
+    }
   });
 
   test("every table is strict", async () => {
@@ -515,17 +530,18 @@ describe("the app's schema", () => {
       assert.deepEqual(localKey, serverKey);
     });
 
-    test(`${table}: the three columns of the sync`, async () => {
+    test(`${table}: the four columns of the sync`, async () => {
       const columns = await readLocalColumns(table);
       const mirrored = columns.filter((column) => !localColumns.includes(column.name));
       const names = mirrored.map((column) => column.name);
       const values = mirrored.map((column) => (column.type === "TEXT" ? `a ${column.name}` : 1));
       await database.run(`insert into ${table} (${names.join(", ")}) values (${names.map(() => "?").join(", ")})`, values);
 
-      assert.deepEqual(await database.first(`select local_state, local_error, local_revision from ${table}`), {
+      assert.deepEqual(await database.first(`select local_state, local_error, local_revision, local_changes from ${table}`), {
         local_state: "synced",
         local_error: null,
         local_revision: 0,
+        local_changes: null,
       });
       for (const state of ["pending", "refused", "synced"]) {
         assert.equal(await database.run(`update ${table} set local_state = ?, local_revision = local_revision + 1`, [state]), 1);

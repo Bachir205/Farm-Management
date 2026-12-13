@@ -25,7 +25,7 @@
 //     the rows it points to, and a phone with an old version of the app must
 //     still be able to store what a newer server accepts.
 //   * `strict`: SQLite refuses a value of the wrong type.
-//   * Three columns the server does not have, for the sync:
+//   * Four columns the server does not have, for the sync:
 //       local_state     'synced': as the server last gave it. 'pending':
 //                       changed on this phone and not yet accepted by the
 //                       server. 'refused': the server said no, and the row
@@ -34,9 +34,14 @@
 //       local_revision  goes up by one at each change made on this phone. A
 //                       row is only marked 'synced' if it has not changed
 //                       again while it was being sent.
+//       local_changes   the columns this phone has changed and not yet had
+//                       accepted, each with the value the server had before:
+//                       {"name": "Moussa"}. Only those columns are sent, and
+//                       the others keep following the server. Empty when the
+//                       row is as the server gave it.
 
 // Columns that only exist on the phone, in every mirrored table.
-export const localColumns = ["local_state", "local_error", "local_revision"] as const;
+export const localColumns = ["local_state", "local_error", "local_revision", "local_changes"] as const;
 
 // Tables that hold the rows of the server's table of the same name.
 export const mirroredTables = ["farms", "farm_members"] as const;
@@ -94,5 +99,11 @@ export const localSchema: readonly string[] = [
     pulled_at text not null,
     primary key (table_name, scope_column, scope_value)
   ) strict;
+  `,
+
+  // Version 3: which columns of a row the phone has changed, for the push.
+  `
+  alter table farms add column local_changes text;
+  alter table farm_members add column local_changes text;
   `,
 ];
