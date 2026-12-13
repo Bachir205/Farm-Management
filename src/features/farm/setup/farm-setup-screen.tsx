@@ -36,7 +36,7 @@ type RequestProblem = "offline" | "unknown";
 export function FarmSetupScreen() {
   const { status } = useFarm();
 
-  if (status === "loading") {
+  if (status === "loading" || status === "starting") {
     return <Checking />;
   }
   if (status === "unknown") {

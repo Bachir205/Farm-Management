@@ -153,12 +153,6 @@ export const fr: Translations = {
   members: {
     title: "Membres",
     loading: "Un instant…",
-    notLoaded: {
-      offlineTitle: "Pas de réseau",
-      unknownTitle: "Un problème est survenu",
-      text: "La liste des membres n'a pas pu être lue.",
-      retry: "Réessayer",
-    },
     outOfDate: "Pas de réseau. Cette liste n'est peut-être plus à jour.",
     invite: {
       title: "Inviter un employé",

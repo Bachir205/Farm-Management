@@ -1,7 +1,7 @@
 import { supabase } from "@/lib/supabase/client";
 import { requestFailure as failure, withPatience, type RequestErrorCode } from "@/lib/supabase/request-tools";
 
-import type { Farm, FarmRole } from "./remembered-farm";
+import type { Farm, FarmRole } from "./farm-records";
 
 // What can go wrong when asking the server about farms, as the names the
 // screens translate: what can go wrong with any request, and a code that is refused.

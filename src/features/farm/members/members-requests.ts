@@ -1,14 +1,9 @@
 import { supabase } from "@/lib/supabase/client";
 import { requestFailure as failure, withPatience, type RequestFailure } from "@/lib/supabase/request-tools";
 
-import type { FarmRole } from "../remembered-farm";
-
-export type Member = {
-  userId: string;
-  role: FarmRole;
-  // What the owner called this worker when inviting them. The owner has no name.
-  name: string | null;
-};
+// The people of a farm are read from the phone's own database (see
+// members-records.ts). What is here needs the server: the codes, which are
+// made and used with a connection, and for now what the owner changes.
 
 // A code that waits for the person it was made for.
 export type Invite = {
@@ -20,37 +15,14 @@ export type Invite = {
   expiresAt: string;
 };
 
-export type MemberListsAnswer = { ok: true; members: Member[]; invites: Invite[] } | RequestFailure;
+export type InvitesAnswer = { ok: true; invites: Invite[] } | RequestFailure;
 export type InviteAnswer = { ok: true; invite: Invite; alreadyWaiting: boolean } | RequestFailure;
 export type DoneAnswer = { ok: true } | RequestFailure;
+// `removedAt` is the moment the server was given for the removal.
+export type RemovedAnswer = { ok: true; removedAt: string } | RequestFailure;
 
 // Every request here is behind a screen someone is looking at, so none is sent
 // again by itself when the connection drops: the answer "no connection" comes at once.
-
-// The people of this farm: its owner first, then the workers in the order they joined.
-async function loadMembers(farmId: string): Promise<{ ok: true; members: Member[] } | RequestFailure> {
-  const limit = withPatience();
-  const { data, error, status } = await supabase
-    .from("farm_members")
-    .select("user_id, role, name")
-    .eq("farm_id", farmId)
-    .is("deleted_at", null)
-    .order("created_at", { ascending: true })
-    .abortSignal(limit.signal)
-    .retry(false);
-  limit.done();
-  if (error) {
-    return failure(status);
-  }
-
-  const members = data.map(
-    (row): Member => ({ userId: row.user_id, role: row.role === "owner" ? "owner" : "worker", name: row.name }),
-  );
-  return {
-    ok: true,
-    members: [...members.filter((member) => member.role === "owner"), ...members.filter((member) => member.role !== "owner")],
-  };
-}
 
 const inviteColumns = "id, code, member_name, expires_at";
 
@@ -65,7 +37,7 @@ const toInvite = (row: InviteRow): Invite => ({
 
 // The codes of this farm that can still be used, the newest first. The server
 // only shows them to the owner.
-async function loadInvites(farmId: string): Promise<{ ok: true; invites: Invite[] } | RequestFailure> {
+export async function loadInvites(farmId: string): Promise<InvitesAnswer> {
   const limit = withPatience();
   const { data, error, status } = await supabase
     .from("farm_invites")
@@ -81,21 +53,6 @@ async function loadInvites(farmId: string): Promise<{ ok: true; invites: Invite[
     return failure(status);
   }
   return { ok: true, invites: data.map(toInvite) };
-}
-
-// The members of the farm and, for its owner, the codes that wait.
-export async function loadMemberLists(farmId: string, { withInvites }: { withInvites: boolean }): Promise<MemberListsAnswer> {
-  const [members, invites] = await Promise.all([
-    loadMembers(farmId),
-    withInvites ? loadInvites(farmId) : Promise.resolve({ ok: true as const, invites: [] }),
-  ]);
-  if (!members.ok) {
-    return members;
-  }
-  if (!invites.ok) {
-    return invites;
-  }
-  return { ok: true, members: members.members, invites: invites.invites };
 }
 
 const sameName = (first: string, second: string) => first.trim().toLocaleLowerCase() === second.trim().toLocaleLowerCase();
@@ -147,15 +104,16 @@ export async function cancelInvite(inviteId: string): Promise<DoneAnswer> {
 // Removes a worker from the farm. The row stays, marked as removed, so that
 // the worker's phone learns about it. The server refuses this to anyone but
 // the owner, and on the owner's own row.
-export async function removeMember(farmId: string, userId: string): Promise<DoneAnswer> {
+export async function removeMember(farmId: string, userId: string): Promise<RemovedAnswer> {
+  const removedAt = new Date().toISOString();
   const limit = withPatience();
   const { error, status } = await supabase
     .from("farm_members")
-    .update({ deleted_at: new Date().toISOString() })
+    .update({ deleted_at: removedAt })
     .eq("farm_id", farmId)
     .eq("user_id", userId)
     .is("deleted_at", null)
     .abortSignal(limit.signal);
   limit.done();
-  return error ? failure(status) : { ok: true };
+  return error ? failure(status) : { ok: true, removedAt };
 }

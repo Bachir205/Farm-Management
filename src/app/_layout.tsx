@@ -11,17 +11,18 @@ import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { AuthProvider, useAuth } from "@/features/auth/auth-context";
 import { FarmProvider, useFarm } from "@/features/farm/farm-context";
 import { DatabaseFailedScreen } from "@/features/shell/database-failed-screen";
+import { SyncProvider } from "@/features/sync/sync-context";
 import { DatabaseProvider } from "@/lib/db/database-context";
 import colors from "@/lib/theme/colors.json";
 
 // Keep the splash screen until the first screen can be drawn as it will stay:
 // in its own font, with the phone's database open, and knowing whether someone
-// is signed in.
+// is signed in and which farm the phone holds for them.
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
@@ -35,12 +36,15 @@ export default function RootLayout() {
   const fontsReady = fontsLoaded || fontError !== null;
 
   return (
-    // The database comes first: the account and the farm stand on it.
+    // The database comes first: the account stands on it, the sync fills it
+    // for that account, and the farm is read from it.
     <DatabaseProvider whenFailed={(failure) => (fontsReady ? <DatabaseFailedScreen failure={failure} /> : null)}>
       <AuthProvider>
-        <FarmProvider>
-          <RootNavigator fontsReady={fontsReady} />
-        </FarmProvider>
+        <SyncProvider>
+          <FarmProvider>
+            <RootNavigator fontsReady={fontsReady} />
+          </FarmProvider>
+        </SyncProvider>
       </AuthProvider>
     </DatabaseProvider>
   );
@@ -49,15 +53,24 @@ export default function RootLayout() {
 function RootNavigator({ fontsReady }: { fontsReady: boolean }) {
   const { status } = useAuth();
   const { status: farmStatus } = useFarm();
-  const ready = fontsReady && status !== "loading";
+  // "starting": the phone's database is being read for the farm, which takes
+  // a moment. Waiting for it keeps someone who has a farm from seeing, when
+  // the app opens, the screen of someone who has none.
+  const ready = fontsReady && status !== "loading" && farmStatus !== "starting";
+  // Once the app has been drawn it stays drawn: the same moment comes back
+  // after each sign-in, and the screens then show that they are waiting.
+  const [started, setStarted] = useState(false);
+  if (ready && !started) {
+    setStarted(true);
+  }
 
   useEffect(() => {
-    if (ready) {
+    if (started) {
       SplashScreen.hide();
     }
-  }, [ready]);
+  }, [started]);
 
-  if (!ready) {
+  if (!started) {
     return null;
   }
 

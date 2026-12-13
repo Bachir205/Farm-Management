@@ -1,11 +1,14 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 
 import { useAuth } from "@/features/auth/auth-context";
+import { useSync } from "@/features/sync/sync-context";
+import { useDatabase } from "@/lib/db/database-context";
+import { useLocalQuery } from "@/lib/db/use-local-query";
 
-import { createFarm as createFarmOnServer, joinFarm as joinFarmOnServer, loadMyFarms, type FarmErrorCode } from "./farm-requests";
-import { forgetFarm, readRememberedFarm, rememberFarm, type Farm } from "./remembered-farm";
+import { chooseFarm, farmTables, readMyFarms, type Farm, type MyFarms } from "./farm-records";
+import { createFarm as createFarmOnServer, joinFarm as joinFarmOnServer, type FarmAnswer, type FarmErrorCode } from "./farm-requests";
 
-export type { Farm, FarmRole } from "./remembered-farm";
+export type { Farm, FarmRole } from "./farm-records";
 export type { FarmErrorCode } from "./farm-requests";
 
 export type Species = "sheep" | "poultry";
@@ -15,18 +18,14 @@ export type Species = "sheep" | "poultry";
 export type SpeciesFilter = Species | "all";
 
 // Where the app is with the farm of whoever is signed in.
-//   loading  this phone remembers no farm and the server has not answered yet
-//   none     the server says there is no farm: the user creates one or joins one
-//   unknown  this phone remembers no farm and the server could not be asked
-//   ready    there is a farm
-export type FarmStatus = "loading" | "none" | "unknown" | "ready";
+//   starting  the phone's own database is being read: a moment, at the start
+//   loading   this phone knows no farm and the server has not answered yet
+//   none      the server says there is no farm: the user creates one or joins one
+//   unknown   this phone knows no farm and the server could not be asked
+//   ready     there is a farm
+export type FarmStatus = "starting" | "loading" | "none" | "unknown" | "ready";
 
 export type FarmResult = { ok: true } | { ok: false; error: FarmErrorCode };
-
-// `forUser` says whose farm this is: someone else signing in starts from nothing.
-type FarmState =
-  | { forUser: string | null; status: "loading" | "none" | "unknown"; farm: null }
-  | { forUser: string; status: "ready"; farm: Farm };
 
 type FarmContextValue = {
   status: FarmStatus;
@@ -43,110 +42,72 @@ type FarmContextValue = {
 
 const FarmContext = createContext<FarmContextValue | null>(null);
 
-// What this phone knows before the server answers.
-function startFor(userId: string | null): FarmState {
-  if (!userId) {
-    return { forUser: null, status: "none", farm: null };
-  }
-  const farm = readRememberedFarm(userId);
-  return farm ? { forUser: userId, status: "ready", farm } : { forUser: userId, status: "loading", farm: null };
-}
+const nobody: MyFarms = { farm: null, asked: false };
 
+// The farm comes from the phone's own database, so someone who has one opens
+// on it at once, with or without a connection. The server is asked at every
+// start, sign-in and return to the app (see SyncProvider): it brings a new
+// name, and the news that a worker was removed from the farm. Only an answer
+// of the server without a farm means "no farm": a request that fails never
+// takes away a farm the phone knows.
 export function FarmProvider({ children }: { children: ReactNode }) {
-  const { user, status: authStatus } = useAuth();
+  const database = useDatabase();
+  const { user } = useAuth();
+  const { syncing, lastResult, syncNow, syncAfterChange } = useSync();
   const userId = user?.id ?? null;
-
-  // Someone who has a farm starts on it, with or without a connection: the
-  // remembered farm is read at once.
-  const [state, setState] = useState<FarmState>(() => startFor(userId));
-  const [checks, setChecks] = useState(0);
   const [species, setSpecies] = useState<SpeciesFilter>("all");
 
-  if (state.forUser !== userId) {
-    // Another account signed in, or nobody is: start again for them.
-    setState(startFor(userId));
+  const mine = useLocalQuery(
+    farmTables,
+    (local) => (userId ? readMyFarms(local, userId) : Promise.resolve(nobody)),
+    userId ?? "nobody",
+  );
+
+  let status: FarmStatus;
+  if (!userId) {
+    status = "none";
+  } else if (!mine.data) {
+    status = "starting";
+  } else if (mine.data.farm) {
+    status = "ready";
+  } else if (mine.data.asked) {
+    status = "none";
+  } else {
+    // Nothing on the phone, and the server has not said yet whether there is a farm.
+    status = !syncing && lastResult && !lastResult.ok ? "unknown" : "loading";
   }
 
-  useEffect(() => {
-    if (!userId) {
-      return;
-    }
-    let current = true;
-
-    // What the server says, at every start and after each sign-in. It also
-    // brings a new name, and the news that a worker was removed from the farm.
-    void loadMyFarms(userId, { retry: true }).then((answer) => {
-      if (!current) {
-        return;
-      }
-      if (!answer.ok) {
-        // The server could not be asked. A remembered farm stays.
-        setState((known) => (known.status === "loading" ? { ...known, status: "unknown" } : known));
-        return;
-      }
-      // The farm this phone was on if the user still belongs to it, else their first one.
-      const rememberedId = readRememberedFarm(userId)?.id;
-      const farm = answer.farms.find((candidate) => candidate.id === rememberedId) ?? answer.farms.at(0);
-      if (farm) {
-        rememberFarm(userId, farm);
-        setState({ forUser: userId, status: "ready", farm });
-      } else {
-        forgetFarm();
-        setState({ forUser: userId, status: "none", farm: null });
-      }
-    });
-
-    return () => {
-      current = false;
-    };
-  }, [userId, checks]);
-
-  useEffect(() => {
-    // The next person to sign in on this phone must not find this farm.
-    if (authStatus === "signedOut") {
-      forgetFarm();
-    }
-  }, [authStatus]);
-
-  const openOn = (farm: Farm) => {
-    if (userId) {
-      rememberFarm(userId, farm);
-      setState({ forUser: userId, status: "ready", farm });
-    }
-  };
-
-  const createFarm = async (name: string): Promise<FarmResult> => {
+  // After the server has created or joined the farm: bring it to the phone, and open on it.
+  const openOn = async (answer: FarmAnswer): Promise<FarmResult> => {
     if (!userId) {
       return { ok: false, error: "unknown" };
     }
-    const answer = await createFarmOnServer(userId, name);
     if (!answer.ok) {
       return answer;
     }
-    openOn(answer.farm);
-    return { ok: true };
+    await chooseFarm(database, answer.farm.id);
+    const brought = await syncAfterChange();
+    if (!brought.ok) {
+      // The farm exists on the server. Trying again finds it there and brings it.
+      return brought;
+    }
+    await mine.reload();
+    return (await readMyFarms(database, userId)).farm ? { ok: true } : { ok: false, error: "unknown" };
   };
 
-  const joinFarm = async (code: string): Promise<FarmResult> => {
-    if (!userId) {
-      return { ok: false, error: "unknown" };
-    }
-    const answer = await joinFarmOnServer(userId, code);
-    if (!answer.ok) {
-      return answer;
-    }
-    openOn(answer.farm);
-    return { ok: true };
-  };
+  const createFarm = async (name: string): Promise<FarmResult> =>
+    userId ? openOn(await createFarmOnServer(userId, name)) : { ok: false, error: "unknown" };
+
+  const joinFarm = async (code: string): Promise<FarmResult> =>
+    userId ? openOn(await joinFarmOnServer(userId, code)) : { ok: false, error: "unknown" };
 
   const checkAgain = () => {
-    setState((known) => (known.status === "unknown" ? { ...known, status: "loading" } : known));
-    setChecks((count) => count + 1);
+    void syncNow();
   };
 
   return (
     <FarmContext.Provider
-      value={{ status: state.status, farm: state.farm, createFarm, joinFarm, checkAgain, species, setSpecies }}>
+      value={{ status, farm: mine.data?.farm ?? null, createFarm, joinFarm, checkAgain, species, setSpecies }}>
       {children}
     </FarmContext.Provider>
   );

@@ -151,12 +151,6 @@ export const en = {
   members: {
     title: "Members",
     loading: "One moment…",
-    notLoaded: {
-      offlineTitle: "No connection",
-      unknownTitle: "Something went wrong",
-      text: "The list of members could not be read.",
-      retry: "Try again",
-    },
     outOfDate: "No connection. This list may be out of date.",
     invite: {
       title: "Invite a worker",

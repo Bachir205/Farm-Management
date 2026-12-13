@@ -16,7 +16,6 @@ import {
   BroughtIntoView,
   Button,
   Card,
-  EmptyState,
   FormScrollView,
   Row,
   Screen,
@@ -50,7 +49,7 @@ export function MembersScreen() {
   const { status, refresh } = useMembers();
   const goBack = useGoBack("/farm");
 
-  // Someone may have joined since the lists were read.
+  // Someone may have joined since the server was last asked.
   useOnScreenFocus(() => {
     void refresh();
   });
@@ -58,7 +57,7 @@ export function MembersScreen() {
   return (
     <Screen>
       <BackHeader title={t("title")} subtitle={farm?.name} backLabel={tCommon("back")} onBack={goBack} />
-      {status === "loading" ? <Loading /> : status === "failed" ? <NotLoaded /> : <Lists />}
+      {status === "loading" ? <Loading /> : <Lists />}
     </Screen>
   );
 }
@@ -72,34 +71,6 @@ function Loading() {
       <AppText variant="description" color="muted">
         {t("loading")}
       </AppText>
-    </View>
-  );
-}
-
-// The lists could not be read and there is nothing to show from before.
-function NotLoaded() {
-  const { t } = useTranslation("members");
-  const { error, refresh } = useMembers();
-  const [trying, setTrying] = useState(false);
-  const offline = error === "offline";
-
-  return (
-    <View className="flex-1 justify-center pb-8">
-      <EmptyState
-        icon={offline ? "cloud-off" : "alert"}
-        title={t(offline ? "notLoaded.offlineTitle" : "notLoaded.unknownTitle")}
-        text={t("notLoaded.text")}>
-        <Button
-          icon="refresh"
-          label={t("notLoaded.retry")}
-          loading={trying}
-          onPress={async () => {
-            setTrying(true);
-            await refresh();
-            setTrying(false);
-          }}
-        />
-      </EmptyState>
     </View>
   );
 }

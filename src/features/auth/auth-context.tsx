@@ -1,7 +1,9 @@
 import { isAuthRetryableFetchError, type User } from "@supabase/supabase-js";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, Platform } from "react-native";
 
+import { forgetAccount } from "@/lib/db/account";
+import { useDatabase } from "@/lib/db/database-context";
 import { supabase } from "@/lib/supabase/client";
 
 import { toAuthErrorCode, type AuthErrorCode } from "./auth-errors";
@@ -22,7 +24,8 @@ type AuthState =
 type AuthContextValue = AuthState & {
   signIn: (email: string, password: string) => Promise<SignInResult>;
   signUp: (email: string, password: string) => Promise<SignUpResult>;
-  // Ends the session on this phone only. It works without a connection.
+  // Ends the session on this phone only, and removes what the phone holds of
+  // the account. It works without a connection.
   signOut: () => Promise<void>;
 };
 
@@ -31,12 +34,15 @@ const signedOut: AuthState = { status: "signedOut", user: null };
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const database = useDatabase();
   // Someone who signed in before starts signed in, with or without a
   // connection: the remembered user is read at once.
   const [state, setState] = useState<AuthState>(() => {
     const user = readRememberedUser();
     return user ? { status: "signedIn", user } : { status: "loading", user: null };
   });
+  // True while signOut() is at work: it changes the screens itself, at its end.
+  const leaving = useRef(false);
 
   useEffect(() => {
     let mounted = true;
@@ -58,7 +64,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // sign out decided here or by the server (account removed, session revoked).
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT") {
-        showSignedOut();
+        if (!leaving.current) {
+          showSignedOut();
+        }
       } else if (session) {
         showSignedIn(session.user);
       }
@@ -132,14 +140,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
+    leaving.current = true;
     try {
       // "local" removes the session from this phone first, then tells the
       // server if it can. A second phone of the same user stays signed in.
       await supabase.auth.signOut({ scope: "local" });
-    } finally {
-      forgetUser();
-      setState(signedOut);
+    } catch {
+      // The session could not be removed: the app forgets the user all the same.
     }
+    // What the phone holds belongs to the account that leaves: none of it stays
+    // for the next person. It is removed before the sign-in screen shows. If
+    // that fails, it is removed when someone else signs in (see claimFor).
+    await forgetAccount(database).catch(() => undefined);
+    leaving.current = false;
+    forgetUser();
+    setState(signedOut);
   };
 
   return <AuthContext.Provider value={{ ...state, signIn, signUp, signOut }}>{children}</AuthContext.Provider>;
