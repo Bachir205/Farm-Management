@@ -1,0 +1,50 @@
+// The phone's database holds the data of one account at a time. This file
+// says whose, and empties the database when it changes hands: what an owner's
+// phone holds (prices, later) must never be found by a worker who signs in on
+// it next.
+import type { DatabaseCalls, LocalDatabase } from "./local-database";
+
+// The row of local_meta that names the account.
+const accountKey = "account";
+
+// True while the data in the database is this account's.
+export async function belongsTo(calls: DatabaseCalls, userId: string): Promise<boolean> {
+  const account = await calls.first<{ value: string }>("select value from local_meta where key = ?", [accountKey]);
+  return account?.value === userId;
+}
+
+// Removes every row of every table: a new table is covered without being
+// named here. The screens that show a table that had rows are told.
+async function emptyEveryTable(transaction: DatabaseCalls) {
+  const tables = await transaction.all<{ name: string }>(
+    "select name from sqlite_master where type = 'table' and name not like 'sqlite_%'",
+  );
+  const emptied: string[] = [];
+  for (const { name } of tables) {
+    // A table name cannot be a "?" value. These come from the database itself.
+    if ((await transaction.run(`delete from "${name}"`)) > 0) {
+      emptied.push(name);
+    }
+  }
+  if (emptied.length > 0) {
+    transaction.changed(emptied);
+  }
+}
+
+// Makes the database this account's, before anything of theirs is read or
+// written. Data left by someone else is removed first. Calling it again for
+// the same account changes nothing.
+export async function claimFor(database: LocalDatabase, userId: string): Promise<void> {
+  await database.inOneTransaction(async (transaction) => {
+    if (await belongsTo(transaction, userId)) {
+      return;
+    }
+    await emptyEveryTable(transaction);
+    await transaction.run("insert into local_meta (key, value) values (?, ?)", [accountKey, userId]);
+  });
+}
+
+// Removes everything the phone holds: the account signs out of it.
+export async function forgetAccount(database: LocalDatabase): Promise<void> {
+  await database.inOneTransaction(emptyEveryTable);
+}

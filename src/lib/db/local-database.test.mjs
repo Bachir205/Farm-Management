@@ -1,12 +1,14 @@
-// Checks the phone's database on a real SQLite (Node's own): the calls and
-// their transactions, the runner of the schema steps, and the tables against
-// those of the server. Run with: npm run test:local
+// Checks the phone's database on a real SQLite (Node's own): the calls, their
+// transactions and the news of a change, the runner of the schema steps, whose
+// data the database holds, and the tables against those of the server.
+// Run with: npm run test:local
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 
 import { createDatabase, listMigrationFiles, projectDefaults } from "../../../supabase/tests/server-database.mjs";
 
+import { belongsTo, claimFor, forgetAccount } from "./account.ts";
 import { createLocalDatabase } from "./local-database.ts";
 import { migrate, NewerDatabaseError, readSchemaVersion } from "./migrate.ts";
 import { localColumns, localSchema, mirroredTables } from "./schema.ts";
@@ -159,6 +161,148 @@ describe("transactions", () => {
   });
 });
 
+describe("the news of a change", () => {
+  async function openWithNotes() {
+    const { database } = openDatabase();
+    await database.exec("create table notes (id text primary key not null) strict; create table lists (id text primary key not null) strict;");
+    return database;
+  }
+
+  test("goes to those who listen to that table, once", async () => {
+    const database = await openWithNotes();
+    const heard = [];
+    database.onChange(["notes"], () => heard.push("notes"));
+    database.onChange(["lists"], () => heard.push("lists"));
+    database.onChange(["notes", "lists"], () => heard.push("both"));
+
+    await database.run("insert into notes (id) values (?)", ["a"]);
+    assert.deepEqual(heard, [], "nothing is guessed from the SQL");
+    database.changed(["notes"]);
+    assert.deepEqual(heard, ["notes", "both"]);
+    database.changed(["notes", "lists"]);
+    assert.deepEqual(heard, ["notes", "both", "notes", "lists", "both"]);
+  });
+
+  test("said inside a transaction, goes out once the transaction is kept", async () => {
+    const database = await openWithNotes();
+    let heard = 0;
+    let rowsSeenByTheListener = null;
+    database.onChange(["notes"], () => {
+      heard += 1;
+      void database.all("select id from notes").then((rows) => {
+        rowsSeenByTheListener = rows.length;
+      });
+    });
+
+    let heardBeforeTheEnd = null;
+    await database.inOneTransaction(async (transaction) => {
+      await transaction.run("insert into notes (id) values (?)", ["a"]);
+      transaction.changed(["notes"]);
+      transaction.changed(["notes"]);
+      await pause(10);
+      heardBeforeTheEnd = heard;
+    });
+    await database.all("select 1");
+
+    assert.equal(heardBeforeTheEnd, 0);
+    assert.equal(heard, 1);
+    assert.equal(rowsSeenByTheListener, 1, "the listener reads what was kept");
+  });
+
+  test("never goes out for a transaction that is undone", async () => {
+    const database = await openWithNotes();
+    let heard = 0;
+    database.onChange(["notes"], () => {
+      heard += 1;
+    });
+
+    const undone = database.inOneTransaction(async (transaction) => {
+      await transaction.run("insert into notes (id) values (?)", ["a"]);
+      transaction.changed(["notes"]);
+      throw new Error("changed my mind");
+    });
+    await assert.rejects(undone, /changed my mind/);
+    assert.equal(heard, 0);
+  });
+
+  test("stops for a listener that was stopped, and goes on after one that fails", async () => {
+    const database = await openWithNotes();
+    const heard = [];
+    const stop = database.onChange(["notes"], () => heard.push("stopped later"));
+    database.onChange(["notes"], () => {
+      throw new Error("a listener that fails");
+    });
+    database.onChange(["notes"], () => heard.push("after the failing one"));
+
+    database.changed(["notes"]);
+    stop();
+    database.changed(["notes"]);
+    assert.deepEqual(heard, ["stopped later", "after the failing one", "after the failing one"]);
+  });
+});
+
+describe("the account the database belongs to", () => {
+  const awa = "aaaaaaaa-0000-4000-8000-000000000001";
+  const moussa = "bbbbbbbb-0000-4000-8000-000000000002";
+  const farmRow = ["farm-1", "Baobab Farm", awa, "2026-12-13T08:00:00+00:00"];
+  const insertFarm = "insert into farms (id, name, owner_id, created_at) values (?, ?, ?, ?)";
+
+  async function openApp() {
+    const { database } = openDatabase();
+    await migrate(database, localSchema);
+    return database;
+  }
+  const countRows = async (database) => {
+    const tables = await database.all("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name");
+    const counts = {};
+    for (const { name } of tables) {
+      counts[name] = (await database.first(`select count(*) as count from "${name}"`)).count;
+    }
+    return counts;
+  };
+
+  test("a new database becomes the first account's, and stays theirs", async () => {
+    const database = await openApp();
+    assert.equal(await belongsTo(database, awa), false);
+
+    await claimFor(database, awa);
+    await database.run(insertFarm, farmRow);
+    await claimFor(database, awa);
+
+    assert.equal(await belongsTo(database, awa), true);
+    assert.equal(await belongsTo(database, moussa), false);
+    assert.equal((await countRows(database)).farms, 1, "claiming it again removes nothing");
+  });
+
+  test("another account finds nothing of the one before", async () => {
+    const database = await openApp();
+    await claimFor(database, awa);
+    await database.run(insertFarm, farmRow);
+    await database.run("insert into farm_members (farm_id, user_id, role, created_at) values (?, ?, ?, ?)", ["farm-1", awa, "owner", farmRow[3]]);
+    await database.run("insert into sync_cursors (table_name, scope_column, scope_value, pulled_at) values (?, ?, ?, ?)", ["farms", "id", "farm-1", farmRow[3]]);
+    const heard = [];
+    database.onChange(["farms"], () => heard.push("farms"));
+
+    await claimFor(database, moussa);
+
+    assert.equal(await belongsTo(database, moussa), true);
+    assert.deepEqual(await countRows(database), { farm_members: 0, farms: 0, local_meta: 1, sync_cursors: 0 });
+    assert.deepEqual(heard, ["farms"], "the screens are told");
+  });
+
+  test("signing out leaves nothing, in any table", async () => {
+    const database = await openApp();
+    await claimFor(database, awa);
+    await database.run(insertFarm, farmRow);
+
+    await forgetAccount(database);
+
+    assert.equal(await belongsTo(database, awa), false);
+    assert.deepEqual(await countRows(database), { farm_members: 0, farms: 0, local_meta: 0, sync_cursors: 0 });
+    assert.equal(await readSchemaVersion(database), localSchema.length, "the tables themselves stay");
+  });
+});
+
 describe("schema steps", () => {
   const steps = [
     "create table animals (id text primary key not null, tag text not null) strict;",
@@ -272,7 +416,7 @@ const notOnThePhone = {
 // The fingerprint of each step that has left this PC. A step that phones have
 // run is never edited: add a new step instead. Add the fingerprint of a new
 // step here when it is committed (the failing check prints it).
-const releasedSteps = ["f6d6f5e9ac35"];
+const releasedSteps = ["f6d6f5e9ac35", "142298550f5a"];
 
 const fingerprint = (step) => createHash("sha256").update(step.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 12);
 

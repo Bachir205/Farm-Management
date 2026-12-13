@@ -1,8 +1,8 @@
-// The phone's database as the app sees it: four ways to run SQL, and one to
-// run several statements as a whole.
+// The phone's database as the app sees it: four ways to run SQL, one to run
+// several statements as a whole, and a way to hear that a table has changed.
 //
-// This file, schema.ts and migrate.ts import nothing but types, so the tests
-// run them in Node on a real SQLite, without a phone.
+// This file, schema.ts, migrate.ts and account.ts import nothing but types, so
+// the tests run them in Node on a real SQLite, without a phone.
 
 // What the app stores: text, numbers and "nothing". A yes or no is stored as
 // 1 or 0, and a date as text.
@@ -30,6 +30,12 @@ export type DatabaseCalls = {
   all<Row>(sql: string, values?: SqlValue[]): Promise<Row[]>;
   // The first row of a query, or null when it has none.
   first<Row>(sql: string, values?: SqlValue[]): Promise<Row | null>;
+  // Says that rows of these tables have changed, to whoever listens (see
+  // `onChange`): the screens that show them read them again. Nothing guesses
+  // it from the SQL, so whoever writes says it. On the database itself, call
+  // it once the change is saved. Inside a transaction the news goes out when
+  // the transaction has been kept, and never if it is undone.
+  changed(tables: readonly string[]): void;
 };
 
 export type LocalDatabase = DatabaseCalls & {
@@ -40,6 +46,9 @@ export type LocalDatabase = DatabaseCalls & {
   // database itself would wait for this work to end, and the work for it.
   // Never wait for the network inside: every other call is waiting.
   inOneTransaction<Result>(work: (transaction: DatabaseCalls) => Promise<Result>): Promise<Result>;
+  // Calls the listener each time one of these tables is said to have changed
+  // (once, even when several of them did). Gives the function that stops it.
+  onChange(tables: readonly string[], listener: () => void): () => void;
 };
 
 const usedTooLate =
@@ -60,6 +69,22 @@ export function createLocalDatabase(driver: DatabaseDriver): LocalDatabase {
     return result;
   }
 
+  const listeners = new Set<{ tables: readonly string[]; listener: () => void }>();
+
+  function announce(tables: Iterable<string>) {
+    const changedTables = new Set(tables);
+    // A copy: a listener may stop itself, or start another, while it is told.
+    for (const entry of [...listeners]) {
+      if (listeners.has(entry) && entry.tables.some((table) => changedTables.has(table))) {
+        try {
+          entry.listener();
+        } catch {
+          // One listener that fails must not keep the others from hearing.
+        }
+      }
+    }
+  }
+
   const direct: DatabaseCalls = {
     exec: (sql) => driver.exec(sql),
     run: (sql, values = []) => driver.run(sql, values),
@@ -68,10 +93,13 @@ export function createLocalDatabase(driver: DatabaseDriver): LocalDatabase {
       const rows = await driver.all(sql, values);
       return rows.length > 0 ? (rows[0] as Row) : null;
     },
+    changed: announce,
   };
 
   async function transaction<Result>(work: (transaction: DatabaseCalls) => Promise<Result>): Promise<Result> {
     let open = true;
+    // What the work says it changed: told to the listeners once it is kept.
+    const changedTables = new Set<string>();
     // A call that arrives after the end would be written outside the
     // transaction, without anyone noticing: it is refused instead.
     const whileOpen = <Value>(call: () => Promise<Value>): Promise<Value> =>
@@ -81,14 +109,22 @@ export function createLocalDatabase(driver: DatabaseDriver): LocalDatabase {
       run: (sql, values) => whileOpen(() => direct.run(sql, values)),
       all: <Row>(sql: string, values?: SqlValue[]) => whileOpen(() => direct.all<Row>(sql, values)),
       first: <Row>(sql: string, values?: SqlValue[]) => whileOpen(() => direct.first<Row>(sql, values)),
+      changed: (tables) => {
+        if (!open) {
+          throw new Error(usedTooLate);
+        }
+        for (const table of tables) {
+          changedTables.add(table);
+        }
+      },
     };
 
     await driver.exec("begin");
+    let result: Result;
     try {
-      const result = await work(calls);
+      result = await work(calls);
       open = false;
       await driver.exec("commit");
-      return result;
     } catch (error) {
       open = false;
       try {
@@ -98,6 +134,10 @@ export function createLocalDatabase(driver: DatabaseDriver): LocalDatabase {
       }
       throw error;
     }
+    if (changedTables.size > 0) {
+      announce(changedTables);
+    }
+    return result;
   }
 
   return {
@@ -105,6 +145,14 @@ export function createLocalDatabase(driver: DatabaseDriver): LocalDatabase {
     run: (sql, values) => inTurn(() => direct.run(sql, values)),
     all: <Row>(sql: string, values?: SqlValue[]) => inTurn(() => direct.all<Row>(sql, values)),
     first: <Row>(sql: string, values?: SqlValue[]) => inTurn(() => direct.first<Row>(sql, values)),
+    changed: announce,
     inOneTransaction: (work) => inTurn(() => transaction(work)),
+    onChange: (tables, listener) => {
+      const entry = { tables, listener };
+      listeners.add(entry);
+      return () => {
+        listeners.delete(entry);
+      };
+    },
   };
 }

@@ -77,4 +77,22 @@ export const localSchema: readonly string[] = [
     value text not null
   ) strict;
   `,
+
+  // Version 2: how far the phone has read each set of rows of the server.
+  // One row for one table and one question about it (scope_column has
+  // scope_value: the members of this farm, the memberships of this person).
+  // updated_at and row_id are those of the last row received, in the server's
+  // own words, and are empty as long as the server had no row to give.
+  // pulled_at is the moment of the last answer, by the phone's clock.
+  `
+  create table sync_cursors (
+    table_name text not null,
+    scope_column text not null,
+    scope_value text not null,
+    updated_at text,
+    row_id text,
+    pulled_at text not null,
+    primary key (table_name, scope_column, scope_value)
+  ) strict;
+  `,
 ];
