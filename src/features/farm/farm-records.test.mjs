@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { belongsTo, claimFor } from "../../lib/db/account.ts";
+import { belongsTo, claimFor, forgetAccount } from "../../lib/db/account.ts";
 import { createLocalDatabase } from "../../lib/db/local-database.ts";
 import { migrate } from "../../lib/db/migrate.ts";
 import { localSchema } from "../../lib/db/schema.ts";
@@ -107,7 +107,7 @@ describe("the farm the app opens on", () => {
     assert.equal((await readMyFarms(database, awa)).farm, null);
   });
 
-  test("what another account left on the phone is removed before anything is read", async () => {
+  test("what another account left on the phone is not shown, and a reading takes nothing over", async () => {
     const database = await openPhone(awa);
     await addFarm(database, { id: baobab, name: "Baobab Farm" });
     await addMember(database, { farmId: baobab, userId: awa, role: "owner", joined: 1 });
@@ -116,8 +116,30 @@ describe("the farm the app opens on", () => {
 
     // Moussa signs in on the same phone. He is in that farm too: the phone must ask the server all the same.
     assert.deepEqual(await readMyFarms(database, moussa), { farm: null, asked: false });
-    assert.equal(await belongsTo(database, moussa), true);
+    assert.equal(await belongsTo(database, awa), true, "the reading left the database as it was");
+    assert.equal((await database.first("select count(*) as count from farm_members")).count, 2);
+
+    // His first run of the sync makes the database his: what was Awa's goes, and the server's answer comes.
+    await pullAccount(database, serverWithNothing, moussa);
+    assert.deepEqual(await readMyFarms(database, moussa), { farm: null, asked: true });
     assert.equal((await database.first("select count(*) as count from farm_members")).count, 0);
+  });
+
+  test("after a sign-out, the reading the screens still make for the person who left writes nothing", async () => {
+    const database = await openPhone(awa);
+    await addFarm(database, { id: baobab, name: "Baobab Farm" });
+    await addMember(database, { farmId: baobab, userId: awa, role: "owner", joined: 1 });
+    // The screens read again as soon as the tables are emptied, before they know that nobody is signed in.
+    const readings = [];
+    database.onChange(farmTables, () => {
+      readings.push(readMyFarms(database, awa));
+    });
+
+    await forgetAccount(database);
+
+    assert.deepEqual(await Promise.all(readings), [{ farm: null, asked: false }]);
+    assert.equal(await belongsTo(database, awa), false);
+    assert.equal((await database.first("select count(*) as count from local_meta")).count, 0, "nothing says whose the phone was");
   });
 });
 

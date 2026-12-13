@@ -27,6 +27,10 @@ type AuthContextValue = AuthState & {
   // Ends the session on this phone only, and removes what the phone holds of
   // the account. It works without a connection.
   signOut: () => Promise<void>;
+  // The id of whoever is signed in at this very moment, or null, without
+  // waiting for the screens to be drawn again. For work that goes on by itself,
+  // like the sync, which must not start again for someone who has just signed out.
+  signedInNow: () => string | null;
 };
 
 const signedOut: AuthState = { status: "signedOut", user: null };
@@ -43,12 +47,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
   // True while signOut() is at work: it changes the screens itself, at its end.
   const leaving = useRef(false);
+  // Who is signed in at this very moment (see signedInNow). It changes in the
+  // same breath as the record kept on the phone, before the screens are drawn again.
+  const signedInId = useRef(state.user?.id ?? null);
 
   useEffect(() => {
     let mounted = true;
 
     const showSignedIn = (sessionUser: User) => {
       const user: AuthUser = { id: sessionUser.id, email: sessionUser.email ?? "" };
+      signedInId.current = user.id;
       rememberUser(user);
       // A renewed session of the same user changes nothing for the screens.
       setState((current) =>
@@ -56,6 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       );
     };
     const showSignedOut = () => {
+      signedInId.current = null;
       forgetUser();
       setState(signedOut);
     };
@@ -148,16 +157,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // The session could not be removed: the app forgets the user all the same.
     }
+    // From here on nobody is signed in (see signedInNow): the sync starts nothing new.
+    signedInId.current = null;
+    forgetUser();
     // What the phone holds belongs to the account that leaves: none of it stays
     // for the next person. It is removed before the sign-in screen shows. If
     // that fails, it is removed when someone else signs in (see claimFor).
     await forgetAccount(database).catch(() => undefined);
     leaving.current = false;
-    forgetUser();
     setState(signedOut);
   };
 
-  return <AuthContext.Provider value={{ ...state, signIn, signUp, signOut }}>{children}</AuthContext.Provider>;
+  const signedInNow = () => signedInId.current;
+
+  return <AuthContext.Provider value={{ ...state, signIn, signUp, signOut, signedInNow }}>{children}</AuthContext.Provider>;
 }
 
 // Who is signed in on this phone, and how to sign in, create an account and sign out.

@@ -5,7 +5,7 @@
 // named by their path with the ".ts" at the end (see src/lib/sync/tables.ts).
 import type { LocalDatabase } from "@/lib/db/local-database";
 
-import { claimFor } from "../../lib/db/account.ts";
+import { belongsTo } from "../../lib/db/account.ts";
 import { wasPulled } from "../../lib/sync/pull.ts";
 import { membershipsOf } from "../../lib/sync/tables.ts";
 
@@ -34,10 +34,15 @@ export const farmTables = ["farms", "farm_members", "local_meta", "sync_cursors"
 const currentFarmKey = "current-farm";
 
 export async function readMyFarms(database: LocalDatabase, userId: string): Promise<MyFarms> {
-  // Before anything of this account is read: whatever another account left is removed.
-  await claimFor(database, userId);
-
   return database.inOneTransaction(async (transaction) => {
+    // What another account left on the phone is not this person's to see, and
+    // an empty phone knows nothing yet. The sync makes the database theirs
+    // (see claimFor) before it brings their own rows: a reading never does, or
+    // the reading that follows a sign-out would mark the phone as still
+    // belonging to the person who left.
+    if (!(await belongsTo(transaction, userId))) {
+      return { farm: null, asked: false };
+    }
     // The oldest membership first. A farm its owner has deleted is still on
     // the phone, marked as deleted: it no longer counts.
     const farms = await transaction.all<{ id: string; name: string; role: string }>(
