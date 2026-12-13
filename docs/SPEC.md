@@ -29,10 +29,14 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 - Ids are UUIDs created on the phone. Rows are never hard-deleted: `deleted_at` marks a deletion so the other devices learn about it. `updated_at` is always set by the server.
 - The pull reads pages ordered by `(updated_at, id)` and keeps the last pair as its cursor, exactly as the server returned it. Rows written together have the same `updated_at`, so the id is needed to miss none.
 - Each pull starts half a minute before its cursor. A request writes its rows with the moment it began and they only show once it has ended, so a row can show up with an `updated_at` that a phone has already passed. Reading that last stretch again costs little and changes nothing.
-- A row the phone has changed and not yet sent is never overwritten by a pull.
+- A change made on the phone shows at once and waits there until the server has accepted it. The phone remembers which values of the record it changed, and what the server had before.
+- The push sends one changed record at a time, with only the values the phone changed: what someone else changed in the rest of the record is kept. The server answers with the record as it now is, and the phone takes it.
+- A value the phone has changed and not yet sent is never overwritten by a pull: the pull brings the rest of the record.
 - The phone holds the data of one account. Signing out removes it from the phone, and so does another account signing in. A worker who is removed from a farm loses its data at the next pull.
-- If two people change the same record, the last change to reach the server wins.
+- If two people change the same value of a record, the last change to reach the server wins.
 - The server can refuse a change (a tag number already used, a deleted parent). The app keeps the change, marks it "to fix" and tells the user. One refused row must not block the others.
+- A failure that says nothing about the record (no connection, a server error, a session to renew) refuses nothing: the change waits and is sent again. While something waits the app tries again by itself, less and less often, a minute apart at most.
+- Signing out with changes that could not be sent asks first: they would be lost.
 - The app shows when it is not up to date: offline with the number of changes waiting, sending, or a refused change.
 - Photos taken offline are uploaded on the next sync.
 

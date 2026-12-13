@@ -15,7 +15,7 @@ Mockups for the mobile app. They guide the React Native screens: the structure, 
 | `mockups/mockup.js`, `mockups/translations.js` | System bars, icons, navigation and the French texts. |
 | `screenshots/en`, `screenshots/fr` | PNG of every screen in both languages, plus `overview-en.png`, `overview-fr.png` and `components.png`. |
 | `screenshots/app-ui-kit.png` | The components as built in the app (`src/lib/ui`), taken from the development screen `/dev/kit`. |
-| `screenshots/app-members.png` | The Farm tab and the members screen as built in the app. They have no mockup of their own. |
+| `screenshots/app-members.png` | The Farm tab and the members screen as built in the app, with a name being corrected and a change that waits for a connection. They have no mockup of their own. |
 
 ## Principles
 
@@ -63,6 +63,9 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - **Codes:** an invitation code can be typed in small letters, with the spaces or dashes of a message. The field keeps its 10 characters and shows them in capitals. Where a code is shown or shared, it is written in two groups of five, easier to read out.
 - **People:** a worker is shown under the name the owner typed when inviting them, the owner as "You" on their own phone and "Owner" on the others. Nobody sees another member's email.
 - **Taking something away** (a worker out of the farm) is never one press. The row asks once more in its own place, with a red button for the action and a soft one to keep things as they are.
+- **Changing something in a list** (a worker's name) happens in the row's own place: a pencil on the row turns it into a small card with the field, "Cancel" and "Save", and the keyboard opens at once.
+- **A change is saved on the phone first.** It shows at once, with or without a connection, and nothing spins. If it could not be sent, the offline banner counts it. If the server refuses it, the row says so in red and offers to undo it.
+- **Signing out with changes that could not be sent** asks first, where the "Sign out" button was: "Stay signed in" (soft) or "Sign out anyway" (red).
 - **What a press makes appear** (a new code, a question) is scrolled into view by itself, also on a small screen.
 - **Language button:** with two languages, the button on the sign-in screen names the other language in that language ("Français" on the English screen). One tap switches and the choice is remembered. The mockup shows a menu instead, which is for the day there are more languages.
 
@@ -125,7 +128,7 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 | Animals: breeding | `mockups/breeding.html` | Pregnant ewes with progress to the expected lambing date |
 | Feed | `mockups/feed.html` | Farm stock with days left, cost per animal, last feeding |
 | Farm | `mockups/farm.html` | Shared modules, reports, members, settings |
-| Members | no mockup, see `screenshots/app-members.png` | Who is in the farm. The owner invites a worker by name, shares or cancels the code, removes a worker |
+| Members | no mockup, see `screenshots/app-members.png` | Who is in the farm. The owner invites a worker by name, shares or cancels the code, corrects a worker's name, removes a worker |
 | The app cannot open its data | no mockup, an empty state of the kit in the middle of the screen | Shown in place of the whole app when the phone's database cannot be opened: what to do and "Try again", or "Update the app" when the data was saved by a newer version |
 
 ## Changes from the first mockups
@@ -143,4 +146,4 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - Create or join a farm also names the account that is signed in and offers to sign out, so nobody is held there with the wrong account. While the app asks the server whether the account already has a farm it shows a short wait. If it cannot ask, it says so and offers to try again: it does not offer to create a farm, which could give a second farm to someone who has one.
 - The invitation code is written in the app's own font, bold and spaced out, where the mockup used a second, typewriter font.
 - The Farm tab has no settings list yet: the account and "Sign out" sit under its tiles for now. Its header has no farm switcher.
-- Members was only a tile in the mockups. Its screen was built from the components: a card to invite a worker by name, the codes that were not used yet (with "Share" and "Cancel code"), then the people of the farm. A worker sees the people only.
+- Members was only a tile in the mockups. Its screen was built from the components: a card to invite a worker by name, the codes that were not used yet (with "Share" and "Cancel code"), then the people of the farm, each worker with a pencil to correct the name and "Remove". A worker sees the people only.

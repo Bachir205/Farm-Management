@@ -33,7 +33,7 @@ Then scan the QR code with the Expo Go app (Android or iOS), or press `w` for th
 | `npm start` | Start the development server |
 | `npm run lint` | Check the code with ESLint |
 | `npm run typecheck` | Check the types |
-| `npm test` | Run the checks of the two databases: the server's schema (`npm run test:db`), then the phone's own and the pull between the two (`npm run test:local`) |
+| `npm test` | Run the checks of the two databases: the server's schema (`npm run test:db`), then the phone's own and the sync between the two (`npm run test:local`) |
 | `npm run db:types` | Remake the database types from the linked Supabase project, after a migration |
 
 Copy `.env.example` to `.env` and fill in the two Supabase values. The comments in the file say where to find them. The app does not start without them.
@@ -58,11 +58,15 @@ The dry run lists the files that would be applied. During development, turn off 
 The app keeps its data in a SQLite database on the phone and opens it before it draws anything. The code is in `src/lib/db/`:
 
 - `schema.ts` lists the versions of the schema as steps. A step that has been released is never edited: a change is a new step at the end, and a phone runs the steps it lacks when the app starts.
-- A table that mirrors a table of the server has the same name, columns and primary key, plus three columns for the sync. `npm test` compares the two and fails when a migration adds a column or a table that the phone does not know.
+- A table that mirrors a table of the server has the same name, columns and primary key, plus four columns for the sync. `npm test` compares the two and fails when a migration adds a column or a table that the phone does not know.
 - Ids of new rows are made on the phone (`newId()`), so a row can be created without a connection.
 - A screen reads the phone's database with `useLocalQuery`, and reads again when a table it shows is said to have changed. It never waits for the server.
 
-The server's rows come to the phone with the pull, in `src/lib/sync/`. It asks for one set of rows at a time (the memberships of the person, then each farm and its people), in pages ordered by `(updated_at, id)`, and keeps the last row it received as its place, in the server's own words. Each pull starts half a minute before that place, for the rows that show up late. It runs when someone signs in, when the app comes back in front and when a screen asks (`useSync`). The phone holds the data of one account: signing out empties it. Sending the phone's own changes comes next.
+The server's rows come to the phone with the pull, in `src/lib/sync/`. It asks for one set of rows at a time (the memberships of the person, then each farm and its people), in pages ordered by `(updated_at, id)`, and keeps the last row it received as its place, in the server's own words. Each pull starts half a minute before that place, for the rows that show up late. The phone holds the data of one account: signing out empties it.
+
+What is changed on the phone goes the other way with the push. A screen writes a change with `changeRow`, which also notes which columns changed and what the server had in them: the row shows its new values at once and waits. The push sends each waiting row with only those columns, and the phone takes the row the server answers with. A change the server refuses stays on the phone as refused, with the reason, and the next rows are sent all the same. A failure that is not about the row (no connection, a server error) refuses nothing: the row waits. For now the push sends changes to rows the server already has (a worker's name, a worker's removal). Rows made on the phone come next.
+
+One run of the sync (`syncAccount`) pushes, then pulls. It runs when someone signs in, when the app comes back in front, when a screen asks, after each change, and by itself for as long as a change could not be sent (`useSync`). Signing out with changes that could not be sent asks first.
 
 On the web the database runs as WebAssembly. The server that hosts the web build must send two headers, as `metro.config.js` does for the development server: `Cross-Origin-Embedder-Policy: credentialless` and `Cross-Origin-Opener-Policy: same-origin`.
 
@@ -81,4 +85,4 @@ On the web the database runs as WebAssembly. The server that hosts the web build
 
 ## Status
 
-The Supabase project (schema applied and checked), the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. The app is connected to the backend: a user can create an account, sign in and sign out, and stays signed in without a connection. A new user then creates a farm or joins one with the code its owner gives. The owner invites workers by name from the Farm tab, sees who is in the farm and can remove a worker. The phone has its own database, which the app fills from the server: it opens on the farm and lists its people without a connection. Sending changes made on the phone comes next, then the sheep screens. Progress is tracked in `docs/TASKS.md`.
+The Supabase project (schema applied and checked), the Expo project, the UI kit and the navigation (bottom tabs, quick add sheet, first-day Home) are in place. The app is connected to the backend: a user can create an account, sign in and sign out, and stays signed in without a connection. A new user then creates a farm or joins one with the code its owner gives. The owner invites workers by name from the Farm tab, sees who is in the farm, and can correct a worker's name or remove a worker. The phone has its own database, which the app fills from the server: it opens on the farm and lists its people without a connection. What the owner changes about a worker is saved on the phone first and sent when there is a connection. Rows made on the phone (a farm created without a connection) come next, then the sheep screens. Progress is tracked in `docs/TASKS.md`.
