@@ -10,3 +10,10 @@ export function toInviteCode(typed: string) {
     .replace(/[^A-Z0-9]/g, "")
     .slice(0, inviteCodeLength);
 }
+
+// The code as it is shown and shared: two groups of five, easier to read out
+// and to copy by hand. The field that takes a code drops the space.
+export function spacedInviteCode(code: string) {
+  const half = inviteCodeLength / 2;
+  return `${code.slice(0, half)} ${code.slice(half)}`;
+}

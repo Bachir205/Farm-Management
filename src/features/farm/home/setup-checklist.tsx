@@ -1,7 +1,9 @@
+import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
-import { AppText, Badge, Card, Checkbox, Chip, ProgressBar, Row, type IconName } from "@/lib/ui";
+import colors from "@/lib/theme/colors.json";
+import { AppText, Badge, Card, Checkbox, Chip, Icon, ProgressBar, Row, type IconName } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
 import { useSetupProgress, type SetupStepKey } from "../setup-progress";
@@ -16,6 +18,7 @@ const stepIcons: Record<SetupStepKey, IconName> = {
 // What a new farm sees on Home: the few steps that make the app useful.
 export function SetupChecklist() {
   const { t } = useTranslation("home");
+  const router = useRouter();
   const { farm } = useFarm();
   const { steps, doneCount, nextStep } = useSetupProgress();
   const progressLabel = t("setup.progress", { count: doneCount, total: steps.length });
@@ -38,21 +41,27 @@ export function SetupChecklist() {
       </Card>
 
       <View className="gap-2">
-        {steps.map((step) => (
-          <Row
-            key={step.key}
-            done={step.done}
-            leading={
-              step.done ? (
-                <Checkbox checked />
-              ) : (
-                <Badge tone={step.key === nextStep ? "ok" : "neutral"} icon={stepIcons[step.key]} />
-              )
-            }
-            title={t(`setup.steps.${step.key}.title`)}
-            description={step.key === "farm" && farm ? farm.name : t(`setup.steps.${step.key}.text`)}
-          />
-        ))}
+        {steps.map((step) => {
+          const href = step.href;
+          return (
+            <Row
+              key={step.key}
+              done={step.done}
+              leading={
+                step.done ? (
+                  <Checkbox checked />
+                ) : (
+                  <Badge tone={step.key === nextStep ? "ok" : "neutral"} icon={stepIcons[step.key]} />
+                )
+              }
+              title={t(`setup.steps.${step.key}.title`)}
+              description={step.key === "farm" && farm ? farm.name : t(`setup.steps.${step.key}.text`)}
+              // A step whose screen exists opens it, and says so with an arrow.
+              trailing={href ? <Icon name="chevron-right" size={20} color={colors["ink-2"]} /> : undefined}
+              onPress={href ? () => router.push(href) : undefined}
+            />
+          );
+        })}
       </View>
     </>
   );

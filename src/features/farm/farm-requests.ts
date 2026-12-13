@@ -1,27 +1,15 @@
 import { supabase } from "@/lib/supabase/client";
+import { requestFailure as failure, withPatience, type RequestErrorCode } from "@/lib/supabase/request-tools";
 
 import type { Farm, FarmRole } from "./remembered-farm";
 
 // What can go wrong when asking the server about farms, as the names the
-// screens translate. The server's own messages are in English and are never shown.
-export type FarmErrorCode = "offline" | "invalidCode" | "unknown";
+// screens translate: what can go wrong with any request, and a code that is refused.
+export type FarmErrorCode = RequestErrorCode | "invalidCode";
 
 type Failure = { ok: false; error: FarmErrorCode };
 export type FarmsAnswer = { ok: true; farms: Farm[] } | Failure;
 export type FarmAnswer = { ok: true; farm: Farm } | Failure;
-
-// A request without an answer is given up after this long, so that nothing
-// waits for ever on a bad connection.
-const patience = 15000;
-
-function withPatience() {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), patience);
-  return { signal: controller.signal, done: () => clearTimeout(timer) };
-}
-
-// Status 0: the request did not reach the server, or no answer came back in time.
-const failure = (status: number): Failure => ({ ok: false, error: status === 0 ? "offline" : "unknown" });
 
 // The code Postgres gives to an error raised by a function of ours.
 const raisedByFunction = "P0001";
