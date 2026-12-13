@@ -60,6 +60,17 @@ export const en = {
     title: "Not built yet",
     text: "This part of the app arrives in a later step.",
   },
+  database: {
+    failed: {
+      title: "The app could not open its data",
+      text: "Make sure the phone has some free space, then try again. If this screen comes back, restart the phone.",
+      retry: "Try again",
+    },
+    tooNew: {
+      title: "Update the app",
+      text: "The data on this phone was saved by a newer version of the app. Update the app to open it.",
+    },
+  },
   auth: {
     signIn: "Sign in",
     createAccount: "Create account",

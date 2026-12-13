@@ -15,25 +15,16 @@ import { useEffect } from "react";
 
 import { AuthProvider, useAuth } from "@/features/auth/auth-context";
 import { FarmProvider, useFarm } from "@/features/farm/farm-context";
+import { DatabaseFailedScreen } from "@/features/shell/database-failed-screen";
+import { DatabaseProvider } from "@/lib/db/database-context";
 import colors from "@/lib/theme/colors.json";
 
 // Keep the splash screen until the first screen can be drawn as it will stay:
-// in its own font, and knowing whether someone is signed in.
+// in its own font, with the phone's database open, and knowing whether someone
+// is signed in.
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
-  return (
-    <AuthProvider>
-      <FarmProvider>
-        <RootNavigator />
-      </FarmProvider>
-    </AuthProvider>
-  );
-}
-
-function RootNavigator() {
-  const { status } = useAuth();
-  const { status: farmStatus } = useFarm();
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
@@ -41,7 +32,24 @@ function RootNavigator() {
     Inter_700Bold,
   });
   // If the fonts cannot load, the app still opens with the system font.
-  const ready = (fontsLoaded || fontError !== null) && status !== "loading";
+  const fontsReady = fontsLoaded || fontError !== null;
+
+  return (
+    // The database comes first: the account and the farm stand on it.
+    <DatabaseProvider whenFailed={(failure) => (fontsReady ? <DatabaseFailedScreen failure={failure} /> : null)}>
+      <AuthProvider>
+        <FarmProvider>
+          <RootNavigator fontsReady={fontsReady} />
+        </FarmProvider>
+      </AuthProvider>
+    </DatabaseProvider>
+  );
+}
+
+function RootNavigator({ fontsReady }: { fontsReady: boolean }) {
+  const { status } = useAuth();
+  const { status: farmStatus } = useFarm();
+  const ready = fontsReady && status !== "loading";
 
   useEffect(() => {
     if (ready) {

@@ -62,6 +62,17 @@ export const fr: Translations = {
     title: "Pas encore disponible",
     text: "Cette partie de l'application arrive dans une prochaine étape.",
   },
+  database: {
+    failed: {
+      title: "L'application n'a pas pu ouvrir ses données",
+      text: "Vérifiez qu'il reste de l'espace libre sur le téléphone, puis réessayez. Si cet écran revient, redémarrez le téléphone.",
+      retry: "Réessayer",
+    },
+    tooNew: {
+      title: "Mettez l'application à jour",
+      text: "Les données de ce téléphone ont été enregistrées par une version plus récente de l'application. Mettez-la à jour pour les ouvrir.",
+    },
+  },
   auth: {
     signIn: "Se connecter",
     createAccount: "Créer un compte",
