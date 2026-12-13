@@ -130,23 +130,38 @@ function statusOfDatabaseError(code = "") {
   return code.startsWith("P0") && code !== "P0001" ? 500 : 400;
 }
 
-// Takes a change the way the API does: one update as the signed-in user, of
-// the columns that were sent and no other, under the rules of the server, and
-// answered with the rows it changed.
+// Takes one request of the push the way the API does: one statement as the
+// signed-in user, under the rules of the server, answered with the rows it
+// wrote or found.
+//   change  an update of the columns that were sent and no other
+//   add     an insert of the columns that were sent, which writes nothing when
+//           a row with this key is already there
+//   read    the row with this key, if this user may read it
 export function changesFor(server, userId) {
-  return async ({ table, key, values, columns }) => {
-    const changed = Object.keys(values);
+  return async ({ action, table, key, values, columns }) => {
+    const sent = Object.keys(values);
     const keyColumns = Object.keys(key);
+    const numbered = (names, first = 1) => names.map((_, index) => `$${first + index}`);
+    const whereKey = (first) => keyColumns.map((column, index) => `${column} = $${first + index}`).join(" and ");
+
+    let statement;
+    let given;
+    if (action === "add") {
+      statement = `insert into public.${table} (${sent.join(", ")}) values (${numbered(sent).join(", ")})
+                   on conflict (${keyColumns.join(", ")}) do nothing returning ${columns.join(", ")}`;
+      given = sent.map((column) => values[column]);
+    } else if (action === "read") {
+      statement = `select ${columns.join(", ")} from public.${table} where ${whereKey(1)}`;
+      given = keyColumns.map((column) => key[column]);
+    } else if (action === "change") {
+      statement = `update public.${table} set ${sent.map((column, index) => `${column} = $${index + 1}`).join(", ")}
+                   where ${whereKey(sent.length + 1)} returning ${columns.join(", ")}`;
+      given = [...sent.map((column) => values[column]), ...keyColumns.map((column) => key[column])];
+    } else {
+      throw new Error(`a request of the push that this server does not know: ${action}`);
+    }
     const answer = await asUser(server, userId, () =>
-      server.query(
-        `with written as (
-           update public.${table} set ${changed.map((column, index) => `${column} = $${index + 1}`).join(", ")}
-           where ${keyColumns.map((column, index) => `${column} = $${changed.length + index + 1}`).join(" and ")}
-           returning ${columns.join(", ")}
-         )
-         select coalesce(json_agg(written), '[]'::json) as rows from written`,
-        [...changed.map((column) => values[column]), ...keyColumns.map((column) => key[column])],
-      ),
+      server.query(`with rows_of_the_answer as (${statement}) select coalesce(json_agg(rows_of_the_answer), '[]'::json) as rows from rows_of_the_answer`, given),
     );
     return answer.ok
       ? { ok: true, rows: answer.result.rows[0].rows }

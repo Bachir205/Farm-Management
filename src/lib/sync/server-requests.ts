@@ -36,12 +36,25 @@ export const fetchPageFromServer: FetchPage = async ({ feed, columns, start, lim
   return error ? requestFailure(status) : { ok: true, rows: data };
 };
 
-// An update of the one row that has this key, answered with the row as the
-// server then has it. The library never sends a change a second time by
-// itself: the push does, at its next run, if the answer was lost.
-export const sendChangeToServer: SendChange = async ({ table, key, values, columns }) => {
+// One request of the push about the one row that has this key, answered with
+// the row as the server then has it.
+//   change  an update of the columns that were sent
+//   add     an insert that writes nothing when the row is already there (the
+//           API then answers with no row)
+//   read    the row itself
+// None is sent a second time by the library: the push does that, at its next
+// run, if the answer was lost. (The library would repeat a reading by itself.)
+export const sendChangeToServer: SendChange = async ({ action, table, key, values, columns }) => {
   const patience = withPatience();
-  const { data, error, status } = await server.from(table).update(values).match(key).select(columns.join(", ")).abortSignal(patience.signal);
+  const rows = server.from(table);
+  const asked = columns.join(", ");
+  const request =
+    action === "add"
+      ? rows.upsert(values, { onConflict: Object.keys(key).join(","), ignoreDuplicates: true }).select(asked)
+      : action === "read"
+        ? rows.select(asked).match(key).retry(false)
+        : rows.update(values).match(key).select(asked);
+  const { data, error, status } = await request.abortSignal(patience.signal);
   patience.done();
 
   return error ? answerOfFailure(status, error) : { ok: true, rows: data };

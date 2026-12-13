@@ -76,6 +76,14 @@ export function readChanges(text: string | null, table: SyncedTable): LocalChang
   return changes;
 }
 
+// True for a row that this phone made and the server has not taken yet. Only
+// the server sets updated_at: a row without one has never been there. (A row
+// the phone wrote ahead of the server has none either, like the owner's
+// membership of a new farm: that one is 'synced', it only waits for the
+// server's own row.)
+export const isMadeHere = (table: SyncedTable, row: { updated_at?: SqlValue; local_state?: SqlValue }) =>
+  table.creatable.length > 0 && row.updated_at === null && row.local_state !== "synced";
+
 // The part of an SQL statement that picks one row, and the values that go with it.
 export const whereKey = (table: SyncedTable) => table.key.map((column) => `${column} = ?`).join(" and ");
 export const keyOf = (table: SyncedTable, row: Record<string, SqlValue>): SqlValue[] => table.key.map((column) => row[column]);
@@ -108,12 +116,17 @@ type PhoneRow = ServerRow & {
 // as what was there before. A change the server already has (made on another
 // phone too, or sent in a request whose answer was lost) is no longer one.
 //
-// With `sent`, the row is the server's answer to changes this phone sent: the
+// With `sent`, the row is the server's answer to what this phone sent: the
 // values, and the revision the phone's row had then. If the row has not
 // changed since, the server has everything. If it has, each of those columns
 // that no longer says what the server says is a change again, to send next
 // time: the last thing the user did is what counts, also when it was to put a
 // value back.
+//
+// A row this phone made (see isMadeHere) has no list of changes: the server
+// had nothing. When the server's row meets it, as the answer to its sending
+// or in a reading (the row got there in a request whose answer was lost),
+// whatever the phone may change and says otherwise is a change from then on.
 export async function takeServerRow(
   transaction: DatabaseCalls,
   tableName: string,
@@ -145,7 +158,9 @@ export async function takeServerRow(
 
   const stillChanged: LocalChanges = {};
   if (!sent || phoneRow.local_revision !== sent.revision) {
-    const columns = new Set([...Object.keys(readChanges(phoneRow.local_changes, table)), ...Object.keys(sent?.values ?? {})]);
+    const columns = isMadeHere(table, phoneRow)
+      ? table.changeable
+      : new Set([...Object.keys(readChanges(phoneRow.local_changes, table)), ...Object.keys(sent?.values ?? {})]);
     for (const column of columns) {
       if (phoneRow[column] !== serverRow[column]) {
         stillChanged[column] = serverRow[column];

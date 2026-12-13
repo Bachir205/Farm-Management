@@ -13,9 +13,15 @@ export type SyncedTable = {
   columns: readonly string[];
   // The columns that tell one row from every other.
   key: readonly string[];
+  // What is sent of a row that this phone makes: its key, and what the person
+  // typed. The server sets the rest (its clock, its own defaults). None when
+  // the phone never makes a row of this table.
+  creatable: readonly string[];
   // The columns a change made on this phone may touch, and the only ones that
-  // are ever sent: the rest of a row is the server's. The server has its own
-  // rules on who may change what.
+  // are ever sent of a row the server has: the rest of that row is the
+  // server's. The server has its own rules on who may change what. Where the
+  // phone makes rows, each of these is also `creatable`: a new row changed
+  // before it was sent goes with its last values.
   changeable: readonly string[];
 };
 
@@ -23,11 +29,16 @@ export const syncedTables = {
   farms: {
     columns: ["id", "name", "owner_id", "created_at", "updated_at", "deleted_at"],
     key: ["id"],
-    changeable: [],
+    // A farm is made on the phone of whoever becomes its owner.
+    creatable: ["id", "name", "owner_id"],
+    // Its owner gives it another name.
+    changeable: ["name"],
   },
   farm_members: {
     columns: ["farm_id", "user_id", "role", "name", "created_at", "updated_at", "deleted_at"],
     key: ["farm_id", "user_id"],
+    // The server makes the memberships: the owner's with the farm, a worker's with a code.
+    creatable: [],
     // The owner corrects a worker's name, and removes a worker.
     changeable: ["name", "deleted_at"],
   },

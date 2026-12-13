@@ -181,7 +181,9 @@ export async function pullFeed(
   return { ok: false, error: "unknown" };
 }
 
-// The farms this person belongs to today, the oldest membership first.
+// The farms this person belongs to today, the oldest membership first. A farm
+// they have just made on this phone is one of them: its membership was written
+// with it, ahead of the server.
 async function farmsOf(calls: DatabaseCalls, userId: string): Promise<string[]> {
   const memberships = await calls.all<{ farm_id: string }>(
     "select farm_id from farm_members where user_id = ? and deleted_at is null order by created_at, farm_id",
@@ -192,12 +194,17 @@ async function farmsOf(calls: DatabaseCalls, userId: string): Promise<string[]> 
 
 // Removes from the phone the farms this person no longer belongs to: their
 // rows and the places kept in their feeds, so that a farm joined again later
-// is read from its first row. False when the database has changed hands.
-async function forgetOtherFarms(database: LocalDatabase, userId: string, kept: string[]): Promise<boolean> {
+// is read from its first row. Gives the farms that stay, or null when the
+// database has changed hands.
+//
+// Which farms stay is read in the same piece of work that removes the others:
+// a farm made on this phone in between would be taken for one of the others.
+async function keepMyFarmsOnly(database: LocalDatabase, userId: string): Promise<string[] | null> {
   return database.inOneTransaction(async (transaction) => {
     if (!(await belongsTo(transaction, userId))) {
-      return false;
+      return null;
     }
+    const kept = await farmsOf(transaction, userId);
     const notKept = kept.length > 0 ? `not in (${kept.map(() => "?").join(", ")})` : "is not null";
     const emptied: string[] = [];
     for (const feed of farmFeeds) {
@@ -217,7 +224,7 @@ async function forgetOtherFarms(database: LocalDatabase, userId: string, kept: s
     if (emptied.length > 0) {
       transaction.changed(emptied);
     }
-    return true;
+    return kept;
   });
 }
 
@@ -236,8 +243,8 @@ export async function pullClaimed(
   if (!memberships.ok) {
     return memberships;
   }
-  const farmIds = await farmsOf(database, userId);
-  if (!(await forgetOtherFarms(database, userId, farmIds))) {
+  const farmIds = await keepMyFarmsOnly(database, userId);
+  if (!farmIds) {
     return { ok: false, error: "stopped" };
   }
   for (const farmId of farmIds) {

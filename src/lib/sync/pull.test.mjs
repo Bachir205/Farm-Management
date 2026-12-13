@@ -84,6 +84,26 @@ describe("what is asked of the server", () => {
     assert.deepEqual([...pushedTables].sort(), Object.keys(syncedTables).sort(), "every table has its place in the order of the push, once");
   });
 
+  test("what is sent of a row made on the phone: its key, never the server's own columns, and all that may change later", () => {
+    for (const [name, table] of Object.entries(syncedTables)) {
+      if (table.creatable.length === 0) {
+        continue;
+      }
+      for (const column of table.creatable) {
+        assert.ok(table.columns.includes(column), `${name}.${column} is a column`);
+        assert.ok(!["created_at", "updated_at"].includes(column), `${name}.${column} is the server's`);
+      }
+      for (const column of table.key) {
+        assert.ok(table.creatable.includes(column), `a new row of ${name} goes with its ${column}`);
+      }
+      for (const column of table.changeable) {
+        assert.ok(table.creatable.includes(column), `a new row of ${name} changed before it is sent goes with its ${column}`);
+      }
+    }
+    assert.ok(syncedTables.farms.creatable.length > 0, "a farm is made on the phone");
+    assert.deepEqual(syncedTables.farm_members.creatable, [], "the server makes the memberships");
+  });
+
   test("each feed gives every row one place: its scope and its order make the key", () => {
     const feeds = [membershipsOf(userA), ...feedsOfFarm("some-farm")];
     assert.equal(feeds.length, 1 + farmFeeds.length);

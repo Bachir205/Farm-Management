@@ -1,19 +1,77 @@
-// The changes made on this phone: how a screen writes one, takes one back, and
-// how many wait for the server.
+// The changes made on this phone: how a screen writes a new row or a change,
+// takes one back, and how many wait for the server.
 //
-// A feature never updates a synced table by itself. It calls changeRow, which
-// also notes what the push needs: which columns changed, and what the server
+// A feature never writes a synced table by itself. It calls addRow for a row
+// it makes and changeRow for a row that exists, which also note what the push
+// needs: that the row is new, or which columns changed and what the server
 // had in them.
-import type { LocalDatabase, SqlValue } from "../db/local-database";
+import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-database";
 
 import { belongsTo, emptyEveryTable } from "../db/account.ts";
-import { has, keyOf, readChanges, whereKey, type ServerRow } from "./rows.ts";
+import { has, isMadeHere, keyOf, readChanges, whereKey, type ServerRow } from "./rows.ts";
 import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
+
+// Writes a row of the phone's own making, with the state the sync reads.
+async function writeNewRow(
+  calls: DatabaseCalls,
+  tableName: SyncedTableName,
+  values: Record<string, SqlValue>,
+  state: "pending" | "synced",
+): Promise<void> {
+  const table: SyncedTable = syncedTables[tableName];
+  const columns = Object.keys(values);
+  for (const column of columns) {
+    if (!table.columns.includes(column)) {
+      throw new Error(`${tableName} has no column "${column}".`);
+    }
+  }
+  if (values.updated_at != null) {
+    throw new Error(`Only the server sets updated_at: a row of ${tableName} made on the phone has none.`);
+  }
+  for (const column of table.key) {
+    if (typeof values[column] !== "string" || values[column] === "") {
+      throw new Error(`A new row of ${tableName} needs its "${column}".`);
+    }
+  }
+  await calls.run(
+    `insert into ${tableName} (${[...columns, "local_state", "local_revision"].join(", ")})
+     values (${[...columns, "local_state", "local_revision"].map(() => "?").join(", ")})`,
+    [...columns.map((column) => values[column]), state, state === "pending" ? 1 : 0],
+  );
+  calls.changed([tableName]);
+}
+
+// Writes a row that this phone makes. It shows at once and waits to be sent
+// ('pending'), whole: the server has never had it, which its empty updated_at
+// says. The values are the row as the phone knows it: its key (see newId),
+// what the person typed, and what the phone's table requires until the
+// server's answer takes its place (created_at, by the phone's clock).
+//
+// It takes the calls of a transaction, so that a feature writes the rows that
+// belong together as a whole. It throws for a table the phone makes no row of.
+export async function addRow(calls: DatabaseCalls, tableName: SyncedTableName, values: Record<string, SqlValue>): Promise<void> {
+  if (syncedTables[tableName].creatable.length === 0) {
+    throw new Error(`The phone does not make rows of ${tableName}.`);
+  }
+  await writeNewRow(calls, tableName, values, "pending");
+}
+
+// Writes a row the way the server will make it by itself when it takes
+// another one (the owner's membership, which the server adds to a new farm),
+// so that the screens have it in the meantime. Nothing of it is sent and it
+// does not count as waiting: the server's own row takes its place at the next
+// reading. Whoever takes the other row off the phone takes this one off too.
+export async function addExpectedRow(calls: DatabaseCalls, tableName: SyncedTableName, values: Record<string, SqlValue>): Promise<void> {
+  await writeNewRow(calls, tableName, values, "synced");
+}
 
 // Changes columns of a row on this phone. The row shows its new values at
 // once and waits to be sent ('pending'). Putting a column back to what the
 // server has takes that change back: a row with none left is 'synced' again.
 // A row the server had refused gets another try with its new values.
+//
+// A row this phone made and has not sent yet just takes the new values: it
+// goes whole, as it then is.
 //
 // False when the phone has no such row.
 export async function changeRow(
@@ -31,18 +89,29 @@ export async function changeRow(
   }
 
   return database.inOneTransaction(async (transaction) => {
-    const row = await transaction.first<ServerRow & { local_changes: string | null }>(
-      `select ${[...columns, "local_changes"].join(", ")} from ${tableName} where ${whereKey(table)}`,
+    const row = await transaction.first<ServerRow & { local_state: string; local_changes: string | null }>(
+      `select ${[...columns, "updated_at", "local_state", "local_changes"].join(", ")} from ${tableName} where ${whereKey(table)}`,
       keyOf(table, key),
     );
     if (!row) {
       return false;
     }
-    const changes = readChanges(row.local_changes, table);
     const different = columns.filter((column) => row[column] !== values[column]);
     if (different.length === 0) {
       return true;
     }
+    if (isMadeHere(table, row)) {
+      // The server has nothing to compare with: the row waits whole, with its last values.
+      await transaction.run(
+        `update ${tableName} set ${different.map((column) => `${column} = ?`).join(", ")},
+           local_state = 'pending', local_error = null, local_revision = local_revision + 1
+         where ${whereKey(table)}`,
+        [...different.map((column) => values[column]), ...keyOf(table, key)],
+      );
+      transaction.changed([tableName]);
+      return true;
+    }
+    const changes = readChanges(row.local_changes, table);
     for (const column of different) {
       if (!has(changes, column)) {
         // The first change of this column: what it holds is what the server has.
@@ -66,17 +135,23 @@ export async function changeRow(
 
 // Takes back every change of a row that the server has not accepted: the row
 // is again as the server last gave it. For a change the server has refused and
-// that the user gives up. False when the phone has no such row.
+// that the user gives up. A row this phone made and the server never took was
+// never the server's: it leaves the phone. False when the phone has no such row.
 export async function dropChanges(database: LocalDatabase, tableName: SyncedTableName, key: Record<string, string>): Promise<boolean> {
   const table: SyncedTable = syncedTables[tableName];
 
   return database.inOneTransaction(async (transaction) => {
-    const row = await transaction.first<{ local_state: string; local_changes: string | null }>(
-      `select local_state, local_changes from ${tableName} where ${whereKey(table)}`,
+    const row = await transaction.first<{ updated_at: string | null; local_state: string; local_changes: string | null }>(
+      `select updated_at, local_state, local_changes from ${tableName} where ${whereKey(table)}`,
       keyOf(table, key),
     );
     if (!row) {
       return false;
+    }
+    if (isMadeHere(table, row)) {
+      await transaction.run(`delete from ${tableName} where ${whereKey(table)}`, keyOf(table, key));
+      transaction.changed([tableName]);
+      return true;
     }
     const changes = readChanges(row.local_changes, table);
     const columns = Object.keys(changes);

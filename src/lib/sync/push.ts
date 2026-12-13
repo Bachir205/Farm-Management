@@ -1,23 +1,33 @@
-// The push: sends to the server what was changed on this phone.
+// The push: sends to the server what was made and changed on this phone.
 //
-// Each row that waits is sent by itself, with only the columns the phone
-// changed: the server keeps what others have written in the rest of the row.
-// The server answers with the row as it now is, and the phone takes it.
+// Each row that waits is sent by itself. A row the server has goes with only
+// the columns the phone changed: the server keeps what others have written in
+// the rest of the row. A row this phone made goes whole, once: its id was made
+// here, so sending it again after a lost answer cannot make a second one. The
+// server answers with the row as it now is, and the phone takes it.
 //
 // Like the pull, this file does not know how the server is reached: it is
-// handed a function that sends one change. The app gives it Supabase
-// (server-requests.ts), the tests a Postgres in memory.
+// handed a function that sends one request about one row. The app gives it
+// Supabase (server-requests.ts), the tests a Postgres in memory.
 import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-database";
 
 import { belongsTo } from "../db/account.ts";
-import { keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
+import { isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
 import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
 export type ChangeRequest = {
+  // What is asked of the server about one row:
+  //   change  give these columns of the row their new values
+  //   add     make the row, which this phone made. If a row with this key is
+  //           already there, nothing is written and no row comes back: this
+  //           phone sent it before and never had the answer
+  //   read    change nothing and give the row, after an "add" that found it there
+  action: "change" | "add" | "read";
   table: SyncedTableName;
-  // The row to change.
+  // The row.
   key: Record<string, string>;
-  // Its new values: only the columns this phone changed.
+  // For a change, the columns this phone changed. For a new row, all that the
+  // phone sends of it, its key included. Nothing for a reading.
   values: Record<string, SqlValue>;
   // The columns of the row to send back.
   columns: readonly string[];
@@ -34,8 +44,9 @@ export type Refusal = { code: string; message: string };
 export type PushError = "offline" | "unknown";
 
 export type ChangeAnswer =
-  // The rows the server changed, as they now are: the one that was asked for,
-  // or none when the server found no such row that this account may change.
+  // The rows the server changed, made or found, as they now are: the one that
+  // was asked for, or none (no such row that this account may change or read;
+  // for a new row, a row that was already there).
   | { ok: true; rows: unknown }
   // The server refuses this change, and would refuse it again.
   | { ok: false; refused: Refusal }
@@ -77,11 +88,11 @@ export function answerOfFailure(status: number, error: { code?: unknown; message
   return { ok: false, refused: { code, message: typeof error?.message === "string" ? error.message : "" } };
 }
 
-type WaitingRow = ServerRow & { place: number; local_revision: number; local_changes: string | null };
+type WaitingRow = ServerRow & { place: number; local_state: string; local_revision: number; local_changes: string | null };
 
-// How the sending of one row ended: the server took it and gives the row as it
-// now is, the server refuses it, or nothing can be said yet.
-type Settled = { serverRow: ServerRow } | { refusal: Refusal } | { error: PushError };
+// How one request about a row ended: the server gives the row as it now is,
+// it gives no row, it refuses, or nothing can be said yet.
+type Settled = { serverRow: ServerRow } | { noRow: true } | { refusal: Refusal } | { error: PushError };
 
 function settle(answer: ChangeAnswer, table: SyncedTable, key: SqlValue[]): Settled {
   if (!answer.ok) {
@@ -91,7 +102,7 @@ function settle(answer: ChangeAnswer, table: SyncedTable, key: SqlValue[]): Sett
     return { error: "unknown" };
   }
   if (answer.rows.length === 0) {
-    return { refusal: { code: noSuchRow, message: "The server changed no row." } };
+    return { noRow: true };
   }
   const serverRow = toRow(answer.rows[0], table);
   // An answer that is not the row that was sent is not an answer.
@@ -101,7 +112,63 @@ function settle(answer: ChangeAnswer, table: SyncedTable, key: SqlValue[]): Sett
   return { serverRow };
 }
 
+// How the sending of one row ended. `sent` is what the server's row answers:
+// without it the row is taken as a reading, and what the phone says otherwise
+// goes on waiting.
+type Outcome =
+  | { serverRow: ServerRow; sent?: { values: Record<string, SqlValue>; revision: number } }
+  | { refusal: Refusal }
+  | { error: PushError };
+
+const pick = (row: Record<string, SqlValue>, columns: readonly string[]): Record<string, SqlValue> =>
+  Object.fromEntries(columns.map((column) => [column, row[column]]));
+
+// The key of a row, as it goes into a request.
+const keyFor = (table: SyncedTable, row: Record<string, SqlValue>): Record<string, string> =>
+  Object.fromEntries(table.key.map((column) => [column, String(row[column])]));
+
 const stopped: PushResult = { ok: false, error: "stopped" };
+
+// Sends a row this phone made, whole. The server makes it unless a row with
+// its key is already there: then an earlier sending arrived and only its
+// answer was lost (or, which a random id rules out in practice, the key is
+// someone else's). The row is read instead, and what the phone has changed in
+// it since goes at the next run.
+async function sendNewRow(sendChange: SendChange, tableName: SyncedTableName, table: SyncedTable, row: WaitingRow): Promise<Outcome> {
+  const key = keyOf(table, row);
+  const request = { table: tableName, key: keyFor(table, row), columns: table.columns };
+  const values = pick(row, table.creatable);
+
+  const added = settle(await sendChange({ ...request, action: "add", values }), table, key);
+  if ("serverRow" in added) {
+    return { serverRow: added.serverRow, sent: { values, revision: row.local_revision } };
+  }
+  if (!("noRow" in added)) {
+    return added;
+  }
+  const found = settle(await sendChange({ ...request, action: "read", values: {} }), table, key);
+  if ("noRow" in found) {
+    return { refusal: { code: noSuchRow, message: "The server has a row with this key that this account cannot read." } };
+  }
+  return found;
+}
+
+// Sends the columns this phone changed in a row the server has.
+async function sendChangedColumns(
+  sendChange: SendChange,
+  tableName: SyncedTableName,
+  table: SyncedTable,
+  row: WaitingRow,
+  changed: string[],
+): Promise<Outcome> {
+  const values = pick(row, changed);
+  const answer = await sendChange({ action: "change", table: tableName, key: keyFor(table, row), values, columns: table.columns });
+  const settled = settle(answer, table, keyOf(table, row));
+  if ("serverRow" in settled) {
+    return { serverRow: settled.serverRow, sent: { values, revision: row.local_revision } };
+  }
+  return "noRow" in settled ? { refusal: { code: noSuchRow, message: "The server changed no row." } } : settled;
+}
 
 // Sends every row that waits, table by table (see pushedTables) and, within a
 // table, in the order the phone got its rows.
@@ -135,7 +202,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
     for (;;) {
       const next = await whileMine((transaction) =>
         transaction.first<WaitingRow>(
-          `select rowid as place, ${table.columns.join(", ")}, local_revision, local_changes
+          `select rowid as place, ${table.columns.join(", ")}, local_state, local_revision, local_changes
            from ${tableName} where local_state = 'pending' and rowid > ? order by rowid limit 1`,
           [lastPlace],
         ),
@@ -154,34 +221,38 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       // Changes the row only if it is still the one that was read: one that has
       // changed since waits with its new values, and gets its own answer.
       const ifUnchanged = `where ${whereKey(table)} and local_state = 'pending' and local_revision = ?`;
-      const changed = Object.keys(readChanges(row.local_changes, table));
 
-      if (changed.length === 0) {
-        // Marked as waiting with nothing to send.
-        const noted = await write(
-          async (transaction) => (await transaction.run(`update ${tableName} set local_state = 'synced' ${ifUnchanged}`, [...key, revision])) > 0,
-        );
-        if (!noted) {
-          return stopped;
+      let outcome: Outcome;
+      if (isMadeHere(table, row)) {
+        outcome = await sendNewRow(sendChange, tableName, table, row);
+      } else {
+        const changed = Object.keys(readChanges(row.local_changes, table));
+        if (changed.length === 0) {
+          // Marked as waiting with nothing to send.
+          const noted = await write(
+            async (transaction) => (await transaction.run(`update ${tableName} set local_state = 'synced' ${ifUnchanged}`, [...key, revision])) > 0,
+          );
+          if (!noted) {
+            return stopped;
+          }
+          continue;
         }
-        continue;
+        if (row.updated_at === null) {
+          // A row the server makes itself and has not given yet (see
+          // addExpectedRow): there is nothing to change over there. The change
+          // waits for the server's row, which a reading brings.
+          continue;
+        }
+        outcome = await sendChangedColumns(sendChange, tableName, table, row, changed);
+      }
+      if ("error" in outcome) {
+        return { ok: false, error: outcome.error };
       }
 
-      const values = Object.fromEntries(changed.map((column) => [column, row[column]]));
-      const answer = await sendChange({
-        table: tableName,
-        key: Object.fromEntries(table.key.map((column) => [column, String(row[column])])),
-        values,
-        columns: table.columns,
-      });
-      const settled = settle(answer, table, key);
-      if ("error" in settled) {
-        return { ok: false, error: settled.error };
-      }
-
+      const settled = outcome;
       const noted = await write(async (transaction) => {
         if ("serverRow" in settled) {
-          return takeServerRow(transaction, tableName, table, settled.serverRow, { values, revision });
+          return takeServerRow(transaction, tableName, table, settled.serverRow, settled.sent);
         }
         const marked = await transaction.run(`update ${tableName} set local_state = 'refused', local_error = ? ${ifUnchanged}`, [
           JSON.stringify(settled.refusal),
