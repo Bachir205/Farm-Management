@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
 import { AccountCard } from "@/features/auth/account-card";
+import { NotSentBanner } from "@/features/sync/not-sent-banner";
 import { useOnScreenFocus } from "@/lib/navigation";
 import { AppText, FormScrollView, Screen, ScreenHeader, Tile, type IconName } from "@/lib/ui";
 
@@ -52,6 +53,7 @@ export function FarmScreen() {
       <ScreenHeader eyebrow={tTabs("farm")} title={farm?.name ?? tHome("myFarm")} />
       {/* The account card can ask a question at the end of the screen: this kind of scrolling brings it into view. */}
       <FormScrollView aboveTabBar contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+        <NotSentBanner />
         <View className="gap-2.5">
           {rows.map((row) => (
             <View key={row[0].key} className="flex-row gap-2.5">

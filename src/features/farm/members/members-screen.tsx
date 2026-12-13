@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ActivityIndicator, Platform, RefreshControl, Share, View } from "react-native";
 
 import { useAuth } from "@/features/auth/auth-context";
-import { useSync } from "@/features/sync/sync-context";
+import { NotSentBanner, useNotSentCount } from "@/features/sync/not-sent-banner";
 import { formatDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import type { RequestErrorCode } from "@/lib/supabase/request-tools";
@@ -88,11 +88,11 @@ function Loading() {
 
 function Lists() {
   const { t } = useTranslation("members");
-  const { t: tSync } = useTranslation("sync");
   const { farm } = useFarm();
   const { user } = useAuth();
   const { members, invites, outOfDate, refresh } = useMembers();
-  const { waiting, lastResult } = useSync();
+  // What was done on this phone and could not be sent yet.
+  const notSent = useNotSentCount() > 0;
   const isOwner = farm?.role === "owner";
 
   const [busy, setBusy] = useState<Busy | null>(null);
@@ -109,9 +109,6 @@ function Lists() {
   };
   const close = () => setOpened(null);
 
-  // What the owner changed here is on this phone and could not be sent yet.
-  const notSent = waiting > 0 && lastResult !== null && !lastResult.ok;
-
   return (
     <FormScrollView
       aboveTabBar
@@ -120,7 +117,7 @@ function Lists() {
         <RefreshControl refreshing={pulled} onRefresh={readAgain} colors={[colors.primary]} tintColor={colors.primary} />
       }>
       {notSent ? (
-        <Banner tone="warn" icon="cloud-off" text={tSync("offline", { count: waiting })} onPress={readAgain} />
+        <NotSentBanner onPress={readAgain} />
       ) : outOfDate ? (
         <Banner tone="warn" icon="cloud-off" text={t("outOfDate")} onPress={readAgain} />
       ) : null}

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView } from "react-native";
 
+import { NotSentBanner } from "@/features/sync/not-sent-banner";
 import { Screen, ScreenHeader } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
@@ -21,6 +22,8 @@ export function HomeScreen() {
     <Screen>
       <ScreenHeader eyebrow={t(greeting)} title={farm?.name ?? t("myFarm")} />
       <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+        {/* A farm made without a connection opens here: it is on this phone, and not on the server yet. */}
+        <NotSentBanner />
         <SpeciesSwitcher includeAll />
         <SetupChecklist />
       </ScrollView>
