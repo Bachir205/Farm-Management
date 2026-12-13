@@ -47,6 +47,9 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
+      // Read out together with the state of the button. Without it, Android
+      // reads a button that is loading as "busy" and leaves its words out.
+      accessibilityLabel={label}
       aria-disabled={disabled || loading}
       aria-busy={loading}
       disabled={disabled || loading}
@@ -54,7 +57,8 @@ export function Button({
       className={`flex-row items-center justify-center gap-2 rounded-full active:opacity-80 ${variantStyle.container} ${
         sizeStyle.container
       } ${disabled ? "opacity-50" : ""} ${className}`}>
-      {loading ? <ActivityIndicator color={variantStyle.iconColor} /> : null}
+      {/* The spinner is for the eyes: a screen reader already hears that the button is busy. */}
+      {loading ? <ActivityIndicator color={variantStyle.iconColor} accessible={false} importantForAccessibility="no" /> : null}
       {icon && !loading ? <Icon name={icon} size={20} color={variantStyle.iconColor} /> : null}
       <Text className={`font-semibold ${sizeStyle.text} ${variantStyle.text}`} numberOfLines={1}>
         {label}
