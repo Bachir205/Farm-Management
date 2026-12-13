@@ -1,7 +1,8 @@
 // Checks the database migrations against a throwaway in-memory Postgres (PGlite):
 // privileges, constraints, row level security, invitations and the names of
-// members, a migration that arrives on a project with rows, the sync push/pull
-// path and the family tree query. Run with: node supabase/tests/migrations.test.mjs
+// members, prices that only the owner sees, a migration that arrives on a
+// project with rows, the sync push/pull path and the family tree query.
+// Run with: node supabase/tests/migrations.test.mjs
 import { PGlite } from "@electric-sql/pglite";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -131,6 +132,7 @@ const expectedTableAccess = {
   "public.farm_invites": { authenticated: ["delete", "insert", "select"] },
   "public.sheep": { authenticated: ["insert", "select", "update"] },
   "public.sheep_weight_records": { authenticated: ["insert", "select", "update"] },
+  "public.sheep_prices": { authenticated: ["insert", "select", "update"] },
 };
 // Single columns a role may write without having the whole table.
 const expectedColumnAccess = [
@@ -298,10 +300,20 @@ for (const projectKind of ["older", "bare"]) {
   const usedCode = await asUser(earlier, userA, async () => (await earlier.query(oldInviteSql, [oldFarm.result?.id])).rows[0]);
   const joinedBefore = await asUser(earlier, userB, () => earlier.query("select public.accept_farm_invite($1)", [usedCode.result?.code]));
   const waitingCode = await asUser(earlier, userA, async () => (await earlier.query(oldInviteSql, [oldFarm.result?.id])).rows[0]);
+  // Animals as they were before 0005, with their prices among their own columns: one bought and
+  // sold, one without a price, one bought and then marked as deleted.
+  const oldSheepSql =
+    "insert into public.sheep (farm_id, tag_number, sex, purchase_price, sale_price, deleted_at) values ($1, $2, 'female', $3, $4, $5) returning id";
+  const oldSheep = (tag, purchasePrice, salePrice, deletedAt) =>
+    asUser(earlier, userA, async () => (await earlier.query(oldSheepSql, [oldFarm.result?.id, tag, purchasePrice, salePrice, deletedAt])).rows[0]);
+  const soldSheep = await oldSheep("P-1", 150000, 210000.5, null);
+  const sheepWithoutPrice = await oldSheep("P-2", null, null, null);
+  const deletedSheep = await oldSheep("P-3", 90000, null, new Date().toISOString());
+  const rowsBefore = [oldFarm, usedCode, joinedBefore, waitingCode, soldSheep, sheepWithoutPrice, deletedSheep];
   check(
-    "before the later migrations: a farm, a worker and a code that waits",
-    oldFarm.ok && usedCode.ok && joinedBefore.ok && waitingCode.ok,
-    [oldFarm, usedCode, joinedBefore, waitingCode].map((outcome) => outcome.error).filter(Boolean).join(" ; "),
+    "before the later migrations: a farm, a worker, a code that waits and animals with prices",
+    rowsBefore.every((outcome) => outcome.ok),
+    rowsBefore.map((outcome) => outcome.error).filter(Boolean).join(" ; "),
   );
 
   let applied = { ok: true };
@@ -334,6 +346,42 @@ for (const projectKind of ["older", "bare"]) {
     );
     const lateJoiner = await earlier.query("select name from public.farm_members where user_id = $1", [userC]);
     check("under that plain name", lateJoiner.rows[0]?.name === "Worker", String(lateJoiner.rows[0]?.name));
+
+    // 0005: the prices leave the animals for a table of the owner.
+    const movedPrices = await earlier.query(
+      "select sheep_id, purchase_price::float8 as purchase_price, sale_price::float8 as sale_price from public.sheep_prices order by purchase_price desc",
+    );
+    const [firstMoved, secondMoved] = movedPrices.rows;
+    check(
+      "the prices entered before are kept, also the one of an animal marked as deleted",
+      movedPrices.rows.length === 2 &&
+        firstMoved.sheep_id === soldSheep.result?.id &&
+        firstMoved.purchase_price === 150000 &&
+        firstMoved.sale_price === 210000.5 &&
+        secondMoved.sheep_id === deletedSheep.result?.id &&
+        secondMoved.purchase_price === 90000 &&
+        secondMoved.sale_price === null,
+      JSON.stringify(movedPrices.rows.map((row) => `${row.purchase_price}/${row.sale_price}`)),
+    );
+    check("an animal without a price gets no row", !movedPrices.rows.some((row) => row.sheep_id === sheepWithoutPrice.result?.id));
+    const moneyAndDates = await earlier.query(
+      `select column_name from information_schema.columns
+       where table_schema = 'public' and table_name = 'sheep'
+         and column_name in ('purchase_price', 'sale_price', 'purchase_date', 'sale_date')
+       order by 1`,
+    );
+    check(
+      "the animals keep their dates and no longer carry a price",
+      moneyAndDates.rows.map((row) => row.column_name).join(",") === "purchase_date,sale_date",
+      moneyAndDates.rows.map((row) => row.column_name).join(","),
+    );
+    const pricesForTheOwner = await asUser(earlier, userA, () => earlier.query("select sheep_id from public.sheep_prices"));
+    const pricesForTheWorker = await asUser(earlier, userB, () => earlier.query("select sheep_id from public.sheep_prices"));
+    check(
+      "the owner reads them, the worker who was already there reads none",
+      pricesForTheOwner.result?.rows.length === 2 && pricesForTheWorker.result?.rows.length === 0,
+      `owner ${pricesForTheOwner.result?.rows.length ?? pricesForTheOwner.error}, worker ${pricesForTheWorker.result?.rows.length ?? pricesForTheWorker.error}`,
+    );
   }
   await earlier.close();
 }
@@ -665,6 +713,90 @@ expectError(
   await asUser(db, userA, () => db.query("insert into public.sheep_weight_records (farm_id, sheep_id, weight_kg) values ($1, $2, 54.0)", [otherFarm.id, ewe.id])),
   "sheep_weight_records_sheep_fkey",
 );
+
+// Prices are for the owner of the farm only. The worker (userB) is a member again at this point.
+const priceSql = "insert into public.sheep_prices (sheep_id, farm_id, purchase_price, sale_price) values ($1, $2, $3, $4) returning *";
+// What a phone sends: the row again, whether the server already has it or not.
+const pushPriceSql = `
+  insert into public.sheep_prices (sheep_id, farm_id, purchase_price, sale_price)
+  values ($1, $2, $3, $4)
+  on conflict (sheep_id) do update set
+    purchase_price = excluded.purchase_price,
+    sale_price = excluded.sale_price,
+    deleted_at = null
+  returning purchase_price::float8 as purchase_price, sale_price::float8 as sale_price, updated_at`;
+const bought = expectOk(
+  "owner records what an animal cost",
+  await asUser(db, userA, async () => (await db.query(priceSql, [ewe.id, farm.id, 150000, null])).rows[0]),
+);
+check("the price is stored, dated by the server", Number(bought?.purchase_price) === 150000 && bought?.sale_price === null && new Date(bought?.updated_at).getFullYear() > 2020);
+expectError(
+  "an animal has one row of prices, not two",
+  await asUser(db, userA, () => db.query(priceSql, [ewe.id, farm.id, 1, 1])),
+  "sheep_prices_pkey",
+);
+await new Promise((resolve) => setTimeout(resolve, 20));
+const sold = expectOk(
+  "owner adds the sale price by pushing the row again",
+  await asUser(db, userA, async () => (await db.query(pushPriceSql, [ewe.id, farm.id, 150000, 210000.5])).rows[0]),
+);
+check(
+  "both prices are stored and the server moves updated_at forward",
+  sold?.purchase_price === 150000 && sold?.sale_price === 210000.5 && new Date(sold?.updated_at) > new Date(bought?.updated_at),
+);
+expectError(
+  "a negative price is refused",
+  await asUser(db, userA, () => db.query(priceSql, [ram.id, farm.id, -1, null])),
+  "sheep_prices_purchase_price_check",
+);
+expectError(
+  "a price pointing at another farm is rejected",
+  await asUser(db, userA, () => db.query(priceSql, [ram.id, otherFarm.id, 100, null])),
+  "sheep_prices_sheep_fkey",
+);
+expectError(
+  "a price is never hard-deleted",
+  await asUser(db, userA, () => db.query("delete from public.sheep_prices where sheep_id = $1", [ewe.id])),
+  "permission denied",
+);
+const workerPrices = expectOk("worker price query does not fail", await asUser(db, userB, () => db.query("select * from public.sheep_prices")));
+check("worker sees no price", workerPrices.rows.length === 0, `${workerPrices.rows.length} rows`);
+expectError(
+  "worker cannot record a price",
+  await asUser(db, userB, () => db.query(priceSql, [ram.id, farm.id, 100, null])),
+  "row-level security",
+);
+const workerChangesPrice = expectOk(
+  "worker price change request does not fail",
+  await asUser(db, userB, () => db.query("update public.sheep_prices set sale_price = 1 where sheep_id = $1", [ewe.id])),
+);
+check("worker cannot change a price", workerChangesPrice.affectedRows === 0);
+expectError(
+  "worker cannot overwrite a price by pushing the row",
+  await asUser(db, userB, () => db.query(pushPriceSql, [ewe.id, farm.id, 1, 1])),
+  "row-level security",
+);
+const outsiderPrices = expectOk("outsider price query does not fail", await asUser(db, userC, () => db.query("select * from public.sheep_prices")));
+check("outsider sees no price", outsiderPrices.rows.length === 0);
+expectError(
+  "a visitor who is not signed in cannot query prices",
+  await asRole(db, "anon", null, () => db.query("select * from public.sheep_prices")),
+  "permission denied",
+);
+expectError(
+  "the animal itself no longer answers with a price",
+  await asUser(db, userB, () => db.query("select purchase_price, sale_price from public.sheep where id = $1", [ewe.id])),
+  "does not exist",
+);
+const eweForTheWorker = expectOk("worker still reads the animal", await asUser(db, userB, () => db.query("select * from public.sheep where id = $1", [ewe.id])));
+const columnsForTheWorker = Object.keys(eweForTheWorker.rows[0] ?? {});
+check(
+  "with its dates of purchase and sale, and nothing about money",
+  columnsForTheWorker.includes("purchase_date") && columnsForTheWorker.includes("sale_date") && !columnsForTheWorker.some((column) => column.includes("price")),
+  columnsForTheWorker.filter((column) => /purchase|sale|price/.test(column)).join(","),
+);
+const pricesAfterTheWorker = await db.query("select purchase_price::float8 as purchase_price, sale_price::float8 as sale_price from public.sheep_prices where sheep_id = $1", [ewe.id]);
+check("the prices are as the owner left them", pricesAfterTheWorker.rows[0]?.purchase_price === 150000 && pricesAfterTheWorker.rows[0]?.sale_price === 210000.5);
 
 // Family tree: child <- (sire, dam) <- four grandparents <- one great-grandparent.
 const tree = {
