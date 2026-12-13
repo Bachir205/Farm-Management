@@ -64,7 +64,8 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Someone who belongs to several farms chooses which one to open (the app opens on the first one for now), and can join another farm from the Farm tab
 
 ## Phase 1: Sheep core
-- [ ] Add the sheep tables to the local database and to the sync
+- [ ] Migration: move `purchase_price` and `sale_price` out of `public.sheep` into an owner-only table (RLS via `is_farm_owner`) so workers have no access to animal prices
+- [ ] Add the sheep tables to the local database and to the sync (workers skip owner-only price tables)
 - [ ] Storage: private bucket for sheep photos with farm-based access rules (new migration)
 - [ ] Animals tab: list, search, filters, empty state
 - [ ] New sheep and edit: first fields, then closed sections (parents, measurements, purchase, notes)
@@ -85,13 +86,13 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Reminders: daily scheduled job (Supabase Cron) that calls the Edge Function and sends a push for vaccines due and expected lambings
 
 ## Phase 3: Farm operations (shared)
-- [ ] Migration: feed items, purchases and usage, with the `species` column
+- [ ] Migration: feed items, purchases and usage, with the `species` column (purchase costs owner only)
 - [ ] Feed: items, purchases, usage, stock and days left, low-stock reminder
 - [ ] Equipment: migration, items, maintenance log, maintenance reminder
 - [ ] Cleaning cycle: migration, recurring tasks, cleaning reminder
 
 ## Phase 4: Money and polish
-- [ ] Finance: migration, income and expenses by category, profit per species and per animal
+- [ ] Finance: migration (owner only, enforced with `is_farm_owner` RLS and hidden from workers in sync and UI), income and expenses by category, profit per species and per animal
 - [ ] Dashboard and reports (PDF, Excel export)
 - [ ] Quick add sheet: slides up from the bottom and closes with a swipe down (it fades in and closes with its button, a tap outside or the back button for now)
 - [ ] Web version

@@ -13,11 +13,11 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 - A new user either creates a farm (and becomes its owner) or joins one with a code.
 
 ## Farm core (shared, all species)
-- **Farm and users:** farms, members, auth. The owner invites a worker by name, with a 10-character single-use code that expires after 7 days, and can remove a worker. The name follows the code: the list of members says who each worker is, and nobody sees another member's email. The owner can correct a worker's name.
+- **Farm and users:** farms, members, auth. The owner invites a worker by name, with a 10-character single-use code that expires after 7 days, and can remove a worker. The name follows the code: the list of members says who each worker is, and nobody sees another member's email. The owner can correct a worker's name. Workers handle daily farm operations and have no access to financial data or prices (owner only, enforced in the database, sync and UI).
 - **Feed:** feed items, purchases, usage, stock and days left, low-stock alerts. Usage can target a species or group.
 - **Equipment:** items, status, maintenance log, reminders, consumables stock.
 - **Cleaning:** recurring tasks for shelters and animals, reminders.
-- **Finance:** income and expenses by category, optionally linked to a species, profit per species and per animal, monthly totals.
+- **Finance:** owner only (workers never see, edit or sync financial records or prices). Income and expenses by category, optionally linked to a species, profit per species and per animal, monthly totals.
 - **Dashboard and reports:** counts per species, today's tasks, finance summary, export to PDF or Excel.
 - **Tasks:** every reminder in one list (vaccines, lambing, low stock, cleaning, maintenance). A task for several animals is a checklist: ticking an animal records the event on that animal.
 - **Species filter:** farm-level screens (Home, Tasks, Feed, Finance) filter by species, with "All" as the default. Items that belong to no species always show.
@@ -34,7 +34,7 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 - Photos taken offline are uploaded on the next sync.
 
 ## Sheep module (first)
-- **Animal:** unique ID (tag number), breed, colors and traits, shape (height, body length, width), sex, birth date (age is computed), purchase date and price, sale date and price, death date, status (alive, sold, dead), photo, sire and dam (optional).
+- **Animal:** unique ID (tag number), breed, colors and traits, shape (height, body length, width), sex, birth date (age is computed), purchase date and price (price is owner only), sale date and price (price is owner only), death date, status (alive, sold, dead), photo, sire and dam (optional).
 - **Deleting** is only for an animal entered by mistake. An animal that has offspring cannot be deleted: it is marked sold or dead. A deleted animal cannot be a parent and never appears in a family tree.
 - **Weights:** history per animal, growth chart, weighing session for many animals (pick or scan, enter the weight, next).
 - **Family tree:** the animal with its parents and grandparents, moving up by tapping an ancestor, search, offspring. Mating check: no shared ancestor in 3 generations (parents, grandparents, great-grandparents). Works offline.
