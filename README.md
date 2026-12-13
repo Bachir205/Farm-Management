@@ -68,7 +68,9 @@ What is changed on the phone goes the other way with the push. A screen writes a
 
 A row that is made on the phone is written with `addRow`, under an id made there. It goes whole, in one request that writes nothing if the row is already on the server: when an answer is lost and the row is sent again, the server keeps the one it has and the phone reads it, so nothing is created twice. The first row made this way is the farm itself. The server adds the owner to the people of a new farm, and the phone writes that membership ahead of it (`addExpectedRow`), so that the farm opens and lists its owner before the server has answered.
 
-One run of the sync (`syncAccount`) pushes, then pulls. It runs when someone signs in, when the app comes back in front, when a screen asks, after each change, and by itself for as long as a change could not be sent (`useSync`). Signing out with changes that could not be sent asks first.
+One run of the sync (`syncAccount`) pushes, then pulls. It runs when someone signs in, when the app comes back in front, when a screen asks and after each change. Even a successful run can leave another edit waiting. While anything waits, `useSync` tries again after 10 seconds, then 20, then 40, then every minute. Signing out with changes that could not be sent asks first.
+
+Home says "Up to date" only after a successful sync with nothing waiting or refused. All farm screens show how many changes are being sent or waiting. Press the offline or error banner to try again. A refusal stays visible separately: open Members to undo a refused change to a person, or review a new farm that the server did not accept.
 
 On the web the database runs as WebAssembly. The server that hosts the web build must send two headers, as `metro.config.js` does for the development server: `Cross-Origin-Embedder-Policy: credentialless` and `Cross-Origin-Opener-Policy: same-origin`.
 
