@@ -183,6 +183,27 @@ export const fr: Translations = {
     },
     people_one: "{{count}} personne",
     people_other: "{{count}} personnes",
+  },
+  settings: {
+    title: "Réglages",
+    entry: "Langue, synchronisation et compte",
+    language: "Langue",
+    sync: {
+      title: "Synchronisation",
+      last: "Dernière synchronisation",
+      never: "Pas encore synchronisé",
+      justNow: "À l'instant",
+      minutesAgo_one: "Il y a {{count}} minute",
+      minutesAgo_other: "Il y a {{count}} minutes",
+      today: "Aujourd'hui à {{time}}",
+      yesterday: "Hier à {{time}}",
+      onDay: "Le {{day}} à {{time}}",
+      now: "Synchroniser",
+      errors: {
+        offline: "Pas de réseau. Vérifiez votre connexion et réessayez.",
+        unknown: "Le serveur n'a pas pu répondre. Réessayez dans un instant.",
+      },
+    },
     account: "Compte",
   },
   members: {

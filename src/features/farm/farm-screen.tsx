@@ -1,11 +1,11 @@
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 
-import { AccountCard } from "@/features/auth/account-card";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useOnScreenFocus } from "@/lib/navigation";
-import { AppText, FormScrollView, Screen, ScreenHeader, Tile, type IconName } from "@/lib/ui";
+import colors from "@/lib/theme/colors.json";
+import { Badge, Icon, Row, Screen, ScreenHeader, Tile, type IconName } from "@/lib/ui";
 
 import { useFarm } from "./farm-context";
 import { useMembers } from "./members/members-context";
@@ -27,12 +27,14 @@ const modules: { key: ModuleKey; icon: IconName; ownerOnly?: boolean }[] = [
 
 const tilesPerRow = 2;
 
-// The Farm tab: what belongs to the whole farm and not to one species.
+// The Farm tab: what belongs to the whole farm and not to one species, and
+// the way to the settings of the app.
 export function FarmScreen() {
   const { t } = useTranslation("farm");
   const { t: tCommon } = useTranslation("common");
   const { t: tTabs } = useTranslation("tabs");
   const { t: tHome } = useTranslation("home");
+  const { t: tSettings } = useTranslation("settings");
   const router = useRouter();
   const { farm } = useFarm();
   const { status, members, refresh } = useMembers();
@@ -53,8 +55,7 @@ export function FarmScreen() {
     <Screen>
       <ScreenHeader eyebrow={tTabs("farm")} title={farm?.name ?? tHome("myFarm")} />
       <SyncBanner onRetry={refresh} />
-      {/* The account card can ask a question at the end of the screen: this kind of scrolling brings it into view. */}
-      <FormScrollView aboveTabBar contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+      <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
         <RefusedChanges />
         <View className="gap-2.5">
           {rows.map((row) => (
@@ -88,11 +89,15 @@ export function FarmScreen() {
           ))}
         </View>
 
-        <AppText variant="heading" accessibilityRole="header" className="mt-0.5">
-          {t("account")}
-        </AppText>
-        <AccountCard />
-      </FormScrollView>
+        {/* The language, the sync and the account, with "Sign out": one screen further. */}
+        <Row
+          leading={<Badge tone="neutral" icon="settings" />}
+          title={tSettings("title")}
+          description={tSettings("entry")}
+          trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+          onPress={() => router.push("/farm/settings")}
+        />
+      </ScrollView>
     </Screen>
   );
 }

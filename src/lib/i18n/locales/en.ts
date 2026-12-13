@@ -181,6 +181,27 @@ export const en = {
     },
     people_one: "{{count}} person",
     people_other: "{{count}} people",
+  },
+  settings: {
+    title: "Settings",
+    entry: "Language, sync and your account",
+    language: "Language",
+    sync: {
+      title: "Sync",
+      last: "Last sync",
+      never: "Not synced yet",
+      justNow: "Just now",
+      minutesAgo_one: "{{count}} minute ago",
+      minutesAgo_other: "{{count}} minutes ago",
+      today: "Today at {{time}}",
+      yesterday: "Yesterday at {{time}}",
+      onDay: "{{day}} at {{time}}",
+      now: "Sync now",
+      errors: {
+        offline: "No connection. Check your network and try again.",
+        unknown: "The server could not answer. Try again in a moment.",
+      },
+    },
     account: "Account",
   },
   members: {
