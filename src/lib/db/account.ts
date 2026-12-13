@@ -31,9 +31,12 @@ async function emptyEveryTable(transaction: DatabaseCalls) {
   }
 }
 
-// Makes the database this account's, before anything of theirs is read or
-// written. Data left by someone else is removed first. Calling it again for
-// the same account changes nothing.
+// Makes the database this account's, before anything of theirs is written.
+// Data left by someone else is removed first. Calling it again for the same
+// account changes nothing.
+//
+// Only the sync calls it, at the start of a run for whoever is signed in. A
+// reading for a screen never does: it only asks `belongsTo`.
 export async function claimFor(database: LocalDatabase, userId: string): Promise<void> {
   await database.inOneTransaction(async (transaction) => {
     if (await belongsTo(transaction, userId)) {
@@ -41,6 +44,7 @@ export async function claimFor(database: LocalDatabase, userId: string): Promise
     }
     await emptyEveryTable(transaction);
     await transaction.run("insert into local_meta (key, value) values (?, ?)", [accountKey, userId]);
+    transaction.changed(["local_meta"]);
   });
 }
 

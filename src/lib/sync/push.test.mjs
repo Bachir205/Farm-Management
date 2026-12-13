@@ -1,0 +1,665 @@
+// Checks the push between a real SQLite (the phone, Node's own) and a real
+// Postgres in memory with the migrations and their rules (the server): how a
+// change is written on the phone, what is sent of it, what the phone keeps of
+// the answer, what a refusal leaves, what happens when the connection drops or
+// the row changes again on the way, and a whole run of the sync.
+// Run with: npm run test:local
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import { asUser, userA, userB, userC, userD } from "../../../supabase/tests/server-database.mjs";
+import { belongsTo, forgetAccount } from "../db/account.ts";
+import { changeRow, countWaiting, dropChanges, waitingTables } from "./local-changes.ts";
+import { pullAccount, pullClaimed } from "./pull.ts";
+import { answerOfFailure, noSuchRow, pushChanges } from "./push.ts";
+import { syncAccount } from "./sync.ts";
+import { pushedTables } from "./tables.ts";
+import {
+  changesFor,
+  createFarm,
+  done,
+  join,
+  listenTo,
+  newServer,
+  openPhone,
+  pagesFor,
+  phoneRows,
+  removeMember,
+  serverRows,
+  watched,
+} from "./testing/phone-and-server.mjs";
+
+// A farm of userA with two workers, Moussa (userB) then Awa (userC), and the
+// phone of one of its people with everything read.
+async function farmWithWorkers(phoneOf = userA) {
+  const server = await newServer();
+  const database = await openPhone();
+  const farmId = await createFarm(server, userA, "Baobab Farm");
+  await join(server, userA, farmId, userB, "Moussa");
+  await join(server, userA, farmId, userC, "Awa");
+  assert.deepEqual(await pullAccount(database, pagesFor(server, phoneOf), phoneOf), { ok: true });
+  return {
+    server,
+    database,
+    farmId,
+    owner: { farm_id: farmId, user_id: userA },
+    moussa: { farm_id: farmId, user_id: userB },
+    awa: { farm_id: farmId, user_id: userC },
+  };
+}
+
+// What the phone holds of one person, with its own columns.
+const onPhone = (database, userId) =>
+  database.first("select name, deleted_at, local_state, local_error, local_revision, local_changes from farm_members where user_id = ?", [userId]);
+
+const onServer = async (server, userId) => (await serverRows(server, "farm_members", `user_id = '${userId}'`))[0];
+
+const renameElsewhere = async (server, farmId, userId, name) =>
+  done(
+    await asUser(server, userA, () =>
+      server.query("update public.farm_members set name = $1 where farm_id = $2 and user_id = $3", [name, farmId, userId]),
+    ),
+  );
+
+const noon = "2026-12-13T12:00:00.000Z";
+
+describe("a change made on this phone", () => {
+  test("shows at once, waits to be sent, and remembers what the server had", async () => {
+    const { server, database, moussa } = await farmWithWorkers();
+    const heard = listenTo(database, ["farm_members", "farms"]);
+
+    assert.equal(await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" }), true);
+    assert.deepEqual(await onPhone(database, userB), {
+      name: "Moussa Diop",
+      deleted_at: null,
+      local_state: "pending",
+      local_error: null,
+      local_revision: 1,
+      local_changes: '{"name":"Moussa"}',
+    });
+    assert.deepEqual(heard, { farm_members: 1, farms: 0 }, "the screens that show the table are told");
+
+    // Changed again: what the server had is still the first value.
+    await changeRow(database, "farm_members", moussa, { name: "M. Diop", deleted_at: noon });
+    const twice = await onPhone(database, userB);
+    assert.deepEqual([twice.name, twice.deleted_at, twice.local_revision], ["M. Diop", noon, 2]);
+    assert.deepEqual(JSON.parse(twice.local_changes), { name: "Moussa", deleted_at: null });
+
+    // The same values again: nothing happens.
+    await changeRow(database, "farm_members", moussa, { name: "M. Diop", deleted_at: noon });
+    assert.equal((await onPhone(database, userB)).local_revision, 2);
+    assert.deepEqual(heard, { farm_members: 2, farms: 0 });
+
+    // One column put back: the other still waits.
+    await changeRow(database, "farm_members", moussa, { name: "Moussa" });
+    const one = await onPhone(database, userB);
+    assert.deepEqual([one.name, one.local_state, one.local_changes], ["Moussa", "pending", '{"deleted_at":null}']);
+
+    // Everything put back: the row is as the server gave it, and nothing waits.
+    await changeRow(database, "farm_members", moussa, { deleted_at: null });
+    const back = await onPhone(database, userB);
+    assert.deepEqual([back.local_state, back.local_changes, back.local_revision], ["synced", null, 4]);
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
+    await server.close();
+  });
+
+  test("is only for a row the phone has, and for the columns a phone may change", async () => {
+    const { server, database, farmId, moussa } = await farmWithWorkers();
+    const before = await onPhone(database, userB);
+    const heard = listenTo(database, ["farm_members"]);
+
+    assert.equal(await changeRow(database, "farm_members", { farm_id: farmId, user_id: userD }, { name: "Nobody" }), false);
+    await assert.rejects(changeRow(database, "farm_members", moussa, { name: "Moussa Diop", role: "owner" }), /does not change the column "role"/);
+    await assert.rejects(changeRow(database, "farm_members", moussa, { updated_at: noon }), /does not change the column "updated_at"/);
+    await assert.rejects(changeRow(database, "farms", { id: farmId }, { name: "Another name" }), /does not change the column "name" of farms/);
+
+    assert.deepEqual(await onPhone(database, userB), before, "nothing of a refused change is written");
+    assert.deepEqual(heard, { farm_members: 0 });
+    await server.close();
+  });
+
+  test("can be taken back whole, as long as the server has not accepted it", async () => {
+    const { server, database, farmId, moussa, awa } = await farmWithWorkers();
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop", deleted_at: noon });
+    const heard = listenTo(database, ["farm_members"]);
+
+    assert.equal(await dropChanges(database, "farm_members", moussa), true);
+    assert.deepEqual(await onPhone(database, userB), {
+      name: "Moussa",
+      deleted_at: null,
+      local_state: "synced",
+      local_error: null,
+      local_revision: 2,
+      local_changes: null,
+    });
+    assert.deepEqual(heard, { farm_members: 1 });
+
+    // A row without a change, and a row the phone does not have.
+    assert.equal(await dropChanges(database, "farm_members", awa), true);
+    assert.equal((await onPhone(database, userC)).local_revision, 0);
+    assert.equal(await dropChanges(database, "farm_members", { farm_id: farmId, user_id: userD }), false);
+    assert.deepEqual(heard, { farm_members: 1 });
+    await server.close();
+  });
+
+  test("is counted while it waits, and apart once the server has refused it", async () => {
+    const { server, database, moussa, awa } = await farmWithWorkers();
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    await changeRow(database, "farm_members", awa, { deleted_at: noon });
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 2, refused: 0 });
+
+    await database.run("update farm_members set local_state = 'refused' where user_id = ?", [userC]);
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 1, refused: 1 });
+    assert.deepEqual(await countWaiting(database, userB), { waiting: 0, refused: 0 }, "what another account left is not this one's");
+    assert.ok(waitingTables.includes("farm_members"));
+    await server.close();
+  });
+});
+
+describe("what the server is sent", () => {
+  test("a new name and a removal: each row with the columns that changed, and the phone takes the answer", async () => {
+    const { server, database, farmId, moussa, awa } = await farmWithWorkers();
+    const { call: sendChange, requests } = watched(changesFor(server, userA));
+    await changeRow(database, "farm_members", awa, { deleted_at: noon });
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    const before = await serverRows(server, "farm_members");
+    const heard = listenTo(database, ["farm_members"]);
+
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
+
+    assert.deepEqual(
+      requests.map((request) => ({ table: request.table, key: request.key, values: request.values })),
+      [
+        { table: "farm_members", key: { farm_id: farmId, user_id: userB }, values: { name: "Moussa Diop" } },
+        { table: "farm_members", key: { farm_id: farmId, user_id: userC }, values: { deleted_at: noon } },
+      ],
+      "in the order the phone got the rows, not the order of the changes",
+    );
+    const after = await serverRows(server, "farm_members");
+    assert.equal(after.find((row) => row.user_id === userB).name, "Moussa Diop");
+    assert.equal(after.find((row) => row.user_id === userC).deleted_at, "2026-12-13T12:00:00+00:00");
+    assert.equal(after.find((row) => row.user_id === userC).name, "Awa");
+    assert.deepEqual(
+      after.find((row) => row.user_id === userA),
+      before.find((row) => row.user_id === userA),
+      "a row without a change is not touched",
+    );
+
+    assert.deepEqual(await phoneRows(database, "farm_members"), after, "the phone has the server's rows, letter for letter");
+    assert.deepEqual(await database.all("select distinct local_state, local_error, local_changes from farm_members"), [
+      { local_state: "synced", local_error: null, local_changes: null },
+    ]);
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    assert.deepEqual(heard, { farm_members: 2 });
+
+    // Nothing waits any more: the next run asks nothing.
+    requests.length = 0;
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
+    assert.equal(requests.length, 0);
+    await server.close();
+  });
+
+  test("only the columns this phone changed: a worker removed elsewhere is not brought back by a new name", async () => {
+    const { server, database, farmId, moussa } = await farmWithWorkers();
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    await removeMember(server, userA, farmId, userB);
+    const removedAt = (await onServer(server, userB)).deleted_at;
+
+    assert.deepEqual(await pushChanges(database, changesFor(server, userA), userA), { ok: true });
+
+    const row = await onServer(server, userB);
+    assert.deepEqual([row.name, row.deleted_at], ["Moussa Diop", removedAt]);
+    assert.equal((await onPhone(database, userB)).deleted_at, removedAt, "and the phone learns of the removal from the answer");
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
+    await server.close();
+  });
+
+  test("two changes of one row go together, and a change taken back is not sent", async () => {
+    const { server, database, moussa, awa } = await farmWithWorkers();
+    const { call: sendChange, requests } = watched(changesFor(server, userA));
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    await changeRow(database, "farm_members", moussa, { deleted_at: noon });
+    await changeRow(database, "farm_members", awa, { name: "Awa Ndiaye" });
+    await changeRow(database, "farm_members", awa, { name: "Awa" });
+
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
+
+    assert.deepEqual(
+      requests.map((request) => request.values),
+      [{ name: "Moussa Diop", deleted_at: noon }],
+    );
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
+    await server.close();
+  });
+
+  test("a row marked as waiting with nothing to send is put right without a request", async () => {
+    const { server, database } = await farmWithWorkers();
+    const { call: sendChange, requests } = watched(changesFor(server, userA));
+    await database.run("update farm_members set local_state = 'pending' where user_id = ?", [userB]);
+
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
+
+    assert.equal(requests.length, 0);
+    assert.equal((await onPhone(database, userB)).local_state, "synced");
+    await server.close();
+  });
+});
+
+describe("a change the server refuses", () => {
+  test("waits with its reason, the next rows are sent, and a corrected value goes through", async () => {
+    const { server, database, moussa, awa } = await farmWithWorkers();
+    const { call: sendChange, requests } = watched(changesFor(server, userA));
+    const tooLong = "M".repeat(61);
+    await changeRow(database, "farm_members", moussa, { name: tooLong });
+    await changeRow(database, "farm_members", awa, { name: "Awa Ndiaye" });
+    const heard = listenTo(database, ["farm_members"]);
+
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true }, "a refusal is an answer: the run itself went well");
+
+    const refused = await onPhone(database, userB);
+    assert.deepEqual([refused.name, refused.local_state, refused.local_revision, refused.local_changes], [tooLong, "refused", 1, '{"name":"Moussa"}']);
+    const reason = JSON.parse(refused.local_error);
+    assert.equal(reason.code, "23514", "the code of the rule that said no");
+    assert.match(reason.message, /farm_members_name_length/);
+    assert.equal((await onServer(server, userB)).name, "Moussa");
+    assert.equal((await onPhone(database, userC)).local_state, "synced", "the row after it was sent");
+    assert.equal((await onServer(server, userC)).name, "Awa Ndiaye");
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 1 });
+    assert.deepEqual(heard, { farm_members: 2 });
+
+    // It is not sent again as it is.
+    requests.length = 0;
+    await pushChanges(database, sendChange, userA);
+    assert.equal(requests.length, 0);
+
+    // The user corrects it: it waits again, without the reason, and the server takes it.
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    const corrected = await onPhone(database, userB);
+    assert.deepEqual([corrected.local_state, corrected.local_error, corrected.local_changes], ["pending", null, '{"name":"Moussa"}']);
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
+    assert.equal((await onServer(server, userB)).name, "Moussa Diop");
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("what only the owner may do is refused to a worker, and to the owner on their own row", async () => {
+    const { server, database, awa } = await farmWithWorkers(userB);
+    const before = await serverRows(server, "farm_members");
+
+    // Moussa's phone tries to rename Awa and to remove her.
+    await changeRow(database, "farm_members", awa, { name: "Renamed by a worker", deleted_at: noon });
+    assert.deepEqual(await pushChanges(database, changesFor(server, userB), userB), { ok: true });
+
+    const refused = await onPhone(database, userC);
+    assert.equal(refused.local_state, "refused");
+    assert.equal(JSON.parse(refused.local_error).code, noSuchRow, "the server changed no row, and said no more");
+    assert.deepEqual(await serverRows(server, "farm_members"), before);
+
+    // Given up: the row is the server's again.
+    await dropChanges(database, "farm_members", awa);
+    assert.deepEqual(await phoneRows(database, "farm_members"), before);
+    assert.deepEqual(await countWaiting(database, userB), { waiting: 0, refused: 0 });
+    await server.close();
+
+    // The owner's own row keeps no name.
+    const owners = await farmWithWorkers(userA);
+    await changeRow(owners.database, "farm_members", owners.owner, { name: "The owner" });
+    await pushChanges(owners.database, changesFor(owners.server, userA), userA);
+    assert.equal(JSON.parse((await onPhone(owners.database, userA)).local_error).code, noSuchRow);
+    assert.equal((await onServer(owners.server, userA)).name, null);
+    await owners.server.close();
+  });
+
+  test("an answer says no to the row only when it is the database's own", () => {
+    const refusal = (status, code) => answerOfFailure(status, { code, message: "why" });
+    for (const [status, code] of [
+      [400, "23514"],
+      [400, "22P02"],
+      [400, "P0001"],
+      [403, "42501"],
+      [409, "23505"],
+      [409, "23503"],
+    ]) {
+      assert.deepEqual(refusal(status, code), { ok: false, refused: { code, message: "why" } }, `${status} ${code}`);
+    }
+
+    assert.deepEqual(answerOfFailure(0, { message: "TypeError: Network request failed", code: "" }), { ok: false, error: "offline" });
+    for (const [status, code, what] of [
+      [401, "42501", "nobody is signed in any more"],
+      [401, "PGRST301", "the session has to be renewed"],
+      [404, "PGRST205", "the API does not know the table"],
+      [400, "PGRST204", "the API does not know the column"],
+      [408, "57014", "the server gave up"],
+      [429, "", "too many requests"],
+      [500, "XX000", "the server failed"],
+      [503, "PGRST002", "the server is starting"],
+      [403, undefined, "a page that is not the API's"],
+      [200, undefined, "an answer that could not be read"],
+    ]) {
+      assert.deepEqual(refusal(status, code), { ok: false, error: "unknown" }, what);
+    }
+    assert.deepEqual(answerOfFailure(502, null), { ok: false, error: "unknown" });
+  });
+});
+
+describe("a connection that drops", () => {
+  test("ends the run at once, loses nothing, and the rows go at the next run", async () => {
+    const { server, database, moussa, awa } = await farmWithWorkers();
+    const { call: sendChange, requests, answerInstead } = watched(changesFor(server, userA));
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    await changeRow(database, "farm_members", awa, { name: "Awa Ndiaye" });
+    const waiting = await database.all("select user_id, name, local_state, local_changes from farm_members order by user_id");
+
+    answerInstead(() => ({ ok: false, error: "offline" }));
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: false, error: "offline" });
+    assert.equal(requests.length, 1, "the row after it is not tried");
+    assert.deepEqual(await database.all("select user_id, name, local_state, local_changes from farm_members order by user_id"), waiting);
+
+    // The server answers, but not about the row.
+    answerInstead(() => ({ ok: false, error: "unknown" }));
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: false, error: "unknown" });
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 2, refused: 0 });
+
+    answerInstead(null);
+    requests.length = 0;
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
+    assert.equal(requests.length, 2);
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
+    await server.close();
+  });
+
+  test("after the server took the change: it is sent again, and ends the same", async () => {
+    const { server, database, moussa } = await farmWithWorkers();
+    const toServer = changesFor(server, userA);
+    const { call: sendChange, answerInstead } = watched(toServer);
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop", deleted_at: noon });
+
+    // The request arrives, its answer does not.
+    answerInstead(async (request) => {
+      await toServer(request);
+      return { ok: false, error: "offline" };
+    });
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: false, error: "offline" });
+    assert.equal((await onServer(server, userB)).name, "Moussa Diop");
+    assert.equal((await onPhone(database, userB)).local_state, "pending", "the phone cannot know");
+
+    answerInstead(null);
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
+    assert.equal((await onPhone(database, userB)).local_state, "synced");
+    await server.close();
+  });
+
+  test("an answer that is not the row that was sent is no answer", async () => {
+    const { server, database, moussa } = await farmWithWorkers();
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    const waiting = await onPhone(database, userB);
+    const good = await onServer(server, userB);
+
+    const answers = {
+      "a page of a web site": "<html>Sign in to the Wi-Fi</html>",
+      "something that is not a row": ["a text"],
+      "a row without one of its columns": [{ ...good, role: undefined }],
+      "a moment that is not one": [{ ...good, updated_at: "now" }],
+      "another row": [await onServer(server, userC)],
+      "two rows": [good, good],
+    };
+    for (const [what, rows] of Object.entries(answers)) {
+      assert.deepEqual(await pushChanges(database, async () => ({ ok: true, rows }), userA), { ok: false, error: "unknown" }, what);
+      assert.deepEqual(await onPhone(database, userB), waiting, what);
+    }
+    await server.close();
+  });
+});
+
+describe("a row that changes again while it is on its way", () => {
+  // Sends the first change, and has the user change the row before the answer is there.
+  async function changedOnTheWay(meanwhile) {
+    const context = await farmWithWorkers();
+    const toServer = changesFor(context.server, userA);
+    const { call: sendChange, requests, answerInstead } = watched(toServer);
+    await changeRow(context.database, "farm_members", context.moussa, { name: "Sent" });
+    answerInstead(async (request, number) => {
+      if (number === 1) {
+        await meanwhile(context);
+      }
+      return null;
+    });
+    assert.deepEqual(await pushChanges(context.database, sendChange, userA), { ok: true });
+    assert.equal(requests.length, 1, "the new value waits for the next run");
+    return { ...context, sendChange, requests };
+  }
+
+  test("keeps the last value, which goes at the next run", async () => {
+    const { server, database, sendChange, requests } = await changedOnTheWay(({ database: phone, moussa }) =>
+      changeRow(phone, "farm_members", moussa, { name: "Changed on the way" }),
+    );
+
+    assert.equal((await onServer(server, userB)).name, "Sent");
+    const waiting = await onPhone(database, userB);
+    assert.deepEqual(
+      [waiting.name, waiting.local_state, waiting.local_revision, waiting.local_changes],
+      ["Changed on the way", "pending", 2, '{"name":"Sent"}'],
+      "what the server had before is now what it was just sent",
+    );
+    const updatedAt = (await database.first("select updated_at from farm_members where user_id = ?", [userB])).updated_at;
+    assert.equal(updatedAt, (await onServer(server, userB)).updated_at, "the rest of the row is the server's");
+
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
+    assert.deepEqual(requests.at(-1).values, { name: "Changed on the way" });
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
+    assert.equal((await onPhone(database, userB)).local_state, "synced");
+    await server.close();
+  });
+
+  test("a value put back on the way is put back on the server too", async () => {
+    const { server, database, sendChange } = await changedOnTheWay(({ database: phone, moussa }) =>
+      changeRow(phone, "farm_members", moussa, { name: "Moussa" }),
+    );
+
+    assert.equal((await onServer(server, userB)).name, "Sent");
+    const waiting = await onPhone(database, userB);
+    assert.deepEqual([waiting.name, waiting.local_state, waiting.local_changes], ["Moussa", "pending", '{"name":"Sent"}']);
+
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
+    assert.equal((await onServer(server, userB)).name, "Moussa");
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
+    await server.close();
+  });
+
+  test("another column changed on the way waits, and the one that was sent is settled", async () => {
+    const { server, database, sendChange, requests } = await changedOnTheWay(({ database: phone, moussa }) =>
+      changeRow(phone, "farm_members", moussa, { deleted_at: noon }),
+    );
+
+    const waiting = await onPhone(database, userB);
+    assert.deepEqual([waiting.name, waiting.deleted_at, waiting.local_state, waiting.local_changes], ["Sent", noon, "pending", '{"deleted_at":null}']);
+
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
+    assert.deepEqual(requests.at(-1).values, { deleted_at: noon });
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
+    await server.close();
+  });
+
+  test("a refusal of the old value is not noted on the new one", async () => {
+    const { server, database, moussa } = await farmWithWorkers();
+    await changeRow(database, "farm_members", moussa, { name: "M".repeat(61) });
+    const toServer = changesFor(server, userA);
+
+    const answered = await pushChanges(
+      database,
+      async (request) => {
+        await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+        return toServer(request);
+      },
+      userA,
+    );
+    assert.deepEqual(answered, { ok: true });
+    const waiting = await onPhone(database, userB);
+    assert.deepEqual([waiting.name, waiting.local_state, waiting.local_error], ["Moussa Diop", "pending", null]);
+    await server.close();
+  });
+
+  test("a row that left the phone on the way is not brought back by the answer", async () => {
+    const { server, database, moussa } = await farmWithWorkers();
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    const toServer = changesFor(server, userA);
+
+    const answered = await pushChanges(
+      database,
+      async (request) => {
+        // What a reading does to the rows of a farm the person no longer belongs to.
+        await database.run("delete from farm_members where user_id = ?", [userB]);
+        return toServer(request);
+      },
+      userA,
+    );
+    assert.deepEqual(answered, { ok: true });
+    assert.equal(await onPhone(database, userB), null);
+    await server.close();
+  });
+});
+
+describe("a phone that changes hands on the way", () => {
+  test("nothing more is sent or written once the account has signed out", async () => {
+    const { server, database, moussa, awa } = await farmWithWorkers();
+    const { call: sendChange, requests, answerInstead } = watched(changesFor(server, userA));
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    await changeRow(database, "farm_members", awa, { name: "Awa Ndiaye" });
+
+    answerInstead(async () => {
+      await forgetAccount(database);
+      return null;
+    });
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: false, error: "stopped" });
+
+    assert.equal(requests.length, 1);
+    assert.deepEqual(await phoneRows(database, "farm_members"), [], "the answer was not written into the empty database");
+    assert.equal(await belongsTo(database, userA), false);
+    await server.close();
+  });
+});
+
+describe("one whole run of the sync", () => {
+  const serverFor = (server, userId) => {
+    const pages = watched(pagesFor(server, userId));
+    const changes = watched(changesFor(server, userId));
+    return { pages, changes, calls: { fetchPage: pages.call, sendChange: changes.call } };
+  };
+
+  test("sends first, then reads: this phone's change is on the server before its rows are read", async () => {
+    const { server, database, farmId, moussa } = await farmWithWorkers();
+    const order = [];
+    const calls = {
+      fetchPage: async (request) => {
+        order.push("read");
+        return pagesFor(server, userA)(request);
+      },
+      sendChange: async (request) => {
+        order.push("send");
+        return changesFor(server, userA)(request);
+      },
+    };
+    // The same name is changed here and on another phone, and someone joins meanwhile.
+    await changeRow(database, "farm_members", moussa, { name: "Changed on this phone" });
+    await renameElsewhere(server, farmId, userB, "Changed elsewhere");
+    await join(server, userA, farmId, userD, "Ibrahima");
+
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+
+    assert.deepEqual(order, ["send", "read", "read", "read"]);
+    assert.equal((await onServer(server, userB)).name, "Changed on this phone", "the last change to reach the server wins");
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
+    assert.equal((await phoneRows(database, "farm_members")).length, 4);
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("without a connection it ends at the first request, and the change waits", async () => {
+    const { server, database, moussa } = await farmWithWorkers();
+    const { pages, changes, calls } = serverFor(server, userA);
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    changes.answerInstead(() => ({ ok: false, error: "offline" }));
+
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: false, error: "offline" });
+
+    assert.equal(changes.requests.length, 1);
+    assert.equal(pages.requests.length, 0, "the reading is not tried");
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 1, refused: 0 });
+    await server.close();
+  });
+
+  test("after an error of the server on a change, the phone is still brought up to date, and the run says it failed", async () => {
+    const { server, database, farmId, moussa } = await farmWithWorkers();
+    const { changes, calls } = serverFor(server, userA);
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    await join(server, userA, farmId, userD, "Ibrahima");
+    changes.answerInstead(() => ({ ok: false, error: "unknown" }));
+
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: false, error: "unknown" });
+
+    assert.equal((await phoneRows(database, "farm_members")).length, 4, "the new worker arrived");
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 1, refused: 0 });
+    assert.equal((await onPhone(database, userB)).name, "Moussa Diop");
+
+    // The change then goes through and the reading fails: the run fails with the reading's reason.
+    const second = serverFor(server, userA);
+    second.pages.answerInstead(() => ({ ok: false, error: "offline" }));
+    changes.answerInstead(null);
+    assert.deepEqual(await syncAccount(database, { fetchPage: second.pages.call, sendChange: changes.call }, userA), { ok: false, error: "offline" });
+    assert.equal((await onServer(server, userB)).name, "Moussa Diop", "what could be sent was sent");
+    await server.close();
+  });
+
+  test("another account's waiting changes are never sent: the phone is emptied first", async () => {
+    const { server, database, moussa } = await farmWithWorkers();
+    await changeRow(database, "farm_members", moussa, { name: "Changed by the owner" });
+    const { changes, calls } = serverFor(server, userC);
+
+    // Awa signs in on the owner's phone, whose session had ended.
+    assert.deepEqual(await syncAccount(database, calls, userC), { ok: true });
+
+    assert.equal(changes.requests.length, 0);
+    assert.equal((await onServer(server, userB)).name, "Moussa");
+    assert.equal(await belongsTo(database, userC), true);
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
+    assert.deepEqual(await countWaiting(database, userC), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("a run never takes the phone back for an account that signed out on the way", async () => {
+    const { server, database } = await farmWithWorkers();
+    const { pages, calls } = serverFor(server, userA);
+
+    // The account signs out between the sending and the reading: after the run
+    // has made the database its own and looked at each table for changes to send.
+    let transactions = 0;
+    const phone = {
+      ...database,
+      inOneTransaction: async (work) => {
+        const result = await database.inOneTransaction(work);
+        transactions += 1;
+        if (transactions === 1 + pushedTables.length) {
+          await forgetAccount(database);
+        }
+        return result;
+      },
+    };
+    assert.deepEqual(await syncAccount(phone, calls, userA), { ok: false, error: "stopped" });
+
+    assert.equal(await belongsTo(database, userA), false, "the database is nobody's");
+    assert.equal((await database.first("select count(*) as count from local_meta")).count, 0);
+    assert.deepEqual(await phoneRows(database, "farm_members"), [], "and what the server answered was not written");
+    assert.equal(pages.requests.length, 1, "the reading stopped at its first answer");
+
+    // The reading alone, on a phone that is not the account's: the same.
+    pages.requests.length = 0;
+    assert.deepEqual(await pullClaimed(database, pages.call, userA), { ok: false, error: "stopped" });
+    assert.equal(await belongsTo(database, userA), false);
+    assert.deepEqual(await phoneRows(database, "farm_members"), []);
+    await server.close();
+  });
+});

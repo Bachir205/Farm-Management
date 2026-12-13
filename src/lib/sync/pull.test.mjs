@@ -6,139 +6,27 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import {
-  asUser,
-  createDatabase,
-  listMigrationFiles,
-  projectDefaults,
-  userA,
-  userB,
-  userC,
-  userD,
-} from "../../../supabase/tests/server-database.mjs";
+import { asUser, userA, userB, userC, userD } from "../../../supabase/tests/server-database.mjs";
 import { belongsTo, forgetAccount } from "../db/account.ts";
-import { createLocalDatabase } from "../db/local-database.ts";
-import { migrate } from "../db/migrate.ts";
-import { localColumns, localSchema, mirroredTables } from "../db/schema.ts";
-import { openNodeDatabase } from "../db/testing/node-sqlite.mjs";
+import { localColumns, mirroredTables } from "../db/schema.ts";
+import { changeRow } from "./local-changes.ts";
 import { afterRow, pullAccount, wasPulled } from "./pull.ts";
 import { momentBefore, serverTimeInMilliseconds } from "./server-time.ts";
-import { farmFeeds, feedsOfFarm, membershipsOf, pulledTables } from "./tables.ts";
-
-// --- The phone -----------------------------------------------------------------------
-async function openPhone() {
-  const { driver } = openNodeDatabase();
-  const database = createLocalDatabase(driver);
-  await migrate(database, localSchema);
-  return database;
-}
-
-// The rows of a table as the server gave them, without the phone's own columns.
-async function phoneRows(database, table) {
-  const { columns, key } = pulledTables[table];
-  return database.all(`select ${columns.join(", ")} from ${table} order by ${key.join(", ")}`);
-}
-
-const phoneFeeds = async (database) =>
-  (await database.all("select table_name, scope_column, scope_value from sync_cursors order by 1, 2, 3")).map(
-    (feed) => `${feed.table_name} where ${feed.scope_column} = ${feed.scope_value}`,
-  );
-
-// Counts how many times the screens that show a table are told to read it again.
-function listenTo(database, tables) {
-  const heard = Object.fromEntries(tables.map((table) => [table, 0]));
-  for (const table of tables) {
-    database.onChange([table], () => {
-      heard[table] += 1;
-    });
-  }
-  return heard;
-}
-
-// --- The server ----------------------------------------------------------------------
-const newServer = () => createDatabase(listMigrationFiles(), projectDefaults.current);
-
-// The same rows read on the server by its administrator, as the API writes
-// them: every moment as text, to the millionth of a second.
-async function serverRows(server, table, where = "true") {
-  const { columns, key } = pulledTables[table];
-  const answer = await server.query(
-    `select coalesce(json_agg(found), '[]'::json) as rows
-     from (select ${columns.join(", ")} from public.${table} where ${where} order by ${key.join(", ")}) found`,
-  );
-  return answer.rows[0].rows;
-}
-
-async function done(outcome) {
-  assert.ok(outcome.ok, outcome.error);
-  return outcome.result;
-}
-
-async function createFarm(server, ownerId, name) {
-  const created = await done(await asUser(server, ownerId, () => server.query("insert into public.farms (name) values ($1) returning id", [name])));
-  return created.rows[0].id;
-}
-
-// The owner makes a code for someone, who joins with it.
-async function join(server, ownerId, farmId, userId, memberName) {
-  const invited = await done(
-    await asUser(server, ownerId, () =>
-      server.query("insert into public.farm_invites (farm_id, member_name) values ($1, $2) returning code", [farmId, memberName]),
-    ),
-  );
-  await done(await asUser(server, userId, () => server.query("select public.accept_farm_invite($1)", [invited.rows[0].code])));
-}
-
-const removeMember = async (server, ownerId, farmId, userId) =>
-  done(
-    await asUser(server, ownerId, () =>
-      server.query("update public.farm_members set deleted_at = now() where farm_id = $1 and user_id = $2", [farmId, userId]),
-    ),
-  );
-
-// Answers a page the way the API does: as the signed-in user, with what the
-// rules of the server let that user read, in the order asked for, and with
-// every moment written by Postgres itself.
-function pagesFor(server, userId) {
-  return async ({ feed, columns, start, limit }) => {
-    const values = [feed.scope.value];
-    let where = `${feed.scope.column} = $1`;
-    if (start.from === "moment") {
-      values.push(start.updatedAt);
-      where += " and updated_at >= $2::timestamptz";
-    }
-    if (start.from === "row") {
-      values.push(start.updatedAt, start.id);
-      where += ` and (updated_at, ${feed.orderedBy}) > ($2::timestamptz, $3::uuid)`;
-    }
-    const answer = await asUser(server, userId, () =>
-      server.query(
-        `select coalesce(json_agg(page), '[]'::json) as rows
-         from (select ${columns.join(", ")} from public.${feed.table} where ${where} order by updated_at, ${feed.orderedBy} limit ${limit}) page`,
-        values,
-      ),
-    );
-    return answer.ok ? { ok: true, rows: answer.result.rows[0].rows } : { ok: false, error: "unknown" };
-  };
-}
-
-// Notes every request, and can answer some of them in place of the server.
-function watched(fetchPage) {
-  const requests = [];
-  let instead = null;
-  return {
-    requests,
-    // `rule(request, number)` gives the answer to give, or nothing to let the request through.
-    answerInstead(rule) {
-      instead = rule;
-    },
-    async fetchPage(request) {
-      requests.push(request);
-      const answer = await instead?.(request, requests.length);
-      return answer ?? fetchPage(request);
-    },
-  };
-}
+import { farmFeeds, feedsOfFarm, membershipsOf, pushedTables, syncedTables } from "./tables.ts";
+import {
+  createFarm,
+  done,
+  join,
+  listenTo,
+  newServer,
+  openPhone,
+  pagesFor,
+  phoneFeeds,
+  phoneRows,
+  removeMember,
+  serverRows,
+  watched,
+} from "./testing/phone-and-server.mjs";
 
 const shortly = (request) => `${request.feed.table} where ${request.feed.scope.column}: ${request.start.from}`;
 
@@ -171,9 +59,9 @@ describe("the moments of the server", () => {
 describe("what is asked of the server", () => {
   test("the columns and the key of each table are those of the phone's table", async () => {
     const database = await openPhone();
-    assert.deepEqual(Object.keys(pulledTables).sort(), [...mirroredTables].sort());
+    assert.deepEqual(Object.keys(syncedTables).sort(), [...mirroredTables].sort());
 
-    for (const [name, table] of Object.entries(pulledTables)) {
+    for (const [name, table] of Object.entries(syncedTables)) {
       const columns = await database.all("select name, pk from pragma_table_info(?)", [name]);
       const mirrored = columns.filter((column) => !localColumns.includes(column.name)).map((column) => column.name);
       const key = columns
@@ -186,17 +74,27 @@ describe("what is asked of the server", () => {
     }
   });
 
+  test("the columns the phone may change are columns of the table, and never the server's own", () => {
+    for (const [name, table] of Object.entries(syncedTables)) {
+      for (const column of table.changeable) {
+        assert.ok(table.columns.includes(column), `${name}.${column} is a column`);
+        assert.ok(![...table.key, "created_at", "updated_at"].includes(column), `${name}.${column} is the server's`);
+      }
+    }
+    assert.deepEqual([...pushedTables].sort(), Object.keys(syncedTables).sort(), "every table has its place in the order of the push, once");
+  });
+
   test("each feed gives every row one place: its scope and its order make the key", () => {
     const feeds = [membershipsOf(userA), ...feedsOfFarm("some-farm")];
     assert.equal(feeds.length, 1 + farmFeeds.length);
 
     for (const feed of feeds) {
-      const table = pulledTables[feed.table];
+      const table = syncedTables[feed.table];
       assert.deepEqual([...new Set([feed.scope.column, feed.orderedBy])].sort(), [...table.key].sort(), `${feed.table} by ${feed.scope.column}`);
       assert.ok(table.columns.includes("updated_at"));
     }
     for (const feed of farmFeeds) {
-      assert.ok(!feed.ownRows || pulledTables[feed.table].columns.includes(feed.ownRows));
+      assert.ok(!feed.ownRows || syncedTables[feed.table].columns.includes(feed.ownRows));
     }
   });
 
@@ -212,7 +110,7 @@ describe("an owner's phone", () => {
   test("receives the farm and its people, then what changes", async () => {
     const server = await newServer();
     const database = await openPhone();
-    const { fetchPage, requests } = watched(pagesFor(server, userA));
+    const { call: fetchPage, requests } = watched(pagesFor(server, userA));
     const farmId = await createFarm(server, userA, "Baobab Farm");
     const heard = listenTo(database, ["farms", "farm_members", "sync_cursors"]);
 
@@ -298,7 +196,7 @@ describe("an owner's phone", () => {
       { pageSize: 5, pages: ["beginning"] },
     ]) {
       const database = await openPhone();
-      const { fetchPage, requests } = watched(pagesFor(server, userA));
+      const { call: fetchPage, requests } = watched(pagesFor(server, userA));
       assert.deepEqual(await pullAccount(database, fetchPage, userA, { pageSize }), { ok: true });
 
       const ofTheFarm = requests.filter((request) => request.feed.table === "farm_members" && request.feed.scope.column === "farm_id");
@@ -324,7 +222,7 @@ describe("an owner's phone", () => {
   test("reads the last half minute again, where a row can still show up late", async () => {
     const server = await newServer();
     const database = await openPhone();
-    const { fetchPage, requests } = watched(pagesFor(server, userA));
+    const { call: fetchPage, requests } = watched(pagesFor(server, userA));
     const farmId = await createFarm(server, userA, "Baobab Farm");
     await join(server, userA, farmId, userB, "Moussa");
     await join(server, userA, farmId, userC, "Awa");
@@ -355,43 +253,75 @@ describe("an owner's phone", () => {
     await server.close();
   });
 
-  test("keeps a change of its own that the server has not accepted yet", async () => {
+  test("keeps a change of its own that the server has not accepted yet, and takes the rest of the row", async () => {
     const server = await newServer();
     const database = await openPhone();
     const fetchPage = pagesFor(server, userA);
     const farmId = await createFarm(server, userA, "Baobab Farm");
     await join(server, userA, farmId, userB, "Moussa");
     await pullAccount(database, fetchPage, userA);
+    const moussa = { farm_id: farmId, user_id: userB };
+    const readRow = () =>
+      database.first("select name, updated_at, deleted_at, local_state, local_error, local_revision, local_changes from farm_members where user_id = ?", [userB]);
+    const onServer = async () => (await serverRows(server, "farm_members", `user_id = '${userB}'`))[0];
+    const renameElsewhere = async (name) =>
+      done(
+        await asUser(server, userA, () =>
+          server.query("update public.farm_members set name = $1 where farm_id = $2 and user_id = $3", [name, farmId, userB]),
+        ),
+      );
 
-    await database.run("update farm_members set name = 'Changed on this phone', local_state = 'pending', local_revision = 1 where user_id = ?", [userB]);
-    await done(
-      await asUser(server, userA, () =>
-        server.query("update public.farm_members set name = 'Changed elsewhere' where farm_id = $1 and user_id = $2", [farmId, userB]),
-      ),
-    );
+    // The name is changed on this phone, and to something else on another one.
+    await changeRow(database, "farm_members", moussa, { name: "Changed on this phone" });
+    await renameElsewhere("Changed elsewhere");
+    const heard = listenTo(database, ["farm_members"]);
     await pullAccount(database, fetchPage, userA);
-    assert.deepEqual(await database.first("select name, local_state, local_revision from farm_members where user_id = ?", [userB]), {
+    assert.deepEqual(await readRow(), {
       name: "Changed on this phone",
+      updated_at: (await onServer()).updated_at,
+      deleted_at: null,
       local_state: "pending",
+      local_error: null,
       local_revision: 1,
+      local_changes: '{"name":"Changed elsewhere"}',
     });
+    assert.deepEqual(heard, { farm_members: 1 });
 
-    // The same for a change the server has refused: it waits to be fixed.
-    await database.run("update farm_members set local_state = 'refused' where user_id = ?", [userB]);
+    // Read again with nothing new on the server: nothing changes.
     await pullAccount(database, fetchPage, userA);
-    assert.equal((await database.first("select name from farm_members where user_id = ?", [userB])).name, "Changed on this phone");
+    assert.deepEqual(heard, { farm_members: 1 }, "no screen is told to read again");
 
-    // A row without a change of its own takes what the server says.
-    await database.run("update farm_members set local_state = 'synced' where user_id = ?", [userB]);
+    // The worker is removed on the other phone: that column follows the server.
+    await removeMember(server, userA, farmId, userB);
     await pullAccount(database, fetchPage, userA);
-    assert.equal((await database.first("select name from farm_members where user_id = ?", [userB])).name, "Changed elsewhere");
+    const removed = await readRow();
+    assert.equal(removed.deleted_at, (await onServer()).deleted_at);
+    assert.equal(removed.name, "Changed on this phone");
+    assert.equal(removed.local_state, "pending");
+
+    // The same for a change the server has refused: it waits to be fixed, with its reason.
+    await database.run("update farm_members set local_state = 'refused', local_error = 'the reason' where user_id = ?", [userB]);
+    await renameElsewhere("Changed elsewhere again");
+    await pullAccount(database, fetchPage, userA);
+    const refused = await readRow();
+    assert.deepEqual(
+      [refused.name, refused.local_state, refused.local_error, refused.local_changes],
+      ["Changed on this phone", "refused", "the reason", '{"name":"Changed elsewhere again"}'],
+    );
+
+    // A change the server already has is no longer one: the row is the server's again.
+    await renameElsewhere("Changed on this phone");
+    await pullAccount(database, fetchPage, userA);
+    const same = await readRow();
+    assert.deepEqual([same.local_state, same.local_error, same.local_changes, same.local_revision], ["synced", null, null, 1]);
+    assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
     await server.close();
   });
 
   test("keeps what arrived before the connection dropped, and goes on from there", async () => {
     const server = await newServer();
     const database = await openPhone();
-    const { fetchPage, requests, answerInstead } = watched(pagesFor(server, userA));
+    const { call: fetchPage, requests, answerInstead } = watched(pagesFor(server, userA));
     const farmId = await createFarm(server, userA, "Baobab Farm");
     await join(server, userA, farmId, userB, "Moussa");
 
@@ -456,7 +386,7 @@ describe("what each person may see", () => {
     assert.deepEqual(await phoneRows(workersPhone, "farm_members"), await serverRows(server, "farm_members"));
 
     const strangersPhone = await openPhone();
-    const { fetchPage, requests } = watched(pagesFor(server, userD));
+    const { call: fetchPage, requests } = watched(pagesFor(server, userD));
     assert.deepEqual(await pullAccount(strangersPhone, fetchPage, userD), { ok: true });
     assert.deepEqual(await phoneRows(strangersPhone, "farms"), []);
     assert.deepEqual(await phoneRows(strangersPhone, "farm_members"), []);
@@ -468,7 +398,7 @@ describe("what each person may see", () => {
   test("a worker who is removed loses the farm, and gets it back whole when invited again", async () => {
     const server = await newServer();
     const database = await openPhone();
-    const { fetchPage, requests } = watched(pagesFor(server, userB));
+    const { call: fetchPage, requests } = watched(pagesFor(server, userB));
     const farmId = await createFarm(server, userA, "Baobab Farm");
     await join(server, userA, farmId, userB, "Moussa");
     await join(server, userA, farmId, userC, "Awa");
@@ -553,7 +483,7 @@ describe("a phone that changes hands", () => {
   test("a reading under way stops writing when the account signs out", async () => {
     const server = await newServer();
     const database = await openPhone();
-    const { fetchPage, requests, answerInstead } = watched(pagesFor(server, userA));
+    const { call: fetchPage, requests, answerInstead } = watched(pagesFor(server, userA));
     const farmId = await createFarm(server, userA, "Baobab Farm");
     await join(server, userA, farmId, userB, "Moussa");
 

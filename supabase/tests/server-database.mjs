@@ -76,6 +76,7 @@ export async function createDatabase(migrationFiles, defaultsSql) {
 }
 
 // Runs the work inside one transaction as a signed-in user (or as anon), like one API request.
+// When the database refuses, `code` is the code of the rule that said no.
 export async function asRole(db, role, userId, work) {
   await db.exec("begin");
   try {
@@ -90,7 +91,7 @@ export async function asRole(db, role, userId, work) {
     } catch {
       // The transaction already ended when the commit failed.
     }
-    return { ok: false, error: error.message };
+    return { ok: false, error: error.message, code: error.code };
   }
 }
 export const asUser = (db, userId, work) => asRole(db, "authenticated", userId, work);

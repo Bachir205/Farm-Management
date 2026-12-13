@@ -7,13 +7,14 @@
 // updated_at, so the id is part of the place.
 //
 // This file does not know how the server is reached: it is handed a function
-// that fetches one page. The app gives it Supabase (server-pages.ts), the
+// that fetches one page. The app gives it Supabase (server-requests.ts), the
 // tests a Postgres in memory.
-import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-database";
+import type { DatabaseCalls, LocalDatabase } from "../db/local-database";
 
 import { belongsTo, claimFor } from "../db/account.ts";
-import { momentBefore, serverTimeInMilliseconds } from "./server-time.ts";
-import { farmFeeds, feedsOfFarm, membershipsOf, pulledTables, type Feed, type PulledTable } from "./tables.ts";
+import { keyOf, takeServerRow, toRow, writeRowSql, type ServerRow } from "./rows.ts";
+import { momentBefore } from "./server-time.ts";
+import { farmFeeds, feedsOfFarm, membershipsOf, syncedTables, type Feed, type SyncedTable } from "./tables.ts";
 
 // Where a page starts.
 export type PageStart =
@@ -69,53 +70,6 @@ const secondsReadAgain = 30;
 export const afterRow = (start: { updatedAt: string; id: string }, idColumn: string) =>
   `updated_at.gt."${start.updatedAt}",and(updated_at.eq."${start.updatedAt}",${idColumn}.gt."${start.id}")`;
 
-type ServerRow = Record<string, SqlValue>;
-
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// A row as the phone stores it, or null when the server's answer is not a row
-// of this feed. The moment and the id are checked letter by letter: they go
-// back to the server inside the next request.
-function toRow(value: unknown, table: PulledTable, feed: Feed): ServerRow | null {
-  if (typeof value !== "object" || value === null) {
-    return null;
-  }
-  const given = value as Record<string, unknown>;
-  const row: ServerRow = {};
-  for (const column of table.columns) {
-    const cell = given[column];
-    if (cell === null || typeof cell === "string" || typeof cell === "number") {
-      row[column] = cell;
-    } else if (typeof cell === "boolean") {
-      row[column] = cell ? 1 : 0;
-    } else {
-      return null;
-    }
-  }
-  const updatedAt = row.updated_at;
-  const id = row[feed.orderedBy];
-  if (typeof updatedAt !== "string" || serverTimeInMilliseconds(updatedAt) === null) {
-    return null;
-  }
-  if (typeof id !== "string" || !uuid.test(id)) {
-    return null;
-  }
-  return row;
-}
-
-// Writes a row of the server over the phone's, with two exceptions. A row of
-// the phone that has a change the server has not accepted yet is the user's
-// work: it stays. And a row that the phone already has as it is (the server
-// gives every change a new updated_at) is left alone, so that reading it again
-// counts as no change.
-function writeRowSql(tableName: string, table: PulledTable): string {
-  const updates = table.columns.filter((column) => !table.key.includes(column)).map((column) => `${column} = excluded.${column}`);
-  return `insert into ${tableName} (${table.columns.join(", ")})
-    values (${table.columns.map(() => "?").join(", ")})
-    on conflict (${table.key.join(", ")}) do update set ${updates.join(", ")}
-    where ${tableName}.local_state = 'synced' and ${tableName}.updated_at is not excluded.updated_at`;
-}
-
 const ofFeed = "table_name = ? and scope_column = ? and scope_value = ?";
 const feedValues = (feed: Feed) => [feed.table, feed.scope.column, feed.scope.value];
 
@@ -133,7 +87,7 @@ export async function pullFeed(
   feed: Feed,
   options: PullOptions = {},
 ): Promise<PullResult> {
-  const table: PulledTable = pulledTables[feed.table];
+  const table: SyncedTable = syncedTables[feed.table];
   const pageSize = options.pageSize ?? usualPageSize;
   const now = options.now ?? (() => new Date().toISOString());
   const writeRow = writeRowSql(feed.table, table);
@@ -156,7 +110,7 @@ export async function pullFeed(
     }
     const rows: ServerRow[] = [];
     for (const given of answer.rows) {
-      const row = toRow(given, table, feed);
+      const row = toRow(given, table);
       if (!row) {
         return { ok: false, error: "unknown" };
       }
@@ -174,12 +128,22 @@ export async function pullFeed(
       if (!(await belongsTo(transaction, userId))) {
         return false;
       }
+      // The rows this phone has changed and not had accepted keep their changes.
+      const withChanges = new Set(
+        (await transaction.all<ServerRow>(`select ${table.key.join(", ")} from ${feed.table} where local_state <> 'synced'`)).map(
+          (changed) => keyOf(table, changed).join(" "),
+        ),
+      );
       let changedRows = 0;
       for (const row of rows) {
-        changedRows += await transaction.run(
-          writeRow,
-          table.columns.map((column) => row[column]),
-        );
+        if (withChanges.has(keyOf(table, row).join(" "))) {
+          changedRows += (await takeServerRow(transaction, feed.table, table, row)) ? 1 : 0;
+        } else {
+          changedRows += await transaction.run(
+            writeRow,
+            table.columns.map((column) => row[column]),
+          );
+        }
       }
       const known = await wasPulled(transaction, feed);
       if (lastPlace) {
@@ -259,14 +223,15 @@ async function forgetOtherFarms(database: LocalDatabase, userId: string, kept: s
 
 // Everything this account may see, brought up to date: its memberships first,
 // which say which farms to ask for, then each farm table by table.
-export async function pullAccount(
+//
+// The database must already be this account's (see pullAccount): if it is not,
+// or no longer is, nothing is written and the answer is "stopped".
+export async function pullClaimed(
   database: LocalDatabase,
   fetchPage: FetchPage,
   userId: string,
   options: PullOptions = {},
 ): Promise<PullResult> {
-  await claimFor(database, userId);
-
   const memberships = await pullFeed(database, fetchPage, userId, membershipsOf(userId), options);
   if (!memberships.ok) {
     return memberships;
@@ -284,4 +249,16 @@ export async function pullAccount(
     }
   }
   return { ok: true };
+}
+
+// The same, on a phone that may hold another account's data: the database is
+// made this account's first.
+export async function pullAccount(
+  database: LocalDatabase,
+  fetchPage: FetchPage,
+  userId: string,
+  options: PullOptions = {},
+): Promise<PullResult> {
+  await claimFor(database, userId);
+  return pullClaimed(database, fetchPage, userId, options);
 }

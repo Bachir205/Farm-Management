@@ -1,0 +1,172 @@
+// One row of a synced table, on its way between the server and the phone: what
+// an answer of the server must look like to be stored, and what the phone's
+// row becomes when the server gives its own.
+import type { DatabaseCalls, SqlValue } from "../db/local-database";
+
+import { serverTimeInMilliseconds } from "./server-time.ts";
+import type { SyncedTable } from "./tables.ts";
+
+// A row with the columns of the server.
+export type ServerRow = Record<string, SqlValue>;
+
+// The columns of a row that the phone has changed, each with the value the
+// server had before: what the phone's column local_changes holds, as JSON.
+export type LocalChanges = Record<string, SqlValue>;
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const isValue = (cell: unknown): cell is SqlValue => cell === null || typeof cell === "string" || typeof cell === "number";
+
+// True when the object itself has this entry: "toString" is in every object.
+export const has = (object: object, name: string) => Object.prototype.hasOwnProperty.call(object, name);
+
+// A row as the phone stores it, or null when the server's answer is not a row
+// of this table. The moment and the ids are checked letter by letter: they go
+// back to the server inside later requests.
+export function toRow(value: unknown, table: SyncedTable): ServerRow | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const given = value as Record<string, unknown>;
+  const row: ServerRow = {};
+  for (const column of table.columns) {
+    const cell = given[column];
+    if (isValue(cell)) {
+      row[column] = cell;
+    } else if (typeof cell === "boolean") {
+      row[column] = cell ? 1 : 0;
+    } else {
+      return null;
+    }
+  }
+  const updatedAt = row.updated_at;
+  if (typeof updatedAt !== "string" || serverTimeInMilliseconds(updatedAt) === null) {
+    return null;
+  }
+  for (const column of table.key) {
+    const id = row[column];
+    if (typeof id !== "string" || !uuid.test(id)) {
+      return null;
+    }
+  }
+  return row;
+}
+
+// What local_changes says. A text that cannot be read counts as no change.
+export function readChanges(text: string | null, table: SyncedTable): LocalChanges {
+  if (!text) {
+    return {};
+  }
+  let written: unknown;
+  try {
+    written = JSON.parse(text);
+  } catch {
+    return {};
+  }
+  if (typeof written !== "object" || written === null) {
+    return {};
+  }
+  const changes: LocalChanges = {};
+  for (const column of table.changeable) {
+    const before = (written as Record<string, unknown>)[column];
+    if (has(written, column) && isValue(before)) {
+      changes[column] = before;
+    }
+  }
+  return changes;
+}
+
+// The part of an SQL statement that picks one row, and the values that go with it.
+export const whereKey = (table: SyncedTable) => table.key.map((column) => `${column} = ?`).join(" and ");
+export const keyOf = (table: SyncedTable, row: Record<string, SqlValue>): SqlValue[] => table.key.map((column) => row[column]);
+
+// Writes a row of the server over the phone's, with two exceptions. A row of
+// the phone that has a change of its own is not for this statement: its
+// changes are kept (see takeServerRow). And a row that the phone already has as
+// it is (the server gives every change a new updated_at) is left alone, so
+// that reading it again counts as no change.
+export function writeRowSql(tableName: string, table: SyncedTable): string {
+  const updates = table.columns.filter((column) => !table.key.includes(column)).map((column) => `${column} = excluded.${column}`);
+  return `insert into ${tableName} (${table.columns.join(", ")})
+    values (${table.columns.map(() => "?").join(", ")})
+    on conflict (${table.key.join(", ")}) do update set ${updates.join(", ")}
+    where ${tableName}.local_state = 'synced' and ${tableName}.updated_at is not excluded.updated_at`;
+}
+
+type PhoneRow = ServerRow & {
+  local_state: string;
+  local_error: string | null;
+  local_revision: number;
+  local_changes: string | null;
+};
+
+// Gives the phone's row what the server says, and keeps what the phone has
+// changed and the server has not taken yet. True when the phone's row changed.
+//
+// Without `sent`, the row comes from a reading of the server. The columns the
+// phone has changed keep the phone's value, and remember the server's new one
+// as what was there before. A change the server already has (made on another
+// phone too, or sent in a request whose answer was lost) is no longer one.
+//
+// With `sent`, the row is the server's answer to changes this phone sent: the
+// values, and the revision the phone's row had then. If the row has not
+// changed since, the server has everything. If it has, each of those columns
+// that no longer says what the server says is a change again, to send next
+// time: the last thing the user did is what counts, also when it was to put a
+// value back.
+export async function takeServerRow(
+  transaction: DatabaseCalls,
+  tableName: string,
+  table: SyncedTable,
+  serverRow: ServerRow,
+  sent?: { values: Record<string, SqlValue>; revision: number },
+): Promise<boolean> {
+  const key = keyOf(table, serverRow);
+  const phoneRow = await transaction.first<PhoneRow>(
+    `select ${table.columns.join(", ")}, local_state, local_error, local_revision, local_changes
+     from ${tableName} where ${whereKey(table)}`,
+    key,
+  );
+  if (!phoneRow) {
+    if (sent) {
+      // The row left the phone while its change was on the way: nothing to note.
+      return false;
+    }
+    const added = await transaction.run(
+      writeRowSql(tableName, table),
+      table.columns.map((column) => serverRow[column]),
+    );
+    return added > 0;
+  }
+  if (!sent && phoneRow.updated_at === serverRow.updated_at) {
+    // Read again: the phone has already been through this row of the server.
+    return false;
+  }
+
+  const stillChanged: LocalChanges = {};
+  if (!sent || phoneRow.local_revision !== sent.revision) {
+    const columns = new Set([...Object.keys(readChanges(phoneRow.local_changes, table)), ...Object.keys(sent?.values ?? {})]);
+    for (const column of columns) {
+      if (phoneRow[column] !== serverRow[column]) {
+        stillChanged[column] = serverRow[column];
+      }
+    }
+  }
+  const waits = Object.keys(stillChanged).length > 0;
+  // A change the server has refused stays refused until the user does something about it.
+  const refused = waits && !sent && phoneRow.local_state === "refused";
+  const others = table.columns.filter((column) => !table.key.includes(column));
+
+  await transaction.run(
+    `update ${tableName} set ${others.map((column) => `${column} = ?`).join(", ")}, local_state = ?, local_error = ?, local_changes = ?
+     where ${whereKey(table)}`,
+    [
+      ...others.map((column) => (has(stillChanged, column) ? phoneRow[column] : serverRow[column])),
+      !waits ? "synced" : refused ? "refused" : "pending",
+      refused ? phoneRow.local_error : null,
+      waits ? JSON.stringify(stillChanged) : null,
+      ...key,
+    ],
+  );
+  return true;
+}

@@ -5,7 +5,7 @@ import { useAuth } from "@/features/auth/auth-context";
 import { useDatabase } from "@/lib/db/database-context";
 import type { RequestErrorCode, RequestFailure } from "@/lib/supabase/request-tools";
 import { pullAccount } from "@/lib/sync/pull";
-import { fetchPageFromServer } from "@/lib/sync/server-pages";
+import { fetchPageFromServer } from "@/lib/sync/server-requests";
 
 // How a reading of the server ended.
 export type SyncResult = { ok: true } | RequestFailure;

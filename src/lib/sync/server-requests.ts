@@ -1,13 +1,15 @@
-// How the pull reaches the server: one page of a feed, asked of Supabase.
+// How the sync reaches the server: one page of a feed asked of Supabase, and
+// one change sent to it.
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { supabase } from "@/lib/supabase/client";
 import { requestFailure, withPatience } from "@/lib/supabase/request-tools";
 
 import { afterRow, type FetchPage } from "./pull";
+import { answerOfFailure, type SendChange } from "./push";
 
 // The table and its columns are only known when the app runs, which the
-// generated types of the database cannot follow. The pull checks every row it
+// generated types of the database cannot follow. The sync checks every row it
 // is given, letter by letter.
 const server = supabase as unknown as SupabaseClient;
 
@@ -32,4 +34,15 @@ export const fetchPageFromServer: FetchPage = async ({ feed, columns, start, lim
   patience.done();
 
   return error ? requestFailure(status) : { ok: true, rows: data };
+};
+
+// An update of the one row that has this key, answered with the row as the
+// server then has it. The library never sends a change a second time by
+// itself: the push does, at its next run, if the answer was lost.
+export const sendChangeToServer: SendChange = async ({ table, key, values, columns }) => {
+  const patience = withPatience();
+  const { data, error, status } = await server.from(table).update(values).match(key).select(columns.join(", ")).abortSignal(patience.signal);
+  patience.done();
+
+  return error ? answerOfFailure(status, error) : { ok: true, rows: data };
 };
