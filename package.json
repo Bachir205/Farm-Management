@@ -10,8 +10,9 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "expo customize tsconfig.json && tsc --noEmit",
-    "test": "npm run test:db",
+    "test": "npm run test:db && npm run test:local",
     "test:db": "node supabase/tests/migrations.test.mjs",
+    "test:local": "node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-reporter=spec \"src/**/*.test.mjs\"",
     "db:types": "supabase gen types --remote --schema public > src/lib/supabase/database.types.ts"
   },
   "dependencies": {
