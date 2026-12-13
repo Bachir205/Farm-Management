@@ -72,6 +72,10 @@
     "plus-circle": '<circle cx="12" cy="12" r="9"/><path d="M8 12h8M12 8v8"/>',
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.1"/>',
+    share:
+      '<circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/>' +
+      '<path d="M8.2 10.8l7.6-4.1M8.2 13.2l7.6 4.1"/>',
+    key: '<circle cx="7.5" cy="16.5" r="4.5"/><path d="M10.7 13.3L20.5 3.5"/><path d="M17 7l2.5 2.5M14 10l2 2"/>',
   };
 
   const TABS = [

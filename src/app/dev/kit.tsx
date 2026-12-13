@@ -7,6 +7,7 @@ import colors from "@/lib/theme/colors.json";
 import {
   ActionBar,
   AppText,
+  BackHeader,
   Badge,
   Banner,
   Button,
@@ -25,6 +26,7 @@ import {
   StatCard,
   Tabs,
   TextField,
+  Tile,
 } from "@/lib/ui";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -65,6 +67,42 @@ export default function KitScreen() {
             Description 14
           </AppText>
           <AppText variant="label">Label 13</AppText>
+          <AppText variant="code">7F3A9 C21B0</AppText>
+        </Section>
+
+        <Section title="Header of a screen opened from another one">
+          <Card padding="none">
+            <BackHeader title="Members" subtitle="Baobab Farm" backLabel="Back" onBack={() => {}} />
+          </Card>
+        </Section>
+
+        <Section title="Tiles">
+          <View className="flex-row gap-2.5">
+            <Tile
+              className="flex-1"
+              icon="sack"
+              tone="warn"
+              title="Feed"
+              status="Hay: 9 days left"
+              statusTone="warn"
+              statusIcon="clock"
+              onPress={() => {}}
+            />
+            <Tile className="flex-1" icon="users" title="Members" status="3 people" onPress={() => {}} />
+          </View>
+          <View className="flex-row gap-2.5">
+            <Tile
+              className="flex-1"
+              icon="wallet"
+              tone="ok"
+              title="Finances"
+              status="+235 000 FCFA ce mois-ci"
+              statusTone="ok"
+              statusIcon="trending-up"
+              onPress={() => {}}
+            />
+            <Tile className="flex-1" icon="chart" title="Reports" status="Soon" />
+          </View>
         </Section>
 
         <Section title="Status chips">
@@ -211,6 +249,10 @@ export default function KitScreen() {
             <Button variant="soft" size="small" icon="plus" label="Add weight" />
             <Button variant="ghost" size="small" label="Text action" />
             <Button size="small" label="Disabled" disabled />
+          </View>
+          <View className="flex-row gap-2.5">
+            <Button className="flex-1" variant="soft" label="Keep" />
+            <Button className="flex-1" variant="danger" label="Remove" />
           </View>
         </Section>
 

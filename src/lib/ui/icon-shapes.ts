@@ -193,6 +193,17 @@ export const iconShapes = {
     { kind: "circle", cx: 12, cy: 12, r: 9 },
     { kind: "path", d: "M12 11v5.5M12 7.5v.1" },
   ],
+  share: [
+    { kind: "circle", cx: 18, cy: 5.5, r: 2.5 },
+    { kind: "circle", cx: 6, cy: 12, r: 2.5 },
+    { kind: "circle", cx: 18, cy: 18.5, r: 2.5 },
+    { kind: "path", d: "M8.2 10.8l7.6-4.1M8.2 13.2l7.6 4.1" },
+  ],
+  key: [
+    { kind: "circle", cx: 7.5, cy: 16.5, r: 4.5 },
+    { kind: "path", d: "M10.7 13.3L20.5 3.5" },
+    { kind: "path", d: "M17 7l2.5 2.5M14 10l2 2" },
+  ],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof iconShapes;

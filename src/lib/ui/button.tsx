@@ -9,6 +9,8 @@ const variantStyles = {
   primary: { container: "bg-primary", text: "text-on-primary", iconColor: colors["on-primary"] },
   soft: { container: "bg-primary-soft", text: "text-primary", iconColor: colors.primary },
   ghost: { container: "", text: "text-primary", iconColor: colors.primary },
+  // For the press that takes something away: remove a member, delete an animal.
+  danger: { container: "bg-danger-soft", text: "text-danger", iconColor: colors.danger },
 } as const;
 
 const sizeStyles = {

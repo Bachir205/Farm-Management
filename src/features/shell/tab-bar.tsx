@@ -2,10 +2,9 @@ import { TabTrigger, type TabTriggerSlotProps } from "expo-router/ui";
 import type { ComponentRef, Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import colors from "@/lib/theme/colors.json";
-import { Icon, type IconName } from "@/lib/ui";
+import { Icon, useNavigationBarInset, type IconName } from "@/lib/ui";
 
 type TabButtonProps = Omit<TabTriggerSlotProps, "ref"> & {
   // TabTrigger hands its ref and press handlers to this button.
@@ -52,14 +51,15 @@ function TabButton({ icon, label, count = 0, isFocused = false, ref, style, ...p
 // Bottom navigation: Home, Animals, the + button, Tasks, Farm.
 export function TabBar({ onQuickAdd }: { onQuickAdd: () => void }) {
   const { t } = useTranslation("tabs");
-  const insets = useSafeAreaInsets();
+  // The bar stays where it is when the keyboard opens, and the keyboard covers it.
+  const navigationBar = useNavigationBarInset();
 
   return (
     // The 12 px above the white bar are see-through. They belong to the bar so
     // that the raised + button can be pressed over its whole surface.
     <View className="pt-3">
       <View className="absolute bottom-0 left-0 right-0 top-3 border-t border-line bg-card" />
-      <View className="h-[60px] flex-row items-center justify-around px-2" style={{ marginBottom: insets.bottom }}>
+      <View className="h-[60px] flex-row items-center justify-around px-2" style={{ marginBottom: navigationBar }}>
         <TabTrigger name="home" asChild>
           <TabButton icon="home" label={t("home")} />
         </TabTrigger>

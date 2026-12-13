@@ -1,11 +1,10 @@
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { Modal, Pressable, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useFarm, type Species } from "@/features/farm/farm-context";
 import colors from "@/lib/theme/colors.json";
-import { AppText, Badge, Icon, IconButton, type IconName } from "@/lib/ui";
+import { AppText, Badge, Icon, IconButton, useNavigationBarInset, type IconName } from "@/lib/ui";
 
 import { farmActions, speciesActions, type QuickAction } from "./quick-add-actions";
 
@@ -110,7 +109,7 @@ export type QuickAddSheetProps = {
 // Opened by the + button of the bottom navigation, from any tab.
 export function QuickAddSheet({ visible, onClose }: QuickAddSheetProps) {
   const { t } = useTranslation("common");
-  const insets = useSafeAreaInsets();
+  const navigationBar = useNavigationBarInset();
 
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
@@ -121,7 +120,7 @@ export function QuickAddSheet({ visible, onClose }: QuickAddSheetProps) {
           onPress={onClose}
           className="absolute inset-0 bg-ink/50"
         />
-        <View className="rounded-t-3xl bg-background px-5 pt-2" style={{ paddingBottom: insets.bottom + 16 }}>
+        <View className="rounded-t-3xl bg-background px-5 pt-2" style={{ paddingBottom: navigationBar + 16 }}>
           <QuickAddPanel onClose={onClose} />
         </View>
       </View>

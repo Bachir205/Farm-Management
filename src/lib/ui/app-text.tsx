@@ -15,6 +15,8 @@ const variantClasses = {
   label: "font-semibold text-label",
   caption: "font-medium text-label",
   tab: "font-medium text-tab",
+  // A short code to read out or copy, such as an invitation: large, bold and spaced out.
+  code: "font-bold text-[20px] leading-[26px] tracking-[3.6px]",
 } as const;
 
 const colorClasses = {
