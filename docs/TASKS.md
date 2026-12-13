@@ -31,7 +31,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Language switch in the settings, when that screen exists
 - [x] Design tokens in the styling setup: colours, Inter font in four weights, text sizes, 4 px spacing
 - [x] Base UI kit: icons, text, chip, badge, row, card, number card, banner, segmented control, tabs, text field, button, icon button, action bar, screen and its header, empty state, progress bar, checkbox (preview at `/dev/kit` in development)
-- [x] Bottom navigation (Home, Animals, +, Tasks, Farm) with the quick add sheet. Animals, Tasks and Farm show a placeholder, and the actions of the sheet stay disabled, until their screens exist
+- [x] Bottom navigation (Home, Animals, +, Tasks, Farm) with the quick add sheet. Animals and Tasks show a placeholder, and the actions of the sheet stay disabled, until their screens exist
 - [x] Home shell with the species switcher, and the first-day checklist
 - [x] `useFarm`: the farm of whoever is signed in and the species the user looks at. The farm is remembered on the phone, so the app opens on it without a connection
 - [x] Supabase client and `useAuth`: who is signed in, sign in, create account, sign out. A user who signed in once stays signed in without a connection, and signing out works offline too
@@ -39,6 +39,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Sign in and create account: the screen with a message for each error, in both languages. The app opens on it when nobody is signed in, and "Sign out" is on the Farm tab for now
 - [x] Forms with the keyboard open: the field being typed in and the button stay above the keyboard. Checked on an Android emulator with the sign-in screen: three screen sizes, swipe and three-button navigation, large text, both languages
 - [x] Create a farm or join one with a code: the screen someone without a farm arrives on after signing in. Pressing "Create" twice on a bad connection makes one farm, not two. The first step of the checklist is ticked. Checked on the web build and on an Android emulator, against the real project
+- [x] Farm tab: the parts of the farm as tiles. Only Members opens for now, the others are dimmed until they are built, and a worker has no Finance. The account and "Sign out" stay there until the settings exist
 
 ### Device build and push (done early, while the app is still small)
 - [ ] Create the Firebase project (Android app, FCM V1 credentials, App Distribution)
@@ -56,7 +57,9 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Sync state in the UI: "Up to date" on Home, banner on every screen when offline, sending or refused, "sync now" in the settings. The first-day Home gets its note "Everything is saved on this phone first"
 
 ### Members
-- [ ] Invite a worker with a code, list and remove members
+- [x] Members: the owner invites a worker by name with a code, shares or cancels the code, sees who is in the farm and removes a worker. A worker sees the list only. Pressing "Create a code" twice on a bad connection makes one code. The step "Invite a worker" of the checklist opens the screen and is ticked once a code exists. Checked on the web build and on an Android emulator, against the real project
+- [ ] Correct a worker's name from the members screen (the server already lets the owner do it)
+- [ ] The list of members without a connection (it is read from the server for now, and comes to the phone with the local database)
 - [ ] Tell a worker who was removed why the app is back on "Set up your farm" (today the screen just appears)
 - [ ] Someone who belongs to several farms chooses which one to open (the app opens on the first one for now), and can join another farm from the Farm tab
 

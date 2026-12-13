@@ -15,6 +15,7 @@ Mockups for the mobile app. They guide the React Native screens: the structure, 
 | `mockups/mockup.js`, `mockups/translations.js` | System bars, icons, navigation and the French texts. |
 | `screenshots/en`, `screenshots/fr` | PNG of every screen in both languages, plus `overview-en.png`, `overview-fr.png` and `components.png`. |
 | `screenshots/app-ui-kit.png` | The components as built in the app (`src/lib/ui`), taken from the development screen `/dev/kit`. |
+| `screenshots/app-members.png` | The Farm tab and the members screen as built in the app. They have no mockup of their own. |
 
 ## Principles
 
@@ -34,7 +35,8 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - **A sheep:** opened from the list, with its own sections: **Overview**, **Health**, **Breeding** and **Family**. Overview is a summary with shortcuts to the other three.
 - **+:** a sheet with the actions for the current species (weight, vaccine or treatment, new sheep, mating, birth, weigh several) and for the farm (feeding, expense, income).
 - **Tasks:** every reminder in one list (late, today, this week). A task for several animals opens a checklist: ticking an animal records the event on its own card. The badge counts what is late or due today.
-- **Farm:** feed, equipment, cleaning, finance, reports, members and settings.
+- **Farm:** feed, equipment, cleaning, finance, reports, members and settings. A part that is not built yet is shown dimmed, with "Soon". Money is the owner's business: a worker's Farm tab has no Finance.
+- **A screen opened from another one** (Members, from the Farm tab) has a back button and its title in the middle, with the name of what it belongs to under it. The bottom navigation stays, and pressing its tab again leads back to the tab's own screen.
 
 ### Herd level and animal level
 
@@ -56,9 +58,12 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - **Long tag numbers** are shortened at their start, so the last digits stay visible.
 - **Forms** show the few fields everyone fills first. The rest is in closed sections (parents, measurements, purchase, notes).
 - **Form errors:** a problem with one field is written under that field, with an icon and a red border. A problem with the whole form (wrong password, no connection) is a banner above the button. Messages go away as soon as the user types.
-- **Keyboard:** while the keyboard is open, the field being typed in stays whole above it, together with the rest of the form down to its button when there is room. The button can always be reached by scrolling, and one press on it is enough.
+- **Keyboard:** while the keyboard is open, the field being typed in stays whole above it, together with the rest of the form down to its button when there is room. The button can always be reached by scrolling, and one press on it is enough. The bottom navigation stays where it is, under the keyboard.
 - **Sending:** while a form is on its way its button shows a spinner, its fields cannot be changed and the other buttons of the screen are switched off. Pressing a button again after a lost connection never does the thing twice.
-- **Codes:** an invitation code can be typed in small letters, with the spaces or dashes of a message. The field keeps its 10 characters and shows them in capitals.
+- **Codes:** an invitation code can be typed in small letters, with the spaces or dashes of a message. The field keeps its 10 characters and shows them in capitals. Where a code is shown or shared, it is written in two groups of five, easier to read out.
+- **People:** a worker is shown under the name the owner typed when inviting them, the owner as "You" on their own phone and "Owner" on the others. Nobody sees another member's email.
+- **Taking something away** (a worker out of the farm) is never one press. The row asks once more in its own place, with a red button for the action and a soft one to keep things as they are.
+- **What a press makes appear** (a new code, a question) is scrolled into view by itself, also on a small screen.
 - **Language button:** with two languages, the button on the sign-in screen names the other language in that language ("Français" on the English screen). One tap switches and the choice is remembered. The mockup shows a menu instead, which is for the day there are more languages.
 
 ## Tokens
@@ -86,6 +91,8 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - **Status chip:** icon and label on a soft fill. Four kinds: good, warning, danger, neutral.
 - **Row:** round icon badge, title, one-line description, then a chip, a value or an arrow.
 - **Number card:** a large value with a short label. Three per line.
+- **Tile:** a door to one part of the farm: round icon badge, name, one line of news. Two per line. Dimmed when its screen does not exist yet.
+- **Back header:** back button, title in the middle with one line under it, for a screen opened from another one.
 - **Progress card:** title, chip, bar and a one-line explanation (pregnancy, feed stock, task progress).
 - **Segmented control:** species switcher and two-way choices (sex, sign in or create account).
 - **Underline tabs:** sections inside a screen.
@@ -118,6 +125,7 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 | Animals: breeding | `mockups/breeding.html` | Pregnant ewes with progress to the expected lambing date |
 | Feed | `mockups/feed.html` | Farm stock with days left, cost per animal, last feeding |
 | Farm | `mockups/farm.html` | Shared modules, reports, members, settings |
+| Members | no mockup, see `screenshots/app-members.png` | Who is in the farm. The owner invites a worker by name, shares or cancels the code, removes a worker |
 
 ## Changes from the first mockups
 
@@ -133,3 +141,5 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - The mockups show the phone's status bar and gesture bar, and screens scroll under a fixed action bar.
 - Create or join a farm also names the account that is signed in and offers to sign out, so nobody is held there with the wrong account. While the app asks the server whether the account already has a farm it shows a short wait. If it cannot ask, it says so and offers to try again: it does not offer to create a farm, which could give a second farm to someone who has one.
 - The invitation code is written in the app's own font, bold and spaced out, where the mockup used a second, typewriter font.
+- The Farm tab has no settings list yet: the account and "Sign out" sit under its tiles for now. Its header has no farm switcher.
+- Members was only a tile in the mockups. Its screen was built from the components: a card to invite a worker by name, the codes that were not used yet (with "Share" and "Cancel code"), then the people of the farm. A worker sees the people only.
