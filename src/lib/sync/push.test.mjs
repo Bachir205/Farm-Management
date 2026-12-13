@@ -9,7 +9,7 @@ import { describe, test } from "node:test";
 
 import { asUser, userA, userB, userC, userD } from "../../../supabase/tests/server-database.mjs";
 import { belongsTo, forgetAccount } from "../db/account.ts";
-import { changeRow, countWaiting, dropChanges, waitingTables } from "./local-changes.ts";
+import { changeRow, countWaiting, dropChanges, forgetUnlessChangesWait, waitingTables } from "./local-changes.ts";
 import { pullAccount, pullClaimed } from "./pull.ts";
 import { answerOfFailure, noSuchRow, pushChanges } from "./push.ts";
 import { syncAccount } from "./sync.ts";
@@ -539,6 +539,54 @@ describe("a phone that changes hands on the way", () => {
     assert.equal(requests.length, 1);
     assert.deepEqual(await phoneRows(database, "farm_members"), [], "the answer was not written into the empty database");
     assert.equal(await belongsTo(database, userA), false);
+    await server.close();
+  });
+});
+
+describe("a session the server ends by itself", () => {
+  const rowsOnThePhone = async (database) => {
+    const tables = await database.all("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name");
+    const counts = {};
+    for (const { name } of tables) {
+      counts[name] = (await database.first(`select count(*) as count from "${name}"`)).count;
+    }
+    return counts;
+  };
+
+  test("leaves nothing on the phone when nothing waits there", async () => {
+    const { server, database } = await farmWithWorkers();
+    const heard = listenTo(database, ["farms", "farm_members"]);
+
+    assert.equal(await forgetUnlessChangesWait(database), true);
+
+    assert.deepEqual(await rowsOnThePhone(database), { farm_members: 0, farms: 0, local_meta: 0, sync_cursors: 0 });
+    assert.equal(await belongsTo(database, userA), false);
+    assert.deepEqual(heard, { farms: 1, farm_members: 1 }, "the screens are told");
+    // A phone that holds nothing: nothing happens.
+    assert.equal(await forgetUnlessChangesWait(database), true);
+    assert.deepEqual(heard, { farms: 1, farm_members: 1 });
+    await server.close();
+  });
+
+  test("keeps the phone as it is while a change made on it has not been sent, or was refused", async () => {
+    const { server, database, moussa } = await farmWithWorkers();
+    await changeRow(database, "farm_members", moussa, { name: "Moussa Diop" });
+    const before = await rowsOnThePhone(database);
+
+    assert.equal(await forgetUnlessChangesWait(database), false);
+    assert.deepEqual(await rowsOnThePhone(database), before);
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 1, refused: 0 }, "the change still waits for its owner");
+
+    await database.run("update farm_members set local_state = 'refused' where user_id = ?", [userB]);
+    assert.equal(await forgetUnlessChangesWait(database), false);
+    assert.deepEqual(await rowsOnThePhone(database), before);
+
+    // The same person signs in again and the change goes: after that the phone can be emptied.
+    await database.run("update farm_members set local_state = 'pending' where user_id = ?", [userB]);
+    assert.deepEqual(await syncAccount(database, { fetchPage: pagesFor(server, userA), sendChange: changesFor(server, userA) }, userA), { ok: true });
+    assert.equal((await onServer(server, userB)).name, "Moussa Diop");
+    assert.equal(await forgetUnlessChangesWait(database), true);
+    assert.equal((await rowsOnThePhone(database)).farm_members, 0);
     await server.close();
   });
 });

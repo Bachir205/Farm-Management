@@ -4,6 +4,7 @@ import { AppState, Platform } from "react-native";
 
 import { forgetAccount } from "@/lib/db/account";
 import { useDatabase } from "@/lib/db/database-context";
+import { forgetUnlessChangesWait } from "@/lib/sync/local-changes";
 import { supabase } from "@/lib/supabase/client";
 
 import { toAuthErrorCode, type AuthErrorCode } from "./auth-errors";
@@ -25,7 +26,9 @@ type AuthContextValue = AuthState & {
   signIn: (email: string, password: string) => Promise<SignInResult>;
   signUp: (email: string, password: string) => Promise<SignUpResult>;
   // Ends the session on this phone only, and removes what the phone holds of
-  // the account. It works without a connection.
+  // the account. It works without a connection. (When the server ends the
+  // session by itself, the phone is emptied too, unless changes made on it
+  // were not sent: nobody could be asked.)
   signOut: () => Promise<void>;
   // The id of whoever is signed in at this very moment, or null, without
   // waiting for the screens to be drawn again. For work that goes on by itself,
@@ -67,6 +70,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signedInId.current = null;
       forgetUser();
       setState(signedOut);
+      // Nobody is signed in, and nobody was asked first: what the phone holds
+      // of the account goes, as at a sign-out, except work that was not sent
+      // yet, which waits for its owner to sign in again.
+      void forgetUnlessChangesWait(database).catch(() => undefined);
     };
 
     // Everything that happens to the session later: sign in, renewal, and a
@@ -117,7 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearTimeout(patience);
       data.subscription.unsubscribe();
     };
-  }, []);
+  }, [database]);
 
   useEffect(() => {
     if (Platform.OS === "web") {

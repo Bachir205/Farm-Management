@@ -6,7 +6,7 @@
 // had in them.
 import type { LocalDatabase, SqlValue } from "../db/local-database";
 
-import { belongsTo } from "../db/account.ts";
+import { belongsTo, emptyEveryTable } from "../db/account.ts";
 import { has, keyOf, readChanges, whereKey, type ServerRow } from "./rows.ts";
 import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
@@ -126,5 +126,26 @@ export async function countWaiting(database: LocalDatabase, userId: string): Pro
       }
     }
     return counts;
+  });
+}
+
+// For the day the server ends a session by itself (the account was deleted,
+// the session revoked): nobody is signed in any more, and nobody was asked.
+// What the phone holds is removed, as at a sign-out, unless a change made on
+// it has not reached the server. That is someone's work, and they could not
+// be warned: it stays for the day they sign in again, and anyone else who
+// signs in finds an empty phone all the same (see claimFor).
+//
+// True when the phone was emptied.
+export async function forgetUnlessChangesWait(database: LocalDatabase): Promise<boolean> {
+  return database.inOneTransaction(async (transaction) => {
+    for (const tableName of pushedTables) {
+      const waits = await transaction.first(`select 1 as waits from ${tableName} where local_state <> 'synced' limit 1`);
+      if (waits) {
+        return false;
+      }
+    }
+    await emptyEveryTable(transaction);
+    return true;
   });
 }
