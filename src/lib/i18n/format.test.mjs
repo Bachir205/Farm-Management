@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
 
-import { formatCalendarDay, formatMoney, formatNumber } from "./format.ts";
+import { formatCalendarDay, formatMoney, formatNearDay, formatNumber, formatSigned } from "./format.ts";
 
 describe("a day of the calendar", () => {
   const zoneOfThisComputer = process.env.TZ;
@@ -44,7 +44,31 @@ describe("a day of the calendar", () => {
   });
 });
 
+describe("a day of these last months", () => {
+  test("is written without its year when it is of this year, and with it otherwise", () => {
+    assert.equal(formatNearDay("2026-11-09", "en", "2026-12-14"), "Nov 9");
+    assert.equal(formatNearDay("2026-11-09", "fr", "2026-12-14"), "9 nov.");
+    assert.equal(formatNearDay("2026-01-01", "en", "2026-12-31"), "Jan 1");
+    assert.equal(formatNearDay("2025-12-20", "en", "2026-01-05"), "Dec 20, 2025", "last month, but of another year");
+    assert.equal(formatNearDay("2025-12-20", "fr", "2026-01-05"), "20 déc. 2025");
+  });
+
+  test("what is not a day is shown as it is, and a language without words for dates still shows the day", () => {
+    assert.equal(formatNearDay("nonsense", "en", "2026-12-14"), "nonsense");
+    assert.equal(formatNearDay("2026-11-09", "not a language", "2026-12-14"), "09/11");
+    assert.equal(formatNearDay("2025-11-09", "not a language", "2026-12-14"), "09/11/2025");
+  });
+});
+
 describe("a number", () => {
+  test("a change has its sign before it, and none when nothing changed", () => {
+    assert.equal(formatSigned(2.1, "en"), "+2.1");
+    assert.equal(formatSigned(2.1, "fr"), "+2,1");
+    assert.equal(formatSigned(-0.4, "en"), "\u22120.4", "with the minus sign, not a hyphen");
+    assert.equal(formatSigned(-12, "fr"), "\u221212");
+    assert.equal(formatSigned(0, "en"), "0");
+  });
+
   test("has the decimal sign of the language, and no zeros after it", () => {
     assert.equal(formatNumber(54.5, "en"), "54.5");
     assert.equal(formatNumber(54.5, "fr"), "54,5");

@@ -40,6 +40,22 @@ export function formatCalendarDay(day: string, language: string) {
   }
 }
 
+// The same day, without its year when it is of the year of `today`: "Nov 9",
+// "9 nov.". For a day that is said beside others of the last months, such as
+// the weighing before this one.
+export function formatNearDay(day: string, language: string, today: string) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!parts || parts[1] !== today.slice(0, 4)) {
+    return formatCalendarDay(day, language);
+  }
+  const [year, month, dayOfMonth] = parts.slice(1).map(Number);
+  try {
+    return new Intl.DateTimeFormat(language, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, dayOfMonth)));
+  } catch {
+    return `${parts[3]}/${parts[2]}`;
+  }
+}
+
 // A number as the language writes it: "54.5" in English, "54,5" in French. It
 // keeps at most `decimals` digits after the point, and none that are zeros.
 export function formatNumber(value: number, language: string, decimals = 1) {
@@ -49,6 +65,13 @@ export function formatNumber(value: number, language: string, decimals = 1) {
     // A phone that cannot write a number in the language still shows it.
     return String(Math.round(value * 10 ** decimals) / 10 ** decimals);
   }
+}
+
+// A change, with its sign before it: "+2.1", "−0.4" (the minus sign, which a
+// screen reader says as one), and "0" for no change.
+export function formatSigned(value: number, language: string, decimals = 1) {
+  const written = formatNumber(Math.abs(value), language, decimals);
+  return value > 0 ? `+${written}` : value < 0 ? `\u2212${written}` : written;
 }
 
 // An amount of the farm's money, a whole number of CFA francs: "85,000 FCFA",
