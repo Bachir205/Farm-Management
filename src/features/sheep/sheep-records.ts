@@ -1,0 +1,345 @@
+// What the phone's own database says about the animals of a farm, and what a
+// person enters about them there. Like every "...-records.ts" file, this one is
+// run by the tests in Node on a real SQLite: it imports types with "import
+// type", and values from files named by their path with the ".ts" at the end.
+import type { LocalDatabase } from "@/lib/db/local-database";
+
+import { ageOn, dayFromParts, partsOfDay, type Age } from "../../lib/calendar-date.ts";
+import { belongsTo } from "../../lib/db/account.ts";
+import { addRow, changeRow, dropChanges } from "../../lib/sync/local-changes.ts";
+import { isMadeHere } from "../../lib/sync/rows.ts";
+import { syncedTables } from "../../lib/sync/tables.ts";
+
+export type SheepSex = "female" | "male";
+
+// Why the server would not take an animal entered on this phone. "tagTaken":
+// another animal of the farm already has its tag number, entered on another
+// phone in the meantime.
+export type SheepRefusal = "tagTaken" | "other";
+
+export type FlockAnimal = {
+  id: string;
+  tag: string;
+  name: string | null;
+  sex: SheepSex;
+  // The day it was born, in the server's words ("2026-06-14"), when it is known.
+  birthDay: string | null;
+  // The last weight noted for it, in kilograms.
+  lastWeightKg: number | null;
+  // Set when the server refused what this phone said of the animal: it waits
+  // for the person to correct it or to give it up. `isNew`: the animal was
+  // entered on this phone and the server has never had it, so giving it up
+  // takes it off the phone.
+  refused: { reason: SheepRefusal; isNew: boolean } | null;
+};
+
+// The tables the flock depends on: read it again when one of them changes.
+export const flockTables = ["sheep", "sheep_weight_records"] as const;
+
+// The longest texts the form takes. The server has no rule of its own for them.
+export const longestTag = 20;
+export const longestSheepText = 40;
+
+// Compares two tag numbers the way a person orders them: "9" before "10",
+// "A2" before "A10", whatever the capitals. No tool of the phone's language is
+// used, so every phone and the tests order alike.
+export function compareTags(first: string, second: string): number {
+  const parts = (tag: string) => tag.toLowerCase().match(/\d+|\D+/g) ?? [];
+  const firstParts = parts(first);
+  const secondParts = parts(second);
+  for (let index = 0; index < Math.min(firstParts.length, secondParts.length); index += 1) {
+    const one = firstParts[index];
+    const other = secondParts[index];
+    if (one === other) {
+      continue;
+    }
+    if (/^\d/.test(one) && /^\d/.test(other)) {
+      // Two numbers: the one with more digits is the greater, zeros in front apart.
+      const oneDigits = one.replace(/^0+(?=\d)/, "");
+      const otherDigits = other.replace(/^0+(?=\d)/, "");
+      if (oneDigits.length !== otherDigits.length) {
+        return oneDigits.length - otherDigits.length;
+      }
+      if (oneDigits !== otherDigits) {
+        return oneDigits < otherDigits ? -1 : 1;
+      }
+      // The same number written with more zeros: the shorter writing first.
+      return one.length - other.length;
+    }
+    return one < other ? -1 : 1;
+  }
+  return firstParts.length - secondParts.length || (first < second ? -1 : first > second ? 1 : 0);
+}
+
+function reasonOf(error: string | null): SheepRefusal {
+  try {
+    const reason = JSON.parse(error ?? "null") as { code?: unknown; message?: unknown } | null;
+    // The rule of the server that keeps a tag number to one animal of the farm.
+    return reason?.code === "23505" && typeof reason.message === "string" && reason.message.includes("sheep_tag_key") ? "tagTaken" : "other";
+  } catch {
+    return "other";
+  }
+}
+
+// What the phone's own columns say of a row the server refused.
+const refusalOf = (row: { local_state: string; local_error: string | null; updated_at: string | null }): FlockAnimal["refused"] =>
+  row.local_state === "refused" ? { reason: reasonOf(row.local_error), isNew: isMadeHere(syncedTables.sheep, row) } : null;
+
+// The flock of this farm: the animals that are alive and were not entered by
+// mistake, each with its last weight. The animals the server refused come
+// first, since they wait for someone, then the others by tag number. An animal
+// entered on this phone is there at once, before the server knows.
+export async function readFlock(database: LocalDatabase, farmId: string): Promise<FlockAnimal[]> {
+  const rows = await database.all<{
+    id: string;
+    tag_number: string;
+    name: string | null;
+    sex: string;
+    birth_date: string | null;
+    local_state: string;
+    local_error: string | null;
+    updated_at: string | null;
+    last_weight_kg: number | null;
+  }>(
+    `select s.id, s.tag_number, s.name, s.sex, s.birth_date, s.local_state, s.local_error, s.updated_at,
+       (select w.weight_kg from sheep_weight_records w
+        where w.sheep_id = s.id and w.deleted_at is null
+        order by w.measured_on desc, w.created_at desc, w.id desc limit 1) as last_weight_kg
+     from sheep s
+     where s.farm_id = ? and s.deleted_at is null and s.status = 'alive'`,
+    [farmId],
+  );
+  return rows
+    .map(
+      (row): FlockAnimal => ({
+        id: row.id,
+        tag: row.tag_number,
+        name: row.name,
+        sex: row.sex === "male" ? "male" : "female",
+        birthDay: row.birth_date,
+        lastWeightKg: row.last_weight_kg,
+        refused: refusalOf(row),
+      }),
+    )
+    .sort((first, second) => Number(second.refused !== null) - Number(first.refused !== null) || compareTags(first.tag, second.tag));
+}
+
+// How many animals of the farm the server refused and that still wait for someone.
+export async function countRefusedSheep(database: LocalDatabase, farmId: string): Promise<number> {
+  const found = await database.first<{ refused: number }>(
+    // "<> 'synced'" are the words of the index on the rows that wait.
+    "select count(*) as refused from sheep where local_state <> 'synced' and local_state = 'refused' and farm_id = ?",
+    [farmId],
+  );
+  return found?.refused ?? 0;
+}
+
+// True once the farm has an animal, whatever became of it since.
+export async function hasSheep(database: LocalDatabase, farmId: string): Promise<boolean> {
+  return (await database.first("select 1 as found from sheep where farm_id = ? and deleted_at is null limit 1", [farmId])) !== null;
+}
+
+// --- What the list shows of the flock ------------------------------------------------
+
+// A lamb is an animal born less than a year ago. One whose birth is not known counts as grown.
+export const monthsOfALamb = 12;
+
+export type SheepStage = "ewe" | "ram" | "eweLamb" | "ramLamb";
+
+const isLamb = (age: Age | null) => age !== null && age.years * 12 + age.months < monthsOfALamb;
+
+// What an animal is called at its age, and that age. `today` is a day in the
+// server's words (see dayOf).
+export function stageOf(animal: Pick<FlockAnimal, "sex" | "birthDay">, today: string): { stage: SheepStage; age: Age | null } {
+  const age = ageOn(animal.birthDay, today);
+  const lamb = isLamb(age);
+  return { stage: animal.sex === "male" ? (lamb ? "ramLamb" : "ram") : lamb ? "eweLamb" : "ewe", age };
+}
+
+export type FlockFilter = "all" | "ewes" | "rams" | "lambs";
+
+const groupOf = (stage: SheepStage): Exclude<FlockFilter, "all"> => (stage === "ewe" ? "ewes" : stage === "ram" ? "rams" : "lambs");
+
+// How many animals each choice of the list holds.
+export function countFlock(animals: readonly FlockAnimal[], today: string): Record<FlockFilter, number> {
+  const counts: Record<FlockFilter, number> = { all: animals.length, ewes: 0, rams: 0, lambs: 0 };
+  for (const animal of animals) {
+    counts[groupOf(stageOf(animal, today).stage)] += 1;
+  }
+  return counts;
+}
+
+// A text as someone types it in the search: no capitals, no accents, no "#"
+// in front of a tag number, one space between words.
+export function searchWords(text: string): string {
+  let plain = text.toLowerCase();
+  try {
+    plain = plain.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  } catch {
+    // A phone that cannot take the accents off still finds what is typed with them.
+  }
+  return plain.replace(/#/g, "").replace(/\s+/g, " ").trim();
+}
+
+// The animals of one choice whose tag number or name holds what was typed.
+export function searchFlock(animals: readonly FlockAnimal[], filter: FlockFilter, typed: string, today: string): FlockAnimal[] {
+  const wanted = searchWords(typed);
+  return animals.filter((animal) => {
+    if (filter !== "all" && groupOf(stageOf(animal, today).stage) !== filter) {
+      return false;
+    }
+    return wanted === "" || searchWords(animal.tag).includes(wanted) || (animal.name !== null && searchWords(animal.name).includes(wanted));
+  });
+}
+
+// --- What a person enters -------------------------------------------------------------
+
+// What the form says of an animal: its first fields.
+export type SheepEntry = {
+  tag: string;
+  sex: SheepSex;
+  name?: string | null;
+  breed?: string | null;
+  // In the server's words ("2026-06-14"), see dayFromParts.
+  birthDay?: string | null;
+};
+
+export type NewSheep = SheepEntry & {
+  // Made on the phone (see newId): the animal keeps it on the server.
+  id: string;
+  farmId: string;
+  // Whoever is signed in: an owner or a worker of the farm.
+  userId: string;
+  // The moment by the phone's clock, which stands in until the server gives its own.
+  at?: string;
+};
+
+// tagTaken  another animal of the farm, on this phone, has this tag number
+// notHere   the phone's database is no longer this person's, they are no
+//           longer in this farm, or the phone has no such animal: they signed
+//           out, were removed, or the animal left the phone meanwhile
+export type SheepResult = { ok: true } | { ok: false; error: "tagTaken" | "notHere" };
+
+const lengthOf = (text: string) => [...text].length;
+
+// A text of the form as it is kept: without the spaces around it, nothing when it is empty.
+const kept = (text: string | null | undefined) => {
+  const trimmed = (text ?? "").trim();
+  return trimmed === "" ? null : trimmed;
+};
+
+// The values of the form as the table takes them. It throws for what the
+// screen checks first: an empty tag number, a birth day that is not a day.
+function columnsOf(entry: SheepEntry) {
+  const tag = entry.tag.trim();
+  if (lengthOf(tag) === 0 || lengthOf(tag) > longestTag) {
+    throw new Error(`A tag number has 1 to ${longestTag} characters.`);
+  }
+  const name = kept(entry.name);
+  const breed = kept(entry.breed);
+  if (lengthOf(name ?? "") > longestSheepText || lengthOf(breed ?? "") > longestSheepText) {
+    throw new Error(`A name and a breed have ${longestSheepText} characters at most.`);
+  }
+  const birthDay = entry.birthDay ?? null;
+  if (birthDay !== null && dayFromParts(partsOfDay(birthDay)) !== birthDay) {
+    throw new Error("The birth day is not a day of the calendar, written as the server writes one.");
+  }
+  if (entry.sex !== "female" && entry.sex !== "male") {
+    throw new Error("An animal is female or male.");
+  }
+  return { tag_number: tag, name, breed, sex: entry.sex, birth_date: birthDay };
+}
+
+// True when another animal of the farm has this tag number, whatever its
+// capitals. The server keeps a tag number to one animal among those that were
+// not entered by mistake, sold and dead ones included.
+const tagIsTaken = async (calls: Pick<LocalDatabase, "first">, farmId: string, tag: string, exceptId: string | null) =>
+  (await calls.first(
+    "select 1 as taken from sheep where farm_id = ? and deleted_at is null and lower(tag_number) = lower(?) and id <> ? limit 1",
+    [farmId, tag, exceptId ?? ""],
+  )) !== null;
+
+// Enters an animal, on the phone: it is in the list at once, with or without a
+// connection, and the sync sends it when it can.
+export async function createSheep(database: LocalDatabase, sheep: NewSheep): Promise<SheepResult> {
+  const columns = columnsOf(sheep);
+  const at = sheep.at ?? new Date().toISOString();
+
+  return database.inOneTransaction(async (transaction): Promise<SheepResult> => {
+    const stillTheirs =
+      (await belongsTo(transaction, sheep.userId)) &&
+      (await transaction.first("select 1 as member from farm_members where farm_id = ? and user_id = ? and deleted_at is null", [sheep.farmId, sheep.userId])) !== null;
+    if (!stillTheirs) {
+      return { ok: false, error: "notHere" };
+    }
+    if (await tagIsTaken(transaction, sheep.farmId, columns.tag_number, null)) {
+      return { ok: false, error: "tagTaken" };
+    }
+    await addRow(transaction, "sheep", {
+      id: sheep.id,
+      farm_id: sheep.farmId,
+      ...columns,
+      colors: null,
+      traits: null,
+      sire_id: null,
+      dam_id: null,
+      status: "alive",
+      height_cm: null,
+      body_length_cm: null,
+      width_cm: null,
+      purchase_date: null,
+      sale_date: null,
+      death_date: null,
+      photo_path: null,
+      notes: null,
+      created_at: at,
+      deleted_at: null,
+    });
+    return { ok: true };
+  });
+}
+
+// What the form shows of an animal that is corrected: what was entered, and
+// why the server refused it if it did. Null when the farm has no such animal.
+export async function readSheepEntry(
+  database: LocalDatabase,
+  farmId: string,
+  sheepId: string,
+): Promise<(Required<SheepEntry> & { refused: FlockAnimal["refused"] }) | null> {
+  const row = await database.first<{
+    tag_number: string;
+    name: string | null;
+    breed: string | null;
+    sex: string;
+    birth_date: string | null;
+    local_state: string;
+    local_error: string | null;
+    updated_at: string | null;
+  }>(
+    "select tag_number, name, breed, sex, birth_date, local_state, local_error, updated_at from sheep where id = ? and farm_id = ? and deleted_at is null",
+    [sheepId, farmId],
+  );
+  return row
+    ? { tag: row.tag_number, name: row.name, breed: row.breed, sex: row.sex === "male" ? "male" : "female", birthDay: row.birth_date, refused: refusalOf(row) }
+    : null;
+}
+
+// Corrects what was entered of an animal. The change is written on the phone
+// and sent by the sync: an animal the server refused gets another try with
+// its new values. Saying again what the phone already has changes nothing.
+export async function correctSheep(database: LocalDatabase, farmId: string, sheepId: string, entry: SheepEntry): Promise<SheepResult> {
+  const columns = columnsOf(entry);
+  if (await tagIsTaken(database, farmId, columns.tag_number, sheepId)) {
+    return { ok: false, error: "tagTaken" };
+  }
+  if ((await database.first("select 1 as found from sheep where id = ? and farm_id = ? and deleted_at is null", [sheepId, farmId])) === null) {
+    return { ok: false, error: "notHere" };
+  }
+  return (await changeRow(database, "sheep", { id: sheepId }, columns)) ? { ok: true } : { ok: false, error: "notHere" };
+}
+
+// Gives up what the server has not accepted about this animal: it is again as
+// the server has it. One that was entered on this phone and never taken by the
+// server leaves the phone: it was nowhere else. False when the phone has no
+// such animal.
+export const undoSheepChange = (database: LocalDatabase, sheepId: string) => dropChanges(database, "sheep", { id: sheepId });
