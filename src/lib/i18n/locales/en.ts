@@ -293,6 +293,15 @@ export const en = {
         male: { alive: "Alive", sold: "Sold", dead: "Dead" },
       },
       weight: "Weight",
+      // The sections of the profile. Those that are not built yet say "Soon" under their name.
+      tabs: {
+        label: "Sections",
+        overview: "Overview",
+        health: "Health",
+        breeding: "Breeding",
+        family: "Family",
+        soon: "Soon",
+      },
     },
     remove: {
       action: "Delete this animal",
@@ -343,6 +352,62 @@ export const en = {
         keep: "Leave as it is",
         confirm: "Put back",
         failed: "The animal could not be put back. Try again.",
+      },
+    },
+    // The weights of an animal: the card of its profile, the list of them, and the form of one.
+    weights: {
+      none: "No weight yet",
+      add: "Add weight",
+      all: "All weights ({{count}})",
+      // "+2.1 kg since Nov 9": the change since the weighing before, with its sign.
+      changeSince: "{{change}} kg since {{date}}",
+      title: "Weights",
+      emptyText: "Weigh the animal and note its weight here. Its growth shows from the second weighing.",
+      newTitle: "New weight",
+      editTitle: "Edit weight",
+      kilograms: "Weight",
+      unit: "kg",
+      day: "Day of the weighing",
+      // The weighing the one being typed is compared with: the one before its day, or failing that the one after.
+      previous: "Previous weight: {{weight}} on {{date}}",
+      next: "Next weight: {{weight}} on {{date}}",
+      sameDay: "This day already has a weight: {{weight}}. Saving replaces it.",
+      save: "Save",
+      errors: {
+        required: "Enter the weight.",
+        invalid: "This is not a weight. Type the kilograms, for example 54.5.",
+        tooHeavy: "A sheep does not weigh more than {{max}} kg. Check the decimal point.",
+        dayRequired: "Enter the day.",
+        dayInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
+        dayInFuture: "The day cannot be after today.",
+        dayBeforeBirth: "The day cannot be before its birth.",
+        dayTaken: "Another weight is already noted for this day.",
+        unknown: "Something went wrong. Try again.",
+      },
+      // Asked once, when the weight is more than twice the nearest one or less than half of it.
+      // A sentence does not end with the day: in French its month ends with a full stop of its own.
+      far: {
+        question: "{{weight}}, is that right?",
+        text: "It weighed {{weight}} on {{date}}.",
+        correct: "Correct it",
+        confirm: "Yes, save",
+      },
+      remove: {
+        action: "Remove this weight",
+        hint: "Only for a weight noted by mistake.",
+        question: "Remove the weight of {{date}}?",
+        text: "It leaves the animal on every phone of the farm.",
+        keep: "Keep",
+        confirm: "Remove",
+        failed: "The weight could not be removed. Try again.",
+      },
+      refused: {
+        notSaved: "The server did not accept this weight.",
+        removal: "The server did not accept that this weight was removed.",
+      },
+      gone: {
+        title: "Weight not found",
+        text: "It may have been removed on another phone.",
       },
     },
     form: {
