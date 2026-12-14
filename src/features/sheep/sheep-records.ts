@@ -404,8 +404,11 @@ export type SheepProfile = {
   leftOn: string | null;
   // What it was sold for, in the farm's money. Only the owner's phone holds it.
   salePrice: number | null;
-  // The last weight noted for it, and the day it was weighed.
-  lastWeight: { kilograms: number; day: string } | null;
+  // The last weight noted for it and the day it was weighed, with the change
+  // since the weighing before it, in kilograms, when there was one.
+  lastWeight: { kilograms: number; day: string; change: { kilograms: number; since: string } | null } | null;
+  // How many weights are noted for it.
+  weighings: number;
   // Set when the server refused what this phone said of the animal.
   refused: RefusedSheep | null;
 };
@@ -436,12 +439,14 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
   }
   // No row on a worker's phone: the prices are never sent there.
   const price = await database.first<{ sale_price: number | null }>("select sale_price from sheep_prices where sheep_id = ? and deleted_at is null", [sheepId]);
-  const weight = await database.first<{ weight_kg: number; measured_on: string }>(
+  // The last weight and the one before it, in the order of the list of weights (see weight-records.ts).
+  const [weight, before] = await database.all<{ weight_kg: number; measured_on: string }>(
     `select weight_kg, measured_on from sheep_weight_records
      where sheep_id = ? and deleted_at is null
-     order by measured_on desc, created_at desc, id desc limit 1`,
+     order by measured_on desc, created_at desc, id desc limit 2`,
     [sheepId],
   );
+  const weighed = await database.first<{ weighings: number }>("select count(*) as weighings from sheep_weight_records where sheep_id = ? and deleted_at is null", [sheepId]);
   return {
     id: sheepId,
     tag: row.tag_number,
@@ -453,10 +458,22 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
     leftOn: leftOnOf(row),
     // A price only means something for an animal that was sold.
     salePrice: row.status === "sold" ? (price?.sale_price ?? null) : null,
-    lastWeight: weight ? { kilograms: weight.weight_kg, day: weight.measured_on } : null,
+    lastWeight: weight
+      ? {
+          kilograms: weight.weight_kg,
+          day: weight.measured_on,
+          // To a tenth of a kilogram, as weights are noted.
+          change: before ? { kilograms: Math.round((weight.weight_kg - before.weight_kg) * 10) / 10, since: before.measured_on } : null,
+        }
+      : null,
+    weighings: weighed?.weighings ?? 0,
     refused: refusalOf(row),
   };
 }
+
+// The tables whose rows belong to one animal, under its id: the server takes
+// none of them for an animal it does not have.
+const rowsOfAnAnimal = ["sheep_weight_records", "sheep_prices"] as const;
 
 // Corrects what was entered of an animal. The change is written on the phone
 // and sent by the sync: an animal the server refused gets another try with
@@ -472,9 +489,11 @@ export async function correctSheep(database: LocalDatabase, farmId: string, shee
   if (!(await changeRow(database, "sheep", { id: sheepId }, columns))) {
     return { ok: false, error: "notHere" };
   }
-  // A price the server refused because it would not take the animal gets another try with it.
-  if ((await database.run("update sheep_prices set local_state = 'pending', local_error = null, local_revision = local_revision + 1 where sheep_id = ? and local_state = 'refused'", [sheepId])) > 0) {
-    database.changed(["sheep_prices"]);
+  // What the server refused because it would not take the animal gets another try with it: its weights, its price.
+  for (const table of rowsOfAnAnimal) {
+    if ((await database.run(`update ${table} set local_state = 'pending', local_error = null, local_revision = local_revision + 1 where sheep_id = ? and local_state = 'refused'`, [sheepId])) > 0) {
+      database.changed([table]);
+    }
   }
   return { ok: true };
 }
@@ -602,13 +621,16 @@ export async function removeSheep(
 
 // Gives up what the server has not accepted about this animal: it is again as
 // the server has it. One that was entered on this phone and never taken by the
-// server leaves the phone: it was nowhere else, and neither was a price noted
-// for it, which goes with it. False when the phone has no such animal.
+// server leaves the phone: it was nowhere else, and neither were the weights
+// and the price noted for it, which go with it. False when the phone has no
+// such animal.
 export async function undoSheepChange(database: LocalDatabase, sheepId: string): Promise<boolean> {
   const animal = await database.first<{ updated_at: string | null; local_state: string }>("select updated_at, local_state from sheep where id = ?", [sheepId]);
   if (animal && isMadeHere(syncedTables.sheep, animal)) {
-    if ((await database.run("delete from sheep_prices where sheep_id = ? and updated_at is null", [sheepId])) > 0) {
-      database.changed(["sheep_prices"]);
+    for (const table of rowsOfAnAnimal) {
+      if ((await database.run(`delete from ${table} where sheep_id = ? and updated_at is null`, [sheepId])) > 0) {
+        database.changed([table]);
+      }
     }
   }
   return dropChanges(database, "sheep", { id: sheepId });

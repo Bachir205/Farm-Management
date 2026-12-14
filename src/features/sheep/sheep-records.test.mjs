@@ -315,7 +315,7 @@ describe("an animal entered on the phone", () => {
 });
 
 describe("the profile of an animal", () => {
-  test("is what the phone has of it, with its last weight and the day it was weighed", async () => {
+  test("is what the phone has of it, with its last weight, the day it was weighed and the change since the weighing before", async () => {
     const database = await phoneWithFarm();
     const awaTheEwe = await fromServer(database, { tag_number: "0231", name: "Awa", breed: "Ladoum", birth_date: "2024-09-14" });
     const samba = await fromServer(database, { tag_number: "0150", sex: "male" });
@@ -335,7 +335,8 @@ describe("the profile of an animal", () => {
       status: "alive",
       leftOn: null,
       salePrice: null,
-      lastWeight: { kilograms: 54.5, day: "2026-12-01" },
+      lastWeight: { kilograms: 54.5, day: "2026-12-01", change: { kilograms: 2.1, since: "2026-11-02" } },
+      weighings: 2,
       refused: null,
     });
     assert.deepEqual(await readSheepProfile(database, baobab, samba), {
@@ -348,7 +349,8 @@ describe("the profile of an animal", () => {
       status: "alive",
       leftOn: null,
       salePrice: null,
-      lastWeight: { kilograms: 96.5, day: "2026-12-01" },
+      lastWeight: { kilograms: 96.5, day: "2026-12-01", change: { kilograms: 1.5, since: "2026-12-01" } },
+      weighings: 2,
       refused: null,
     });
   });
