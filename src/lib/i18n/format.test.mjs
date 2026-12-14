@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
 
-import { formatCalendarDay, formatNumber } from "./format.ts";
+import { formatCalendarDay, formatMoney, formatNumber } from "./format.ts";
 
 describe("a day of the calendar", () => {
   const zoneOfThisComputer = process.env.TZ;
@@ -56,5 +56,22 @@ describe("a number", () => {
   test("a language the phone cannot write numbers in still shows it", () => {
     assert.equal(formatNumber(54.5, "not a language"), "54.5");
     assert.equal(formatNumber(54.26, "not a language"), "54.3");
+  });
+});
+
+describe("an amount of money", () => {
+  // French groups the thousands with a narrow space that is never broken, English with a comma.
+  const plainSpaces = (text) => text.replace(/[\u00a0\u202f]/g, " ");
+
+  test("is a whole number of CFA francs, its thousands grouped as the language does", () => {
+    assert.equal(formatMoney(85000, "en"), "85,000 FCFA");
+    assert.equal(plainSpaces(formatMoney(85000, "fr")), "85 000 FCFA");
+    assert.equal(formatMoney(0, "en"), "0 FCFA");
+    assert.equal(plainSpaces(formatMoney(1450000, "fr")), "1 450 000 FCFA");
+    assert.equal(formatMoney(999, "fr"), "999 FCFA");
+  });
+
+  test("an amount with cents is written without them", () => {
+    assert.equal(formatMoney(85000.4, "en"), "85,000 FCFA");
   });
 });

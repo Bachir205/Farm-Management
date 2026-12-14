@@ -50,3 +50,9 @@ export function formatNumber(value: number, language: string, decimals = 1) {
     return String(Math.round(value * 10 ** decimals) / 10 ** decimals);
   }
 }
+
+// An amount of the farm's money, a whole number of CFA francs: "85,000 FCFA",
+// "85 000 FCFA". The sign of the currency is the same in both languages.
+export function formatMoney(amount: number, language: string) {
+  return `${formatNumber(amount, language, 0)} FCFA`;
+}
