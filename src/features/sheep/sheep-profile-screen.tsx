@@ -12,6 +12,7 @@ import colors from "@/lib/theme/colors.json";
 import { AppText, BackHeader, Badge, Button, Chip, EmptyState, Icon, IconButton, Row, Screen, Tabs, Thumb, type ChipProps } from "@/lib/ui";
 
 import { RefusedAnimal, RemoveQuestion } from "./refused-animal";
+import { SheepDetailsCard } from "./sheep-details-card";
 import type { SheepProfile, SheepStatus } from "./sheep-records";
 import { titleOf, useLeftWords, useStageWords } from "./sheep-words";
 import { useSheepProfile } from "./use-flock";
@@ -32,7 +33,8 @@ type Section = "overview" | "health" | "breeding" | "family";
 // own database. The pencil opens the form that corrects it, where an animal
 // entered by mistake is deleted. Under the head, the tabs of its sections, and
 // the overview: its weight and the curve of its weights, with the way to note
-// one and to see them all, and a row that records that it was sold or died.
+// one and to see them all, what the closed parts of its form say of it, and a
+// row that records that it was sold or died.
 export function SheepProfileScreen() {
   const { t } = useTranslation("sheep");
   const { t: tCommon } = useTranslation("common");
@@ -102,6 +104,7 @@ export function SheepProfileScreen() {
             ]}
           />
           <WeightCard profile={profile} today={today} onAdd={addWeight} onOpenAll={openWeights} />
+          <SheepDetailsCard profile={profile} isOwner={farm?.role === "owner"} />
           {/* What the server refused is put right first: its card is the way out. */}
           {profile.refused ? null : <Leaving profile={profile} isOwner={farm?.role === "owner"} onOpen={openStatus} />}
         </ScrollView>

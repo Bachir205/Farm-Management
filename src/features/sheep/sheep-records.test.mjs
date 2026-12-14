@@ -17,6 +17,7 @@ import {
   countFlock,
   countRefusedSheep,
   createSheep,
+  findAnimals,
   flockTables,
   hasSheep,
   highestPrice,
@@ -74,6 +75,9 @@ const weigh = (database, sheepId, measuredOn, kilograms, more = {}) => {
 };
 const entered = (values) => ({ id: nextId(), farmId: baobab, userId: awa, tag: "0231", sex: "female", at: noon, ...values });
 const tags = (animals) => animals.map((animal) => animal.tag);
+// What the closed sections of the form say of an animal of which nothing more was entered: on its profile, and in its form.
+const noDetails = { sire: null, dam: null, colors: null, traits: null, heightCm: null, bodyLengthCm: null, widthCm: null, purchaseDay: null, purchasePrice: null, notes: null };
+const nothingMore = { ...noDetails, sireId: null, damId: null };
 
 describe("tag numbers in order", () => {
   test("as a person counts them, whatever the zeros and the capitals", () => {
@@ -221,6 +225,12 @@ describe("the flock of a farm", () => {
     assert.deepEqual(found("modou"), [], "and they are in no other, the flock included");
     assert.deepEqual(found("", "lambs"), ["0302", "SN-0231"], "a lamb that died is not a lamb of the flock");
     assert.equal(searchWords("  #SN  0231 Bébé "), "sn 0231 bebe");
+
+    // A list to pick one animal from is searched the same way, whatever became of its animals.
+    assert.deepEqual(tags(findAnimals(flock, "")), tags(flock));
+    assert.deepEqual(tags(findAnimals(flock, "#0231")), ["0231", "SN-0231", "0231-B"]);
+    assert.deepEqual(tags(findAnimals(flock, "MODOU")), ["0099"]);
+    assert.deepEqual(tags(findAnimals(flock, "zzz")), []);
   });
 });
 
@@ -335,6 +345,7 @@ describe("the profile of an animal", () => {
       status: "alive",
       leftOn: null,
       salePrice: null,
+      ...noDetails,
       // The weight that was removed is not one of them.
       weights: [
         { day: "2026-11-02", kilograms: 52.4 },
@@ -353,6 +364,7 @@ describe("the profile of an animal", () => {
       status: "alive",
       leftOn: null,
       salePrice: null,
+      ...noDetails,
       // Two weights of the same day, in the order they were noted.
       weights: [
         { day: "2026-12-01", kilograms: 95 },
@@ -721,8 +733,10 @@ describe("with the server", () => {
       breed: null,
       sex: "female",
       birthDay: null,
+      ...nothingMore,
       refused: { reason: "tagTaken", isNew: true, removal: false },
       hasOffspring: false,
+      sexFixed: null,
     });
     assert.equal(await readSheepEntry(database, farmId, "no-such-animal"), null);
     assert.equal(await readSheepEntry(database, "another-farm", mine), null);

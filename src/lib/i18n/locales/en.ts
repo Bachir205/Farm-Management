@@ -354,6 +354,29 @@ export const en = {
         failed: "The animal could not be put back. Try again.",
       },
     },
+    // The list one animal is picked from: a parent, an animal to weigh.
+    picker: {
+      sireTitle: "Choose the sire",
+      damTitle: "Choose the dam",
+      // Nobody to choose from: the farm has no animal that fits.
+      noSire: { title: "No ram to choose", text: "The sire must be an animal of the farm. Enter it first, then come back to this one." },
+      noDam: { title: "No ewe to choose", text: "The dam must be an animal of the farm. Enter it first, then come back to this one." },
+      noMatch: { title: "No animal found", text: "Check the tag number or the name you typed." },
+    },
+    // What the closed parts of the form say of an animal, on its profile.
+    details: {
+      title: "Details",
+      parents: "Parents",
+      colors: "Colours",
+      traits: "Traits",
+      height: "Height",
+      bodyLength: "Body length",
+      width: "Width",
+      purchase: "Purchase",
+      // What it cost, on the owner's phone only.
+      purchasePrice: "Purchase price",
+      notes: "Notes",
+    },
     // The weights of an animal: the card of its profile, the list of them, and the form of one.
     weights: {
       none: "No weight yet",
@@ -425,6 +448,53 @@ export const en = {
       breedPlaceholder: "For example Ladoum",
       name: "Name",
       namePlaceholder: "For example Awa",
+      // Under the sex of an animal that is the sire or the dam of another.
+      sexFixed: "It has offspring, so its sex cannot change.",
+      // The parts of the form that stay closed until they are opened. Under
+      // each title: what was filled in, or these words for what it is for.
+      sections: {
+        parents: "Parents",
+        parentsHint: "Sire and dam",
+        measures: "Measurements",
+        measuresHint: "Colours, traits, height, length",
+        purchase: "Purchase",
+        purchaseHint: "Date and price",
+        // A worker's form asks no price.
+        purchaseHintWorker: "Date",
+        notes: "Notes",
+        notesHint: "What is worth remembering",
+      },
+      sire: "Sire",
+      dam: "Dam",
+      chooseSire: "Choose the sire",
+      chooseDam: "Choose the dam",
+      removeSire: "Remove the sire",
+      removeDam: "Remove the dam",
+      // The animal names a parent that this phone does not have, or no longer has.
+      parentNotHere: "An animal that is not on this phone",
+      // "Sire #0108 · Dam #0094", under the title of the closed part and on the profile.
+      sireIs: "Sire {{animal}}",
+      damIs: "Dam {{animal}}",
+      colors: "Colours",
+      colorsPlaceholder: "For example white, black head",
+      traits: "Traits",
+      traitsPlaceholder: "For example long legs, calm",
+      height: "Height",
+      bodyLength: "Body length",
+      width: "Width",
+      cm: "cm",
+      // "62.5 cm", in the line under the title of the closed part and on the profile.
+      inCm: "{{value}} cm",
+      purchaseDate: "Date of purchase",
+      // "Bought Sep 1, 2026", under the title of the closed part. Two keys for
+      // the languages where the word follows the sex of the animal.
+      boughtFemale: "Bought {{date}}",
+      boughtMale: "Bought {{date}}",
+      purchasePrice: "Purchase price",
+      purchasePricePlaceholder: "For example 65000",
+      purchasePriceHint: "In FCFA. Your workers do not see it.",
+      notes: "Notes",
+      notesPlaceholder: "For example where it comes from, its character",
       save: "Save",
       saveAndAdd: "Save and add another",
       saved: "#{{tag}} saved",
@@ -432,8 +502,16 @@ export const en = {
         tagRequired: "Enter the tag number.",
         tagTaken: "Another animal of the farm already has this tag number.",
         sexRequired: "Choose ewe or ram.",
+        sexFixed: "It has offspring, so its sex cannot change.",
         dateInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
         dateInFuture: "The birth date cannot be after today.",
+        sireUnfit: "This animal can no longer be its sire. Choose another one, or none.",
+        damUnfit: "This animal can no longer be its dam. Choose another one, or none.",
+        measureInvalid: "This is not a measure. Type the centimetres, for example 62.5.",
+        measureTooLarge: "No sheep measures more than {{max}} cm. Check the decimal point.",
+        purchaseInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
+        purchaseInFuture: "The purchase cannot be after today.",
+        purchaseBeforeBirth: "The purchase cannot be before its birth.",
         refused: "The server did not accept this animal. Correct it, then save.",
         unknown: "Something went wrong. Try again.",
       },

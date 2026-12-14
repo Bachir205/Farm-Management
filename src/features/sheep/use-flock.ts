@@ -14,6 +14,7 @@ import {
   profileTables,
   putBackInFlock,
   readFlock,
+  readParentChoices,
   readSheepEntry,
   readSheepProfile,
   recordLeaving,
@@ -22,10 +23,13 @@ import {
   type SheepEntry,
   type SheepLeaving,
   type SheepResult,
+  type SheepSex,
 } from "./sheep-records";
 
 // What depends on the animals alone, and not on their weights.
 const sheepTable = ["sheep"] as const;
+// What the form of an animal shows: the animal, and what it cost on the owner's phone.
+const entryTables = ["sheep", "sheep_prices"] as const;
 
 // The flock of the current farm, read from the phone's own database and kept
 // up to date: an animal entered on this phone, or brought by the sync, is in
@@ -78,11 +82,16 @@ export function useSheepWriter() {
     return result;
   };
 
+  // What an animal cost is the owner's to say: a worker's phone holds no price
+  // and writes none, whatever the screen gives.
+  const withoutPrice = ({ purchasePrice: _notTheirs, ...entry }: SheepEntry): SheepEntry => entry;
+  const theirs = (entry: SheepEntry) => (isOwner ? entry : withoutPrice(entry));
+
   return {
     // Enters a new animal, under an id made here that it keeps on the server.
-    add: (entry: SheepEntry) => written((farmId, userId) => createSheep(database, { ...entry, id: newId(), farmId, userId })),
+    add: (entry: SheepEntry) => written((farmId, userId) => createSheep(database, { ...theirs(entry), id: newId(), farmId, userId })),
     // Corrects what was entered of an animal.
-    correct: (sheepId: string, entry: SheepEntry) => written((farmId) => correctSheep(database, farmId, sheepId, entry)),
+    correct: (sheepId: string, entry: SheepEntry) => written((farmId) => correctSheep(database, farmId, sheepId, theirs(entry))),
     // Deletes an animal that was entered by mistake.
     remove: (sheepId: string) => written((farmId) => removeSheep(database, farmId, sheepId)),
     // Records that an animal was sold or died. The price is the owner's to say:
@@ -101,9 +110,24 @@ export function useSheepEntry(sheepId: string | null) {
   const farmId = farm?.id ?? null;
 
   return useLocalQuery(
-    sheepTable,
+    entryTables,
     (local) => (farmId && sheepId ? readSheepEntry(local, farmId, sheepId) : Promise.resolve(null)),
     `${farmId ?? "no farm"} ${sheepId ?? "no animal"}`,
+  ).data;
+}
+
+// The animals that can be the sire (`male`) or the dam (`female`) of an animal
+// of the current farm: see readParentChoices. `sheepId` is null for an animal
+// that is being entered. Nothing is read while no sex is asked for (the list is
+// closed), and the answer is undefined for the moment a reading takes.
+export function useParentChoices(sex: SheepSex | null, sheepId: string | null) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(
+    sheepTable,
+    (local) => (farmId && sex ? readParentChoices(local, farmId, sex, sheepId) : Promise.resolve([])),
+    `${farmId ?? "no farm"} ${sex ?? "nobody"} ${sheepId ?? "a new animal"}`,
   ).data;
 }
 
