@@ -16,6 +16,7 @@ import {
   Checkbox,
   Chip,
   DateField,
+  Disclosure,
   EmptyState,
   FieldGroup,
   FilterChips,
@@ -58,6 +59,7 @@ export default function KitScreen() {
   const [birthDate, setBirthDate] = useState<DateParts>({ day: "14", month: "6", year: "2026" });
   const [otherDate, setOtherDate] = useState<DateParts>({ day: "31", month: "6", year: "" });
   const [sex, setSex] = useState<"none" | "female" | "male">("none");
+  const [notesOpen, setNotesOpen] = useState(true);
 
   if (!__DEV__) {
     return <Redirect href="/" />;
@@ -404,6 +406,15 @@ export default function KitScreen() {
               ]}
             />
           </FieldGroup>
+        </Section>
+
+        <Section title="Parts of a form that stay closed until they are asked for, and a text of several lines">
+          <Disclosure icon="tree" title="Parents" description="Sire #0108 · Dam #0094" open={false} onToggle={() => {}}>
+            {null}
+          </Disclosure>
+          <Disclosure icon="edit" title="Notes" description="Ce qu'il faut retenir" open={notesOpen} onToggle={() => setNotesOpen((open) => !open)}>
+            <TextField label="Notes" labelHidden value={"Bought at the market of Thiès.\nCalm, eats well."} editable={false} multiline />
+          </Disclosure>
         </Section>
 
         <Section title="Buttons">

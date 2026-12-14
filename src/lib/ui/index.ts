@@ -7,6 +7,7 @@ export { Card, type CardProps } from "./card";
 export { Checkbox } from "./checkbox";
 export { Chip, type ChipProps } from "./chip";
 export { DateField, type DateFieldProps } from "./date-field";
+export { Disclosure, type DisclosureProps } from "./disclosure";
 export { EmptyState, type EmptyStateProps } from "./empty-state";
 export { FieldGroup, type FieldGroupProps } from "./field-group";
 export { FilterChips, type FilterChip, type FilterChipsProps } from "./filter-chips";

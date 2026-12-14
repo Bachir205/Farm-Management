@@ -48,6 +48,8 @@ export type TextFieldProps = Omit<TextInputProps, "style"> & {
 };
 
 // Label above, 52 px field (68 px for a number). The border turns green and thicker while typing.
+// With `multiline` the field starts four lines tall and grows with what is
+// typed: it never scrolls by itself, so a drag on it scrolls the form.
 export function TextField({
   label,
   labelHidden = false,
@@ -72,6 +74,7 @@ export function TextField({
   const borderColour = error ? "border-danger" : focused ? "border-primary" : "border-line-strong";
   const borderClasses = thick ? `border-2 ${borderColour} pl-[13px]` : `border ${borderColour} pl-3.5`;
   const rightPaddingClasses = trailing ? (thick ? "pr-[5px]" : "pr-1.5") : thick ? "pr-[13px]" : "pr-3.5";
+  const severalLines = inputProps.multiline === true;
 
   return (
     <View ref={wholeField} className="gap-1.5">
@@ -86,17 +89,19 @@ export function TextField({
         </View>
       )}
       <View
-        className={`flex-row items-center gap-2.5 rounded-[14px] bg-card ${heightClasses[variant]} ${borderClasses} ${rightPaddingClasses}`}>
+        className={`flex-row gap-2.5 rounded-[14px] bg-card ${severalLines ? "min-h-[104px] items-start" : `items-center ${heightClasses[variant]}`} ${borderClasses} ${rightPaddingClasses}`}>
         <TextInput
           ref={ref}
           accessibilityLabel={label}
           placeholderTextColor={colors["ink-2"]}
+          // Android writes a text of several lines in the middle of its field unless it is told.
+          textAlignVertical={severalLines ? "top" : undefined}
           // "min-w-0" and the last two classes only matter in a browser. There an input
           // is never narrower than some twenty of its characters unless it is told so:
           // with large characters it pushed what follows it out of the field. The
           // field's border already shows the focus, so the browser's own ring is
           // removed, and so is the "show password" button that Edge adds by itself.
-          className={`min-w-0 flex-1 py-0 text-ink web:outline-none [&::-ms-reveal]:hidden ${inputClasses[variant]}`}
+          className={`min-w-0 flex-1 text-ink web:outline-none [&::-ms-reveal]:hidden ${severalLines ? "min-h-[100px] py-3" : "py-0"} ${inputClasses[variant]}`}
           onFocus={(event) => {
             setFocused(true);
             formScroll.fieldFocused(wholeField.current);
