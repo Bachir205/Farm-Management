@@ -55,9 +55,10 @@ function Fact({ label, value }: { label: string; value: string }) {
 }
 
 // Development only: what the phone's database holds, and a note to write in it
-// to see that it is still there after the app is closed. Open it at
-// /dev/database. Its texts are fixed and are not part of the app, so they do
-// not go through the translation files.
+// to see that it is still there after the app is closed, while someone is
+// signed in: when nobody is, the app empties the database at each start, and
+// the note goes with the rest. Open it at /dev/database. Its texts are fixed
+// and are not part of the app, so they do not go through the translation files.
 export default function DatabaseScreen() {
   const database = useDatabase();
   const [report, setReport] = useState<Report | null>(null);
