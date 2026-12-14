@@ -71,13 +71,16 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Storage: private bucket for sheep photos with farm-based access rules (new migration)
 - [x] Animals tab: list, search, filters, empty state. The flock is the animals that are alive, by tag number, each with what it is called at its age (a lamb is under a year old), its age and its last weight. The search looks at the tag number and the name, whatever the capitals and the accents. The groups are All, Ewes, Rams and Lambs, each with its count. It is read from the phone, so it is there without a connection. Checked on the web build and on an Android emulator, against the real project
 - [x] New sheep, the first fields: tag number, sex, birth date (typed as day, month, year), breed and name, with "Save" and "Save and add another". It works without a connection. A tag number that the farm already has on this phone is refused under the field. One that another phone took in the meantime is refused by the server: the list then shows the animal first, in red, to be corrected or removed. The quick add sheet and the first step on Home open the form. Checked on the web build and on an Android emulator, against the real project
-- [ ] Edit an animal: the form already corrects an animal the server refused, and needs its way in from the sheep profile. Then the closed sections of the form (parents, measurements, purchase, notes)
+- [x] Edit an animal: the pencil of its profile opens the form on it, and "Save" returns to the profile. It works without a connection. A change the server refuses is said on the profile and in the list, to be corrected or undone. Checked on the web build and on an Android emulator, against the real project
+- [ ] The closed sections of the form (parents, measurements, purchase, notes)
 - [ ] Sheep photo with the camera (device feature). Photos taken offline upload on the next sync
 - [ ] Optional: scan the ear-tag barcode to find an animal
-- [ ] Sheep profile: overview with the weight curve and shortcuts
+- [x] Sheep profile, first part: a press on an animal of the list opens it. It says who the animal is (tag number and name, breed, what it is called at its age, its birth, alive, sold or dead) and gives its last weight with the day it was weighed. An animal that was sold or died keeps its profile. Checked on the web build and on an Android emulator, against the real project
+- [ ] Sheep profile: the weight curve, and the shortcuts to health, breeding and family as each of them is built
 - [ ] Weights: add a weight, list of weights with edit and delete, weighing session for many animals
 - [ ] Family: pedigree, offspring, ancestors query on the local database, mating check over 3 generations
-- [ ] Delete an animal entered by mistake. Offer "sold" or "dead" instead when it has offspring
+- [x] Delete an animal entered by mistake: at the end of the form that corrects it, after a question. It works without a connection, for the owner and for a worker, and its tag number is free again at once. An animal that has offspring on the phone has no button for it, and the form says why. When the server knows a lamb that the phone had not read yet, it refuses: the animal comes back first in the list, to be put back. Checked on the web build and on an Android emulator, against the real project
+- [ ] Mark an animal as sold or dead (with the date, and the price for the owner). Offer it instead of deleting when the animal has offspring
 
 ## Phase 2: Sheep herd care
 - [ ] Migration: health records (vaccinations, treatments, deworming, vet visits) with next-due dates and withdrawal periods
