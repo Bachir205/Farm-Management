@@ -21,6 +21,25 @@ export function formatTime(isoMoment: string, language: string) {
   }
 }
 
+// A day of the calendar with its year, as the server writes it ("2024-09-12"):
+// "Sep 12, 2024", "12 sept. 2024". Such a day has no hour and no time zone: it
+// is written as it is, wherever the phone is.
+export function formatCalendarDay(day: string, language: string) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!parts) {
+    return day;
+  }
+  const [year, month, dayOfMonth] = parts.slice(1).map(Number);
+  try {
+    return new Intl.DateTimeFormat(language, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(
+      new Date(Date.UTC(year, month - 1, dayOfMonth)),
+    );
+  } catch {
+    // A phone that cannot write dates in words still shows the day, as it is typed in the app.
+    return `${parts[3]}/${parts[2]}/${parts[1]}`;
+  }
+}
+
 // A number as the language writes it: "54.5" in English, "54,5" in French. It
 // keeps at most `decimals` digits after the point, and none that are zeros.
 export function formatNumber(value: number, language: string, decimals = 1) {

@@ -1,0 +1,60 @@
+// Checks how values are written in the language of the app.
+// Run with: npm run test:local
+import assert from "node:assert/strict";
+import { afterEach, describe, test } from "node:test";
+
+import { formatCalendarDay, formatNumber } from "./format.ts";
+
+describe("a day of the calendar", () => {
+  const zoneOfThisComputer = process.env.TZ;
+  afterEach(() => {
+    if (zoneOfThisComputer === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = zoneOfThisComputer;
+    }
+  });
+
+  test("is written with its year, in the words of the language", () => {
+    assert.equal(formatCalendarDay("2024-09-12", "en"), "Sep 12, 2024");
+    assert.equal(formatCalendarDay("2024-09-12", "fr"), "12 sept. 2024");
+    assert.equal(formatCalendarDay("2026-12-01", "en"), "Dec 1, 2026");
+    assert.equal(formatCalendarDay("2026-12-01", "fr"), "1 déc. 2026");
+    assert.equal(formatCalendarDay("2024-02-29", "en"), "Feb 29, 2024");
+  });
+
+  test("is the same day on a phone far to the west and far to the east", () => {
+    for (const zone of ["Pacific/Honolulu", "America/Los_Angeles", "Africa/Dakar", "Asia/Tokyo", "Pacific/Kiritimati"]) {
+      process.env.TZ = zone;
+      assert.equal(new Intl.DateTimeFormat().resolvedOptions().timeZone, zone, "this computer follows the zone it is given");
+      assert.equal(formatCalendarDay("2024-09-12", "en"), "Sep 12, 2024", zone);
+      assert.equal(formatCalendarDay("2024-01-01", "fr"), "1 janv. 2024", zone);
+      assert.equal(formatCalendarDay("2024-12-31", "en"), "Dec 31, 2024", zone);
+    }
+  });
+
+  test("what is not a day written by the server is shown as it is", () => {
+    assert.equal(formatCalendarDay("nonsense", "en"), "nonsense");
+    assert.equal(formatCalendarDay("2024-9-12", "en"), "2024-9-12");
+    assert.equal(formatCalendarDay("", "fr"), "");
+  });
+
+  test("a language the phone cannot write dates in still shows the day, as it is typed in the app", () => {
+    assert.equal(formatCalendarDay("2024-09-12", "not a language"), "12/09/2024");
+  });
+});
+
+describe("a number", () => {
+  test("has the decimal sign of the language, and no zeros after it", () => {
+    assert.equal(formatNumber(54.5, "en"), "54.5");
+    assert.equal(formatNumber(54.5, "fr"), "54,5");
+    assert.equal(formatNumber(54, "fr"), "54");
+    assert.equal(formatNumber(54.04, "en"), "54");
+    assert.equal(formatNumber(54.25, "en", 2), "54.25");
+  });
+
+  test("a language the phone cannot write numbers in still shows it", () => {
+    assert.equal(formatNumber(54.5, "not a language"), "54.5");
+    assert.equal(formatNumber(54.26, "not a language"), "54.3");
+  });
+});
