@@ -11,10 +11,13 @@ import { Icon } from "./icon";
 // What a ref to a TextField points at: the input itself, to give it the cursor.
 export type TextFieldInput = ComponentRef<typeof TextInput>;
 
-// "code" is for a short code typed one character at a time: large, bold, spaced out and centred.
+// "code" is for a short code typed one character at a time: large, bold and
+// spaced out. It starts at the left like any other text: on Android a one-line
+// input whose text is centred keeps every drag that starts on it, and the
+// screen under it could not be scrolled from there.
 const inputClasses = {
   text: "font-regular text-[16px]",
-  code: "text-center font-bold text-[20px] tracking-[3.6px]",
+  code: "font-bold text-[20px] tracking-[3.6px]",
 } as const;
 
 export type TextFieldProps = Omit<TextInputProps, "style"> & {
