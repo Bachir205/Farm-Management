@@ -10,7 +10,7 @@ import { userA, userB } from "../../../supabase/tests/server-database.mjs";
 import { claimFor, forgetAccount } from "../../lib/db/account.ts";
 import { countWaiting } from "../../lib/sync/local-changes.ts";
 import { syncAccount } from "../../lib/sync/sync.ts";
-import { addSheep, changesFor, createFarm, join, newServer, openPhone, pagesFor, serverRows } from "../../lib/sync/testing/phone-and-server.mjs";
+import { addSheep, addWeight, changesFor, createFarm, join, newServer, openPhone, pagesFor, serverRows } from "../../lib/sync/testing/phone-and-server.mjs";
 import {
   compareTags,
   correctSheep,
@@ -23,6 +23,8 @@ import {
   longestTag,
   readFlock,
   readSheepEntry,
+  readSheepProfile,
+  removeSheep,
   searchFlock,
   searchWords,
   stageOf,
@@ -117,14 +119,41 @@ describe("the flock of a farm", () => {
     await refused("0903", "not a reason at all");
     await refused("0904", null);
     // An animal the server has, and a change to it that the server refused.
-    await fromServer(database, { tag_number: "0905", local_state: "refused", local_error: JSON.stringify({ code: "23514", message: "has offspring" }) });
+    await fromServer(database, { tag_number: "0905", local_state: "refused", local_error: JSON.stringify({ code: "23514", message: "a rule about its measurements" }) });
+    // One that was deleted on this phone, which the server keeps because it has a lamb there: in the server's own words.
+    const keptByTheServer = JSON.stringify({ code: "23514", message: "an animal that has offspring cannot be deleted, mark it sold or dead instead" });
+    await fromServer(database, { tag_number: "0906", deleted_at: noon, local_state: "refused", local_changes: JSON.stringify({ deleted_at: null }), local_error: keptByTheServer });
+    // Deleted here for no reason the screen has words for, and one that was sold meanwhile.
+    await fromServer(database, { tag_number: "0907", deleted_at: noon, local_state: "refused", local_changes: JSON.stringify({ deleted_at: null }), local_error: null });
+    await fromServer(database, { tag_number: "0908", status: "sold", local_state: "refused", local_error: null });
+    // Deleted for good, and sold: neither is in the flock.
+    await fromServer(database, { tag_number: "0909", deleted_at: noon });
+    await fromServer(database, { tag_number: "0910", status: "sold" });
 
     const flock = await readFlock(database, baobab);
+    const said = (animal) => {
+      if (!animal.refused) {
+        return "fine";
+      }
+      return [animal.refused.reason, animal.refused.isNew ? "new" : "a change", ...(animal.refused.removal ? ["deleted here"] : [])].join(", ");
+    };
     assert.deepEqual(
-      flock.map((animal) => `${animal.tag} ${animal.refused ? `${animal.refused.reason}${animal.refused.isNew ? ", new" : ", a change"}` : "fine"}`),
-      ["0900 tagTaken, new", "0901 other, new", "0902 other, new", "0903 other, new", "0904 other, new", "0905 other, a change", "0100 fine"],
+      flock.map((animal) => `${animal.tag} ${said(animal)}`),
+      [
+        "0900 tagTaken, new",
+        "0901 other, new",
+        "0902 other, new",
+        "0903 other, new",
+        "0904 other, new",
+        "0905 other, a change",
+        "0906 hasOffspring, a change, deleted here",
+        "0907 other, a change, deleted here",
+        "0908 other, a change",
+        "0100 fine",
+      ],
+      "whatever the server refused is in the list, also when it was to delete the animal",
     );
-    assert.equal(await countRefusedSheep(database, baobab), 6);
+    assert.equal(await countRefusedSheep(database, baobab), 9);
     assert.equal(await countRefusedSheep(database, niayes), 0);
   });
 
@@ -262,6 +291,139 @@ describe("an animal entered on the phone", () => {
   });
 });
 
+describe("the profile of an animal", () => {
+  test("is what the phone has of it, with its last weight and the day it was weighed", async () => {
+    const database = await phoneWithFarm();
+    const awaTheEwe = await fromServer(database, { tag_number: "0231", name: "Awa", breed: "Ladoum", birth_date: "2024-09-14" });
+    const samba = await fromServer(database, { tag_number: "0150", sex: "male" });
+    await weigh(database, awaTheEwe, "2026-11-02", 52.4);
+    await weigh(database, awaTheEwe, "2026-12-01", 54.5);
+    await weigh(database, awaTheEwe, "2026-12-05", 99, { deleted_at: noon });
+    await weigh(database, samba, "2026-12-01", 95, { created_at: "2026-12-01T08:00:00+00:00" });
+    await weigh(database, samba, "2026-12-01", 96.5, { created_at: "2026-12-01T09:00:00+00:00" });
+
+    assert.deepEqual(await readSheepProfile(database, baobab, awaTheEwe), {
+      id: awaTheEwe,
+      tag: "0231",
+      name: "Awa",
+      sex: "female",
+      breed: "Ladoum",
+      birthDay: "2024-09-14",
+      status: "alive",
+      lastWeight: { kilograms: 54.5, day: "2026-12-01" },
+      refused: null,
+    });
+    assert.deepEqual(await readSheepProfile(database, baobab, samba), {
+      id: samba,
+      tag: "0150",
+      name: null,
+      sex: "male",
+      breed: null,
+      birthDay: null,
+      status: "alive",
+      lastWeight: { kilograms: 96.5, day: "2026-12-01" },
+      refused: null,
+    });
+  });
+
+  test("an animal that was sold or died still has one, a deleted one has none", async () => {
+    const database = await phoneWithFarm();
+    const sold = await fromServer(database, { tag_number: "0400", status: "sold" });
+    const dead = await fromServer(database, { tag_number: "0401", status: "dead" });
+    const deleted = await fromServer(database, { tag_number: "0402", deleted_at: noon });
+    const elsewhere = await fromServer(database, { tag_number: "0500", farm_id: niayes });
+    // Deleted on this phone, which the server refused: it waits there to be put back.
+    const kept = await fromServer(database, { tag_number: "0403", deleted_at: noon, local_state: "refused", local_changes: JSON.stringify({ deleted_at: null }) });
+
+    assert.equal((await readSheepProfile(database, baobab, sold)).status, "sold");
+    assert.equal((await readSheepProfile(database, baobab, dead)).status, "dead");
+    assert.equal((await readSheepProfile(database, baobab, sold)).lastWeight, null);
+    assert.equal(await readSheepProfile(database, baobab, deleted), null);
+    assert.equal(await readSheepProfile(database, baobab, elsewhere), null, "an animal of another farm is not this farm's");
+    assert.equal((await readSheepProfile(database, niayes, elsewhere)).tag, "0500");
+    assert.equal(await readSheepProfile(database, baobab, "no-such-animal"), null);
+    assert.deepEqual((await readSheepProfile(database, baobab, kept)).refused, { reason: "other", isNew: false, removal: true });
+    assert.equal(await readSheepEntry(database, baobab, kept), null, "there is nothing to correct in an animal that is deleted here");
+  });
+});
+
+describe("an animal entered by mistake", () => {
+  test("is deleted on the phone at once, waits to be sent, and its tag number is free again", async () => {
+    const database = await phoneWithFarm();
+    const mistake = await fromServer(database, { tag_number: "0231", name: "Awa" });
+    await fromServer(database, { tag_number: "0150", sex: "male" });
+    await weigh(database, mistake, "2026-12-01", 54);
+    let told = 0;
+    database.onChange(flockTables, () => {
+      told += 1;
+    });
+
+    assert.deepEqual(await removeSheep(database, baobab, mistake, "2026-12-14T09:30:00.000Z"), { ok: true });
+
+    assert.deepEqual(tags(await readFlock(database, baobab)), ["0150"], "it has left the flock");
+    assert.equal(told, 1, "the list is told");
+    assert.deepEqual(await database.first("select deleted_at, local_state, local_changes from sheep where id = ?", [mistake]), {
+      deleted_at: "2026-12-14T09:30:00.000Z",
+      local_state: "pending",
+      local_changes: JSON.stringify({ deleted_at: null }),
+    });
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 1, refused: 0 });
+    assert.equal(await readSheepProfile(database, baobab, mistake), null);
+    assert.equal(await readSheepEntry(database, baobab, mistake), null);
+    assert.deepEqual(await removeSheep(database, baobab, mistake), { ok: false, error: "notHere" }, "a second press finds nothing");
+    assert.deepEqual(await createSheep(database, entered({ tag: "0231", name: "Awa", sex: "male" })), { ok: true }, "entered again, as it should have been");
+    assert.deepEqual(tags(await readFlock(database, baobab)), ["0150", "0231"]);
+  });
+
+  test("without a moment given, it is deleted now by the phone's clock", async () => {
+    const database = await phoneWithFarm();
+    const mistake = await fromServer(database, { tag_number: "0231" });
+    const before = Date.now();
+    assert.deepEqual(await removeSheep(database, baobab, mistake), { ok: true });
+    const { deleted_at: deletedAt } = await database.first("select deleted_at from sheep where id = ?", [mistake]);
+    assert.ok(Date.parse(deletedAt) >= before && Date.parse(deletedAt) <= Date.now(), deletedAt);
+  });
+
+  test("the last animal of a farm can go: the farm then has none", async () => {
+    const database = await phoneWithFarm();
+    const only = await fromServer(database, { tag_number: "0231" });
+    assert.equal(await hasSheep(database, baobab), true);
+    assert.deepEqual(await removeSheep(database, baobab, only), { ok: true });
+    assert.equal(await hasSheep(database, baobab), false);
+    assert.deepEqual(await readFlock(database, baobab), []);
+  });
+
+  test("an animal that has a lamb on this phone stays, and the form is told before it offers to delete it", async () => {
+    const database = await phoneWithFarm();
+    const dam = await fromServer(database, { tag_number: "0094" });
+    const sire = await fromServer(database, { tag_number: "0108", sex: "male" });
+    const lamb = await fromServer(database, { tag_number: "0302", sire_id: sire, dam_id: dam, birth_date: "2026-06-14" });
+
+    assert.deepEqual(await removeSheep(database, baobab, dam), { ok: false, error: "hasOffspring" });
+    assert.deepEqual(await removeSheep(database, baobab, sire), { ok: false, error: "hasOffspring" });
+    assert.equal((await readSheepEntry(database, baobab, dam)).hasOffspring, true);
+    assert.equal((await readSheepEntry(database, baobab, sire)).hasOffspring, true);
+    assert.equal((await readSheepEntry(database, baobab, lamb)).hasOffspring, false);
+    assert.deepEqual(tags(await readFlock(database, baobab)), ["0094", "0108", "0302"], "nothing was deleted");
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 0, refused: 0 });
+
+    // The lamb was the mistake: once it is deleted, its parents have no offspring left.
+    assert.deepEqual(await removeSheep(database, baobab, lamb), { ok: true });
+    assert.equal((await readSheepEntry(database, baobab, dam)).hasOffspring, false);
+    assert.deepEqual(await removeSheep(database, baobab, dam), { ok: true });
+    assert.deepEqual(tags(await readFlock(database, baobab)), ["0108"]);
+  });
+
+  test("nothing is deleted for another farm, or of an animal the phone does not have", async () => {
+    const database = await phoneWithFarm();
+    const mine = await fromServer(database, { tag_number: "0231" });
+    assert.deepEqual(await removeSheep(database, niayes, mine), { ok: false, error: "notHere" });
+    assert.deepEqual(await removeSheep(database, baobab, "no-such-animal"), { ok: false, error: "notHere" });
+    assert.deepEqual(tags(await readFlock(database, baobab)), ["0231"]);
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 0, refused: 0 });
+  });
+});
+
 describe("with the server", () => {
   // The farm of userA with a worker (userB) on a real server, and the owner's phone with everything read.
   async function ownersPhone() {
@@ -307,7 +469,7 @@ describe("with the server", () => {
     assert.deepEqual(
       flock.map((animal) => [animal.tag, animal.name, animal.refused]),
       [
-        ["0231", "Awa", { reason: "tagTaken", isNew: true }],
+        ["0231", "Awa", { reason: "tagTaken", isNew: true, removal: false }],
         ["0231", "Entered by Moussa", null],
       ],
       "both are in the list: the one the server refused first, with why",
@@ -321,7 +483,8 @@ describe("with the server", () => {
       breed: null,
       sex: "female",
       birthDay: null,
-      refused: { reason: "tagTaken", isNew: true },
+      refused: { reason: "tagTaken", isNew: true, removal: false },
+      hasOffspring: false,
     });
     assert.equal(await readSheepEntry(database, farmId, "no-such-animal"), null);
     assert.equal(await readSheepEntry(database, "another-farm", mine), null);
@@ -365,7 +528,7 @@ describe("with the server", () => {
     await database.run("delete from sheep where id <> ?", [mine]);
     assert.deepEqual(await correctSheep(database, farmId, mine, { ...corrected, tag: "0231", name: "Awa Ndiaye", sex: "male" }), { ok: true });
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
-    assert.deepEqual((await readFlock(database, farmId)).find((animal) => animal.id === mine).refused, { reason: "tagTaken", isNew: false });
+    assert.deepEqual((await readFlock(database, farmId)).find((animal) => animal.id === mine).refused, { reason: "tagTaken", isNew: false, removal: false });
     assert.equal(await undoSheepChange(database, mine), true);
     const back = (await readFlock(database, farmId)).find((animal) => animal.id === mine);
     assert.deepEqual([back.tag, back.refused], ["0232", null], "the animal is still there, as the server has it");
@@ -376,13 +539,155 @@ describe("with the server", () => {
     await createSheep(database, enter(farmId, { id: givenUp, tag: "0240" }));
     await addSheep(server, userB, farmId, { tag_number: "0240" });
     await syncAccount(database, calls, userA);
-    assert.deepEqual((await readFlock(database, farmId))[0].refused, { reason: "tagTaken", isNew: true });
+    assert.deepEqual((await readFlock(database, farmId))[0].refused, { reason: "tagTaken", isNew: true, removal: false });
     assert.equal(await undoSheepChange(database, givenUp), true);
     assert.ok(!(await readFlock(database, farmId)).some((animal) => animal.id === givenUp));
     assert.equal(await undoSheepChange(database, givenUp), false, "a second press finds nothing");
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
     assert.equal((await serverRows(server, "sheep", `id = '${givenUp}'`)).length, 0);
     assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("a deleted animal is marked as deleted on the server, and its tag number is given again in the same run", async () => {
+    const { server, database, farmId, calls } = await ownersPhone();
+    const mistake = nextId();
+    await createSheep(database, enter(farmId, { id: mistake, name: "Awa", sex: "male" }));
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+
+    // Entered as a ram by mistake: deleted, and entered again as a ewe, before the phone has a connection.
+    assert.deepEqual(await removeSheep(database, farmId, mistake), { ok: true });
+    const again = nextId();
+    assert.deepEqual(await createSheep(database, enter(farmId, { id: again, name: "Awa" })), { ok: true });
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 2, refused: 0 });
+
+    const changes = [];
+    const noting = { ...calls, sendChange: (request) => (changes.push(request), calls.sendChange(request)) };
+    assert.deepEqual(await syncAccount(database, noting, userA), { ok: true });
+
+    assert.deepEqual(
+      changes.map((request) => [request.action, request.key.id, Object.keys(request.values).join()]).slice(0, 1),
+      [["change", mistake, "deleted_at"]],
+      "the deletion goes first, alone in its request: the tag number is free when the new animal arrives",
+    );
+    const onServer = await serverRows(server, "sheep");
+    assert.deepEqual(
+      onServer.map((row) => [row.id, row.sex, row.deleted_at === null ? "there" : "deleted"]).sort(),
+      [
+        [mistake, "male", "deleted"],
+        [again, "female", "there"],
+      ].sort(),
+    );
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    assert.deepEqual(
+      (await readFlock(database, farmId)).map((animal) => [animal.id, animal.refused]),
+      [[again, null]],
+    );
+    await server.close();
+  });
+
+  test("an animal deleted before it was ever sent reaches the server as a deleted one, and does not come back", async () => {
+    const { server, database, farmId, calls } = await ownersPhone();
+    const mistake = nextId();
+    await createSheep(database, enter(farmId, { id: mistake }));
+    assert.deepEqual(await removeSheep(database, farmId, mistake), { ok: true });
+    assert.deepEqual(await readFlock(database, farmId), []);
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 1, refused: 0 }, "it still waits: its sending may already be on its way");
+
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+    const [onServer] = await serverRows(server, "sheep", `id = '${mistake}'`);
+    assert.ok(onServer.deleted_at !== null, "the server has it, deleted");
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+    assert.deepEqual(await readFlock(database, farmId), [], "a reading of the server does not bring it back");
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("an animal whose sending arrived, and that is deleted before the answer is known, is deleted on the server too", async () => {
+    const { server, database, farmId, calls } = await ownersPhone();
+    const mistake = nextId();
+    await createSheep(database, enter(farmId, { id: mistake }));
+    // The server takes the animal, and its answer is lost on the way back.
+    let lost = 0;
+    const losingTheAnswer = {
+      ...calls,
+      sendChange: async (request) => {
+        const answer = await calls.sendChange(request);
+        if (request.action === "add" && lost === 0) {
+          lost += 1;
+          return { ok: false, error: "offline" };
+        }
+        return answer;
+      },
+    };
+    assert.deepEqual(await syncAccount(database, losingTheAnswer, userA), { ok: false, error: "offline" });
+    assert.equal((await serverRows(server, "sheep", `id = '${mistake}'`)).length, 1, "the server has it");
+
+    assert.deepEqual(await removeSheep(database, farmId, mistake), { ok: true });
+    // The first run finds the animal already there and reads it, the next one sends the deletion.
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+
+    const [onServer] = await serverRows(server, "sheep", `id = '${mistake}'`);
+    assert.ok(onServer.deleted_at !== null, "it did not stay in the flock of the other phones");
+    assert.deepEqual(await readFlock(database, farmId), []);
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("the server keeps an animal that has a lamb this phone does not know: it comes back first in the list, with why, to be put back", async () => {
+    const { server, database, farmId, calls } = await ownersPhone();
+    const dam = nextId();
+    await createSheep(database, enter(farmId, { id: dam, tag: "0094", name: "Coumba" }));
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+    await addWeight(server, userA, farmId, dam, { measured_on: "2026-12-01", weight_kg: 61 });
+    // Moussa records her lamb on his phone. This phone has not synced since.
+    await addSheep(server, userB, farmId, { tag_number: "0302", dam_id: dam, birth_date: "2026-06-14" });
+
+    assert.deepEqual(await removeSheep(database, farmId, dam), { ok: true }, "nothing on this phone says she has a lamb");
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+
+    const [onServer] = await serverRows(server, "sheep", `id = '${dam}'`);
+    assert.equal(onServer.deleted_at, null, "the server kept her");
+    const flock = await readFlock(database, farmId);
+    assert.deepEqual(
+      flock.map((animal) => [animal.tag, animal.lastWeightKg, animal.refused]),
+      [
+        ["0094", 61, { reason: "hasOffspring", isNew: false, removal: true }],
+        ["0302", null, null],
+      ],
+      "she is in the list again, first, with the reason, and her lamb has arrived",
+    );
+    assert.equal(await countRefusedSheep(database, farmId), 1);
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 1 });
+    assert.deepEqual((await readSheepProfile(database, farmId, dam)).refused, { reason: "hasOffspring", isNew: false, removal: true });
+    assert.equal(await readSheepEntry(database, farmId, dam), null);
+
+    // Giving the deletion up puts her back as the server has her.
+    assert.equal(await undoSheepChange(database, dam), true);
+    const back = (await readFlock(database, farmId)).find((animal) => animal.id === dam);
+    assert.deepEqual([back.tag, back.refused], ["0094", null]);
+    assert.equal((await readSheepEntry(database, farmId, dam)).hasOffspring, true, "and the phone now knows why");
+    assert.deepEqual(await removeSheep(database, farmId, dam), { ok: false, error: "hasOffspring" });
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+    await server.close();
+  });
+
+  test("a worker deletes an animal like the owner", async () => {
+    const { server, farmId } = await ownersPhone();
+    const entered = await addSheep(server, userA, farmId, { tag_number: "0231" });
+    const workersPhone = await openPhone();
+    const workersCalls = { fetchPage: pagesFor(server, userB), sendChange: changesFor(server, userB) };
+    assert.deepEqual(await syncAccount(workersPhone, workersCalls, userB), { ok: true });
+    assert.deepEqual(tags(await readFlock(workersPhone, farmId)), ["0231"]);
+
+    assert.deepEqual(await removeSheep(workersPhone, farmId, entered), { ok: true });
+    assert.deepEqual(await syncAccount(workersPhone, workersCalls, userB), { ok: true });
+
+    const [onServer] = await serverRows(server, "sheep", `id = '${entered}'`);
+    assert.ok(onServer.deleted_at !== null);
+    assert.deepEqual(await countWaiting(workersPhone, userB), { waiting: 0, refused: 0 });
     await server.close();
   });
 });

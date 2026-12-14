@@ -12,10 +12,18 @@ import { syncedTables } from "../../lib/sync/tables.ts";
 
 export type SheepSex = "female" | "male";
 
-// Why the server would not take an animal entered on this phone. "tagTaken":
+// Why the server would not take what this phone said of an animal. "tagTaken":
 // another animal of the farm already has its tag number, entered on another
-// phone in the meantime.
-export type SheepRefusal = "tagTaken" | "other";
+// phone in the meantime. "hasOffspring": it was deleted here, and the server
+// knows a lamb of it.
+export type SheepRefusal = "tagTaken" | "hasOffspring" | "other";
+
+// What the server refused about an animal, which then waits for the person to
+// correct it or to give it up. `isNew`: the animal was entered on this phone
+// and the server has never had it, so giving it up takes it off the phone.
+// `removal`: on this phone the animal is deleted, so there is nothing to
+// correct: giving up puts it back in the flock.
+export type RefusedSheep = { reason: SheepRefusal; isNew: boolean; removal: boolean };
 
 export type FlockAnimal = {
   id: string;
@@ -26,11 +34,8 @@ export type FlockAnimal = {
   birthDay: string | null;
   // The last weight noted for it, in kilograms.
   lastWeightKg: number | null;
-  // Set when the server refused what this phone said of the animal: it waits
-  // for the person to correct it or to give it up. `isNew`: the animal was
-  // entered on this phone and the server has never had it, so giving it up
-  // takes it off the phone.
-  refused: { reason: SheepRefusal; isNew: boolean } | null;
+  // Set when the server refused what this phone said of the animal.
+  refused: RefusedSheep | null;
 };
 
 // The tables the flock depends on: read it again when one of them changes.
@@ -74,39 +79,54 @@ export function compareTags(first: string, second: string): number {
 function reasonOf(error: string | null): SheepRefusal {
   try {
     const reason = JSON.parse(error ?? "null") as { code?: unknown; message?: unknown } | null;
+    const message = typeof reason?.message === "string" ? reason.message : "";
     // The rule of the server that keeps a tag number to one animal of the farm.
-    return reason?.code === "23505" && typeof reason.message === "string" && reason.message.includes("sheep_tag_key") ? "tagTaken" : "other";
+    if (reason?.code === "23505" && message.includes("sheep_tag_key")) {
+      return "tagTaken";
+    }
+    // Its rule about lineages: no animal of a family tree is ever a deleted one.
+    if (reason?.code === "23514" && message.includes("offspring cannot be deleted")) {
+      return "hasOffspring";
+    }
+    return "other";
   } catch {
     return "other";
   }
 }
 
-// What the phone's own columns say of a row the server refused.
-const refusalOf = (row: { local_state: string; local_error: string | null; updated_at: string | null }): FlockAnimal["refused"] =>
-  row.local_state === "refused" ? { reason: reasonOf(row.local_error), isNew: isMadeHere(syncedTables.sheep, row) } : null;
+// The phone's own columns of an animal, and whether it is deleted there.
+type RefusalColumns = { local_state: string; local_error: string | null; updated_at: string | null; deleted_at: string | null };
+
+// What they say of a row the server refused.
+const refusalOf = (row: RefusalColumns): RefusedSheep | null =>
+  row.local_state === "refused"
+    ? { reason: reasonOf(row.local_error), isNew: isMadeHere(syncedTables.sheep, row), removal: row.deleted_at !== null }
+    : null;
 
 // The flock of this farm: the animals that are alive and were not entered by
 // mistake, each with its last weight. The animals the server refused come
 // first, since they wait for someone, then the others by tag number. An animal
 // entered on this phone is there at once, before the server knows.
+//
+// A refusal is in the list whatever it was about: an animal that was deleted
+// here, and that the server keeps, is still there to be put back.
 export async function readFlock(database: LocalDatabase, farmId: string): Promise<FlockAnimal[]> {
-  const rows = await database.all<{
-    id: string;
-    tag_number: string;
-    name: string | null;
-    sex: string;
-    birth_date: string | null;
-    local_state: string;
-    local_error: string | null;
-    updated_at: string | null;
-    last_weight_kg: number | null;
-  }>(
-    `select s.id, s.tag_number, s.name, s.sex, s.birth_date, s.local_state, s.local_error, s.updated_at,
+  const rows = await database.all<
+    RefusalColumns & {
+      id: string;
+      tag_number: string;
+      name: string | null;
+      sex: string;
+      birth_date: string | null;
+      last_weight_kg: number | null;
+    }
+  >(
+    `select s.id, s.tag_number, s.name, s.sex, s.birth_date, s.local_state, s.local_error, s.updated_at, s.deleted_at,
        (select w.weight_kg from sheep_weight_records w
         where w.sheep_id = s.id and w.deleted_at is null
         order by w.measured_on desc, w.created_at desc, w.id desc limit 1) as last_weight_kg
      from sheep s
-     where s.farm_id = ? and s.deleted_at is null and s.status = 'alive'`,
+     where s.farm_id = ? and ((s.deleted_at is null and s.status = 'alive') or s.local_state = 'refused')`,
     [farmId],
   );
   return rows
@@ -214,11 +234,12 @@ export type NewSheep = SheepEntry & {
   at?: string;
 };
 
-// tagTaken  another animal of the farm, on this phone, has this tag number
-// notHere   the phone's database is no longer this person's, they are no
-//           longer in this farm, or the phone has no such animal: they signed
-//           out, were removed, or the animal left the phone meanwhile
-export type SheepResult = { ok: true } | { ok: false; error: "tagTaken" | "notHere" };
+// tagTaken      another animal of the farm, on this phone, has this tag number
+// hasOffspring  the animal has a lamb on this phone: it cannot be deleted
+// notHere       the phone's database is no longer this person's, they are no
+//               longer in this farm, or the phone has no such animal: they
+//               signed out, were removed, or the animal left the phone meanwhile
+export type SheepResult = { ok: true } | { ok: false; error: "tagTaken" | "hasOffspring" | "notHere" };
 
 const lengthOf = (text: string) => [...text].length;
 
@@ -299,29 +320,100 @@ export async function createSheep(database: LocalDatabase, sheep: NewSheep): Pro
   });
 }
 
-// What the form shows of an animal that is corrected: what was entered, and
-// why the server refused it if it did. Null when the farm has no such animal.
-export async function readSheepEntry(
-  database: LocalDatabase,
-  farmId: string,
-  sheepId: string,
-): Promise<(Required<SheepEntry> & { refused: FlockAnimal["refused"] }) | null> {
-  const row = await database.first<{
-    tag_number: string;
-    name: string | null;
-    breed: string | null;
-    sex: string;
-    birth_date: string | null;
-    local_state: string;
-    local_error: string | null;
-    updated_at: string | null;
-  }>(
-    "select tag_number, name, breed, sex, birth_date, local_state, local_error, updated_at from sheep where id = ? and farm_id = ? and deleted_at is null",
+// True when the phone knows a lamb of this animal. The server keeps such an
+// animal: a family tree never holds a deleted one.
+const hasOffspring = async (calls: Pick<LocalDatabase, "first">, sheepId: string) =>
+  (await calls.first("select 1 as found from sheep where deleted_at is null and (sire_id = ? or dam_id = ?) limit 1", [sheepId, sheepId])) !== null;
+
+// What the form shows of an animal that is corrected: what was entered, why
+// the server refused it if it did, and whether it has offspring (the form then
+// does not offer to delete it). Null when the farm has no such animal.
+export type SheepEntryRead = Required<SheepEntry> & { refused: RefusedSheep | null; hasOffspring: boolean };
+
+export async function readSheepEntry(database: LocalDatabase, farmId: string, sheepId: string): Promise<SheepEntryRead | null> {
+  const row = await database.first<
+    RefusalColumns & {
+      tag_number: string;
+      name: string | null;
+      breed: string | null;
+      sex: string;
+      birth_date: string | null;
+    }
+  >(
+    `select tag_number, name, breed, sex, birth_date, local_state, local_error, updated_at, deleted_at
+     from sheep where id = ? and farm_id = ? and deleted_at is null`,
     [sheepId, farmId],
   );
   return row
-    ? { tag: row.tag_number, name: row.name, breed: row.breed, sex: row.sex === "male" ? "male" : "female", birthDay: row.birth_date, refused: refusalOf(row) }
+    ? {
+        tag: row.tag_number,
+        name: row.name,
+        breed: row.breed,
+        sex: row.sex === "male" ? "male" : "female",
+        birthDay: row.birth_date,
+        refused: refusalOf(row),
+        hasOffspring: await hasOffspring(database, sheepId),
+      }
     : null;
+}
+
+export type SheepStatus = "alive" | "sold" | "dead";
+
+// What the profile shows of one animal.
+export type SheepProfile = {
+  id: string;
+  tag: string;
+  name: string | null;
+  sex: SheepSex;
+  breed: string | null;
+  // The day it was born, in the server's words, when it is known.
+  birthDay: string | null;
+  status: SheepStatus;
+  // The last weight noted for it, and the day it was weighed.
+  lastWeight: { kilograms: number; day: string } | null;
+  // Set when the server refused what this phone said of the animal.
+  refused: RefusedSheep | null;
+};
+
+// One animal of the farm, whatever became of it: a sold or a dead one still
+// has its profile. Null when the farm has no such animal on this phone, or
+// when it was deleted. One whose deletion the server refused is still read: it
+// waits there to be put back.
+export async function readSheepProfile(database: LocalDatabase, farmId: string, sheepId: string): Promise<SheepProfile | null> {
+  const row = await database.first<
+    RefusalColumns & {
+      tag_number: string;
+      name: string | null;
+      breed: string | null;
+      sex: string;
+      birth_date: string | null;
+      status: string;
+    }
+  >(
+    `select tag_number, name, breed, sex, birth_date, status, local_state, local_error, updated_at, deleted_at
+     from sheep where id = ? and farm_id = ? and (deleted_at is null or local_state = 'refused')`,
+    [sheepId, farmId],
+  );
+  if (!row) {
+    return null;
+  }
+  const weight = await database.first<{ weight_kg: number; measured_on: string }>(
+    `select weight_kg, measured_on from sheep_weight_records
+     where sheep_id = ? and deleted_at is null
+     order by measured_on desc, created_at desc, id desc limit 1`,
+    [sheepId],
+  );
+  return {
+    id: sheepId,
+    tag: row.tag_number,
+    name: row.name,
+    sex: row.sex === "male" ? "male" : "female",
+    breed: row.breed,
+    birthDay: row.birth_date,
+    status: row.status === "sold" ? "sold" : row.status === "dead" ? "dead" : "alive",
+    lastWeight: weight ? { kilograms: weight.weight_kg, day: weight.measured_on } : null,
+    refused: refusalOf(row),
+  };
 }
 
 // Corrects what was entered of an animal. The change is written on the phone
@@ -336,6 +428,31 @@ export async function correctSheep(database: LocalDatabase, farmId: string, shee
     return { ok: false, error: "notHere" };
   }
   return (await changeRow(database, "sheep", { id: sheepId }, columns)) ? { ok: true } : { ok: false, error: "notHere" };
+}
+
+// Deletes an animal that was entered by mistake. It leaves the flock of this
+// phone at once, and of the others when the sync has sent it: the server keeps
+// the row, marked as deleted, and its tag number is free again. One that has
+// offspring stays: the server would refuse, a lineage never holds a deleted
+// animal.
+//
+// An animal this phone made and has not sent yet is not simply taken off the
+// phone: its sending may be on its way, and the server's row would bring it
+// back at the next reading. It goes, or goes again, as a deleted animal.
+export async function removeSheep(
+  database: LocalDatabase,
+  farmId: string,
+  sheepId: string,
+  // The moment by the phone's clock.
+  at: string = new Date().toISOString(),
+): Promise<SheepResult> {
+  if ((await database.first("select 1 as found from sheep where id = ? and farm_id = ? and deleted_at is null", [sheepId, farmId])) === null) {
+    return { ok: false, error: "notHere" };
+  }
+  if (await hasOffspring(database, sheepId)) {
+    return { ok: false, error: "hasOffspring" };
+  }
+  return (await changeRow(database, "sheep", { id: sheepId }, { deleted_at: at })) ? { ok: true } : { ok: false, error: "notHere" };
 }
 
 // Gives up what the server has not accepted about this animal: it is again as
