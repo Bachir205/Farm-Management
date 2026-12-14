@@ -1,0 +1,83 @@
+import { useAuth } from "@/features/auth/auth-context";
+import { useFarm } from "@/features/farm/farm-context";
+import { useSync } from "@/features/sync/sync-context";
+import { useDatabase } from "@/lib/db/database-context";
+import { newId } from "@/lib/db/new-id";
+import { useLocalQuery } from "@/lib/db/use-local-query";
+
+import { correctWeight, noteWeight, readWeight, readWeights, removeWeight, undoWeightChange, weightTables, type WeightResult } from "./weight-records";
+
+// The weights of one animal of the current farm, the latest first, read from
+// the phone's own database and kept up to date: a weight noted on this phone,
+// or brought by the sync, is in them at once. `weights` is undefined for the
+// moment the first reading takes.
+export function useSheepWeights(sheepId: string | null) {
+  const database = useDatabase();
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  const read = useLocalQuery(
+    weightTables,
+    (local) => (farmId && sheepId ? readWeights(local, farmId, sheepId) : Promise.resolve([])),
+    `${farmId ?? "no farm"} ${sheepId ?? "no animal"}`,
+  );
+
+  // Gives up what the server refused of a weight: a change is taken back, and
+  // a weight the server never had leaves the phone.
+  const giveUp = async (weightId: string): Promise<void> => {
+    await undoWeightChange(database, weightId);
+    await read.reload();
+  };
+
+  return { weights: read.data, giveUp };
+}
+
+// One weight, for the form that corrects it. Undefined for the moment the
+// reading takes, null when the farm has no such weight (any more).
+export function useWeightEntry(weightId: string | null) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(
+    weightTables,
+    (local) => (farmId && weightId ? readWeight(local, farmId, weightId) : Promise.resolve(null)),
+    `${farmId ?? "no farm"} ${weightId ?? "no weight"}`,
+  ).data;
+}
+
+// What the screens write about a weight. All of it is written on this phone,
+// shows at once and is sent when there is a connection: nothing waits for one.
+export function useWeightWriter() {
+  const database = useDatabase();
+  const { user } = useAuth();
+  const { farm } = useFarm();
+  const { syncAfterChange } = useSync();
+
+  const written = async (write: (farmId: string, userId: string) => Promise<WeightResult>): Promise<WeightResult> => {
+    if (!farm || !user) {
+      return { ok: false, error: "notHere" };
+    }
+    let result: WeightResult;
+    try {
+      result = await write(farm.id, user.id);
+    } catch {
+      // The phone could not write it.
+      return { ok: false, error: "notHere" };
+    }
+    if (result.ok) {
+      // On its way to the server, which nobody waits for.
+      void syncAfterChange();
+    }
+    return result;
+  };
+
+  return {
+    // Notes a weight for an animal, under an id made here that it keeps on the server.
+    note: (sheepId: string, entry: { day: string; kilograms: number }) =>
+      written((farmId, userId) => noteWeight(database, { ...entry, id: newId(), farmId, sheepId, userId })),
+    // Corrects a weight that was noted.
+    correct: (weightId: string, entry: { day: string; kilograms: number }) => written((farmId) => correctWeight(database, farmId, weightId, entry)),
+    // Removes a weight that was noted by mistake.
+    remove: (weightId: string) => written((farmId) => removeWeight(database, farmId, weightId)),
+  };
+}

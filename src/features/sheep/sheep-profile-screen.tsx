@@ -6,10 +6,10 @@ import { ScrollView, View } from "react-native";
 import { useFarm } from "@/features/farm/farm-context";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayOf } from "@/lib/calendar-date";
-import { formatCalendarDay, formatMoney, formatNumber } from "@/lib/i18n/format";
+import { formatCalendarDay, formatMoney, formatNearDay, formatNumber, formatSigned } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { AppText, BackHeader, Badge, Button, Card, Chip, EmptyState, Icon, IconButton, Row, Screen, Thumb, type ChipProps } from "@/lib/ui";
+import { AppText, BackHeader, Badge, Button, Card, Chip, EmptyState, Icon, IconButton, Row, Screen, Tabs, Thumb, type ChipProps } from "@/lib/ui";
 
 import { RefusedAnimal, RemoveQuestion } from "./refused-animal";
 import type { SheepProfile, SheepStatus } from "./sheep-records";
@@ -23,11 +23,15 @@ const statusChips: Record<SheepStatus, Pick<ChipProps, "tone" | "icon">> = {
   dead: { tone: "neutral", icon: "minus-circle" },
 };
 
+// The sections of a profile. The overview is built: the others are named from
+// the start, dimmed, and can be chosen once their feature exists.
+type Section = "overview" | "health" | "breeding" | "family";
+
 // One animal: who it is and what the phone knows of it, read from the phone's
 // own database. The pencil opens the form that corrects it, where an animal
-// entered by mistake is deleted, and a row records that it was sold or died.
-// Its weights, its health, its breeding and its family join this screen with
-// the features that record them.
+// entered by mistake is deleted. Under the head, the tabs of its sections, and
+// the overview: its weight, with the way to note one and to see them all, and
+// a row that records that it was sold or died.
 export function SheepProfileScreen() {
   const { t } = useTranslation("sheep");
   const { t: tCommon } = useTranslation("common");
@@ -51,6 +55,20 @@ export function SheepProfileScreen() {
       router.push({ pathname: "/animals/sheep/status", params: { id: sheepId } });
     }
   };
+  const addWeight = () => {
+    if (sheepId) {
+      router.push({ pathname: "/animals/sheep/weight", params: { id: sheepId } });
+    }
+  };
+  const openWeights = () => {
+    if (sheepId) {
+      router.push({ pathname: "/animals/sheep/weights", params: { id: sheepId } });
+    }
+  };
+  // Ages and the days of this year count from today. The clock is read when the screen comes into view, not each time it is drawn.
+  const [today, setToday] = useState(() => dayOf(new Date()));
+  useOnScreenFocus(() => setToday(dayOf(new Date())));
+  const soon = t("profile.tabs.soon");
 
   return (
     <Screen>
@@ -69,8 +87,20 @@ export function SheepProfileScreen() {
       ) : (
         <ScrollView contentContainerClassName="gap-4 px-5 pb-6 pt-1.5">
           <Refusal profile={profile} onCorrect={edit} onGiveUp={giveUp} onGone={goBack} />
-          <Identity profile={profile} />
-          {profile.lastWeight ? <LastWeight weight={profile.lastWeight} /> : null}
+          <Identity profile={profile} today={today} />
+          <Tabs<Section>
+            accessibilityLabel={t("profile.tabs.label")}
+            value="overview"
+            // The other sections cannot be chosen yet.
+            onChange={() => undefined}
+            tabs={[
+              { value: "overview", label: t("profile.tabs.overview") },
+              { value: "health", label: t("profile.tabs.health"), soon },
+              { value: "breeding", label: t("profile.tabs.breeding"), soon },
+              { value: "family", label: t("profile.tabs.family"), soon },
+            ]}
+          />
+          <Weights profile={profile} today={today} onAdd={addWeight} onOpenAll={openWeights} />
           {/* What the server refused is put right first: its card is the way out. */}
           {profile.refused ? null : <Leaving profile={profile} isOwner={farm?.role === "owner"} onOpen={openStatus} />}
         </ScrollView>
@@ -81,12 +111,9 @@ export function SheepProfileScreen() {
 
 // Who the animal is: its tag number and its name, its breed, what it is called
 // at its age, the day it was born, and what became of it.
-function Identity({ profile }: { profile: SheepProfile }) {
+function Identity({ profile, today }: { profile: SheepProfile; today: string }) {
   const { t, i18n } = useTranslation("sheep");
   const stageWords = useStageWords();
-  // Ages count from today. The clock is read when the screen comes into view, not each time it is drawn.
-  const [today, setToday] = useState(() => dayOf(new Date()));
-  useOnScreenFocus(() => setToday(dayOf(new Date())));
 
   const chip = statusChips[profile.status];
 
@@ -112,22 +139,68 @@ function Identity({ profile }: { profile: SheepProfile }) {
   );
 }
 
-// The last weight noted for the animal, and the day it was weighed. The curve
-// and the list of its weights come with the screens that record a weight.
-function LastWeight({ weight }: { weight: NonNullable<SheepProfile["lastWeight"]> }) {
-  const { t, i18n } = useTranslation("sheep");
+type WeightsProps = {
+  profile: SheepProfile;
+  today: string;
+  onAdd: () => void;
+  onOpenAll: () => void;
+};
 
+// The weight of the animal: the last one noted with the day it was weighed and
+// the change since the weighing before, the way to note a new one, and the way
+// to all of them. An animal that is gone keeps its weights to read: a new one
+// is noted for an animal of the flock. The curve joins this card when it is built.
+function Weights({ profile, today, onAdd, onOpenAll }: WeightsProps) {
+  const { t, i18n } = useTranslation("sheep");
+  const weight = profile.lastWeight;
+  // An animal that is deleted on this phone waits to be put back: nothing is noted for it meanwhile.
+  const canAdd = profile.status === "alive" && !profile.refused?.removal;
+  const change = weight?.change ?? null;
+  const gained = change !== null && change.kilograms > 0;
+
+  if (!weight && !canAdd) {
+    return null;
+  }
   return (
-    <Card className="flex-row flex-wrap items-baseline justify-between gap-x-3">
-      <View className="flex-row items-baseline gap-2">
-        <AppText variant="number">{t("weight", { weight: formatNumber(weight.kilograms, i18n.language) })}</AppText>
-        <AppText variant="description" color="muted">
-          {t("profile.weight")}
-        </AppText>
+    <Card className="gap-3">
+      {weight ? (
+        <View className="gap-1">
+          <View className="flex-row flex-wrap items-baseline justify-between gap-x-3">
+            <View className="flex-row items-baseline gap-2">
+              <AppText variant="number">{t("weight", { weight: formatNumber(weight.kilograms, i18n.language) })}</AppText>
+              <AppText variant="description" color="muted">
+                {t("profile.weight")}
+              </AppText>
+            </View>
+            <AppText variant="description" color="muted">
+              {formatCalendarDay(weight.day, i18n.language)}
+            </AppText>
+          </View>
+          {change ? (
+            // A gain is green and goes up, a loss is grey and goes down: never the colour alone.
+            <View className="flex-row items-center gap-1">
+              {change.kilograms === 0 ? null : (
+                <Icon name={gained ? "trending-up" : "trending-down"} size={16} color={gained ? colors.primary : colors["ink-2"]} />
+              )}
+              <AppText variant="description" color={gained ? "primary" : "muted"} className="flex-1">
+                {t("weights.changeSince", {
+                  change: formatSigned(change.kilograms, i18n.language),
+                  date: formatNearDay(change.since, i18n.language, today),
+                })}
+              </AppText>
+            </View>
+          ) : null}
+        </View>
+      ) : (
+        <AppText variant="strong">{t("weights.none")}</AppText>
+      )}
+      {/* Side by side while both labels fit, one under the other when they do not (a small phone, large text). */}
+      <View className="flex-row flex-wrap gap-2.5">
+        {canAdd ? <Button className="grow" variant="soft" size="small" icon="plus" label={t("weights.add")} onPress={onAdd} /> : null}
+        {profile.weighings > 0 ? (
+          <Button className="grow" variant="ghost" size="small" label={t("weights.all", { count: profile.weighings })} onPress={onOpenAll} />
+        ) : null}
       </View>
-      <AppText variant="description" color="muted">
-        {formatCalendarDay(weight.day, i18n.language)}
-      </AppText>
     </Card>
   );
 }
