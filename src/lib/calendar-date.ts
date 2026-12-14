@@ -43,6 +43,21 @@ export function dayOf(now: Date): string {
   return `${now.getFullYear()}-${twoDigits(now.getMonth() + 1)}-${twoDigits(now.getDate())}`;
 }
 
+// How many days after `from` the day `to` is: 0 for the same day, less than 0
+// when it is before. Null when one of the two is not a day written as the
+// server writes one.
+export function daysBetween(from: string, to: string): number | null {
+  const first = /^(\d{4})-(\d{2})-(\d{2})$/.exec(from);
+  const second = /^(\d{4})-(\d{2})-(\d{2})$/.exec(to);
+  if (!first || !second) {
+    return null;
+  }
+  const [firstYear, firstMonth, firstDay] = first.slice(1).map(Number);
+  const [secondYear, secondMonth, secondDay] = second.slice(1).map(Number);
+  // Counted on a calendar without summer time: every day there has 24 hours.
+  return Math.round((Date.UTC(secondYear, secondMonth - 1, secondDay) - Date.UTC(firstYear, firstMonth - 1, firstDay)) / 86400000);
+}
+
 export type Age = {
   // Whole years, and the whole months after them.
   years: number;

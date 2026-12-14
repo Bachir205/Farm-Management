@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
 
-import { formatCalendarDay, formatMoney, formatNearDay, formatNumber, formatSigned } from "./format.ts";
+import { formatCalendarDay, formatMoney, formatNearDay, formatNumber, formatSigned, formatStretch } from "./format.ts";
 
 describe("a day of the calendar", () => {
   const zoneOfThisComputer = process.env.TZ;
@@ -57,6 +57,36 @@ describe("a day of these last months", () => {
     assert.equal(formatNearDay("nonsense", "en", "2026-12-14"), "nonsense");
     assert.equal(formatNearDay("2026-11-09", "not a language", "2026-12-14"), "09/11");
     assert.equal(formatNearDay("2025-11-09", "not a language", "2026-12-14"), "09/11/2025");
+  });
+});
+
+describe("the two ends of a stretch of days", () => {
+  const today = "2026-12-14";
+
+  test("are their months when both are of this year", () => {
+    assert.deepEqual(formatStretch("2026-06-09", "2026-12-09", "en", today), { start: "Jun", end: "Dec" });
+    assert.deepEqual(formatStretch("2026-06-09", "2026-12-09", "fr", today), { start: "juin", end: "déc." });
+    assert.deepEqual(formatStretch("2026-11-30", "2026-12-01", "en", today), { start: "Nov", end: "Dec" }, "two days that follow each other, of two months");
+  });
+
+  test("have their years as soon as one of them is of another year", () => {
+    assert.deepEqual(formatStretch("2025-06-09", "2026-12-09", "en", today), { start: "Jun 2025", end: "Dec 2026" });
+    assert.deepEqual(formatStretch("2025-06-09", "2026-12-09", "fr", today), { start: "juin 2025", end: "déc. 2026" });
+    assert.deepEqual(formatStretch("2024-03-02", "2024-11-20", "en", today), { start: "Mar 2024", end: "Nov 2024" }, "both of a year that is over");
+    assert.deepEqual(formatStretch("2025-12-20", "2026-01-05", "en", "2026-01-06"), { start: "Dec 2025", end: "Jan 2026" });
+  });
+
+  test("are days when both are of the same month", () => {
+    assert.deepEqual(formatStretch("2026-12-01", "2026-12-14", "en", today), { start: "Dec 1", end: "Dec 14" });
+    assert.deepEqual(formatStretch("2026-12-01", "2026-12-14", "fr", today), { start: "1 déc.", end: "14 déc." });
+    assert.deepEqual(formatStretch("2024-12-01", "2024-12-14", "en", today), { start: "Dec 1, 2024", end: "Dec 14, 2024" });
+    assert.deepEqual(formatStretch("2025-12-01", "2026-12-14", "en", today), { start: "Dec 2025", end: "Dec 2026" }, "the same month of two years is two months");
+  });
+
+  test("what is not a day is shown as it is, and a language without words for dates still shows the months", () => {
+    assert.deepEqual(formatStretch("nonsense", "2026-12-09", "en", today), { start: "nonsense", end: "Dec 2026" });
+    assert.deepEqual(formatStretch("2026-06-09", "2026-12-09", "not a language", today), { start: "06", end: "12" });
+    assert.deepEqual(formatStretch("2025-06-09", "2026-12-09", "not a language", today), { start: "06/2025", end: "12/2026" });
   });
 });
 

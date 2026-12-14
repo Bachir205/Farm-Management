@@ -56,6 +56,33 @@ export function formatNearDay(day: string, language: string, today: string) {
   }
 }
 
+// The month of a day, in short ("Jun", "juin"), with its year when asked ("Jun 2025").
+function formatMonth(day: string, language: string, withYear: boolean) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!parts) {
+    return day;
+  }
+  const [year, month] = parts.slice(1).map(Number);
+  try {
+    return new Intl.DateTimeFormat(language, { month: "short", year: withYear ? "numeric" : undefined, timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, 1)));
+  } catch {
+    return withYear ? `${parts[2]}/${parts[1]}` : parts[2];
+  }
+}
+
+// The two ends of a stretch of days, as short as they stay clear, for the two
+// ends of a curve: their months ("Jun" and "Dec"), with the years unless both
+// are of the year of `today` ("Jun 2025" and "Dec 2026"). Two days of the same
+// month are written as days ("Dec 1" and "Dec 14").
+export function formatStretch(first: string, last: string, language: string, today: string): { start: string; end: string } {
+  if (first.slice(0, 7) === last.slice(0, 7)) {
+    return { start: formatNearDay(first, language, today), end: formatNearDay(last, language, today) };
+  }
+  const thisYear = today.slice(0, 4);
+  const withYear = first.slice(0, 4) !== thisYear || last.slice(0, 4) !== thisYear;
+  return { start: formatMonth(first, language, withYear), end: formatMonth(last, language, withYear) };
+}
+
 // A number as the language writes it: "54.5" in English, "54,5" in French. It
 // keeps at most `decimals` digits after the point, and none that are zeros.
 export function formatNumber(value: number, language: string, decimals = 1) {

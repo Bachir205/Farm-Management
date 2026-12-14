@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { ageOn, dayFromParts, dayOf, emptyDate, isEmptyDate, partsOfDay } from "./calendar-date.ts";
+import { ageOn, dayFromParts, dayOf, daysBetween, emptyDate, isEmptyDate, partsOfDay } from "./calendar-date.ts";
 
 const typed = (day, month, year) => ({ day, month, year });
 
@@ -55,6 +55,44 @@ describe("a day typed as three numbers", () => {
     assert.equal(dayOf(new Date(2026, 5, 4, 0, 0, 1)), "2026-06-04");
     assert.equal(dayOf(new Date(2026, 11, 31, 23, 59, 59)), "2026-12-31");
     assert.ok(dayOf(new Date(2026, 11, 31)) > dayOf(new Date(2026, 5, 4)), "a later day is a greater text");
+  });
+});
+
+describe("the days between two days", () => {
+  test("are counted on the calendar, across the months and the years", () => {
+    assert.equal(daysBetween("2026-12-01", "2026-12-14"), 13);
+    assert.equal(daysBetween("2026-06-09", "2026-12-09"), 183);
+    assert.equal(daysBetween("2025-12-31", "2026-01-01"), 1);
+    assert.equal(daysBetween("2024-02-28", "2024-03-01"), 2, "a leap year has its 29th of February");
+    assert.equal(daysBetween("2025-02-28", "2025-03-01"), 1);
+    assert.equal(daysBetween("2024-01-01", "2026-01-01"), 731);
+  });
+
+  test("are 0 for the same day, and less than 0 for a day that is before", () => {
+    assert.equal(daysBetween("2026-12-14", "2026-12-14"), 0);
+    assert.equal(daysBetween("2026-12-14", "2026-12-01"), -13);
+  });
+
+  test("are the same on a phone whose clock changes in summer", () => {
+    const zoneOfThisComputer = process.env.TZ;
+    try {
+      // The night of March 29, 2026 has 23 hours in Paris.
+      process.env.TZ = "Europe/Paris";
+      assert.equal(daysBetween("2026-03-28", "2026-03-30"), 2);
+      assert.equal(daysBetween("2026-10-24", "2026-10-26"), 2);
+    } finally {
+      if (zoneOfThisComputer === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = zoneOfThisComputer;
+      }
+    }
+  });
+
+  test("are not counted from what is not a day", () => {
+    assert.equal(daysBetween("yesterday", "2026-12-14"), null);
+    assert.equal(daysBetween("2026-12-14", ""), null);
+    assert.equal(daysBetween("2026-12-1", "2026-12-14"), null);
   });
 });
 
