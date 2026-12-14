@@ -20,3 +20,14 @@ export function formatTime(isoMoment: string, language: string) {
     return `${String(moment.getHours()).padStart(2, "0")}:${String(moment.getMinutes()).padStart(2, "0")}`;
   }
 }
+
+// A number as the language writes it: "54.5" in English, "54,5" in French. It
+// keeps at most `decimals` digits after the point, and none that are zeros.
+export function formatNumber(value: number, language: string, decimals = 1) {
+  try {
+    return new Intl.NumberFormat(language, { maximumFractionDigits: decimals }).format(value);
+  } catch {
+    // A phone that cannot write a number in the language still shows it.
+    return String(Math.round(value * 10 ** decimals) / 10 ** decimals);
+  }
+}

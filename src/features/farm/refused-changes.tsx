@@ -3,20 +3,29 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
+import { useRefusedSheepCount } from "@/features/sheep/use-flock";
 import { useSync } from "@/features/sync/sync-context";
 import { AppText, Badge, Banner, Button, Card } from "@/lib/ui";
 
 import { useFarm } from "./farm-context";
 import { useMembers } from "./members/members-context";
 
+type RefusedChangesProps = {
+  // The screen this banner is on already lists what was refused, in red: the
+  // banner then points below instead of leading there.
+  inMembers?: boolean;
+  inAnimals?: boolean;
+};
+
 // First in the scrolling content: the question that opens here must fit even
 // on small phones. A refusal is separate from any other changes being sent.
-export function RefusedChanges({ inMembers = false }: { inMembers?: boolean }) {
+export function RefusedChanges({ inMembers = false, inAnimals = false }: RefusedChangesProps) {
   const { t } = useTranslation("sync");
   const router = useRouter();
   const { refused: count } = useSync();
   const { farm } = useFarm();
   const { members } = useMembers();
+  const refusedSheep = useRefusedSheepCount();
 
   if (count === 0) {
     return null;
@@ -36,8 +45,19 @@ export function RefusedChanges({ inMembers = false }: { inMembers?: boolean }) {
       />
     );
   }
+  if (refusedSheep > 0) {
+    return (
+      <Banner
+        tone="danger"
+        icon="alert"
+        title={title}
+        text={inAnimals ? t("reviewAnimalsBelow") : t("reviewAnimals")}
+        onPress={inAnimals ? undefined : () => router.push("/animals")}
+      />
+    );
+  }
   // The count is for the whole account. Do not direct someone to the people
-  // of this farm for a change that does not belong to them.
+  // or the animals of this farm for a change that does not belong to them.
   return <Banner tone="danger" icon="alert" title={title} text={t("notAccepted")} />;
 }
 
