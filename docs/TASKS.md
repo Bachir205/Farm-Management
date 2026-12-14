@@ -30,8 +30,8 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Language chosen in the app and remembered on the phone, with a button on the sign-in screen
 - [x] Language switch in the settings: both languages side by side, each under its own name. One press changes every screen, and the choice is kept on the phone
 - [x] Design tokens in the styling setup: colours, Inter font in four weights, text sizes, 4 px spacing
-- [x] Base UI kit: icons, text, chip, badge, row, card, number card, banner, segmented control, tabs, text field, button, icon button, action bar, screen and its header, empty state, progress bar, checkbox (preview at `/dev/kit` in development)
-- [x] Bottom navigation (Home, Animals, +, Tasks, Farm) with the quick add sheet. Animals and Tasks show a placeholder, and the actions of the sheet stay disabled, until their screens exist
+- [x] Base UI kit: icons, text, chip, badge, row, card, number card, banner, segmented control, tabs, text field, button, icon button, action bar, screen and its header, empty state, progress bar, checkbox (preview at `/dev/kit` in development). Added with the first sheep screens: filter chips, the thumbnail of an animal, a date typed in three parts, and a label with its message around a control that is not a text field
+- [x] Bottom navigation (Home, Animals, +, Tasks, Farm) with the quick add sheet. Tasks shows a placeholder, and an action of the sheet stays disabled until its screen exists ("New sheep" opens its form)
 - [x] Home shell with the species switcher, and the first-day checklist
 - [x] `useFarm`: the farm of whoever is signed in and the species the user looks at. The farm is remembered on the phone, so the app opens on it without a connection
 - [x] Supabase client and `useAuth`: who is signed in, sign in, create account, sign out. A user who signed in once stays signed in without a connection, and signing out works offline too
@@ -67,10 +67,11 @@ When a screen is built, link it where the app already announces it: its action i
 
 ## Phase 1: Sheep core
 - [x] Migration: move `purchase_price` and `sale_price` out of `public.sheep` into an owner-only table (RLS via `is_farm_owner`) so workers have no access to animal prices. Applied as `0005_sheep_prices.sql`, and checked on the real project with an owner and a worker
-- [ ] Add the sheep tables to the local database and to the sync (workers skip owner-only price tables)
+- [x] Add the sheep tables to the local database and to the sync (workers skip owner-only price tables). The animals, their weights and their prices are on the phone (version 4 of its database) and go both ways: an animal entered on a phone is sent whole, under the id the phone gave it. A worker's phone never asks for the prices and never holds one. Checked against the real project, with an owner and a worker
 - [ ] Storage: private bucket for sheep photos with farm-based access rules (new migration)
-- [ ] Animals tab: list, search, filters, empty state
-- [ ] New sheep and edit: first fields, then closed sections (parents, measurements, purchase, notes)
+- [x] Animals tab: list, search, filters, empty state. The flock is the animals that are alive, by tag number, each with what it is called at its age (a lamb is under a year old), its age and its last weight. The search looks at the tag number and the name, whatever the capitals and the accents. The groups are All, Ewes, Rams and Lambs, each with its count. It is read from the phone, so it is there without a connection. Checked on the web build and on an Android emulator, against the real project
+- [x] New sheep, the first fields: tag number, sex, birth date (typed as day, month, year), breed and name, with "Save" and "Save and add another". It works without a connection. A tag number that the farm already has on this phone is refused under the field. One that another phone took in the meantime is refused by the server: the list then shows the animal first, in red, to be corrected or removed. The quick add sheet and the first step on Home open the form. Checked on the web build and on an Android emulator, against the real project
+- [ ] Edit an animal: the form already corrects an animal the server refused, and needs its way in from the sheep profile. Then the closed sections of the form (parents, measurements, purchase, notes)
 - [ ] Sheep photo with the camera (device feature). Photos taken offline upload on the next sync
 - [ ] Optional: scan the ear-tag barcode to find an animal
 - [ ] Sheep profile: overview with the weight curve and shortcuts

@@ -17,6 +17,7 @@ Mockups for the mobile app. They guide the React Native screens: the structure, 
 | `screenshots/app-ui-kit.png` | The components as built in the app (`src/lib/ui`), taken from the development screen `/dev/kit`. |
 | `screenshots/app-members.png` | The Farm tab and the members screen as built in the app, with a name being corrected and a change that waits for a connection. They have no mockup of their own. |
 | `screenshots/app-settings.png` | The settings as built in the app: up to date, an hour after the last sync, after a "Sync now" without a connection, the question before signing out with a change that was not sent, and in French. They have no mockup of their own. |
+| `screenshots/app-animals.png` | The Animals tab and the form of a new sheep as built in the app: the empty flock, the list, the form with its messages, an animal the server refused, and the list in French. |
 
 ## Principles
 
@@ -58,8 +59,11 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - **Money:** the result has its own line with a sign, an icon and a label ("Profit" in green, "Loss" in red). Income and expenses sit below. Amounts never share a line with a third number, so large FCFA figures fit.
 - **Green fills** are kept for the main action and for selection, not for information cards.
 - **Family tree:** the animal is on the left, its parents and grandparents to the right. Tapping an ancestor moves the tree to that animal, so any depth can be reached. The mating check always looks 3 generations up (parents, grandparents, great-grandparents), like `sheep_ancestors(id, 3)` in the database.
-- **Long tag numbers** are shortened at their start, so the last digits stay visible.
+- **Long tag numbers** are shortened at their start, so the last digits stay visible. In a list the name beside a tag number gives way first: it has the room the tag number leaves. (The app cuts at the start on a phone. The web preview still cuts at the end.)
 - **Forms** show the few fields everyone fills first. The rest is in closed sections (parents, measurements, purchase, notes).
+- **A choice between two** (ewe or ram) has no answer chosen in advance for a new record: one that is there from the start is saved without a look.
+- **Dates** are typed as three numbers with the number keys: day, month, year, in that order in both languages. The cursor moves to the next part by itself. For a birth date of some years ago this is quicker than turning the pages of a calendar.
+- **Entering several records in a row:** "Save and add another" empties the form, says under the header which record was just saved, and puts the cursor back in the first field.
 - **Form errors:** a problem with one field is written under that field, with an icon and a red border. A problem with the whole form (wrong password, no connection) is a banner above the button. Messages go away as soon as the user types.
 - **Keyboard:** while the keyboard is open, the field being typed in stays whole above it, together with the rest of the form down to its button when there is room. The button can always be reached by scrolling, and one press on it is enough. The bottom navigation stays where it is, under the keyboard.
 - **Sending:** while a form is on its way its button shows a spinner, its fields cannot be changed and the other buttons of the screen are switched off. Pressing a button again after a lost connection never does the thing twice.
@@ -67,7 +71,7 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - **People:** a worker is shown under the name the owner typed when inviting them, the owner as "You" on their own phone and "Owner" on the others. Nobody sees another member's email.
 - **Taking something away** (a worker out of the farm) is never one press. The row asks once more in its own place, with a red button for the action and a soft one to keep things as they are.
 - **Changing something in a list** (a worker's name) happens in the row's own place: a pencil on the row turns it into a small card with the field, "Cancel" and "Save", and the keyboard opens at once.
-- **A change is saved on the phone first**, and so is what is created there (a farm). It shows at once, with or without a connection. The first-day checklist explains this. If the server refuses a change to a worker, the banner leads to Members, where the row says so in red and offers to undo it. For a refused farm the owner can keep it or confirm removing the local copy.
+- **A change is saved on the phone first**, and so is what is created there (a farm, an animal). It shows at once, with or without a connection. The first-day checklist explains this. If the server refuses a change to a worker, the banner leads to Members, where the row says so in red and offers to undo it. An animal the server refuses (its tag number was taken on another phone) comes first in the Animals list, as a red card that says why, with "Correct" and "Remove": the banner leads there. For a refused farm the owner can keep it or confirm removing the local copy.
 - **Signing out with changes that could not be sent** asks first, where the "Sign out" button was: "Stay signed in" (soft) or "Sign out anyway" (red).
 - **What a press makes appear** (a new code, a question) is scrolled into view by itself, also on a small screen.
 - **Language button:** with two languages, the button on the sign-in screen names the other language in that language ("Français" on the English screen). One tap switches and the choice is remembered. The mockup shows a menu instead, which is for the day there are more languages. In the settings both languages show side by side, each under its own name, and the one in use is selected.
@@ -102,7 +106,9 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - **Progress card:** title, chip, bar and a one-line explanation (pregnancy, feed stock, task progress).
 - **Segmented control:** species switcher and two-way choices (sex, sign in or create account).
 - **Underline tabs:** sections inside a screen.
-- **Filter chips:** a row that scrolls sideways, with a fade on the right edge.
+- **Filter chips:** a row that scrolls sideways, each chip with its count. The row runs to the edge of the screen, so a chip that does not fit is cut there, which says that there is more.
+- **Thumbnail:** the rounded square at the start of an animal's row. It shows the species until the animal has a photo.
+- **Date field:** three numbers in one box (day, month, year), with the label above and the message below like any input.
 - **Banner:** offline, sending, refused change, withdrawal period.
 - **Money card:** result line with sign and chip, income and expenses below.
 - **Input:** label above, 52 px field, optional button inside (scan, show password).
@@ -150,4 +156,6 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 - Create or join a farm also names the account that is signed in and offers to sign out, so nobody is held there with the wrong account. While the app asks the server whether the account already has a farm it shows a short wait. If it cannot ask, it says so and offers to try again: it does not offer to create a farm, which could give a second farm to someone who has one. Once the server has said that the account has no farm, creating one needs no connection: Home opens on it at once, and its banner says that the farm has not been sent yet.
 - The invitation code is written in the app's own font, bold and spaced out, where the mockup used a second, typewriter font.
 - The Farm tab has one row under its tiles where the mockup lists the settings. It opens a screen of its own, built from the components: the language as a choice of two, the last sync with "Sync now", then the account and "Sign out". Notifications are not there yet. The header of the Farm tab has no farm switcher.
+- Animals, as built so far: the list only (the Breeding and Weighing sections come with their features), four groups (no "Pregnant" yet), no button to scan an ear tag, and the magnifying glass at the end of the search field, where a cross takes its place once something is typed. A row does not open the animal yet. Adding is the + button of the navigation ("New sheep"), and the button of the empty flock.
+- New sheep, as built so far: the form stays inside the Animals tab, with a back arrow instead of a cross and the bottom navigation in place. Its buttons end the form instead of sitting in a fixed bar. The birth date is three numbers to type and has its own line, the breed is typed, and there is no photo and no closed section yet.
 - Members was only a tile in the mockups. Its screen was built from the components: a card to invite a worker by name, the codes that were not used yet (with "Share" and "Cancel code"), then the people of the farm, each worker with a pencil to correct the name and "Remove". A worker sees the people only.

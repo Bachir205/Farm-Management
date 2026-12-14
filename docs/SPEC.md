@@ -43,11 +43,15 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 - Signing out with changes that could not be sent asks first: they would be lost.
 - A successful run can still leave work for the next one, such as a new row changed after its first sending. The phone keeps trying while changes wait, whatever the last answer was.
 - Home and the settings say "Up to date" only after a successful run with no waiting or refused changes. All farm screens show when changes are being sent or waiting and when the phone is offline, even with nothing to send. A tap on a warning tries again. A server error is not called a lost connection.
-- A refusal stays visible while other changes go through. The owner can undo a refused change to a worker in Members. If the server refused a new farm, its owner can keep it on the phone or confirm removing that local copy. Only an unaccepted farm with no other records can be taken back this way.
+- A refusal stays visible while other changes go through. The owner can undo a refused change to a worker in Members. An animal the server refused (its tag number was taken on another phone in the meantime) comes first in the Animals list, in red: it is corrected, or removed from the phone after a question when the server never had it. If the server refused a new farm, its owner can keep it on the phone or confirm removing that local copy, with what was entered in it meanwhile: the server never had any of it. A farm the server knows anything of cannot be taken back this way.
+- Money stays with the owner in the sync too: a worker's phone never asks the server for prices and never holds one.
 - Photos taken offline are uploaded on the next sync.
 
 ## Sheep module (first)
 - **Animal:** unique ID (tag number), breed, colors and traits, shape (height, body length, width), sex, birth date (age is computed), purchase date and price (price is owner only), sale date and price (price is owner only), death date, status (alive, sold, dead), photo, sire and dam (optional).
+- **Tag number:** one animal of the farm per tag number, among the animals that were not deleted. The phone refuses a tag number it already has for the farm, whatever the capitals; the server has the last word.
+- **List:** the flock is the animals that are alive. An animal is called a ewe or a ram, and a ewe lamb or a ram lamb until it is a year old (one whose birth date is unknown counts as grown). The list is ordered by tag number the way a person counts ("9" before "10"), and is searched by tag number or name.
+- **New animal:** tag number and sex are asked for, the rest can be completed later. The birth date is typed as day, month and year, and cannot be after today.
 - **Deleting** is only for an animal entered by mistake. An animal that has offspring cannot be deleted: it is marked sold or dead. A deleted animal cannot be a parent and never appears in a family tree.
 - **Weights:** history per animal, growth chart, weighing session for many animals (pick or scan, enter the weight, next).
 - **Family tree:** the animal with its parents and grandparents, moving up by tapping an ancestor, search, offspring. Mating check: no shared ancestor in 3 generations (parents, grandparents, great-grandparents). Works offline.
