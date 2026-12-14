@@ -229,6 +229,8 @@ export const en = {
       ewes: "Ewes",
       rams: "Rams",
       lambs: "Lambs",
+      // Beside the flock: the animals that were sold or died.
+      gone: "Sold or dead",
     },
     // What an animal is called at its age. The form uses the first two for the sex.
     stages: {
@@ -248,11 +250,19 @@ export const en = {
       title: "Add your first sheep",
       text: "Enter its tag number and its sex. You can complete the details later.",
     },
+    // Every animal of the farm was sold or died.
+    allGone: {
+      title: "No animal in the flock",
+      text: "Those that were sold or died are in their own group.",
+      show: "Show sold or dead",
+    },
     noMatch: {
       title: "No animal found",
       search: "Check the tag number or the name you typed.",
       group: "No animal is in this group yet.",
       showAll: "Show all animals",
+      // The search found nothing in the flock, and this many among the animals that were sold or died.
+      amongGone: "{{found}} among sold or dead",
     },
     refused: {
       tagTaken: "This tag number is already used by another animal of the farm.",
@@ -291,8 +301,49 @@ export const en = {
       text: "It leaves the flock on every phone of the farm. Only delete an animal that was entered by mistake.",
       keep: "Keep",
       confirm: "Delete",
-      hasOffspring: "This animal has offspring, so it cannot be deleted.",
+      hasOffspring: "This animal has offspring, so it cannot be deleted. If it was sold or died, record that from its profile.",
       failed: "The animal could not be deleted. Try again.",
+    },
+    // An animal that left the flock, in its row and on its profile. Two keys
+    // each for the languages where the word follows the sex of the animal.
+    left: {
+      soldFemale: "Sold {{date}}",
+      soldMale: "Sold {{date}}",
+      diedFemale: "Died {{date}}",
+      diedMale: "Died {{date}}",
+    },
+    // Recording that an animal was sold or died. Its headings are written so
+    // that they do not follow the sex of the animal in any language.
+    leave: {
+      entry: "Sold or dead",
+      entryText: "Record that it has left the flock",
+      title: "Sold or dead",
+      what: "What happened?",
+      day: "Day",
+      daySold: "Day of the sale",
+      dayDead: "Day of death",
+      price: "Sale price",
+      pricePlaceholder: "For example 85000",
+      priceHint: "In FCFA. Your workers do not see it.",
+      noPrice: "No price entered",
+      save: "Save",
+      errors: {
+        kindRequired: "Choose what happened.",
+        dayRequired: "Enter the day.",
+        dayInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
+        dayInFuture: "The day cannot be after today.",
+        dayBeforeBirth: "The day cannot be before its birth.",
+        unknown: "Something went wrong. Try again.",
+      },
+      putBack: {
+        action: "Put back in the flock",
+        hint: "If this was recorded by mistake.",
+        question: "Put #{{tag}} back in the flock?",
+        text: "It will be alive again, on every phone of the farm.",
+        keep: "Leave as it is",
+        confirm: "Put back",
+        failed: "The animal could not be put back. Try again.",
+      },
     },
     form: {
       newTitle: "New sheep",
