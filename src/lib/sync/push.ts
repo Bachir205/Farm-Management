@@ -200,10 +200,13 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
     // SQLite numbers the rows of a table as they arrive: the number of the last row dealt with.
     let lastPlace = 0;
     for (;;) {
+      // "<> 'synced'" says nothing more than "= 'pending'": those are the
+      // words of the index on the rows that wait, which SQLite then uses
+      // instead of reading a whole table of animals or weights.
       const next = await whileMine((transaction) =>
         transaction.first<WaitingRow>(
           `select rowid as place, ${table.columns.join(", ")}, local_state, local_revision, local_changes
-           from ${tableName} where local_state = 'pending' and rowid > ? order by rowid limit 1`,
+           from ${tableName} where local_state <> 'synced' and local_state = 'pending' and rowid > ? order by rowid limit 1`,
           [lastPlace],
         ),
       );

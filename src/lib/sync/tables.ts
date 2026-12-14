@@ -42,13 +42,103 @@ export const syncedTables = {
     // The owner corrects a worker's name, and removes a worker.
     changeable: ["name", "deleted_at"],
   },
+  sheep: {
+    columns: [
+      "id",
+      "farm_id",
+      "tag_number",
+      "name",
+      "breed",
+      "colors",
+      "traits",
+      "sex",
+      "birth_date",
+      "sire_id",
+      "dam_id",
+      "status",
+      "height_cm",
+      "body_length_cm",
+      "width_cm",
+      "purchase_date",
+      "sale_date",
+      "death_date",
+      "photo_path",
+      "notes",
+      "created_at",
+      "updated_at",
+      "deleted_at",
+    ],
+    key: ["id"],
+    // An animal is entered on the phone of whoever stands beside it, owner or worker.
+    creatable: [
+      "id",
+      "farm_id",
+      "tag_number",
+      "name",
+      "breed",
+      "colors",
+      "traits",
+      "sex",
+      "birth_date",
+      "sire_id",
+      "dam_id",
+      "status",
+      "height_cm",
+      "body_length_cm",
+      "width_cm",
+      "purchase_date",
+      "sale_date",
+      "death_date",
+      "photo_path",
+      "notes",
+      "deleted_at",
+    ],
+    // Everything that is said of an animal can be corrected. It never changes farm.
+    changeable: [
+      "tag_number",
+      "name",
+      "breed",
+      "colors",
+      "traits",
+      "sex",
+      "birth_date",
+      "sire_id",
+      "dam_id",
+      "status",
+      "height_cm",
+      "body_length_cm",
+      "width_cm",
+      "purchase_date",
+      "sale_date",
+      "death_date",
+      "photo_path",
+      "notes",
+      "deleted_at",
+    ],
+  },
+  sheep_weight_records: {
+    columns: ["id", "farm_id", "sheep_id", "measured_on", "weight_kg", "notes", "created_at", "updated_at", "deleted_at"],
+    key: ["id"],
+    creatable: ["id", "farm_id", "sheep_id", "measured_on", "weight_kg", "notes", "deleted_at"],
+    // A weight noted by mistake is corrected or removed. It stays with its animal.
+    changeable: ["measured_on", "weight_kg", "notes", "deleted_at"],
+  },
+  sheep_prices: {
+    columns: ["sheep_id", "farm_id", "purchase_price", "sale_price", "created_at", "updated_at", "deleted_at"],
+    // One row per animal, under the animal's own id: a price set twice is one row.
+    key: ["sheep_id"],
+    creatable: ["sheep_id", "farm_id", "purchase_price", "sale_price", "deleted_at"],
+    changeable: ["purchase_price", "sale_price", "deleted_at"],
+  },
 } as const satisfies Record<string, SyncedTable>;
 
 export type SyncedTableName = keyof typeof syncedTables;
 
 // The order the phone's changes are sent in: a table comes after the tables
-// its rows point to. A new table goes here too (the tests look for it).
-export const pushedTables: readonly SyncedTableName[] = ["farms", "farm_members"];
+// its rows point to. A new table goes here too (the tests look for it). Within
+// a table the rows go in the order the phone got them: a lamb after the
+// parents it names.
+export const pushedTables: readonly SyncedTableName[] = ["farms", "farm_members", "sheep", "sheep_weight_records", "sheep_prices"];
 
 // One question to the server: the rows of a table that have this value in this
 // column, in the order of their last change. The phone remembers how far it
@@ -57,8 +147,8 @@ export type Feed = {
   table: SyncedTableName;
   scope: { column: string; value: string };
   // The column that orders rows changed at the same moment (every row written
-  // in one request has the same updated_at). Together with the column of the
-  // scope it is the key of the table, so no two rows share a place.
+  // in one request has the same updated_at). With the column of the scope it
+  // holds the whole key of the table, so no two rows share a place.
   orderedBy: string;
 };
 
@@ -73,15 +163,26 @@ export const membershipsOf = (userId: string): Feed => ({
 // What a farm is made of, in the order it is asked for. A new table of the
 // farm goes here. `ownRows` names the column that holds a person when the
 // table has rows of the person's own that outlive the farm on their phone:
-// their membership, which says that it has ended.
-export const farmFeeds: readonly { table: SyncedTableName; scopeColumn: string; orderedBy: string; ownRows?: string }[] = [
+// their membership, which says that it has ended. `ownerOnly` is for what
+// only the owner of the farm may have: money. A worker's phone never asks for
+// those rows and never holds one (the server would not give them either).
+export type FarmFeed = { table: SyncedTableName; scopeColumn: string; orderedBy: string; ownRows?: string; ownerOnly?: true };
+
+export const farmFeeds: readonly FarmFeed[] = [
   { table: "farms", scopeColumn: "id", orderedBy: "id" },
   { table: "farm_members", scopeColumn: "farm_id", orderedBy: "user_id", ownRows: "user_id" },
+  { table: "sheep", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "sheep_weight_records", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "sheep_prices", scopeColumn: "farm_id", orderedBy: "sheep_id", ownerOnly: true },
 ];
 
-export const feedsOfFarm = (farmId: string): Feed[] =>
-  farmFeeds.map((feed) => ({
-    table: feed.table,
-    scope: { column: feed.scopeColumn, value: farmId },
-    orderedBy: feed.orderedBy,
-  }));
+// The feeds of a farm for someone who is its owner, or a worker in it. Whoever
+// calls says which: there is no usual answer to "may this phone hold the money?".
+export const feedsOfFarm = (farmId: string, isOwner: boolean): Feed[] =>
+  farmFeeds
+    .filter((feed) => isOwner || !feed.ownerOnly)
+    .map((feed) => ({
+      table: feed.table,
+      scope: { column: feed.scopeColumn, value: farmId },
+      orderedBy: feed.orderedBy,
+    }));

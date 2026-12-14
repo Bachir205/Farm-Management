@@ -14,6 +14,8 @@ import { afterRow, pullAccount, wasPulled } from "./pull.ts";
 import { momentBefore, serverTimeInMilliseconds } from "./server-time.ts";
 import { farmFeeds, feedsOfFarm, membershipsOf, pushedTables, syncedTables } from "./tables.ts";
 import {
+  addSheep,
+  addWeight,
   createFarm,
   done,
   join,
@@ -25,10 +27,17 @@ import {
   phoneRows,
   removeMember,
   serverRows,
+  setPrices,
   watched,
 } from "./testing/phone-and-server.mjs";
 
 const shortly = (request) => `${request.feed.table} where ${request.feed.scope.column}: ${request.start.from}`;
+
+// What a phone asks about one farm, in this order. Its owner asks for the
+// prices of the animals too. A worker's phone never does.
+const aWorkerAsks = ["farms where id", "farm_members where farm_id", "sheep where farm_id", "sheep_weight_records where farm_id"];
+const theOwnerAsks = [...aWorkerAsks, "sheep_prices where farm_id"];
+const from = (start, asks) => asks.map((ask) => `${ask}: ${start}`);
 
 // --- The checks ----------------------------------------------------------------------
 describe("the moments of the server", () => {
@@ -104,17 +113,42 @@ describe("what is asked of the server", () => {
     assert.deepEqual(syncedTables.farm_members.creatable, [], "the server makes the memberships");
   });
 
-  test("each feed gives every row one place: its scope and its order make the key", () => {
-    const feeds = [membershipsOf(userA), ...feedsOfFarm("some-farm")];
+  test("each feed gives every row one place: its scope and its order hold the key", () => {
+    const feeds = [membershipsOf(userA), ...feedsOfFarm("some-farm", true)];
     assert.equal(feeds.length, 1 + farmFeeds.length);
 
     for (const feed of feeds) {
       const table = syncedTables[feed.table];
-      assert.deepEqual([...new Set([feed.scope.column, feed.orderedBy])].sort(), [...table.key].sort(), `${feed.table} by ${feed.scope.column}`);
-      assert.ok(table.columns.includes("updated_at"));
+      // Rows changed at the same moment are told apart by the column of the
+      // order, within the scope: between them the two hold the whole key.
+      for (const column of table.key) {
+        assert.ok([feed.scope.column, feed.orderedBy].includes(column), `${feed.table} by ${feed.scope.column}: ${column} is part of the place`);
+      }
+      assert.ok(table.key.includes(feed.orderedBy), `${feed.table} is ordered by a column of its key`);
+      assert.ok(table.columns.includes(feed.scope.column) && table.columns.includes("updated_at"));
     }
     for (const feed of farmFeeds) {
       assert.ok(!feed.ownRows || syncedTables[feed.table].columns.includes(feed.ownRows));
+    }
+    assert.deepEqual([...new Set(feeds.map((feed) => feed.table))].sort(), Object.keys(syncedTables).sort(), "every table of the phone is asked for");
+  });
+
+  test("the money of a farm is asked for by its owner only", () => {
+    const tablesOf = (feeds) => feeds.map((feed) => feed.table);
+    const forTheOwner = tablesOf(feedsOfFarm("some-farm", true));
+    const forAWorker = tablesOf(feedsOfFarm("some-farm", false));
+
+    assert.deepEqual(
+      forTheOwner.filter((table) => !forAWorker.includes(table)),
+      ["sheep_prices"],
+      "what only the owner has",
+    );
+    assert.deepEqual(forAWorker, ["farms", "farm_members", "sheep", "sheep_weight_records"]);
+    // A table whose name speaks of money is never for everyone.
+    for (const feed of farmFeeds) {
+      if (/price|cost|finance|expense|income|payment/.test(feed.table)) {
+        assert.equal(feed.ownerOnly, true, `${feed.table} holds money`);
+      }
     }
   });
 
@@ -139,17 +173,16 @@ describe("an owner's phone", () => {
 
     assert.deepEqual(await phoneRows(database, "farms"), await serverRows(server, "farms"), "the farm, letter for letter");
     assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
-    assert.deepEqual(requests.map(shortly), [
-      "farm_members where user_id: beginning",
-      "farms where id: beginning",
-      "farm_members where farm_id: beginning",
-    ]);
+    assert.deepEqual(requests.map(shortly), ["farm_members where user_id: beginning", ...from("beginning", theOwnerAsks)]);
     assert.deepEqual(await phoneFeeds(database), [
       `farm_members where farm_id = ${farmId}`,
       `farm_members where user_id = ${userA}`,
       `farms where id = ${farmId}`,
+      `sheep where farm_id = ${farmId}`,
+      `sheep_prices where farm_id = ${farmId}`,
+      `sheep_weight_records where farm_id = ${farmId}`,
     ]);
-    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 3 }, "the owner's own row comes twice and counts once");
+    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 6 }, "the owner's own row comes twice and counts once");
     assert.deepEqual(await database.all("select distinct local_state, local_error, local_revision from farm_members"), [
       { local_state: "synced", local_error: null, local_revision: 0 },
     ]);
@@ -159,19 +192,23 @@ describe("an owner's phone", () => {
     requests.length = 0;
     assert.deepEqual(await pullAccount(database, fetchPage, userA), { ok: true });
 
+    // A farm without animals has no last row to start from in those three feeds.
     assert.deepEqual(requests.map(shortly), [
       "farm_members where user_id: moment",
       "farms where id: moment",
       "farm_members where farm_id: moment",
+      "sheep where farm_id: beginning",
+      "sheep_weight_records where farm_id: beginning",
+      "sheep_prices where farm_id: beginning",
     ]);
-    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 3 }, "no screen is told to read again");
+    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 6 }, "no screen is told to read again");
 
     // The owner renames the farm on another phone.
     await done(await asUser(server, userA, () => server.query("update public.farms set name = 'Ferme du Baobab' where id = $1", [farmId])));
     assert.deepEqual(await pullAccount(database, fetchPage, userA), { ok: true });
 
     assert.equal((await database.first("select name from farms")).name, "Ferme du Baobab");
-    assert.deepEqual(heard, { farms: 2, farm_members: 1, sync_cursors: 3 }, "only the farm changed");
+    assert.deepEqual(heard, { farms: 2, farm_members: 1, sync_cursors: 6 }, "only the farm changed");
 
     // A worker joins, is given another name, then is removed.
     await join(server, userA, farmId, userB, "Moussa");
@@ -447,11 +484,7 @@ describe("what each person may see", () => {
     await join(server, userA, farmId, userB, "Moussa Diop");
     requests.length = 0;
     assert.deepEqual(await pullAccount(database, fetchPage, userB), { ok: true });
-    assert.deepEqual(requests.map(shortly), [
-      "farm_members where user_id: moment",
-      "farms where id: beginning",
-      "farm_members where farm_id: beginning",
-    ]);
+    assert.deepEqual(requests.map(shortly), ["farm_members where user_id: moment", ...from("beginning", aWorkerAsks)]);
     assert.deepEqual(await phoneRows(database, "farms"), await serverRows(server, "farms"));
     assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
     assert.equal((await database.first("select name from farm_members where user_id = ?", [userB])).name, "Moussa Diop");
@@ -520,6 +553,187 @@ describe("a phone that changes hands", () => {
     assert.deepEqual(await phoneRows(database, "farms"), []);
     assert.deepEqual(await phoneRows(database, "farm_members"), []);
     assert.deepEqual(await phoneFeeds(database), []);
+    await server.close();
+  });
+});
+
+describe("the animals of a farm", () => {
+  // A farm of userA with a worker (userB), a ewe with her measurements, a ram,
+  // their lamb, two weights of the ewe, and what the ewe cost.
+  async function farmWithAnimals() {
+    const server = await newServer();
+    const farmId = await createFarm(server, userA, "Baobab Farm");
+    await join(server, userA, farmId, userB, "Moussa");
+    const ewe = await addSheep(server, userA, farmId, {
+      tag_number: "0231",
+      name: "Awa",
+      breed: "Ladoum",
+      birth_date: "2024-09-14",
+      height_cm: 78.5,
+      body_length_cm: 92,
+      purchase_date: "2025-01-10",
+      notes: "White, black spot on the left ear",
+    });
+    const ram = await addSheep(server, userB, farmId, { tag_number: "0150", name: "Samba", sex: "male" });
+    const lamb = await addSheep(server, userB, farmId, { tag_number: "0302", sex: "female", birth_date: "2026-06-14", sire_id: ram, dam_id: ewe });
+    await addWeight(server, userB, farmId, ewe, { measured_on: "2026-11-02", weight_kg: 52.4 });
+    await addWeight(server, userB, farmId, ewe, { measured_on: "2026-12-01", weight_kg: 54 });
+    await setPrices(server, userA, farmId, ewe, { purchase_price: 350000 });
+    return { server, farmId, ewe, ram, lamb };
+  }
+  const sheepTables = ["sheep", "sheep_weight_records", "sheep_prices"];
+
+  test("the owner's phone receives them with their weights and their prices, as the server writes them", async () => {
+    const { server, ewe, ram, lamb } = await farmWithAnimals();
+    const database = await openPhone();
+    const heard = listenTo(database, sheepTables);
+
+    assert.deepEqual(await pullAccount(database, pagesFor(server, userA), userA), { ok: true });
+
+    for (const table of sheepTables) {
+      assert.deepEqual(await phoneRows(database, table), await serverRows(server, table), `${table}, value for value`);
+    }
+    assert.deepEqual(heard, { sheep: 1, sheep_weight_records: 1, sheep_prices: 1 });
+    const onPhone = await database.first("select tag_number, sex, status, birth_date, height_cm, body_length_cm, width_cm, local_state from sheep where id = ?", [ewe]);
+    assert.deepEqual(onPhone, {
+      tag_number: "0231",
+      sex: "female",
+      status: "alive",
+      birth_date: "2024-09-14",
+      height_cm: 78.5,
+      body_length_cm: 92,
+      width_cm: null,
+      local_state: "synced",
+    });
+    assert.deepEqual(await database.first("select sire_id, dam_id from sheep where id = ?", [lamb]), { sire_id: ram, dam_id: ewe });
+    assert.deepEqual(
+      await database.all("select measured_on, weight_kg from sheep_weight_records where sheep_id = ? order by measured_on", [ewe]),
+      [
+        { measured_on: "2026-11-02", weight_kg: 52.4 },
+        { measured_on: "2026-12-01", weight_kg: 54 },
+      ],
+    );
+    assert.deepEqual(await database.all("select sheep_id, purchase_price, sale_price from sheep_prices"), [{ sheep_id: ewe, purchase_price: 350000, sale_price: null }]);
+
+    // Read again with nothing new: no screen is told.
+    assert.deepEqual(await pullAccount(database, pagesFor(server, userA), userA), { ok: true });
+    assert.deepEqual(heard, { sheep: 1, sheep_weight_records: 1, sheep_prices: 1 });
+    await server.close();
+  });
+
+  test("a worker's phone receives the animals and their weights, and never a price", async () => {
+    const { server, farmId } = await farmWithAnimals();
+    const database = await openPhone();
+    const { call: fetchPage, requests } = watched(pagesFor(server, userB));
+
+    assert.deepEqual(await pullAccount(database, fetchPage, userB), { ok: true });
+
+    assert.deepEqual(await phoneRows(database, "sheep"), await serverRows(server, "sheep"));
+    assert.deepEqual(await phoneRows(database, "sheep_weight_records"), await serverRows(server, "sheep_weight_records"));
+    assert.deepEqual(await phoneRows(database, "sheep_prices"), [], "no price on a worker's phone");
+    assert.deepEqual(requests.map(shortly), ["farm_members where user_id: beginning", ...from("beginning", aWorkerAsks)], "and none was asked for");
+    assert.ok(!(await phoneFeeds(database)).some((feed) => feed.startsWith("sheep_prices")), "the phone keeps no place in that feed");
+
+    // If a phone asked all the same, the server would give a worker nothing.
+    const pricesOfTheFarm = feedsOfFarm(farmId, true).find((feed) => feed.table === "sheep_prices");
+    const answer = await pagesFor(server, userB)({ feed: pricesOfTheFarm, columns: syncedTables.sheep_prices.columns, start: { from: "beginning" }, limit: 50 });
+    assert.deepEqual(answer, { ok: true, rows: [] });
+    assert.equal((await serverRows(server, "sheep_prices")).length, 1, "which the server does have");
+    await server.close();
+  });
+
+  test("a phone holds the prices of the farm its person owns, not of the one they work in", async () => {
+    const { server, farmId, ewe } = await farmWithAnimals();
+    // userB also has a farm of their own, with an animal and its price.
+    const ownFarm = await createFarm(server, userB, "Ferme des Niayes");
+    const ownEwe = await addSheep(server, userB, ownFarm, { tag_number: "0001" });
+    await setPrices(server, userB, ownFarm, ownEwe, { purchase_price: 90000, sale_price: 120000 });
+    const database = await openPhone();
+    const { call: fetchPage, requests } = watched(pagesFor(server, userB));
+
+    assert.deepEqual(await pullAccount(database, fetchPage, userB), { ok: true });
+
+    assert.deepEqual(await database.all("select sheep_id, farm_id, purchase_price, sale_price from sheep_prices"), [
+      { sheep_id: ownEwe, farm_id: ownFarm, purchase_price: 90000, sale_price: 120000 },
+    ]);
+    assert.deepEqual(
+      requests.filter((request) => request.feed.table === "sheep_prices").map((request) => request.feed.scope.value),
+      [ownFarm],
+    );
+    assert.equal((await phoneRows(database, "sheep")).length, 4, "the animals of both farms");
+
+    // A price of the other farm that got onto this phone some other way does
+    // not stay: neither the row, nor a change to it that waited, nor its place.
+    await database.run(
+      "insert into sheep_prices (sheep_id, farm_id, purchase_price, created_at, updated_at, local_state, local_revision) values (?, ?, ?, ?, ?, 'pending', 1)",
+      [ewe, farmId, 1, "2026-12-13T08:00:00+00:00", "2026-12-13T08:00:00+00:00"],
+    );
+    await database.run("insert into sync_cursors (table_name, scope_column, scope_value, pulled_at) values ('sheep_prices', 'farm_id', ?, ?)", [farmId, "2026-12-13T08:00:00Z"]);
+    const heard = listenTo(database, ["sheep_prices", "sheep"]);
+
+    assert.deepEqual(await pullAccount(database, fetchPage, userB), { ok: true });
+
+    assert.deepEqual((await database.all("select farm_id from sheep_prices")).map((row) => row.farm_id), [ownFarm]);
+    assert.deepEqual(
+      (await phoneFeeds(database)).filter((feed) => feed.startsWith("sheep_prices")),
+      [`sheep_prices where farm_id = ${ownFarm}`],
+    );
+    assert.deepEqual(heard, { sheep_prices: 1, sheep: 0 }, "the screens that show prices are told, the others are not");
+    await server.close();
+  });
+
+  test("many animals written together arrive page by page, each one once", async () => {
+    const server = await newServer();
+    const farmId = await createFarm(server, userA, "Baobab Farm");
+    // One request for the whole flock: every row gets the same moment.
+    await done(
+      await asUser(server, userA, () =>
+        server.query(
+          "insert into public.sheep (farm_id, tag_number, sex) select $1, lpad(number::text, 4, '0'), 'female' from generate_series(1, 7) as number",
+          [farmId],
+        ),
+      ),
+    );
+    const onServer = await serverRows(server, "sheep");
+    assert.equal(new Set(onServer.map((row) => row.updated_at)).size, 1);
+
+    const database = await openPhone();
+    const { call: fetchPage, requests } = watched(pagesFor(server, userA));
+    assert.deepEqual(await pullAccount(database, fetchPage, userA, { pageSize: 3 }), { ok: true });
+
+    const ofTheFlock = requests.filter((request) => request.feed.table === "sheep");
+    assert.deepEqual(
+      ofTheFlock.map((request) => request.start.from),
+      ["beginning", "row", "row"],
+    );
+    // The place between two pages is an animal's own id: the farm alone would not tell them apart.
+    assert.deepEqual(ofTheFlock[1].start, { from: "row", updatedAt: onServer[2].updated_at, id: onServer[2].id });
+    assert.deepEqual(await phoneRows(database, "sheep"), onServer);
+    await server.close();
+  });
+
+  test("a worker who is removed loses the animals with the farm, and gets them back when invited again", async () => {
+    const { server, farmId } = await farmWithAnimals();
+    const database = await openPhone();
+    const { call: fetchPage, requests } = watched(pagesFor(server, userB));
+    await pullAccount(database, fetchPage, userB);
+    assert.equal((await phoneRows(database, "sheep")).length, 3);
+
+    await removeMember(server, userA, farmId, userB);
+    const heard = listenTo(database, sheepTables);
+    assert.deepEqual(await pullAccount(database, fetchPage, userB), { ok: true });
+
+    assert.deepEqual(await phoneRows(database, "sheep"), []);
+    assert.deepEqual(await phoneRows(database, "sheep_weight_records"), []);
+    assert.deepEqual(await phoneFeeds(database), [`farm_members where user_id = ${userB}`], "and the places kept in its feeds");
+    assert.deepEqual(heard, { sheep: 1, sheep_weight_records: 1, sheep_prices: 0 });
+
+    await join(server, userA, farmId, userB, "Moussa");
+    requests.length = 0;
+    assert.deepEqual(await pullAccount(database, fetchPage, userB), { ok: true });
+    assert.deepEqual(requests.map(shortly), ["farm_members where user_id: moment", ...from("beginning", aWorkerAsks)]);
+    assert.deepEqual(await phoneRows(database, "sheep"), await serverRows(server, "sheep"));
+    assert.deepEqual(await phoneRows(database, "sheep_weight_records"), await serverRows(server, "sheep_weight_records"));
     await server.close();
   });
 });

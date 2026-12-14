@@ -25,6 +25,10 @@
 //     the rows it points to, and a phone with an old version of the app must
 //     still be able to store what a newer server accepts.
 //   * `strict`: SQLite refuses a value of the wrong type.
+//   * A table that can grow large has an index on its rows that wait
+//     (local_state <> 'synced'): the sync looks for them at every run, and
+//     they are few. SQLite only uses such an index for a question that says
+//     those very words, so the sync asks with them.
 //   * Four columns the server does not have, for the sync:
 //       local_state     'synced': as the server last gave it. 'pending':
 //                       changed on this phone and not yet accepted by the
@@ -44,7 +48,7 @@
 export const localColumns = ["local_state", "local_error", "local_revision", "local_changes"] as const;
 
 // Tables that hold the rows of the server's table of the same name.
-export const mirroredTables = ["farms", "farm_members"] as const;
+export const mirroredTables = ["farms", "farm_members", "sheep", "sheep_weight_records", "sheep_prices"] as const;
 
 export const localSchema: readonly string[] = [
   // Version 1: the farm and its people, and a place for what the phone has to
@@ -105,5 +109,78 @@ export const localSchema: readonly string[] = [
   `
   alter table farms add column local_changes text;
   alter table farm_members add column local_changes text;
+  `,
+
+  // Version 4: the sheep. An animal, the weights noted for it, and what it
+  // cost and was sold for. The prices are a table of their own because only
+  // the owner of the farm may have them: a worker's phone never holds a row
+  // of it (see the feeds in src/lib/sync/tables.ts). A sex and a status are
+  // the server's words ('female', 'male'; 'alive', 'sold', 'dead'), a date is
+  // a day written as the server writes it ('2026-06-14').
+  `
+  create table sheep (
+    id text primary key not null,
+    farm_id text not null,
+    tag_number text not null,
+    name text,
+    breed text,
+    colors text,
+    traits text,
+    sex text not null,
+    birth_date text,
+    sire_id text,
+    dam_id text,
+    status text not null,
+    height_cm real,
+    body_length_cm real,
+    width_cm real,
+    purchase_date text,
+    sale_date text,
+    death_date text,
+    photo_path text,
+    notes text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index sheep_farm_tag_idx on sheep (farm_id, tag_number);
+  create index sheep_waiting_idx on sheep (local_state) where local_state <> 'synced';
+
+  create table sheep_weight_records (
+    id text primary key not null,
+    farm_id text not null,
+    sheep_id text not null,
+    measured_on text not null,
+    weight_kg real not null,
+    notes text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index sheep_weight_records_sheep_idx on sheep_weight_records (sheep_id, measured_on);
+  create index sheep_weight_records_waiting_idx on sheep_weight_records (local_state) where local_state <> 'synced';
+
+  create table sheep_prices (
+    sheep_id text primary key not null,
+    farm_id text not null,
+    purchase_price real,
+    sale_price real,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index sheep_prices_waiting_idx on sheep_prices (local_state) where local_state <> 'synced';
   `,
 ];

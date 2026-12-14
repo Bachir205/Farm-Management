@@ -51,9 +51,10 @@ async function serverHasSaid(calls: DatabaseCalls, userId: string): Promise<bool
   }
   const memberships = await calls.all<{ farm_id: string }>("select farm_id from farm_members where user_id = ? and deleted_at is null", [userId]);
   for (const membership of memberships) {
-    for (const feed of feedsOfFarm(membership.farm_id)) {
-      // The feed that brings the farm itself.
-      if (feed.table === "farms" && !(await wasPulled(calls, feed))) {
+    // The feed that brings the farm itself, which everyone in it may read.
+    const farmItself = feedsOfFarm(membership.farm_id, false).filter((feed) => feed.table === "farms");
+    for (const feed of farmItself) {
+      if (!(await wasPulled(calls, feed))) {
         return false;
       }
     }
@@ -154,7 +155,12 @@ export async function createFarm(database: LocalDatabase, farm: NewFarm): Promis
 
 // Undo a refused creation, after the owner confirms. This is not deletion of
 // a farm on the server. Check again in the transaction: the server may have
-// sent its own row since the question was shown. Never strand other work.
+// sent its own row since the question was shown.
+//
+// What was entered in the farm meanwhile (its first animals) goes with it:
+// the server never had the farm, so it never took any of that either, and
+// none of it could ever be sent. A row the server does know stops everything:
+// then this is not a farm that only this phone has.
 export async function discardRefusedFarm(database: LocalDatabase, farmId: string, ownerId: string): Promise<boolean> {
   return database.inOneTransaction(async (transaction) => {
     if (!(await belongsTo(transaction, ownerId))) {
@@ -169,19 +175,22 @@ export async function discardRefusedFarm(database: LocalDatabase, farmId: string
     if (!creation) {
       return false;
     }
-    const feeds = feedsOfFarm(farmId);
-    for (const feed of feeds) {
-      if (feed.table === "farms") {
-        continue;
-      }
-      // Only the owner's membership, written ahead of the server, can go with the farm.
-      const members = feed.table === "farm_members";
-      const other = await transaction.first(
-        `select 1 from ${feed.table} where ${feed.scope.column} = ?${members ? " and user_id <> ?" : ""} limit 1`,
-        members ? [farmId, ownerId] : [farmId],
-      );
-      if (other) {
+    // Every feed of the farm: the one who made it is its owner.
+    const feeds = feedsOfFarm(farmId, true);
+    const itsOwnTables = feeds.filter((feed) => feed.table !== "farms" && feed.table !== "farm_members");
+    // Of its people, only the owner's membership, written ahead of the server, can go with the farm.
+    if (await transaction.first("select 1 from farm_members where farm_id = ? and user_id <> ? limit 1", [farmId, ownerId])) {
+      return false;
+    }
+    for (const feed of itsOwnTables) {
+      if (await transaction.first(`select 1 from ${feed.table} where ${feed.scope.column} = ? and updated_at is not null limit 1`, [farmId])) {
         return false;
+      }
+    }
+    const emptied: string[] = [];
+    for (const feed of itsOwnTables) {
+      if ((await transaction.run(`delete from ${feed.table} where ${feed.scope.column} = ?`, [farmId])) > 0) {
+        emptied.push(feed.table);
       }
     }
     await transaction.run("delete from farm_members where farm_id = ? and user_id = ?", [farmId, ownerId]);
@@ -194,7 +203,7 @@ export async function discardRefusedFarm(database: LocalDatabase, farmId: string
         farmId,
       ]);
     }
-    transaction.changed(farmTables);
+    transaction.changed([...farmTables, ...emptied]);
     return true;
   });
 }

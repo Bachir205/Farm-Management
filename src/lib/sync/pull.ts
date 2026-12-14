@@ -181,33 +181,39 @@ export async function pullFeed(
   return { ok: false, error: "unknown" };
 }
 
+// A farm this person belongs to, and whether they are its owner.
+type MyFarm = { id: string; isOwner: boolean };
+
 // The farms this person belongs to today, the oldest membership first. A farm
 // they have just made on this phone is one of them: its membership was written
 // with it, ahead of the server.
-async function farmsOf(calls: DatabaseCalls, userId: string): Promise<string[]> {
-  const memberships = await calls.all<{ farm_id: string }>(
-    "select farm_id from farm_members where user_id = ? and deleted_at is null order by created_at, farm_id",
+async function farmsOf(calls: DatabaseCalls, userId: string): Promise<MyFarm[]> {
+  const memberships = await calls.all<{ farm_id: string; role: string }>(
+    "select farm_id, role from farm_members where user_id = ? and deleted_at is null order by created_at, farm_id",
     [userId],
   );
-  return memberships.map((membership) => membership.farm_id);
+  return memberships.map((membership) => ({ id: membership.farm_id, isOwner: membership.role === "owner" }));
 }
 
 // Removes from the phone the farms this person no longer belongs to: their
 // rows and the places kept in their feeds, so that a farm joined again later
-// is read from its first row. Gives the farms that stay, or null when the
-// database has changed hands.
+// is read from its first row. What only an owner may have goes the same way
+// for the farms this person does not own: a phone never holds the money of a
+// farm for someone who is a worker there. Gives the farms that stay, or null
+// when the database has changed hands.
 //
 // Which farms stay is read in the same piece of work that removes the others:
 // a farm made on this phone in between would be taken for one of the others.
-async function keepMyFarmsOnly(database: LocalDatabase, userId: string): Promise<string[] | null> {
+async function keepMyFarmsOnly(database: LocalDatabase, userId: string): Promise<MyFarm[] | null> {
   return database.inOneTransaction(async (transaction) => {
     if (!(await belongsTo(transaction, userId))) {
       return null;
     }
-    const kept = await farmsOf(transaction, userId);
-    const notKept = kept.length > 0 ? `not in (${kept.map(() => "?").join(", ")})` : "is not null";
+    const farms = await farmsOf(transaction, userId);
     const emptied: string[] = [];
     for (const feed of farmFeeds) {
+      const kept = farms.filter((farm) => farm.isOwner || !feed.ownerOnly).map((farm) => farm.id);
+      const notKept = kept.length > 0 ? `not in (${kept.map(() => "?").join(", ")})` : "is not null";
       const removed = await transaction.run(
         `delete from ${feed.table} where ${feed.scopeColumn} ${notKept}${feed.ownRows ? ` and ${feed.ownRows} <> ?` : ""}`,
         feed.ownRows ? [...kept, userId] : kept,
@@ -224,7 +230,7 @@ async function keepMyFarmsOnly(database: LocalDatabase, userId: string): Promise
     if (emptied.length > 0) {
       transaction.changed(emptied);
     }
-    return kept;
+    return farms;
   });
 }
 
@@ -243,12 +249,12 @@ export async function pullClaimed(
   if (!memberships.ok) {
     return memberships;
   }
-  const farmIds = await keepMyFarmsOnly(database, userId);
-  if (!farmIds) {
+  const farms = await keepMyFarmsOnly(database, userId);
+  if (!farms) {
     return { ok: false, error: "stopped" };
   }
-  for (const farmId of farmIds) {
-    for (const feed of feedsOfFarm(farmId)) {
+  for (const farm of farms) {
+    for (const feed of feedsOfFarm(farm.id, farm.isOwner)) {
       const pulled = await pullFeed(database, fetchPage, userId, feed, options);
       if (!pulled.ok) {
         return pulled;

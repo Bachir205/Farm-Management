@@ -260,6 +260,19 @@ describe("the account the database belongs to", () => {
     }
     return counts;
   };
+  // Every table of the phone with no row in it, but for the rows said here.
+  const empty = async (database, but = {}) => ({ ...Object.fromEntries(Object.keys(await countRows(database)).map((name) => [name, 0])), ...but });
+  // One row in every table that holds rows of the server: an animal, a weight
+  // and a price too, which the next person on this phone must never find.
+  const fillEveryMirroredTable = async (database) => {
+    for (const table of mirroredTables) {
+      const columns = (await database.all("select name, type from pragma_table_info(?)", [table])).filter((column) => !localColumns.includes(column.name));
+      await database.run(
+        `insert into ${table} (${columns.map((column) => column.name).join(", ")}) values (${columns.map(() => "?").join(", ")})`,
+        columns.map((column) => (column.type === "TEXT" ? `a ${column.name}` : 1)),
+      );
+    }
+  };
 
   test("a new database becomes the first account's, and stays theirs", async () => {
     const database = await openApp();
@@ -277,28 +290,34 @@ describe("the account the database belongs to", () => {
   test("another account finds nothing of the one before", async () => {
     const database = await openApp();
     await claimFor(database, awa);
-    await database.run(insertFarm, farmRow);
-    await database.run("insert into farm_members (farm_id, user_id, role, created_at) values (?, ?, ?, ?)", ["farm-1", awa, "owner", farmRow[3]]);
+    await fillEveryMirroredTable(database);
     await database.run("insert into sync_cursors (table_name, scope_column, scope_value, pulled_at) values (?, ?, ?, ?)", ["farms", "id", "farm-1", farmRow[3]]);
+    const before = await countRows(database);
+    assert.ok(
+      mirroredTables.every((table) => before[table] === 1) && before.sync_cursors === 1,
+      "every table held a row: the owner's animals and their prices too",
+    );
     const heard = [];
     database.onChange(["farms"], () => heard.push("farms"));
+    database.onChange(["sheep_prices"], () => heard.push("sheep_prices"));
 
     await claimFor(database, moussa);
 
     assert.equal(await belongsTo(database, moussa), true);
-    assert.deepEqual(await countRows(database), { farm_members: 0, farms: 0, local_meta: 1, sync_cursors: 0 });
-    assert.deepEqual(heard, ["farms"], "the screens are told");
+    assert.deepEqual(await countRows(database), await empty(database, { local_meta: 1 }));
+    assert.deepEqual(heard.sort(), ["farms", "sheep_prices"], "the screens are told");
   });
 
   test("signing out leaves nothing, in any table", async () => {
     const database = await openApp();
     await claimFor(database, awa);
-    await database.run(insertFarm, farmRow);
+    await fillEveryMirroredTable(database);
 
     await forgetAccount(database);
 
     assert.equal(await belongsTo(database, awa), false);
-    assert.deepEqual(await countRows(database), { farm_members: 0, farms: 0, local_meta: 0, sync_cursors: 0 });
+    assert.deepEqual(await countRows(database), await empty(database));
+    assert.ok(Object.keys(await countRows(database)).length >= mirroredTables.length + 2, "every table was looked at");
     assert.equal(await readSchemaVersion(database), localSchema.length, "the tables themselves stay");
   });
 });
@@ -402,21 +421,21 @@ const localTypeOf = {
   numeric: "REAL",
   float4: "REAL",
   float8: "REAL",
+  // A choice among a few words, kept as the server's own word.
+  sheep_sex: "TEXT",
+  sheep_status: "TEXT",
 };
 
 // Tables of the server that the phone does not hold, and why. A new table of
 // the server goes into the phone's schema or into this list.
 const notOnThePhone = {
   farm_invites: "an invitation is made and used with a connection",
-  sheep: "arrives with the animals",
-  sheep_weight_records: "arrives with the animals",
-  sheep_prices: "arrives with the animals, and only on the owner's phone",
 };
 
 // The fingerprint of each step that has left this PC. A step that phones have
 // run is never edited: add a new step instead. Add the fingerprint of a new
 // step here when it is committed (the failing check prints it).
-const releasedSteps = ["f6d6f5e9ac35", "142298550f5a", "12c5b5dc7803"];
+const releasedSteps = ["f6d6f5e9ac35", "142298550f5a", "12c5b5dc7803", "f25472594bfa"];
 
 const fingerprint = (step) => createHash("sha256").update(step.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 12);
 

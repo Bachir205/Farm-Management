@@ -12,7 +12,7 @@ import { createLocalDatabase } from "../../lib/db/local-database.ts";
 import { migrate } from "../../lib/db/migrate.ts";
 import { localSchema } from "../../lib/db/schema.ts";
 import { openNodeDatabase } from "../../lib/db/testing/node-sqlite.mjs";
-import { countWaiting } from "../../lib/sync/local-changes.ts";
+import { addRow, countWaiting } from "../../lib/sync/local-changes.ts";
 import { pullAccount } from "../../lib/sync/pull.ts";
 import { syncAccount } from "../../lib/sync/sync.ts";
 import { changesFor, newServer, pagesFor, phoneRows, serverRows } from "../../lib/sync/testing/phone-and-server.mjs";
@@ -132,7 +132,11 @@ describe("the farm the app opens on", () => {
       if (feed.table === "farms") {
         return { ok: true, rows: farms.filter((farm) => farm.id === feed.scope.value) };
       }
-      return { ok: true, rows: memberships.filter((membership) => membership[feed.scope.column] === feed.scope.value) };
+      if (feed.table === "farm_members") {
+        return { ok: true, rows: memberships.filter((membership) => membership[feed.scope.column] === feed.scope.value) };
+      }
+      // These farms have no animals yet.
+      return { ok: true, rows: [] };
     };
   const isTheirMemberships = (feed) => feed.table === "farm_members" && feed.scope.column === "user_id";
 
@@ -289,6 +293,58 @@ describe("a farm created on this phone", () => {
     await addMember(database, { farmId: baobab, userId: moussa, role: "worker", name: "Moussa", joined: 2 });
     assert.equal(await discardRefusedFarm(database, baobab, awa), false);
     assert.equal((await readMembers(database, baobab)).length, 2);
+  });
+
+  test("what was entered in a refused farm goes with it, unless the server knows any of it", async () => {
+    const ewe = "5eeb0000-0000-4000-8000-000000000001";
+    const itsAnimals = ["sheep", "sheep_weight_records", "sheep_prices"];
+    const rowsOf = async (database) => {
+      const counts = {};
+      for (const table of itsAnimals) {
+        counts[table] = (await database.first(`select count(*) as rows from ${table}`)).rows;
+      }
+      return counts;
+    };
+    // The owner went on working in the farm before the server said no: an animal, its weight, its price.
+    const enterAnAnimal = (database) =>
+      database.inOneTransaction(async (transaction) => {
+        await addRow(transaction, "sheep", { id: ewe, farm_id: baobab, tag_number: "0231", sex: "female", status: "alive", created_at: noon, deleted_at: null });
+        await addRow(transaction, "sheep_weight_records", {
+          id: "5eeb0000-0000-4000-8000-0000000000aa",
+          farm_id: baobab,
+          sheep_id: ewe,
+          measured_on: "2026-12-13",
+          weight_kg: 54,
+          created_at: noon,
+          deleted_at: null,
+        });
+        await addRow(transaction, "sheep_prices", { sheep_id: ewe, farm_id: baobab, purchase_price: 350000, created_at: noon, deleted_at: null });
+      });
+
+    const database = await refusedCreation();
+    await enterAnAnimal(database);
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 3, refused: 1 });
+    const heard = Object.fromEntries(itsAnimals.map((table) => [table, 0]));
+    for (const table of itsAnimals) {
+      database.onChange([table], () => {
+        heard[table] += 1;
+      });
+    }
+
+    assert.equal(await discardRefusedFarm(database, baobab, awa), true);
+
+    assert.deepEqual(await rowsOf(database), { sheep: 0, sheep_weight_records: 0, sheep_prices: 0 }, "none of it could ever have been sent");
+    assert.deepEqual(heard, { sheep: 1, sheep_weight_records: 1, sheep_prices: 1 }, "the screens that showed it are told");
+    assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: true });
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 0, refused: 0 });
+
+    // An animal the server has given a moment to: then the server knows this farm, whatever the phone believes.
+    const known = await refusedCreation();
+    await enterAnAnimal(known);
+    await known.run("update sheep set updated_at = '2026-12-13T00:00:00+00:00', local_state = 'synced'");
+    assert.equal(await discardRefusedFarm(known, baobab, awa), false);
+    assert.deepEqual(await rowsOf(known), { sheep: 1, sheep_weight_records: 1, sheep_prices: 1 }, "nothing is touched");
+    assert.equal((await readMyFarms(known, awa)).farm.id, baobab);
   });
 
   test("if removing the farm fails, its membership and its place are kept too", async () => {
