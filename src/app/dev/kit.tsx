@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 
 import { QuickAddPanel } from "@/features/shell/quick-add-sheet";
+import type { DateParts } from "@/lib/calendar-date";
 import colors from "@/lib/theme/colors.json";
 import {
   ActionBar,
@@ -14,7 +15,10 @@ import {
   Card,
   Checkbox,
   Chip,
+  DateField,
   EmptyState,
+  FieldGroup,
+  FilterChips,
   Icon,
   IconButton,
   iconNames,
@@ -26,6 +30,7 @@ import {
   StatCard,
   Tabs,
   TextField,
+  Thumb,
   Tile,
 } from "@/lib/ui";
 
@@ -48,6 +53,10 @@ export default function KitScreen() {
   const [section, setSection] = useState<"overview" | "health" | "breeding" | "family">("overview");
   const [tagNumber, setTagNumber] = useState("0313");
   const [name, setName] = useState("");
+  const [group, setGroup] = useState<"all" | "ewes" | "rams" | "lambs" | "pregnant">("all");
+  const [birthDate, setBirthDate] = useState<DateParts>({ day: "14", month: "6", year: "2026" });
+  const [otherDate, setOtherDate] = useState<DateParts>({ day: "31", month: "6", year: "" });
+  const [sex, setSex] = useState<"none" | "female" | "male">("none");
 
   if (!__DEV__) {
     return <Redirect href="/" />;
@@ -135,6 +144,48 @@ export default function KitScreen() {
             title="Family"
             description="Sire #0108 · Dam #0094"
             trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+          />
+        </Section>
+
+        <Section title="Rows of animals: a long name gives way first, then a phone cuts the tag number at its start">
+          <Row
+            leading={<Thumb icon="sheep" />}
+            title="#0231"
+            titleEnd="· Awa"
+            shortenTitleAtStart
+            description="Ewe · 2 y 3 m"
+            trailing={<AppText variant="strong">54 kg</AppText>}
+          />
+          <Row
+            leading={<Thumb icon="sheep" />}
+            title="#SN-2024-0231"
+            titleEnd="· Coumba Ndiaye Diallo"
+            shortenTitleAtStart
+            description="Brebis · 2 a 3 m"
+            trailing={<AppText variant="strong">54,5 kg</AppText>}
+          />
+          <Row
+            leading={<Thumb icon="sheep" />}
+            title="#SN-2024-0000-0000-0000-0231"
+            titleEnd="· Awa"
+            shortenTitleAtStart
+            description="Ewe · 4 y"
+            trailing={<AppText variant="strong">61 kg</AppText>}
+          />
+        </Section>
+
+        <Section title="Filter chips">
+          <FilterChips
+            accessibilityLabel="Group"
+            value={group}
+            onChange={setGroup}
+            filters={[
+              { value: "all", label: "Tous", count: 48 },
+              { value: "ewes", label: "Brebis", count: 29 },
+              { value: "rams", label: "Béliers", count: 7 },
+              { value: "lambs", label: "Agneaux", count: 12 },
+              { value: "pregnant", label: "Gestantes", count: 5 },
+            ]}
           />
         </Section>
 
@@ -239,6 +290,27 @@ export default function KitScreen() {
           <TextField variant="code" label="Invitation code" labelHidden value="7F3A9C21B0" editable={false} />
         </Section>
 
+        <Section title="Date typed in three parts, and a label around another control">
+          <DateField label="Birth date" optional value={birthDate} onChange={setBirthDate} />
+          <DateField
+            label="Date de naissance"
+            value={otherDate}
+            onChange={setOtherDate}
+            error="Cette date n'existe pas. Saisissez le jour, le mois et les 4 chiffres de l'année."
+          />
+          <FieldGroup label="Sex" error={sex === "none" ? "Choose ewe or ram." : undefined}>
+            <SegmentedControl
+              accessibilityLabel="Sex"
+              value={sex}
+              onChange={setSex}
+              segments={[
+                { value: "female", label: "Ewe", icon: "female" },
+                { value: "male", label: "Ram", icon: "male" },
+              ]}
+            />
+          </FieldGroup>
+        </Section>
+
         <Section title="Buttons">
           <Button label="Record a vaccination" icon="plus" />
           <View className="flex-row gap-2.5">
@@ -272,6 +344,11 @@ export default function KitScreen() {
           <Card>
             <EmptyState icon="sheep" title="Add your first sheep" text="Enter the tag number yourself or scan the ear tag.">
               <Button icon="plus" label="Add a sheep" />
+            </EmptyState>
+          </Card>
+          <Card>
+            <EmptyState title="No animal found" text="Check the tag number or the name you typed.">
+              <Button variant="soft" label="Show all animals" />
             </EmptyState>
           </Card>
         </Section>

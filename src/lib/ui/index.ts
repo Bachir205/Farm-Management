@@ -6,7 +6,10 @@ export { Button, type ButtonProps } from "./button";
 export { Card, type CardProps } from "./card";
 export { Checkbox } from "./checkbox";
 export { Chip, type ChipProps } from "./chip";
+export { DateField, type DateFieldProps } from "./date-field";
 export { EmptyState, type EmptyStateProps } from "./empty-state";
+export { FieldGroup, type FieldGroupProps } from "./field-group";
+export { FilterChips, type FilterChip, type FilterChipsProps } from "./filter-chips";
 export { AboveKeyboard, BroughtIntoView, FormScrollView, type FormScrollViewProps } from "./form-scroll-view";
 export { Icon, type IconProps } from "./icon";
 export { IconButton, type IconButtonProps } from "./icon-button";
@@ -19,5 +22,6 @@ export { SegmentedControl, type Segment, type SegmentedControlProps } from "./se
 export { StatCard, type StatCardProps } from "./stat-card";
 export { Tabs, type TabItem, type TabsProps } from "./tabs";
 export { TextField, type TextFieldInput, type TextFieldProps } from "./text-field";
+export { Thumb, type ThumbProps } from "./thumb";
 export { Tile, type TileProps } from "./tile";
 export { type Tone } from "./tones";
