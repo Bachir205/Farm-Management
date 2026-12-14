@@ -19,11 +19,15 @@ import {
   createSheep,
   flockTables,
   hasSheep,
+  highestPrice,
   longestSheepText,
   longestTag,
+  profileTables,
+  putBackInFlock,
   readFlock,
   readSheepEntry,
   readSheepProfile,
+  recordLeaving,
   removeSheep,
   searchFlock,
   searchWords,
@@ -83,13 +87,14 @@ describe("tag numbers in order", () => {
 });
 
 describe("the flock of a farm", () => {
-  test("is the animals that are alive and were not deleted, by tag number, each with its last weight", async () => {
+  test("is every animal that was not deleted, by tag number, each with its last weight and what became of it", async () => {
     const database = await phoneWithFarm();
     const awaTheEwe = await fromServer(database, { tag_number: "0231", name: "Awa", birth_date: "2024-09-14" });
     const samba = await fromServer(database, { tag_number: "0150", name: "Samba", sex: "male" });
     await fromServer(database, { tag_number: "9", birth_date: "2026-06-14" });
-    await fromServer(database, { tag_number: "0400", status: "sold" });
-    await fromServer(database, { tag_number: "0401", status: "dead" });
+    const sold = await fromServer(database, { tag_number: "0400", status: "sold", sale_date: "2026-10-01", sex: "male" });
+    // The day of a death that nobody noted.
+    const dead = await fromServer(database, { tag_number: "0401", status: "dead" });
     await fromServer(database, { tag_number: "0402", deleted_at: noon });
     await fromServer(database, { tag_number: "0500", farm_id: niayes });
     await weigh(database, awaTheEwe, "2026-11-02", 52.4);
@@ -99,10 +104,13 @@ describe("the flock of a farm", () => {
     await weigh(database, samba, "2026-12-01", 95, { created_at: "2026-12-01T08:00:00+00:00" });
     await weigh(database, samba, "2026-12-01", 96.5, { created_at: "2026-12-01T09:00:00+00:00" });
 
+    const alive = { status: "alive", leftOn: null, refused: null };
     assert.deepEqual(await readFlock(database, baobab), [
-      { id: (await database.first("select id from sheep where tag_number = '9'")).id, tag: "9", name: null, sex: "female", birthDay: "2026-06-14", lastWeightKg: null, refused: null },
-      { id: samba, tag: "0150", name: "Samba", sex: "male", birthDay: null, lastWeightKg: 96.5, refused: null },
-      { id: awaTheEwe, tag: "0231", name: "Awa", sex: "female", birthDay: "2024-09-14", lastWeightKg: 54, refused: null },
+      { id: (await database.first("select id from sheep where tag_number = '9'")).id, tag: "9", name: null, sex: "female", birthDay: "2026-06-14", lastWeightKg: null, ...alive },
+      { id: samba, tag: "0150", name: "Samba", sex: "male", birthDay: null, lastWeightKg: 96.5, ...alive },
+      { id: awaTheEwe, tag: "0231", name: "Awa", sex: "female", birthDay: "2024-09-14", lastWeightKg: 54, ...alive },
+      { id: sold, tag: "0400", name: null, sex: "male", birthDay: null, lastWeightKg: null, status: "sold", leftOn: "2026-10-01", refused: null },
+      { id: dead, tag: "0401", name: null, sex: "female", birthDay: null, lastWeightKg: null, status: "dead", leftOn: null, refused: null },
     ]);
     assert.deepEqual(tags(await readFlock(database, niayes)), ["0500"]);
     assert.deepEqual(await readFlock(database, "no-such-farm"), []);
@@ -126,7 +134,7 @@ describe("the flock of a farm", () => {
     // Deleted here for no reason the screen has words for, and one that was sold meanwhile.
     await fromServer(database, { tag_number: "0907", deleted_at: noon, local_state: "refused", local_changes: JSON.stringify({ deleted_at: null }), local_error: null });
     await fromServer(database, { tag_number: "0908", status: "sold", local_state: "refused", local_error: null });
-    // Deleted for good, and sold: neither is in the flock.
+    // Deleted for good: not in the list. Sold: in it, among the animals that are gone.
     await fromServer(database, { tag_number: "0909", deleted_at: noon });
     await fromServer(database, { tag_number: "0910", status: "sold" });
 
@@ -150,6 +158,7 @@ describe("the flock of a farm", () => {
         "0907 other, a change, deleted here",
         "0908 other, a change",
         "0100 fine",
+        "0910 fine",
       ],
       "whatever the server refused is in the list, also when it was to delete the animal",
     );
@@ -158,7 +167,7 @@ describe("the flock of a farm", () => {
   });
 
   test("what an animal is called at its age, and how the groups are counted", () => {
-    const animal = (sex, birthDay) => ({ id: nextId(), tag: "1", name: null, sex, birthDay, lastWeightKg: null, refused: null });
+    const animal = (sex, birthDay, status = "alive") => ({ id: nextId(), tag: "1", name: null, sex, birthDay, lastWeightKg: null, status, leftOn: null, refused: null });
     assert.deepEqual(stageOf(animal("female", "2024-09-14"), today), { stage: "ewe", age: { years: 2, months: 2, days: 820 } });
     assert.equal(stageOf(animal("male", "2023-01-01"), today).stage, "ram");
     assert.equal(stageOf(animal("female", "2026-06-14"), today).stage, "eweLamb");
@@ -173,14 +182,24 @@ describe("the flock of a farm", () => {
       animal("male", "2023-01-01"),
       animal("female", "2026-06-14"),
       animal("male", "2026-11-30"),
+      // Sold and dead: beside the flock, in no group of it, whatever their age.
+      animal("male", "2023-01-01", "sold"),
+      animal("female", "2026-06-14", "dead"),
     ];
-    assert.deepEqual(countFlock(flock, today), { all: 5, ewes: 2, rams: 1, lambs: 2 });
-    assert.deepEqual(countFlock([], today), { all: 0, ewes: 0, rams: 0, lambs: 0 });
+    assert.deepEqual(countFlock(flock, today), { all: 5, ewes: 2, rams: 1, lambs: 2, gone: 2 });
+    assert.deepEqual(countFlock([], today), { all: 0, ewes: 0, rams: 0, lambs: 0, gone: 0 });
   });
 
   test("the search finds a tag number or a name, whatever the capitals, the accents and the #", () => {
-    const animal = (tag, name, sex = "female", birthDay = null) => ({ id: nextId(), tag, name, sex, birthDay, lastWeightKg: null, refused: null });
-    const flock = [animal("0231", "Awa"), animal("0150", "Samba", "male"), animal("0302", null, "female", "2026-06-14"), animal("SN-0231", "Bébé", "male", "2026-10-01")];
+    const animal = (tag, name, sex = "female", birthDay = null, status = "alive") => ({ id: nextId(), tag, name, sex, birthDay, lastWeightKg: null, status, leftOn: null, refused: null });
+    const flock = [
+      animal("0231", "Awa"),
+      animal("0150", "Samba", "male"),
+      animal("0302", null, "female", "2026-06-14"),
+      animal("SN-0231", "Bébé", "male", "2026-10-01"),
+      animal("0099", "Modou", "male", null, "sold"),
+      animal("0231-B", "Awa la vieille", "female", "2026-06-14", "dead"),
+    ];
     const found = (typed, filter = "all") => tags(searchFlock(flock, filter, typed, today));
 
     assert.deepEqual(found(""), ["0231", "0150", "0302", "SN-0231"], "nothing typed: everyone, in the order given");
@@ -197,6 +216,10 @@ describe("the flock of a farm", () => {
     assert.deepEqual(found("", "rams"), ["0150"]);
     assert.deepEqual(found("", "lambs"), ["0302", "SN-0231"]);
     assert.deepEqual(found("0231", "lambs"), ["SN-0231"], "the group and what was typed, together");
+    assert.deepEqual(found("", "gone"), ["0099", "0231-B"], "those that were sold or died have their own choice");
+    assert.deepEqual(found("awa", "gone"), ["0231-B"], "which is searched like the others");
+    assert.deepEqual(found("modou"), [], "and they are in no other, the flock included");
+    assert.deepEqual(found("", "lambs"), ["0302", "SN-0231"], "a lamb that died is not a lamb of the flock");
     assert.equal(searchWords("  #SN  0231 Bébé "), "sn 0231 bebe");
   });
 });
@@ -213,7 +236,7 @@ describe("an animal entered on the phone", () => {
     assert.deepEqual(await createSheep(database, entered({ id, tag: "  0231 ", name: " Awa ", breed: "Ladoum", birthDay: "2024-09-14" })), { ok: true });
 
     assert.deepEqual(await readFlock(database, baobab), [
-      { id, tag: "0231", name: "Awa", sex: "female", birthDay: "2024-09-14", lastWeightKg: null, refused: null },
+      { id, tag: "0231", name: "Awa", sex: "female", birthDay: "2024-09-14", lastWeightKg: null, status: "alive", leftOn: null, refused: null },
     ]);
     assert.deepEqual(
       await database.first("select farm_id, tag_number, name, breed, sex, birth_date, status, created_at, updated_at, deleted_at, local_state, local_revision from sheep"),
@@ -310,6 +333,8 @@ describe("the profile of an animal", () => {
       breed: "Ladoum",
       birthDay: "2024-09-14",
       status: "alive",
+      leftOn: null,
+      salePrice: null,
       lastWeight: { kilograms: 54.5, day: "2026-12-01" },
       refused: null,
     });
@@ -321,6 +346,8 @@ describe("the profile of an animal", () => {
       breed: null,
       birthDay: null,
       status: "alive",
+      leftOn: null,
+      salePrice: null,
       lastWeight: { kilograms: 96.5, day: "2026-12-01" },
       refused: null,
     });
@@ -424,6 +451,206 @@ describe("an animal entered by mistake", () => {
   });
 });
 
+describe("an animal that leaves the flock", () => {
+  const sheepRow = (database, sheepId) => database.first("select status, sale_date, death_date, local_state, local_changes from sheep where id = ?", [sheepId]);
+  const priceRow = (database, sheepId) =>
+    database.first("select farm_id, purchase_price, sale_price, created_at, updated_at, deleted_at, local_state, local_changes from sheep_prices where sheep_id = ?", [sheepId]);
+  // A row of prices as the server gave it to the owner's phone.
+  const priced = (database, sheepId, values) =>
+    database.run("insert into sheep_prices (sheep_id, farm_id, purchase_price, sale_price, created_at, updated_at) values (?, ?, ?, ?, ?, ?)", [
+      sheepId,
+      baobab,
+      values.purchase_price ?? null,
+      values.sale_price ?? null,
+      noon,
+      noon,
+    ]);
+
+  test("sold by the owner: it leaves the flock at once with its day, and its price is a row of its own", async () => {
+    const database = await phoneWithFarm();
+    const ram = await fromServer(database, { tag_number: "0150", sex: "male", birth_date: "2023-11-02" });
+    await fromServer(database, { tag_number: "0231" });
+    let told = 0;
+    database.onChange(profileTables, () => {
+      told += 1;
+    });
+
+    assert.deepEqual(await recordLeaving(database, baobab, ram, { kind: "sold", day: "2026-12-10", salePrice: 85000 }, noon), { ok: true });
+
+    const flock = await readFlock(database, baobab);
+    assert.deepEqual(tags(searchFlock(flock, "all", "", today)), ["0231"], "it is no longer in the flock");
+    assert.deepEqual(
+      searchFlock(flock, "gone", "", today).map((animal) => [animal.tag, animal.status, animal.leftOn]),
+      [["0150", "sold", "2026-12-10"]],
+      "it is among the animals that are gone, with its day",
+    );
+    assert.deepEqual(countFlock(flock, today), { all: 1, ewes: 1, rams: 0, lambs: 0, gone: 1 });
+    assert.deepEqual(await sheepRow(database, ram), {
+      status: "sold",
+      sale_date: "2026-12-10",
+      death_date: null,
+      local_state: "pending",
+      local_changes: JSON.stringify({ status: "alive", sale_date: null }),
+    });
+    assert.deepEqual(await priceRow(database, ram), {
+      farm_id: baobab,
+      purchase_price: null,
+      sale_price: 85000,
+      created_at: noon,
+      updated_at: null,
+      deleted_at: null,
+      local_state: "pending",
+      local_changes: null,
+    });
+    assert.equal(told, 1, "the screens are told once: the animal and its price are written as a whole");
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 2, refused: 0 });
+    const profile = await readSheepProfile(database, baobab, ram);
+    assert.deepEqual([profile.status, profile.leftOn, profile.salePrice], ["sold", "2026-12-10", 85000]);
+
+    assert.deepEqual(await recordLeaving(database, baobab, ram, { kind: "sold", day: "2026-12-10", salePrice: 85000 }), { ok: true });
+    assert.equal(told, 1, "saying the same again changes nothing");
+    assert.deepEqual([...profileTables], ["sheep", "sheep_weight_records", "sheep_prices"], "a profile is read again when a price changes");
+  });
+
+  test("dead: the day of its death, and nothing about a price", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await fromServer(database, { tag_number: "0231", birth_date: "2024-09-14" });
+
+    assert.deepEqual(await recordLeaving(database, baobab, ewe, { kind: "dead", day: "2026-12-01", salePrice: 85000 }), { ok: true });
+
+    assert.deepEqual(await sheepRow(database, ewe), {
+      status: "dead",
+      sale_date: null,
+      death_date: "2026-12-01",
+      local_state: "pending",
+      local_changes: JSON.stringify({ status: "alive", death_date: null }),
+    });
+    assert.equal(await priceRow(database, ewe), null, "an animal that died was not sold: no row is made to hold no price");
+    const profile = await readSheepProfile(database, baobab, ewe);
+    assert.deepEqual([profile.status, profile.leftOn, profile.salePrice], ["dead", "2026-12-01", null]);
+    assert.equal((await readFlock(database, baobab))[0].leftOn, "2026-12-01");
+  });
+
+  test("corrected from sold to dead: the day changes place and the price of the sale goes", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await fromServer(database, { tag_number: "0231", status: "sold", sale_date: "2026-10-01" });
+    await priced(database, ewe, { purchase_price: 40000, sale_price: 85000 });
+
+    assert.deepEqual(await recordLeaving(database, baobab, ewe, { kind: "dead", day: "2026-10-03", salePrice: null }), { ok: true });
+
+    assert.deepEqual(await sheepRow(database, ewe), {
+      status: "dead",
+      sale_date: null,
+      death_date: "2026-10-03",
+      local_state: "pending",
+      local_changes: JSON.stringify({ status: "sold", sale_date: "2026-10-01", death_date: null }),
+    });
+    const price = await priceRow(database, ewe);
+    assert.deepEqual([price.purchase_price, price.sale_price, price.local_state, price.local_changes], [40000, null, "pending", JSON.stringify({ sale_price: 85000 })], "what it cost stays");
+  });
+
+  test("only the price is corrected: the animal itself does not wait", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await fromServer(database, { tag_number: "0231", status: "sold", sale_date: "2026-10-01" });
+    await priced(database, ewe, { sale_price: 85000 });
+
+    assert.deepEqual(await recordLeaving(database, baobab, ewe, { kind: "sold", day: "2026-10-01", salePrice: 90000 }), { ok: true });
+
+    assert.equal((await sheepRow(database, ewe)).local_state, "synced");
+    const price = await priceRow(database, ewe);
+    assert.deepEqual([price.sale_price, price.local_state, price.local_changes], [90000, "pending", JSON.stringify({ sale_price: 85000 })]);
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 1, refused: 0 });
+
+    // A price that is not known is said as nothing, not as zero.
+    assert.deepEqual(await recordLeaving(database, baobab, ewe, { kind: "sold", day: "2026-10-01", salePrice: null }), { ok: true });
+    assert.equal((await priceRow(database, ewe)).sale_price, null);
+    assert.equal((await readSheepProfile(database, baobab, ewe)).salePrice, null);
+    assert.deepEqual(await recordLeaving(database, baobab, ewe, { kind: "sold", day: "2026-10-01", salePrice: 0 }), { ok: true }, "an animal given away was sold for nothing");
+    assert.equal((await readSheepProfile(database, baobab, ewe)).salePrice, 0);
+  });
+
+  test("a worker records it without a word about the price", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await fromServer(database, { tag_number: "0231" });
+    const other = await fromServer(database, { tag_number: "0232", status: "sold", sale_date: "2026-10-01" });
+    // Never on a worker's phone, but there to show that it would be left alone.
+    await priced(database, other, { sale_price: 85000 });
+
+    assert.deepEqual(await recordLeaving(database, baobab, ewe, { kind: "sold", day: "2026-12-10" }), { ok: true });
+    assert.equal(await priceRow(database, ewe), null, "no row of prices is made");
+    assert.deepEqual(await recordLeaving(database, baobab, other, { kind: "dead", day: "2026-10-02" }), { ok: true });
+    const price = await priceRow(database, other);
+    assert.deepEqual([price.sale_price, price.local_state], [85000, "synced"], "and one that is there is left as it is");
+    assert.equal((await readSheepProfile(database, baobab, other)).salePrice, null, "a price is only shown of an animal that was sold");
+  });
+
+  test("the day cannot be before its birth, and what the screen checks first is refused loudly", async () => {
+    const database = await phoneWithFarm();
+    const lamb = await fromServer(database, { tag_number: "0302", birth_date: "2026-06-14" });
+    const unknownBirth = await fromServer(database, { tag_number: "0303" });
+
+    assert.deepEqual(await recordLeaving(database, baobab, lamb, { kind: "dead", day: "2026-06-13", salePrice: null }), { ok: false, error: "dayBeforeBirth" });
+    assert.deepEqual(await recordLeaving(database, baobab, lamb, { kind: "dead", day: "2026-06-14" }), { ok: true }, "the day it was born is not before its birth");
+    assert.deepEqual(await recordLeaving(database, baobab, unknownBirth, { kind: "sold", day: "2001-01-01" }), { ok: true }, "nothing to compare with when the birth is not known");
+
+    const ewe = await fromServer(database, { tag_number: "0231" });
+    await assert.rejects(recordLeaving(database, baobab, ewe, { kind: "alive", day: "2026-12-10" }), /sold or dead/);
+    for (const day of ["2026-02-31", "10/12/2026", ""]) {
+      await assert.rejects(recordLeaving(database, baobab, ewe, { kind: "sold", day }), /not a day of the calendar/, day);
+    }
+    for (const salePrice of [-1, 85000.5, highestPrice + 1, Number.NaN]) {
+      await assert.rejects(recordLeaving(database, baobab, ewe, { kind: "sold", day: "2026-12-10", salePrice }), /whole number from 0/, String(salePrice));
+    }
+    assert.equal((await sheepRow(database, ewe)).status, "alive", "nothing was written");
+    assert.deepEqual(await recordLeaving(database, baobab, ewe, { kind: "sold", day: "2026-12-10", salePrice: highestPrice }), { ok: true });
+  });
+
+  test("nothing is recorded for another farm, a deleted animal or one the phone does not have", async () => {
+    const database = await phoneWithFarm();
+    const mine = await fromServer(database, { tag_number: "0231" });
+    const deleted = await fromServer(database, { tag_number: "0402", deleted_at: noon });
+    const leaving = { kind: "sold", day: "2026-12-10", salePrice: 1000 };
+
+    assert.deepEqual(await recordLeaving(database, niayes, mine, leaving), { ok: false, error: "notHere" });
+    assert.deepEqual(await recordLeaving(database, baobab, deleted, leaving), { ok: false, error: "notHere" });
+    assert.deepEqual(await recordLeaving(database, baobab, "no-such-animal", leaving), { ok: false, error: "notHere" });
+    assert.deepEqual(await putBackInFlock(database, niayes, mine, { clearSalePrice: true }), { ok: false, error: "notHere" });
+    assert.deepEqual(await putBackInFlock(database, baobab, "no-such-animal", { clearSalePrice: true }), { ok: false, error: "notHere" });
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 0, refused: 0 });
+    assert.equal((await database.first("select count(*) as rows from sheep_prices")).rows, 0);
+  });
+
+  test("put back in the flock: alive again, its days emptied, and the price of the sale that was not one taken back", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await fromServer(database, { tag_number: "0231", status: "sold", sale_date: "2026-10-01" });
+    await priced(database, ewe, { purchase_price: 40000, sale_price: 85000 });
+    const died = await fromServer(database, { tag_number: "0232", status: "dead", death_date: "2026-11-20" });
+
+    assert.deepEqual(await putBackInFlock(database, baobab, ewe, { clearSalePrice: true }), { ok: true });
+    assert.deepEqual(await putBackInFlock(database, baobab, died, { clearSalePrice: true }), { ok: true });
+
+    assert.deepEqual(await sheepRow(database, ewe), {
+      status: "alive",
+      sale_date: null,
+      death_date: null,
+      local_state: "pending",
+      local_changes: JSON.stringify({ status: "sold", sale_date: "2026-10-01" }),
+    });
+    const price = await priceRow(database, ewe);
+    assert.deepEqual([price.purchase_price, price.sale_price, price.local_state], [40000, null, "pending"]);
+    assert.equal(await priceRow(database, died), null);
+    const flock = await readFlock(database, baobab);
+    assert.deepEqual(tags(searchFlock(flock, "all", "", today)), ["0231", "0232"]);
+    assert.deepEqual(searchFlock(flock, "gone", "", today), []);
+
+    // A worker puts an animal back: the price, which their phone does not hold, is left alone.
+    const again = await fromServer(database, { tag_number: "0233", status: "sold", sale_date: "2026-10-01" });
+    await priced(database, again, { sale_price: 70000 });
+    assert.deepEqual(await putBackInFlock(database, baobab, again, { clearSalePrice: false }), { ok: true });
+    assert.deepEqual([(await priceRow(database, again)).sale_price, (await priceRow(database, again)).local_state], [70000, "synced"]);
+  });
+});
+
 describe("with the server", () => {
   // The farm of userA with a worker (userB) on a real server, and the owner's phone with everything read.
   async function ownersPhone() {
@@ -450,7 +677,7 @@ describe("with the server", () => {
       [id, farmId, "0231", "Awa", "Ladoum", "female", "2024-09-14", "alive"],
     );
     assert.deepEqual(await readFlock(database, farmId), [
-      { id, tag: "0231", name: "Awa", sex: "female", birthDay: "2024-09-14", lastWeightKg: null, refused: null },
+      { id, tag: "0231", name: "Awa", sex: "female", birthDay: "2024-09-14", lastWeightKg: null, status: "alive", leftOn: null, refused: null },
     ]);
     assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
     await server.close();
@@ -688,6 +915,119 @@ describe("with the server", () => {
     const [onServer] = await serverRows(server, "sheep", `id = '${entered}'`);
     assert.ok(onServer.deleted_at !== null);
     assert.deepEqual(await countWaiting(workersPhone, userB), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("sold with its price: the server has both, a worker's phone gets the sale without the price, and records what it sees", async () => {
+    const { server, database, farmId, calls } = await ownersPhone();
+    const ram = nextId();
+    await createSheep(database, enter(farmId, { id: ram, tag: "0150", sex: "male", birthDay: "2023-11-02" }));
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+
+    assert.deepEqual(await recordLeaving(database, farmId, ram, { kind: "sold", day: "2026-12-10", salePrice: 85000 }), { ok: true });
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+
+    const [soldOnServer] = await serverRows(server, "sheep", `id = '${ram}'`);
+    assert.deepEqual([soldOnServer.status, soldOnServer.sale_date, soldOnServer.death_date], ["sold", "2026-12-10", null]);
+    const [priceOnServer] = await serverRows(server, "sheep_prices");
+    assert.deepEqual([priceOnServer.sheep_id, priceOnServer.farm_id, priceOnServer.sale_price, priceOnServer.purchase_price], [ram, farmId, 85000, null]);
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    assert.equal((await readSheepProfile(database, farmId, ram)).salePrice, 85000, "the owner's phone keeps the price, now the server's");
+
+    // Moussa's phone: the sale and its day, and nothing of the price.
+    const workersPhone = await openPhone();
+    const workersCalls = { fetchPage: pagesFor(server, userB), sendChange: changesFor(server, userB) };
+    assert.deepEqual(await syncAccount(workersPhone, workersCalls, userB), { ok: true });
+    const seen = await readSheepProfile(workersPhone, farmId, ram);
+    assert.deepEqual([seen.status, seen.leftOn, seen.salePrice], ["sold", "2026-12-10", null]);
+    assert.equal((await workersPhone.first("select count(*) as rows from sheep_prices")).rows, 0);
+
+    // The buyer never came, and the ram died: Moussa corrects it, without a price to say.
+    assert.deepEqual(await recordLeaving(workersPhone, farmId, ram, { kind: "dead", day: "2026-12-12" }), { ok: true });
+    assert.deepEqual(await syncAccount(workersPhone, workersCalls, userB), { ok: true });
+    const [deadOnServer] = await serverRows(server, "sheep", `id = '${ram}'`);
+    assert.deepEqual([deadOnServer.status, deadOnServer.sale_date, deadOnServer.death_date], ["dead", null, "2026-12-12"]);
+    assert.equal((await serverRows(server, "sheep_prices"))[0].sale_price, 85000, "the price is the owner's to take back");
+    assert.deepEqual(await countWaiting(workersPhone, userB), { waiting: 0, refused: 0 });
+
+    // The owner's phone reads it, and no longer shows a price for an animal that was not sold.
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+    const corrected = await readSheepProfile(database, farmId, ram);
+    assert.deepEqual([corrected.status, corrected.leftOn, corrected.salePrice], ["dead", "2026-12-12", null]);
+    // Alive after all: the owner puts it back, and the price goes on the server too.
+    assert.deepEqual(await putBackInFlock(database, farmId, ram, { clearSalePrice: true }), { ok: true });
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+    const [aliveOnServer] = await serverRows(server, "sheep", `id = '${ram}'`);
+    assert.deepEqual([aliveOnServer.status, aliveOnServer.sale_date, aliveOnServer.death_date], ["alive", null, null]);
+    assert.equal((await serverRows(server, "sheep_prices"))[0].sale_price, null);
+    assert.deepEqual(tags(searchFlock(await readFlock(database, farmId), "all", "", today)), ["0150"]);
+    await server.close();
+  });
+
+  test("entered and sold before the phone had a connection, under a tag number another phone took: the price waits for the animal and goes with it once it is corrected", async () => {
+    const { server, database, farmId, calls } = await ownersPhone();
+    await addSheep(server, userB, farmId, { tag_number: "0231", name: "Entered by Moussa" });
+    const mine = nextId();
+    await createSheep(database, enter(farmId, { id: mine, name: "Awa" }));
+    assert.deepEqual(await recordLeaving(database, farmId, mine, { kind: "sold", day: "2026-12-10", salePrice: 50000 }), { ok: true });
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 2, refused: 0 });
+
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 2 }, "the server takes neither the animal nor a price for an animal it does not have");
+    assert.equal((await serverRows(server, "sheep_prices")).length, 0);
+    const refused = (await readFlock(database, farmId)).find((animal) => animal.id === mine);
+    assert.deepEqual([refused.status, refused.refused], ["sold", { reason: "tagTaken", isNew: true, removal: false }]);
+
+    assert.deepEqual(await correctSheep(database, farmId, mine, { tag: "0232", sex: "female", name: "Awa" }), { ok: true });
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 2, refused: 0 }, "corrected, the animal gets another try, and so does its price");
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+
+    const [onServer] = await serverRows(server, "sheep", `id = '${mine}'`);
+    assert.deepEqual([onServer.tag_number, onServer.status, onServer.sale_date], ["0232", "sold", "2026-12-10"]);
+    assert.deepEqual((await serverRows(server, "sheep_prices")).map((row) => [row.sheep_id, row.sale_price]), [[mine, 50000]]);
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("the same, given up: the price noted for an animal the server never had goes with it", async () => {
+    const { server, database, farmId, calls } = await ownersPhone();
+    await addSheep(server, userB, farmId, { tag_number: "0231" });
+    const mine = nextId();
+    await createSheep(database, enter(farmId, { id: mine }));
+    await recordLeaving(database, farmId, mine, { kind: "sold", day: "2026-12-10", salePrice: 50000 });
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 2 });
+
+    assert.equal(await undoSheepChange(database, mine), true);
+
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 }, "nothing is left that no screen could put right");
+    assert.equal((await database.first("select count(*) as rows from sheep_prices")).rows, 0);
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+    assert.equal((await serverRows(server, "sheep_prices")).length, 0);
+    await server.close();
+  });
+
+  test("giving up a change to an animal the server has leaves its price alone", async () => {
+    const { server, database, farmId, calls } = await ownersPhone();
+    const ram = nextId();
+    await createSheep(database, enter(farmId, { id: ram, tag: "0150", sex: "male" }));
+    await recordLeaving(database, farmId, ram, { kind: "sold", day: "2026-12-10" });
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+
+    // The price is noted afterwards. Before it is sent, a change to the animal is given up.
+    await recordLeaving(database, farmId, ram, { kind: "sold", day: "2026-12-10", salePrice: 85000 });
+    await correctSheep(database, farmId, ram, { tag: "0150", sex: "male", name: "Samba" });
+    assert.equal(await undoSheepChange(database, ram), true);
+
+    const profile = await readSheepProfile(database, farmId, ram);
+    assert.deepEqual([profile.name, profile.status, profile.salePrice], [null, "sold", 85000], "the animal is as the server has it, and the price is still there");
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 1, refused: 0 }, "the price still waits to be sent");
+    assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
+    assert.deepEqual(
+      (await serverRows(server, "sheep_prices")).map((row) => [row.sheep_id, row.sale_price]),
+      [[ram, 85000]],
+    );
     await server.close();
   });
 });

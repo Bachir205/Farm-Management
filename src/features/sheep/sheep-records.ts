@@ -2,15 +2,23 @@
 // person enters about them there. Like every "...-records.ts" file, this one is
 // run by the tests in Node on a real SQLite: it imports types with "import
 // type", and values from files named by their path with the ".ts" at the end.
-import type { LocalDatabase } from "@/lib/db/local-database";
+import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { ageOn, dayFromParts, partsOfDay, type Age } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
-import { addRow, changeRow, dropChanges } from "../../lib/sync/local-changes.ts";
+import { addRow, changeRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 
 export type SheepSex = "female" | "male";
+
+// What became of an animal. The flock is the animals that are alive.
+export type SheepStatus = "alive" | "sold" | "dead";
+
+const statusOf = (status: string): SheepStatus => (status === "sold" ? "sold" : status === "dead" ? "dead" : "alive");
+// The day an animal left the flock: the day of its sale or of its death, when it was noted.
+const leftOnOf = (row: { status: string; sale_date: string | null; death_date: string | null }): string | null =>
+  row.status === "sold" ? row.sale_date : row.status === "dead" ? row.death_date : null;
 
 // Why the server would not take what this phone said of an animal. "tagTaken":
 // another animal of the farm already has its tag number, entered on another
@@ -34,12 +42,17 @@ export type FlockAnimal = {
   birthDay: string | null;
   // The last weight noted for it, in kilograms.
   lastWeightKg: number | null;
+  status: SheepStatus;
+  // The day it was sold or died, in the server's words, when that is known.
+  leftOn: string | null;
   // Set when the server refused what this phone said of the animal.
   refused: RefusedSheep | null;
 };
 
 // The tables the flock depends on: read it again when one of them changes.
 export const flockTables = ["sheep", "sheep_weight_records"] as const;
+// The same for the profile of an animal, which also shows what it was sold for.
+export const profileTables = ["sheep", "sheep_weight_records", "sheep_prices"] as const;
 
 // The longest texts the form takes. The server has no rule of its own for them.
 export const longestTag = 20;
@@ -103,10 +116,12 @@ const refusalOf = (row: RefusalColumns): RefusedSheep | null =>
     ? { reason: reasonOf(row.local_error), isNew: isMadeHere(syncedTables.sheep, row), removal: row.deleted_at !== null }
     : null;
 
-// The flock of this farm: the animals that are alive and were not entered by
-// mistake, each with its last weight. The animals the server refused come
-// first, since they wait for someone, then the others by tag number. An animal
-// entered on this phone is there at once, before the server knows.
+// The animals of this farm that were not entered by mistake, each with its
+// last weight and what became of it: the flock is those that are alive, and
+// the ones that were sold or died are kept beside it (see searchFlock). The
+// animals the server refused come first, since they wait for someone, then the
+// others by tag number. An animal entered on this phone is there at once,
+// before the server knows.
 //
 // A refusal is in the list whatever it was about: an animal that was deleted
 // here, and that the server keeps, is still there to be put back.
@@ -118,15 +133,19 @@ export async function readFlock(database: LocalDatabase, farmId: string): Promis
       name: string | null;
       sex: string;
       birth_date: string | null;
+      status: string;
+      sale_date: string | null;
+      death_date: string | null;
       last_weight_kg: number | null;
     }
   >(
-    `select s.id, s.tag_number, s.name, s.sex, s.birth_date, s.local_state, s.local_error, s.updated_at, s.deleted_at,
+    `select s.id, s.tag_number, s.name, s.sex, s.birth_date, s.status, s.sale_date, s.death_date,
+       s.local_state, s.local_error, s.updated_at, s.deleted_at,
        (select w.weight_kg from sheep_weight_records w
         where w.sheep_id = s.id and w.deleted_at is null
         order by w.measured_on desc, w.created_at desc, w.id desc limit 1) as last_weight_kg
      from sheep s
-     where s.farm_id = ? and ((s.deleted_at is null and s.status = 'alive') or s.local_state = 'refused')`,
+     where s.farm_id = ? and (s.deleted_at is null or s.local_state = 'refused')`,
     [farmId],
   );
   return rows
@@ -138,6 +157,8 @@ export async function readFlock(database: LocalDatabase, farmId: string): Promis
         sex: row.sex === "male" ? "male" : "female",
         birthDay: row.birth_date,
         lastWeightKg: row.last_weight_kg,
+        status: statusOf(row.status),
+        leftOn: leftOnOf(row),
         refused: refusalOf(row),
       }),
     )
@@ -176,15 +197,22 @@ export function stageOf(animal: Pick<FlockAnimal, "sex" | "birthDay">, today: st
   return { stage: animal.sex === "male" ? (lamb ? "ramLamb" : "ram") : lamb ? "eweLamb" : "ewe", age };
 }
 
-export type FlockFilter = "all" | "ewes" | "rams" | "lambs";
+// The choices of the list. "all" is the flock: the animals that are alive.
+// "gone" is beside it: those that were sold or died.
+export type FlockFilter = "all" | "ewes" | "rams" | "lambs" | "gone";
 
-const groupOf = (stage: SheepStage): Exclude<FlockFilter, "all"> => (stage === "ewe" ? "ewes" : stage === "ram" ? "rams" : "lambs");
+const groupOf = (stage: SheepStage): Exclude<FlockFilter, "all" | "gone"> => (stage === "ewe" ? "ewes" : stage === "ram" ? "rams" : "lambs");
 
 // How many animals each choice of the list holds.
 export function countFlock(animals: readonly FlockAnimal[], today: string): Record<FlockFilter, number> {
-  const counts: Record<FlockFilter, number> = { all: animals.length, ewes: 0, rams: 0, lambs: 0 };
+  const counts: Record<FlockFilter, number> = { all: 0, ewes: 0, rams: 0, lambs: 0, gone: 0 };
   for (const animal of animals) {
-    counts[groupOf(stageOf(animal, today).stage)] += 1;
+    if (animal.status === "alive") {
+      counts.all += 1;
+      counts[groupOf(stageOf(animal, today).stage)] += 1;
+    } else {
+      counts.gone += 1;
+    }
   }
   return counts;
 }
@@ -205,7 +233,11 @@ export function searchWords(text: string): string {
 export function searchFlock(animals: readonly FlockAnimal[], filter: FlockFilter, typed: string, today: string): FlockAnimal[] {
   const wanted = searchWords(typed);
   return animals.filter((animal) => {
-    if (filter !== "all" && groupOf(stageOf(animal, today).stage) !== filter) {
+    // An animal that was sold or died is in its own choice and in no other.
+    if ((animal.status !== "alive") !== (filter === "gone")) {
+      return false;
+    }
+    if (filter !== "all" && filter !== "gone" && groupOf(stageOf(animal, today).stage) !== filter) {
       return false;
     }
     return wanted === "" || searchWords(animal.tag).includes(wanted) || (animal.name !== null && searchWords(animal.name).includes(wanted));
@@ -234,12 +266,13 @@ export type NewSheep = SheepEntry & {
   at?: string;
 };
 
-// tagTaken      another animal of the farm, on this phone, has this tag number
-// hasOffspring  the animal has a lamb on this phone: it cannot be deleted
-// notHere       the phone's database is no longer this person's, they are no
-//               longer in this farm, or the phone has no such animal: they
-//               signed out, were removed, or the animal left the phone meanwhile
-export type SheepResult = { ok: true } | { ok: false; error: "tagTaken" | "hasOffspring" | "notHere" };
+// tagTaken        another animal of the farm, on this phone, has this tag number
+// hasOffspring    the animal has a lamb on this phone: it cannot be deleted
+// dayBeforeBirth  the day given for its sale or its death is before its birth
+// notHere         the phone's database is no longer this person's, they are no
+//                 longer in this farm, or the phone has no such animal: they
+//                 signed out, were removed, or the animal left the phone meanwhile
+export type SheepResult = { ok: true } | { ok: false; error: "tagTaken" | "hasOffspring" | "dayBeforeBirth" | "notHere" };
 
 const lengthOf = (text: string) => [...text].length;
 
@@ -357,8 +390,6 @@ export async function readSheepEntry(database: LocalDatabase, farmId: string, sh
     : null;
 }
 
-export type SheepStatus = "alive" | "sold" | "dead";
-
 // What the profile shows of one animal.
 export type SheepProfile = {
   id: string;
@@ -369,6 +400,10 @@ export type SheepProfile = {
   // The day it was born, in the server's words, when it is known.
   birthDay: string | null;
   status: SheepStatus;
+  // The day it was sold or died, when that is known.
+  leftOn: string | null;
+  // What it was sold for, in the farm's money. Only the owner's phone holds it.
+  salePrice: number | null;
   // The last weight noted for it, and the day it was weighed.
   lastWeight: { kilograms: number; day: string } | null;
   // Set when the server refused what this phone said of the animal.
@@ -388,15 +423,19 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
       sex: string;
       birth_date: string | null;
       status: string;
+      sale_date: string | null;
+      death_date: string | null;
     }
   >(
-    `select tag_number, name, breed, sex, birth_date, status, local_state, local_error, updated_at, deleted_at
+    `select tag_number, name, breed, sex, birth_date, status, sale_date, death_date, local_state, local_error, updated_at, deleted_at
      from sheep where id = ? and farm_id = ? and (deleted_at is null or local_state = 'refused')`,
     [sheepId, farmId],
   );
   if (!row) {
     return null;
   }
+  // No row on a worker's phone: the prices are never sent there.
+  const price = await database.first<{ sale_price: number | null }>("select sale_price from sheep_prices where sheep_id = ? and deleted_at is null", [sheepId]);
   const weight = await database.first<{ weight_kg: number; measured_on: string }>(
     `select weight_kg, measured_on from sheep_weight_records
      where sheep_id = ? and deleted_at is null
@@ -410,7 +449,10 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
     sex: row.sex === "male" ? "male" : "female",
     breed: row.breed,
     birthDay: row.birth_date,
-    status: row.status === "sold" ? "sold" : row.status === "dead" ? "dead" : "alive",
+    status: statusOf(row.status),
+    leftOn: leftOnOf(row),
+    // A price only means something for an animal that was sold.
+    salePrice: row.status === "sold" ? (price?.sale_price ?? null) : null,
     lastWeight: weight ? { kilograms: weight.weight_kg, day: weight.measured_on } : null,
     refused: refusalOf(row),
   };
@@ -427,7 +469,110 @@ export async function correctSheep(database: LocalDatabase, farmId: string, shee
   if ((await database.first("select 1 as found from sheep where id = ? and farm_id = ? and deleted_at is null", [sheepId, farmId])) === null) {
     return { ok: false, error: "notHere" };
   }
-  return (await changeRow(database, "sheep", { id: sheepId }, columns)) ? { ok: true } : { ok: false, error: "notHere" };
+  if (!(await changeRow(database, "sheep", { id: sheepId }, columns))) {
+    return { ok: false, error: "notHere" };
+  }
+  // A price the server refused because it would not take the animal gets another try with it.
+  if ((await database.run("update sheep_prices set local_state = 'pending', local_error = null, local_revision = local_revision + 1 where sheep_id = ? and local_state = 'refused'", [sheepId])) > 0) {
+    database.changed(["sheep_prices"]);
+  }
+  return { ok: true };
+}
+
+// --- An animal that leaves the flock ---------------------------------------------------
+
+// The highest price the form takes, in the farm's money: nine digits.
+export const highestPrice = 999_999_999;
+
+// How an animal left the flock, and the day it did.
+export type SheepLeaving = {
+  kind: "sold" | "dead";
+  // In the server's words ("2026-12-14"), see dayFromParts.
+  day: string;
+  // What it was sold for, a whole number, or null when it is not known. Only
+  // the owner of the farm says it: without it (a worker) the price is left
+  // alone, on a phone that holds none.
+  salePrice?: number | null;
+};
+
+// Records that an animal was sold or died: it leaves the flock of this phone at
+// once and stays among the animals that are gone, with its day. The sync sends
+// it like any other change. The owner's price is a row of its own, which only
+// the owner's phone holds and sends: both are written as a whole.
+//
+// It throws for what the screen checks first: a day that is not one, a price
+// that is not a whole number of the farm's money.
+export async function recordLeaving(
+  database: LocalDatabase,
+  farmId: string,
+  sheepId: string,
+  leaving: SheepLeaving,
+  // The moment by the phone's clock, for a price that is noted for the first time.
+  at: string = new Date().toISOString(),
+): Promise<SheepResult> {
+  if (leaving.kind !== "sold" && leaving.kind !== "dead") {
+    throw new Error("An animal leaves the flock sold or dead.");
+  }
+  if (dayFromParts(partsOfDay(leaving.day)) !== leaving.day) {
+    throw new Error("The day is not a day of the calendar, written as the server writes one.");
+  }
+  const price = leaving.salePrice ?? null;
+  if (price !== null && (!Number.isInteger(price) || price < 0 || price > highestPrice)) {
+    throw new Error(`A price is a whole number from 0 to ${highestPrice}.`);
+  }
+
+  return database.inOneTransaction(async (transaction): Promise<SheepResult> => {
+    const animal = await transaction.first<{ birth_date: string | null }>("select birth_date from sheep where id = ? and farm_id = ? and deleted_at is null", [sheepId, farmId]);
+    if (!animal) {
+      return { ok: false, error: "notHere" };
+    }
+    // Days written this way compare as texts.
+    if (animal.birth_date !== null && leaving.day < animal.birth_date) {
+      return { ok: false, error: "dayBeforeBirth" };
+    }
+    const sold = leaving.kind === "sold";
+    if (!(await changeRowIn(transaction, "sheep", { id: sheepId }, { status: leaving.kind, sale_date: sold ? leaving.day : null, death_date: sold ? null : leaving.day }))) {
+      return { ok: false, error: "notHere" };
+    }
+    if (leaving.salePrice !== undefined) {
+      // An animal that died was not sold: a price noted for an earlier sale goes.
+      await writeSalePrice(transaction, farmId, sheepId, sold ? price : null, at);
+    }
+    return { ok: true };
+  });
+}
+
+// Puts an animal that was noted as sold or dead back in the flock, alive: for
+// what was recorded by mistake. `clearSalePrice` is for the owner, whose phone
+// holds the price of the sale that did not happen.
+export async function putBackInFlock(
+  database: LocalDatabase,
+  farmId: string,
+  sheepId: string,
+  { clearSalePrice, at = new Date().toISOString() }: { clearSalePrice: boolean; at?: string },
+): Promise<SheepResult> {
+  return database.inOneTransaction(async (transaction): Promise<SheepResult> => {
+    if ((await transaction.first("select 1 as found from sheep where id = ? and farm_id = ? and deleted_at is null", [sheepId, farmId])) === null) {
+      return { ok: false, error: "notHere" };
+    }
+    if (!(await changeRowIn(transaction, "sheep", { id: sheepId }, { status: "alive", sale_date: null, death_date: null }))) {
+      return { ok: false, error: "notHere" };
+    }
+    if (clearSalePrice) {
+      await writeSalePrice(transaction, farmId, sheepId, null, at);
+    }
+    return { ok: true };
+  });
+}
+
+// Writes what an animal was sold for on the owner's phone: in the row of its
+// prices when it has one, in a new row otherwise. Nothing is made to hold no price.
+async function writeSalePrice(transaction: DatabaseCalls, farmId: string, sheepId: string, price: number | null, at: string): Promise<void> {
+  if ((await transaction.first("select 1 as found from sheep_prices where sheep_id = ?", [sheepId])) !== null) {
+    await changeRowIn(transaction, "sheep_prices", { sheep_id: sheepId }, { sale_price: price, deleted_at: null });
+  } else if (price !== null) {
+    await addRow(transaction, "sheep_prices", { sheep_id: sheepId, farm_id: farmId, purchase_price: null, sale_price: price, created_at: at, deleted_at: null });
+  }
 }
 
 // Deletes an animal that was entered by mistake. It leaves the flock of this
@@ -457,6 +602,14 @@ export async function removeSheep(
 
 // Gives up what the server has not accepted about this animal: it is again as
 // the server has it. One that was entered on this phone and never taken by the
-// server leaves the phone: it was nowhere else. False when the phone has no
-// such animal.
-export const undoSheepChange = (database: LocalDatabase, sheepId: string) => dropChanges(database, "sheep", { id: sheepId });
+// server leaves the phone: it was nowhere else, and neither was a price noted
+// for it, which goes with it. False when the phone has no such animal.
+export async function undoSheepChange(database: LocalDatabase, sheepId: string): Promise<boolean> {
+  const animal = await database.first<{ updated_at: string | null; local_state: string }>("select updated_at, local_state from sheep where id = ?", [sheepId]);
+  if (animal && isMadeHere(syncedTables.sheep, animal)) {
+    if ((await database.run("delete from sheep_prices where sheep_id = ? and updated_at is null", [sheepId])) > 0) {
+      database.changed(["sheep_prices"]);
+    }
+  }
+  return dropChanges(database, "sheep", { id: sheepId });
+}
