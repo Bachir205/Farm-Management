@@ -14,6 +14,7 @@ export { AboveKeyboard, BroughtIntoView, FormScrollView, type FormScrollViewProp
 export { Icon, type IconProps } from "./icon";
 export { IconButton, type IconButtonProps } from "./icon-button";
 export { iconNames, type IconName } from "./icon-shapes";
+export { LineChart, type ChartPoint, type LineChartProps } from "./line-chart";
 export { useNavigationBarInset } from "./navigation-bar-inset";
 export { ProgressBar, type ProgressBarProps } from "./progress-bar";
 export { Row, type RowProps } from "./row";

@@ -22,6 +22,7 @@ import {
   Icon,
   IconButton,
   iconNames,
+  LineChart,
   ProgressBar,
   Row,
   Screen,
@@ -244,6 +245,67 @@ export default function KitScreen() {
             <StatCard value="12" label="Lambs" />
             <StatCard value="5" label="Agnelages proches" />
           </View>
+        </Section>
+
+        <Section title="Curve over days: a real axis of time, a scale around the values">
+          <Card className="gap-3">
+            <View className="flex-row flex-wrap items-baseline gap-x-2">
+              <AppText variant="number">54 kg</AppText>
+              <AppText variant="description" color="muted">
+                Seven weighings, a month apart
+              </AppText>
+            </View>
+            <LineChart
+              points={[
+                { day: "2026-06-09", value: 20 },
+                { day: "2026-07-09", value: 27 },
+                { day: "2026-08-09", value: 33.5 },
+                { day: "2026-09-09", value: 40 },
+                { day: "2026-10-09", value: 46 },
+                { day: "2026-11-09", value: 51.9 },
+                { day: "2026-12-09", value: 54 },
+              ]}
+              formatValue={String}
+              startLabel="Jun"
+              endLabel="Dec"
+              accessibilityLabel="From 20 kg on Jun 9 to 54 kg on Dec 9, 7 weighings"
+            />
+          </Card>
+          <Card className="gap-3">
+            <AppText variant="description" color="muted">
+              Un agneau : trois pesées en dix jours, puis une quatre mois après
+            </AppText>
+            <LineChart
+              points={[
+                { day: "2026-08-03", value: 3.2 },
+                { day: "2026-08-06", value: 3.9 },
+                { day: "2026-08-13", value: 5.4 },
+                { day: "2026-12-11", value: 18.5 },
+              ]}
+              formatValue={(value) => String(value).replace(".", ",")}
+              startLabel="août"
+              endLabel="déc."
+              accessibilityLabel="De 3,2 kg le 3 août à 18,5 kg le 11 déc., 4 pesées"
+            />
+          </Card>
+          <Card className="gap-3">
+            <AppText variant="description" color="muted">
+              A grown ewe that hardly changes, then loses weight
+            </AppText>
+            <LineChart
+              points={[
+                { day: "2025-11-20", value: 53.5 },
+                { day: "2026-01-15", value: 55 },
+                { day: "2026-03-02", value: 54 },
+                { day: "2026-05-10", value: 54.5 },
+                { day: "2026-06-21", value: 49 },
+              ]}
+              formatValue={String}
+              startLabel="Nov 2025"
+              endLabel="Jun 2026"
+              accessibilityLabel="From 53.5 kg on Nov 20, 2025 to 49 kg on Jun 21, 5 weighings"
+            />
+          </Card>
         </Section>
 
         <Section title="Banners">
