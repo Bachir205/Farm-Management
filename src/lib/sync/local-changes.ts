@@ -74,8 +74,19 @@ export async function addExpectedRow(calls: DatabaseCalls, tableName: SyncedTabl
 // goes whole, as it then is.
 //
 // False when the phone has no such row.
-export async function changeRow(
+export function changeRow(
   database: LocalDatabase,
+  tableName: SyncedTableName,
+  key: Record<string, string>,
+  values: Record<string, SqlValue>,
+): Promise<boolean> {
+  return database.inOneTransaction((transaction) => changeRowIn(transaction, tableName, key, values));
+}
+
+// The same, with the calls of a transaction the caller has open: for a feature
+// that changes rows of two tables as a whole (an animal and its price).
+export async function changeRowIn(
+  transaction: DatabaseCalls,
   tableName: SyncedTableName,
   key: Record<string, string>,
   values: Record<string, SqlValue>,
@@ -88,49 +99,47 @@ export async function changeRow(
     }
   }
 
-  return database.inOneTransaction(async (transaction) => {
-    const row = await transaction.first<ServerRow & { local_state: string; local_changes: string | null }>(
-      `select ${[...columns, "updated_at", "local_state", "local_changes"].join(", ")} from ${tableName} where ${whereKey(table)}`,
-      keyOf(table, key),
-    );
-    if (!row) {
-      return false;
-    }
-    const different = columns.filter((column) => row[column] !== values[column]);
-    if (different.length === 0) {
-      return true;
-    }
-    if (isMadeHere(table, row)) {
-      // The server has nothing to compare with: the row waits whole, with its last values.
-      await transaction.run(
-        `update ${tableName} set ${different.map((column) => `${column} = ?`).join(", ")},
-           local_state = 'pending', local_error = null, local_revision = local_revision + 1
-         where ${whereKey(table)}`,
-        [...different.map((column) => values[column]), ...keyOf(table, key)],
-      );
-      transaction.changed([tableName]);
-      return true;
-    }
-    const changes = readChanges(row.local_changes, table);
-    for (const column of different) {
-      if (!has(changes, column)) {
-        // The first change of this column: what it holds is what the server has.
-        changes[column] = row[column];
-      } else if (changes[column] === values[column]) {
-        delete changes[column];
-      }
-    }
-    const waits = Object.keys(changes).length > 0;
-
+  const row = await transaction.first<ServerRow & { local_state: string; local_changes: string | null }>(
+    `select ${[...columns, "updated_at", "local_state", "local_changes"].join(", ")} from ${tableName} where ${whereKey(table)}`,
+    keyOf(table, key),
+  );
+  if (!row) {
+    return false;
+  }
+  const different = columns.filter((column) => row[column] !== values[column]);
+  if (different.length === 0) {
+    return true;
+  }
+  if (isMadeHere(table, row)) {
+    // The server has nothing to compare with: the row waits whole, with its last values.
     await transaction.run(
       `update ${tableName} set ${different.map((column) => `${column} = ?`).join(", ")},
-         local_state = ?, local_error = null, local_changes = ?, local_revision = local_revision + 1
+         local_state = 'pending', local_error = null, local_revision = local_revision + 1
        where ${whereKey(table)}`,
-      [...different.map((column) => values[column]), waits ? "pending" : "synced", waits ? JSON.stringify(changes) : null, ...keyOf(table, key)],
+      [...different.map((column) => values[column]), ...keyOf(table, key)],
     );
     transaction.changed([tableName]);
     return true;
-  });
+  }
+  const changes = readChanges(row.local_changes, table);
+  for (const column of different) {
+    if (!has(changes, column)) {
+      // The first change of this column: what it holds is what the server has.
+      changes[column] = row[column];
+    } else if (changes[column] === values[column]) {
+      delete changes[column];
+    }
+  }
+  const waits = Object.keys(changes).length > 0;
+
+  await transaction.run(
+    `update ${tableName} set ${different.map((column) => `${column} = ?`).join(", ")},
+       local_state = ?, local_error = null, local_changes = ?, local_revision = local_revision + 1
+     where ${whereKey(table)}`,
+    [...different.map((column) => values[column]), waits ? "pending" : "synced", waits ? JSON.stringify(changes) : null, ...keyOf(table, key)],
+  );
+  transaction.changed([tableName]);
+  return true;
 }
 
 // Takes back every change of a row that the server has not accepted: the row
