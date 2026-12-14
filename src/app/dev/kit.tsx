@@ -174,6 +174,26 @@ export default function KitScreen() {
           />
         </Section>
 
+        <Section title="Head of a profile: the place of the photo, and what became of the animal">
+          <View className="flex-row items-center gap-3.5">
+            <Thumb icon="sheep" size="large" />
+            <View className="flex-1 gap-0.5">
+              <AppText variant="number">#0231 · Awa</AppText>
+              <AppText variant="description" color="muted">
+                Ladoum · Ewe · 2 y 3 m
+              </AppText>
+              <AppText variant="description" color="muted">
+                Born Sep 12, 2024
+              </AppText>
+              <View className="flex-row flex-wrap gap-1.5 pt-1.5">
+                <Chip tone="ok" icon="check-circle" label="Alive" />
+                <Chip tone="neutral" icon="tag" label="Vendue" />
+                <Chip tone="neutral" icon="minus-circle" label="Dead" />
+              </View>
+            </View>
+          </View>
+        </Section>
+
         <Section title="Filter chips">
           <FilterChips
             accessibilityLabel="Group"
