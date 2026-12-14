@@ -15,10 +15,10 @@ import { AppText, Button, EmptyState, FilterChips, Icon, IconButton, Row, Screen
 
 import { RefusedAnimal, RemoveQuestion } from "./refused-animal";
 import { countFlock, searchFlock, type FlockAnimal, type FlockFilter } from "./sheep-records";
-import { useStageWords } from "./sheep-words";
+import { useLeftWords, useStageWords } from "./sheep-words";
 import { useFlock } from "./use-flock";
 
-const filters: readonly FlockFilter[] = ["all", "ewes", "rams", "lambs"];
+const filters: readonly FlockFilter[] = ["all", "ewes", "rams", "lambs", "gone"];
 
 // The space between two animals of the list.
 function BetweenRows() {
@@ -59,13 +59,11 @@ export function AnimalsScreen() {
   const flock = animals ?? [];
   // What the server refused waits for someone: it stays in view whatever is searched.
   const refused = flock.filter((animal) => animal.refused);
-  const found = searchFlock(
-    flock.filter((animal) => !animal.refused),
-    filter,
-    typed,
-    today,
-  );
+  const others = flock.filter((animal) => !animal.refused);
+  const found = searchFlock(others, filter, typed, today);
   const counts = countFlock(flock, today);
+  // A search of the flock that finds nothing says so when the animal is among those that are gone.
+  const foundAmongGone = filter !== "gone" && typed.trim() !== "" && found.length === 0 ? searchFlock(others, "gone", typed, today).length : 0;
 
   const showAll = () => {
     setTyped("");
@@ -83,8 +81,9 @@ export function AnimalsScreen() {
     });
   };
 
+  // The flock is the animals that are alive: those that were sold or died have their own group.
   // A line is kept for the count while the phone's database is read, so the title does not move.
-  const eyebrow = animals === undefined ? "\u00a0" : flock.length === 0 ? t("none") : t("count", { count: flock.length });
+  const eyebrow = animals === undefined ? "\u00a0" : flock.length === 0 ? t("none") : t("count", { count: counts.all });
 
   return (
     <Screen>
@@ -167,10 +166,21 @@ export function AnimalsScreen() {
               <EmptyState icon="sheep" title={t("empty.title")} text={t("empty.text")}>
                 <Button icon="plus" label={t("add")} onPress={() => router.push("/animals/sheep/new")} />
               </EmptyState>
+            ) : counts.all === 0 && filter === "all" && typed.trim() === "" && refused.length === 0 ? (
+              // Every animal of the farm was sold or died: the flock is empty, and they are a press away.
+              // Their group is the last of the row, which a narrow phone cuts or hides: a button leads to it.
+              <EmptyState icon="sheep" title={t("allGone.title")} text={t("allGone.text")}>
+                <Button icon="plus" label={t("add")} onPress={() => router.push("/animals/sheep/new")} />
+                <Button variant="soft" label={t("allGone.show")} onPress={() => setFilter("gone")} />
+              </EmptyState>
             ) : found.length === 0 ? (
               // Without the large icon: on a small phone the keyboard of the search leaves
               // room for a few lines under the groups, and the words must be among them.
               <EmptyState title={t("noMatch.title")} text={typed.trim() ? t("noMatch.search") : t("noMatch.group")}>
+                {foundAmongGone > 0 ? (
+                  // The search is kept: the group shows what it found there.
+                  <Button label={t("noMatch.amongGone", { found: foundAmongGone })} onPress={() => setFilter("gone")} />
+                ) : null}
                 <Button variant="soft" label={t("noMatch.showAll")} onPress={showAll} />
               </EmptyState>
             ) : undefined
@@ -186,6 +196,9 @@ export function AnimalsScreen() {
 function Animal({ animal, today, onOpen }: { animal: FlockAnimal; today: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation("sheep");
   const stageWords = useStageWords();
+  const leftWords = useLeftWords();
+  // An animal that was sold or died says so, with the day, in place of its age and its weight.
+  const left = leftWords(animal);
 
   return (
     <Row
@@ -194,9 +207,9 @@ function Animal({ animal, today, onOpen }: { animal: FlockAnimal; today: string;
       title={`#${animal.tag}`}
       titleEnd={animal.name ? `· ${animal.name}` : undefined}
       shortenTitleAtStart
-      description={stageWords(animal, today)}
+      description={left ?? stageWords(animal, today)}
       trailing={
-        animal.lastWeightKg === null ? undefined : (
+        left !== null || animal.lastWeightKg === null ? undefined : (
           <AppText variant="strong">{t("weight", { weight: formatNumber(animal.lastWeightKg, i18n.language) })}</AppText>
         )
       }

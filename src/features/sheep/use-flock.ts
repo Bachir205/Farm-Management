@@ -11,12 +11,16 @@ import {
   createSheep,
   flockTables,
   hasSheep,
+  profileTables,
+  putBackInFlock,
   readFlock,
   readSheepEntry,
   readSheepProfile,
+  recordLeaving,
   removeSheep,
   undoSheepChange,
   type SheepEntry,
+  type SheepLeaving,
   type SheepResult,
 } from "./sheep-records";
 
@@ -54,6 +58,7 @@ export function useSheepWriter() {
   const { user } = useAuth();
   const { farm } = useFarm();
   const { syncAfterChange } = useSync();
+  const isOwner = farm?.role === "owner";
 
   const written = async (write: (farmId: string, userId: string) => Promise<SheepResult>): Promise<SheepResult> => {
     if (!farm || !user) {
@@ -80,6 +85,12 @@ export function useSheepWriter() {
     correct: (sheepId: string, entry: SheepEntry) => written((farmId) => correctSheep(database, farmId, sheepId, entry)),
     // Deletes an animal that was entered by mistake.
     remove: (sheepId: string) => written((farmId) => removeSheep(database, farmId, sheepId)),
+    // Records that an animal was sold or died. The price is the owner's to say:
+    // a worker's phone holds no price and writes none, whatever the screen gives.
+    leave: (sheepId: string, leaving: SheepLeaving) =>
+      written((farmId) => recordLeaving(database, farmId, sheepId, isOwner ? leaving : { kind: leaving.kind, day: leaving.day })),
+    // Puts back in the flock an animal that was noted as sold or dead by mistake.
+    putBack: (sheepId: string) => written((farmId) => putBackInFlock(database, farmId, sheepId, { clearSalePrice: isOwner })),
   };
 }
 
@@ -105,7 +116,7 @@ export function useSheepProfile(sheepId: string | null) {
   const farmId = farm?.id ?? null;
 
   const read = useLocalQuery(
-    flockTables,
+    profileTables,
     (local) => (farmId && sheepId ? readSheepProfile(local, farmId, sheepId) : Promise.resolve(null)),
     `${farmId ?? "no farm"} ${sheepId ?? "no animal"}`,
   );

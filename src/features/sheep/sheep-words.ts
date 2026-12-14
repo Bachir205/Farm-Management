@@ -1,5 +1,7 @@
 import { useTranslation } from "react-i18next";
 
+import { formatCalendarDay } from "@/lib/i18n/format";
+
 import { stageOf, type FlockAnimal } from "./sheep-records";
 
 // An animal as it is called everywhere: its tag number, then its name when it has one.
@@ -27,5 +29,25 @@ export function useStageWords() {
       ageWords = age.months > 0 ? t("age.months", { value: age.months }) : t("age.days", { value: age.days });
     }
     return `${t(`stages.${stage}`)} · ${ageWords}`;
+  };
+}
+
+// Gives the words for how an animal left the flock: "Sold Oct 1, 2026", or
+// "Sold" alone when the day was not noted. Null for an animal that is alive.
+export function useLeftWords() {
+  const { t, i18n } = useTranslation("sheep");
+
+  return (animal: Pick<FlockAnimal, "sex" | "status" | "leftOn">): string | null => {
+    if (animal.status === "alive") {
+      return null;
+    }
+    if (!animal.leftOn) {
+      return t(`profile.status.${animal.sex}.${animal.status}`);
+    }
+    const date = formatCalendarDay(animal.leftOn, i18n.language);
+    if (animal.status === "sold") {
+      return t(animal.sex === "male" ? "left.soldMale" : "left.soldFemale", { date });
+    }
+    return t(animal.sex === "male" ? "left.diedMale" : "left.diedFemale", { date });
   };
 }
