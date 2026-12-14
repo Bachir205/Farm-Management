@@ -156,19 +156,39 @@ describe("the weights of an animal", () => {
     ]);
   });
 
-  test("the profile gives the last one with the change since the one before, and how many there are", async () => {
+  test("the profile gives them all for the curve, the first weighing first, and the last one with the change since the one before", async () => {
     const database = await phoneWithFarm();
     const ewe = await fromServer(database, {});
-    assert.deepEqual([(await readSheepProfile(database, baobab, ewe)).lastWeight, (await readSheepProfile(database, baobab, ewe)).weighings], [null, 0]);
+    assert.deepEqual([(await readSheepProfile(database, baobab, ewe)).lastWeight, (await readSheepProfile(database, baobab, ewe)).weights], [null, []]);
 
     await weighed(database, ewe, "2026-11-09", 51.9);
     let profile = await readSheepProfile(database, baobab, ewe);
-    assert.deepEqual([profile.lastWeight, profile.weighings], [{ kilograms: 51.9, day: "2026-11-09", change: null }, 1]);
+    assert.deepEqual([profile.lastWeight, profile.weights], [{ kilograms: 51.9, day: "2026-11-09", change: null }, [{ day: "2026-11-09", kilograms: 51.9 }]]);
 
+    // Noted after the others, for a day before them: the curve has it at its day.
     await weighed(database, ewe, "2026-12-01", 54);
     await weighed(database, ewe, "2026-12-05", 99, { deleted_at: noon });
+    await weighed(database, ewe, "2026-06-09", 20);
     profile = await readSheepProfile(database, baobab, ewe);
-    assert.deepEqual([profile.lastWeight, profile.weighings], [{ kilograms: 54, day: "2026-12-01", change: { kilograms: 2.1, since: "2026-11-09" } }, 2]);
+    assert.deepEqual(profile.lastWeight, { kilograms: 54, day: "2026-12-01", change: { kilograms: 2.1, since: "2026-11-09" } });
+    assert.deepEqual(profile.weights, [
+      { day: "2026-06-09", kilograms: 20 },
+      { day: "2026-11-09", kilograms: 51.9 },
+      { day: "2026-12-01", kilograms: 54 },
+    ]);
+  });
+
+  test("the weights of the profile are those of the list, turned round", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await fromServer(database, {});
+    await weighed(database, ewe, "2026-12-01", 55, { created_at: "2026-12-01T17:00:00.000Z" });
+    await weighed(database, ewe, "2026-12-01", 54, { created_at: "2026-12-01T08:00:00.000Z" });
+    await weighed(database, ewe, "2026-11-09", 51.9);
+    await weighed(database, ewe, "2026-12-13", 54.5);
+
+    const listed = (await readWeights(database, baobab, ewe)).map((weight) => ({ day: weight.day, kilograms: weight.kilograms }));
+    assert.deepEqual((await readSheepProfile(database, baobab, ewe)).weights, listed.reverse());
+    assert.equal(listed.length, 4);
   });
 });
 

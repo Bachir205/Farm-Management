@@ -404,11 +404,12 @@ export type SheepProfile = {
   leftOn: string | null;
   // What it was sold for, in the farm's money. Only the owner's phone holds it.
   salePrice: number | null;
-  // The last weight noted for it and the day it was weighed, with the change
-  // since the weighing before it, in kilograms, when there was one.
+  // Every weight noted for it with the day it was weighed, the first weighing
+  // first: its curve is drawn from them.
+  weights: { day: string; kilograms: number }[];
+  // The last of them, with the change since the weighing before it, in
+  // kilograms, when there was one.
   lastWeight: { kilograms: number; day: string; change: { kilograms: number; since: string } | null } | null;
-  // How many weights are noted for it.
-  weighings: number;
   // Set when the server refused what this phone said of the animal.
   refused: RefusedSheep | null;
 };
@@ -439,14 +440,15 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
   }
   // No row on a worker's phone: the prices are never sent there.
   const price = await database.first<{ sale_price: number | null }>("select sale_price from sheep_prices where sheep_id = ? and deleted_at is null", [sheepId]);
-  // The last weight and the one before it, in the order of the list of weights (see weight-records.ts).
-  const [weight, before] = await database.all<{ weight_kg: number; measured_on: string }>(
+  // Its weights, in the order of the list of weights turned round (see weight-records.ts): the last one is last.
+  const weights = await database.all<{ weight_kg: number; measured_on: string }>(
     `select weight_kg, measured_on from sheep_weight_records
      where sheep_id = ? and deleted_at is null
-     order by measured_on desc, created_at desc, id desc limit 2`,
+     order by measured_on, created_at, id`,
     [sheepId],
   );
-  const weighed = await database.first<{ weighings: number }>("select count(*) as weighings from sheep_weight_records where sheep_id = ? and deleted_at is null", [sheepId]);
+  const weight = weights.at(-1);
+  const before = weights.at(-2);
   return {
     id: sheepId,
     tag: row.tag_number,
@@ -458,6 +460,7 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
     leftOn: leftOnOf(row),
     // A price only means something for an animal that was sold.
     salePrice: row.status === "sold" ? (price?.sale_price ?? null) : null,
+    weights: weights.map((weighed) => ({ day: weighed.measured_on, kilograms: weighed.weight_kg })),
     lastWeight: weight
       ? {
           kilograms: weight.weight_kg,
@@ -466,7 +469,6 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
           change: before ? { kilograms: Math.round((weight.weight_kg - before.weight_kg) * 10) / 10, since: before.measured_on } : null,
         }
       : null,
-    weighings: weighed?.weighings ?? 0,
     refused: refusalOf(row),
   };
 }
