@@ -99,7 +99,7 @@ export const fr: Translations = {
     reviewMembers: "Ouvrez Membres pour voir les modifications en rouge.",
     reviewBelow: "Vous pouvez annuler les modifications en rouge ci-dessous.",
     reviewAnimals: "Ouvrez Animaux pour voir les animaux en rouge.",
-    reviewAnimalsBelow: "Corrigez ou retirez les animaux en rouge ci-dessous.",
+    reviewAnimalsBelow: "Vérifiez les animaux en rouge ci-dessous.",
     notAccepted: "Les modifications en rouge ne sont enregistrées que sur ce téléphone.",
     farm: {
       refused: "La ferme n'a pas été créée sur le serveur. Appuyez pour voir les options.",
@@ -256,6 +256,7 @@ export const fr: Translations = {
     },
     refused: {
       tagTaken: "Ce numéro de boucle est déjà utilisé par un autre animal de la ferme.",
+      hasOffspring: "Il a des descendants : il ne peut pas être supprimé.",
       notSaved: "Le serveur n'a pas accepté cet animal.",
       changeRefused: "La dernière modification de cet animal a été refusée.",
       correct: "Corriger",
@@ -264,6 +265,32 @@ export const fr: Translations = {
       question: "Retirer #{{tag}} de ce téléphone ?",
       onlyHere: "Cet animal n'existe que sur ce téléphone. Si vous le retirez, vous ne pourrez pas le récupérer.",
       keep: "Garder",
+    },
+    gone: {
+      title: "Animal introuvable",
+      text: "Il n'est plus sur ce téléphone.",
+      back: "Retour aux animaux",
+    },
+    profile: {
+      title: "Fiche du mouton",
+      edit: "Modifier",
+      bornFemale: "Née le {{date}}",
+      bornMale: "Né le {{date}}",
+      status: {
+        female: { alive: "Vivante", sold: "Vendue", dead: "Morte" },
+        male: { alive: "Vivant", sold: "Vendu", dead: "Mort" },
+      },
+      weight: "Poids",
+    },
+    remove: {
+      action: "Supprimer cet animal",
+      hint: "Seulement pour un animal saisi par erreur.",
+      question: "Supprimer #{{tag}} ?",
+      text: "Il quitte le troupeau sur tous les téléphones de la ferme. Ne supprimez qu'un animal saisi par erreur.",
+      keep: "Garder",
+      confirm: "Supprimer",
+      hasOffspring: "Cet animal a des descendants : il ne peut pas être supprimé.",
+      failed: "Impossible de supprimer l'animal. Réessayez.",
     },
     form: {
       newTitle: "Nouveau mouton",
@@ -279,11 +306,6 @@ export const fr: Translations = {
       save: "Enregistrer",
       saveAndAdd: "Enregistrer et ajouter un autre",
       saved: "#{{tag}} enregistré",
-      gone: {
-        title: "Animal introuvable",
-        text: "Il n'est plus sur ce téléphone.",
-        back: "Retour aux animaux",
-      },
       errors: {
         tagRequired: "Saisissez le numéro de boucle.",
         tagTaken: "Un autre animal de la ferme a déjà ce numéro de boucle.",

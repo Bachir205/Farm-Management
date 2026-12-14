@@ -13,6 +13,8 @@ import {
   hasSheep,
   readFlock,
   readSheepEntry,
+  readSheepProfile,
+  removeSheep,
   undoSheepChange,
   type SheepEntry,
   type SheepResult,
@@ -45,8 +47,8 @@ export function useFlock() {
   return { animals: flock.data, giveUp };
 }
 
-// What the form writes of an animal. Both are written on this phone, show at
-// once and are sent when there is a connection: they never wait for one.
+// What the form writes of an animal. All of it is written on this phone, shows
+// at once and is sent when there is a connection: nothing waits for one.
 export function useSheepWriter() {
   const database = useDatabase();
   const { user } = useAuth();
@@ -76,6 +78,8 @@ export function useSheepWriter() {
     add: (entry: SheepEntry) => written((farmId, userId) => createSheep(database, { ...entry, id: newId(), farmId, userId })),
     // Corrects what was entered of an animal.
     correct: (sheepId: string, entry: SheepEntry) => written((farmId) => correctSheep(database, farmId, sheepId, entry)),
+    // Deletes an animal that was entered by mistake.
+    remove: (sheepId: string) => written((farmId) => removeSheep(database, farmId, sheepId)),
   };
 }
 
@@ -90,6 +94,31 @@ export function useSheepEntry(sheepId: string | null) {
     (local) => (farmId && sheepId ? readSheepEntry(local, farmId, sheepId) : Promise.resolve(null)),
     `${farmId ?? "no farm"} ${sheepId ?? "no animal"}`,
   ).data;
+}
+
+// One animal of the current farm, for its profile, kept up to date like the
+// flock. `profile` is undefined for the moment the reading takes, and null
+// when the farm has no such animal on this phone (any more).
+export function useSheepProfile(sheepId: string | null) {
+  const database = useDatabase();
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  const read = useLocalQuery(
+    flockTables,
+    (local) => (farmId && sheepId ? readSheepProfile(local, farmId, sheepId) : Promise.resolve(null)),
+    `${farmId ?? "no farm"} ${sheepId ?? "no animal"}`,
+  );
+
+  // Gives up what the server refused of this animal (see useFlock).
+  const giveUp = async (): Promise<void> => {
+    if (sheepId) {
+      await undoSheepChange(database, sheepId);
+      await read.reload();
+    }
+  };
+
+  return { profile: read.data, giveUp };
 }
 
 // True once the current farm has an animal. Undefined for the moment the reading takes.

@@ -24,7 +24,8 @@ import {
   type TextFieldInput,
 } from "@/lib/ui";
 
-import { longestSheepText, longestTag, type FlockAnimal, type SheepEntry, type SheepSex } from "./sheep-records";
+import { DeleteSheep } from "./delete-sheep";
+import { longestSheepText, longestTag, type SheepEntry, type SheepEntryRead, type SheepSex } from "./sheep-records";
 import { useSheepEntry, useSheepWriter } from "./use-flock";
 
 // What the form holds while someone types. No sex is chosen for a new animal:
@@ -47,8 +48,9 @@ type Problems = {
   form?: "refused" | "unknown";
 };
 
-// The animal that is corrected: what the phone has of it, and why the server refused it if it did.
-type Editing = Required<SheepEntry> & { id: string; refused: FlockAnimal["refused"] };
+// The animal that is corrected: what the phone has of it, why the server
+// refused it if it did, and whether it has offspring.
+type Editing = SheepEntryRead & { id: string };
 
 const typedOf = (entry: Editing): Typed => ({
   tag: entry.tag,
@@ -79,23 +81,33 @@ export function NewSheepScreen() {
 }
 
 // The same form on an animal that exists, opened with its id in the address:
-// for an animal the server refused, from its row in the list.
+// from the pencil of its profile, or from its card in the list when the server
+// refused it. An animal entered by mistake is deleted at its end.
 export function EditSheepScreen() {
   const { t } = useTranslation("sheep");
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id?: string | string[] }>();
   const sheepId = typeof id === "string" && id !== "" ? id : null;
   const entry = useSheepEntry(sheepId);
+  // The animal is being deleted from this screen: it leaves the phone's flock
+  // a moment before the screen is left, and is then not "not found".
+  const [deleting, setDeleting] = useState(false);
 
   return (
     <FormFrame title={t("form.editTitle")}>
-      {entry === undefined ? null : entry === null || sheepId === null ? (
-        <EmptyState icon="sheep" title={t("form.gone.title")} text={t("form.gone.text")}>
-          <Button variant="soft" label={t("form.gone.back")} onPress={() => router.replace("/animals")} />
+      {entry === undefined || (entry === null && deleting) ? null : entry === null || sheepId === null ? (
+        <EmptyState icon="sheep" title={t("gone.title")} text={t("gone.text")}>
+          <Button variant="soft" label={t("gone.back")} onPress={() => router.replace("/animals")} />
         </EmptyState>
       ) : (
         // The form keeps what is typed: a new reading of the animal does not take its place.
-        <SheepForm key={sheepId} editing={{ ...entry, id: sheepId }} />
+        <SheepForm
+          key={sheepId}
+          editing={{ ...entry, id: sheepId }}
+          onDeleting={setDeleting}
+          // Its profile, under this form, has nothing left to show: back to the list.
+          onDeleted={() => router.dismissTo("/animals")}
+        />
       )}
     </FormFrame>
   );
@@ -115,7 +127,14 @@ function FormFrame({ title, children }: { title: string; children: ReactNode }) 
   );
 }
 
-function SheepForm({ editing }: { editing?: Editing }) {
+type SheepFormProps = {
+  // The animal that is corrected. Without one the form enters a new animal.
+  editing?: Editing;
+  onDeleting?: (deleting: boolean) => void;
+  onDeleted?: () => void;
+};
+
+function SheepForm({ editing, onDeleting, onDeleted }: SheepFormProps) {
   const { t } = useTranslation("sheep");
   const goBack = useGoBack("/animals");
   const { add, correct } = useSheepWriter();
@@ -303,6 +322,10 @@ function SheepForm({ editing }: { editing?: Editing }) {
             )}
           </View>
         </AboveKeyboard>
+        {/* An animal the server refused is given up from its card, in the list and on its profile. */}
+        {editing && editing.refused === null && onDeleting && onDeleted ? (
+          <DeleteSheep sheepId={editing.id} tag={editing.tag} hasOffspring={editing.hasOffspring} onDeleting={onDeleting} onDeleted={onDeleted} />
+        ) : null}
       </FormScrollView>
     </>
   );

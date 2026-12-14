@@ -98,7 +98,7 @@ export const en = {
     reviewMembers: "Open Members to review the changes marked in red.",
     reviewBelow: "You can undo the changes marked in red below.",
     reviewAnimals: "Open Animals to review the animals marked in red.",
-    reviewAnimalsBelow: "Correct or remove the animals marked in red below.",
+    reviewAnimalsBelow: "Review the animals marked in red below.",
     notAccepted: "Only this phone has the changes marked in red.",
     farm: {
       refused: "This farm was not created on the server. Tap to review.",
@@ -256,6 +256,7 @@ export const en = {
     },
     refused: {
       tagTaken: "This tag number is already used by another animal of the farm.",
+      hasOffspring: "It has offspring, so it cannot be deleted.",
       notSaved: "The server did not accept this animal.",
       changeRefused: "The last change to this animal was refused.",
       correct: "Correct",
@@ -264,6 +265,34 @@ export const en = {
       question: "Remove #{{tag}} from this phone?",
       onlyHere: "This animal is only on this phone. Removing it cannot be undone.",
       keep: "Keep",
+    },
+    // An animal that is no longer on this phone when its profile or its form opens.
+    gone: {
+      title: "Animal not found",
+      text: "It is no longer on this phone.",
+      back: "Back to the animals",
+    },
+    profile: {
+      title: "Sheep profile",
+      edit: "Edit",
+      // Two keys for the languages where the word follows the sex of the animal.
+      bornFemale: "Born {{date}}",
+      bornMale: "Born {{date}}",
+      status: {
+        female: { alive: "Alive", sold: "Sold", dead: "Dead" },
+        male: { alive: "Alive", sold: "Sold", dead: "Dead" },
+      },
+      weight: "Weight",
+    },
+    remove: {
+      action: "Delete this animal",
+      hint: "Only for an animal entered by mistake.",
+      question: "Delete #{{tag}}?",
+      text: "It leaves the flock on every phone of the farm. Only delete an animal that was entered by mistake.",
+      keep: "Keep",
+      confirm: "Delete",
+      hasOffspring: "This animal has offspring, so it cannot be deleted.",
+      failed: "The animal could not be deleted. Try again.",
     },
     form: {
       newTitle: "New sheep",
@@ -279,11 +308,6 @@ export const en = {
       save: "Save",
       saveAndAdd: "Save and add another",
       saved: "#{{tag}} saved",
-      gone: {
-        title: "Animal not found",
-        text: "It is no longer on this phone.",
-        back: "Back to the animals",
-      },
       errors: {
         tagRequired: "Enter the tag number.",
         tagTaken: "Another animal of the farm already has this tag number.",
