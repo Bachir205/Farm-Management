@@ -273,13 +273,14 @@ export default function KitScreen() {
 
         <Section title="Tabs">
           <Tabs
+            accessibilityLabel="Rubriques"
             value={section}
             onChange={setSection}
             tabs={[
               { value: "overview", label: "Résumé" },
               { value: "health", label: "Santé" },
-              { value: "breeding", label: "Reproduction" },
-              { value: "family", label: "Famille" },
+              { value: "breeding", label: "Reproduction", soon: "Bientôt" },
+              { value: "family", label: "Famille", soon: "Bientôt" },
             ]}
           />
         </Section>
@@ -308,6 +309,18 @@ export default function KitScreen() {
             trailing={<IconButton icon="eye" accessibilityLabel="Show password" />}
           />
           <TextField variant="code" label="Invitation code" labelHidden value="7F3A9C21B0" editable={false} />
+          <TextField
+            variant="number"
+            label="Weight"
+            value="54.5"
+            editable={false}
+            hint="+0.5 kg since Dec 1"
+            trailing={
+              <AppText variant="heading" color="muted" className="pr-2">
+                kg
+              </AppText>
+            }
+          />
         </Section>
 
         <Section title="Date typed in three parts, and a label around another control">

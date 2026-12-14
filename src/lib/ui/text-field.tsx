@@ -15,9 +15,19 @@ export type TextFieldInput = ComponentRef<typeof TextInput>;
 // spaced out. It starts at the left like any other text: on Android a one-line
 // input whose text is centred keeps every drag that starts on it, and the
 // screen under it could not be scrolled from there.
+//
+// "number" is for the one number a screen asks, such as a weight: larger
+// still, in a taller field, with its unit as `trailing`.
 const inputClasses = {
   text: "font-regular text-[16px]",
   code: "font-bold text-[20px] tracking-[3.6px]",
+  number: "font-bold text-[30px]",
+} as const;
+
+const heightClasses = {
+  text: "min-h-[52px]",
+  code: "min-h-[52px]",
+  number: "min-h-[68px]",
 } as const;
 
 export type TextFieldProps = Omit<TextInputProps, "style"> & {
@@ -37,7 +47,7 @@ export type TextFieldProps = Omit<TextInputProps, "style"> & {
   ref?: Ref<TextFieldInput>;
 };
 
-// Label above, 52 px field. The border turns green and thicker while typing.
+// Label above, 52 px field (68 px for a number). The border turns green and thicker while typing.
 export function TextField({
   label,
   labelHidden = false,
@@ -76,15 +86,17 @@ export function TextField({
         </View>
       )}
       <View
-        className={`min-h-[52px] flex-row items-center gap-2.5 rounded-[14px] bg-card ${borderClasses} ${rightPaddingClasses}`}>
+        className={`flex-row items-center gap-2.5 rounded-[14px] bg-card ${heightClasses[variant]} ${borderClasses} ${rightPaddingClasses}`}>
         <TextInput
           ref={ref}
           accessibilityLabel={label}
           placeholderTextColor={colors["ink-2"]}
-          // The last two classes only matter in a browser: the field's border already
-          // shows the focus, so the browser's own ring is removed, and so is the
-          // "show password" button that Edge adds by itself.
-          className={`flex-1 py-0 text-ink web:outline-none [&::-ms-reveal]:hidden ${inputClasses[variant]}`}
+          // "min-w-0" and the last two classes only matter in a browser. There an input
+          // is never narrower than some twenty of its characters unless it is told so:
+          // with large characters it pushed what follows it out of the field. The
+          // field's border already shows the focus, so the browser's own ring is
+          // removed, and so is the "show password" button that Edge adds by itself.
+          className={`min-w-0 flex-1 py-0 text-ink web:outline-none [&::-ms-reveal]:hidden ${inputClasses[variant]}`}
           onFocus={(event) => {
             setFocused(true);
             formScroll.fieldFocused(wholeField.current);
