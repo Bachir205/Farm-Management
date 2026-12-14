@@ -349,6 +349,8 @@ export const fr: Translations = {
       add: "Ajouter une pesée",
       all: "Toutes les pesées ({{count}})",
       changeSince: "{{change}} kg depuis le {{date}}",
+      curve: "De {{first}} le {{firstDay}} à {{last}} le {{lastDay}}, {{weighings}} pesées",
+      oneMore: "Une pesée de plus trace la courbe.",
       title: "Pesées",
       emptyText: "Pesez l'animal et notez son poids ici. Sa croissance apparaît dès la deuxième pesée.",
       newTitle: "Nouvelle pesée",

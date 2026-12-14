@@ -361,6 +361,10 @@ export const en = {
       all: "All weights ({{count}})",
       // "+2.1 kg since Nov 9": the change since the weighing before, with its sign.
       changeSince: "{{change}} kg since {{date}}",
+      // The curve of the card, said in one sentence to a screen reader. It is drawn from the second weighing on.
+      curve: "From {{first}} on {{firstDay}} to {{last}} on {{lastDay}}, {{weighings}} weighings",
+      // In the place of the curve, for an animal that was weighed once.
+      oneMore: "One more weighing draws the curve.",
       title: "Weights",
       emptyText: "Weigh the animal and note its weight here. Its growth shows from the second weighing.",
       newTitle: "New weight",
