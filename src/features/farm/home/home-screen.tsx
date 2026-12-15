@@ -1,3 +1,4 @@
+import { useRouter } from "expo-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView } from "react-native";
@@ -15,13 +16,22 @@ import { SetupChecklist } from "./setup-checklist";
 // today's tasks and the month's money join it as their data becomes available.
 export function HomeScreen() {
   const { t } = useTranslation("home");
+  const { t: tFarm } = useTranslation("farm");
+  const router = useRouter();
   const { farm } = useFarm();
   // Read the clock once when the screen opens, not on every render.
   const [greeting] = useState(() => greetingKey(new Date()));
 
   return (
     <Screen>
-      <ScreenHeader eyebrow={t(greeting)} title={farm?.name ?? t("myFarm")} trailing={<UpToDateChip />} />
+      <ScreenHeader
+        eyebrow={t(greeting)}
+        title={farm?.name ?? t("myFarm")}
+        // The farms of this person are a screen of the Farm tab.
+        onTitlePress={() => router.push("/farm/farms")}
+        titleAction={tFarm("farms.change")}
+        trailing={<UpToDateChip />}
+      />
       <SyncBanner />
       <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
         <RefusedChanges />

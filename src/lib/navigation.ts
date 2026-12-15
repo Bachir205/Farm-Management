@@ -1,5 +1,5 @@
 import { useNavigation, useRouter, type Href } from "expo-router";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { BackHandler } from "react-native";
 
 // Runs the work each time this screen comes into view: when it opens, and when
@@ -51,4 +51,24 @@ export function usePhoneBackButton(onBack: () => void) {
     });
     return () => listening.remove();
   }, [navigation]);
+}
+
+// For the first screen of a pile: when `what` changes, every screen that was
+// opened above this one is closed, whether the pile is in view or not. `what`
+// names what all those screens were about (the farm): the profile of an animal
+// of another farm has nothing to show.
+export function useCloseAboveWhenChanged(what: string | null) {
+  const navigation = useNavigation();
+  const known = useRef(what);
+
+  useEffect(() => {
+    if (known.current === what) {
+      return;
+    }
+    known.current = what;
+    // Asked of this screen's own pile, which may not be the one in view.
+    if ((navigation.getState()?.index ?? 0) > 0) {
+      navigation.dispatch({ type: "POP_TO_TOP" });
+    }
+  }, [what, navigation]);
 }

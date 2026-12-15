@@ -3,13 +3,14 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FlatList, KeyboardAvoidingView, RefreshControl, View } from "react-native";
 
+import { useFarm } from "@/features/farm/farm-context";
 import { RefusedChanges } from "@/features/farm/refused-changes";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
 import { dayOf } from "@/lib/calendar-date";
 import { formatNumber } from "@/lib/i18n/format";
-import { useOnScreenFocus } from "@/lib/navigation";
+import { useCloseAboveWhenChanged, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { AppText, Button, EmptyState, FilterChips, Icon, IconButton, Row, Screen, ScreenHeader, TextField, Thumb } from "@/lib/ui";
 
@@ -43,6 +44,19 @@ export function AnimalsScreen() {
   const [asking, setAsking] = useState<string | null>(null);
   // Ages count from today. The clock is read when the screen comes into view, not each time it is drawn.
   const [today, setToday] = useState(() => dayOf(new Date()));
+
+  // The app can be opened on another farm of the same person. The tab then
+  // starts again on the list of that farm: what was searched, the group that
+  // was chosen and every screen opened above the list were about the other one.
+  const farmId = useFarm().farm?.id ?? null;
+  const [listedFarm, setListedFarm] = useState(farmId);
+  if (listedFarm !== farmId) {
+    setListedFarm(farmId);
+    setFilter("all");
+    setTyped("");
+    setAsking(null);
+  }
+  useCloseAboveWhenChanged(farmId);
 
   useOnScreenFocus(() => {
     setToday(dayOf(new Date()));

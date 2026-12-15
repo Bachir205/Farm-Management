@@ -27,8 +27,9 @@ const modules: { key: ModuleKey; icon: IconName; ownerOnly?: boolean }[] = [
 
 const tilesPerRow = 2;
 
-// The Farm tab: what belongs to the whole farm and not to one species, and
-// the way to the settings of the app.
+// The Farm tab: what belongs to the whole farm and not to one species, the
+// way to the other farms of whoever is signed in, and the way to the settings
+// of the app.
 export function FarmScreen() {
   const { t } = useTranslation("farm");
   const { t: tCommon } = useTranslation("common");
@@ -36,8 +37,9 @@ export function FarmScreen() {
   const { t: tHome } = useTranslation("home");
   const { t: tSettings } = useTranslation("settings");
   const router = useRouter();
-  const { farm } = useFarm();
+  const { farm, farms } = useFarm();
   const { status, members, refresh } = useMembers();
+  const openFarms = () => router.push("/farm/farms");
 
   // The number of people may have changed since this tab was last looked at.
   useOnScreenFocus(() => {
@@ -53,7 +55,7 @@ export function FarmScreen() {
 
   return (
     <Screen>
-      <ScreenHeader eyebrow={tTabs("farm")} title={farm?.name ?? tHome("myFarm")} />
+      <ScreenHeader eyebrow={tTabs("farm")} title={farm?.name ?? tHome("myFarm")} onTitlePress={openFarms} titleAction={t("farms.change")} />
       <SyncBanner onRetry={refresh} />
       <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
         <RefusedChanges />
@@ -89,6 +91,14 @@ export function FarmScreen() {
           ))}
         </View>
 
+        {/* The other farms of this person, and the way to one more. */}
+        <Row
+          leading={<Badge tone="neutral" icon="home" />}
+          title={t("farms.title")}
+          description={farms.length > 1 ? t("farms.entryMany", { count: farms.length }) : t("farms.entryOne")}
+          trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+          onPress={openFarms}
+        />
         {/* The language, the sync and the account, with "Sign out": one screen further. */}
         <Row
           leading={<Badge tone="neutral" icon="settings" />}

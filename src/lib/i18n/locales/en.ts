@@ -197,6 +197,21 @@ export const en = {
     },
     people_one: "{{count}} person",
     people_other: "{{count}} people",
+    // The farms of whoever is signed in: the one the app is on, the others, and the way to one more.
+    farms: {
+      // What the name of the farm does when it is pressed, at the top of Home and of the Farm tab.
+      change: "Change farm",
+      title: "Your farms",
+      // The row of the Farm tab, for someone who has one farm and for someone who has several.
+      entryOne: "Create or join another farm",
+      entryMany_one: "{{count}} farm · Change farm",
+      entryMany_other: "{{count}} farms · Change farm",
+      // On the farm the app is on.
+      open: "Open",
+      roles: { owner: "You are the owner", worker: "You work here" },
+      add: "Add another farm",
+      addTitle: "Another farm",
+    },
   },
   settings: {
     title: "Settings",

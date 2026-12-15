@@ -197,6 +197,17 @@ export const fr: Translations = {
     },
     people_one: "{{count}} personne",
     people_other: "{{count}} personnes",
+    farms: {
+      change: "Changer de ferme",
+      title: "Vos fermes",
+      entryOne: "Créer ou rejoindre une autre ferme",
+      entryMany_one: "{{count}} ferme · Changer de ferme",
+      entryMany_other: "{{count}} fermes · Changer de ferme",
+      open: "Ouverte",
+      roles: { owner: "Vous êtes propriétaire", worker: "Vous y travaillez" },
+      add: "Ajouter une autre ferme",
+      addTitle: "Une autre ferme",
+    },
   },
   settings: {
     title: "Réglages",
