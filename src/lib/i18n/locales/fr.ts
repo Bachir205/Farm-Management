@@ -16,6 +16,11 @@ export const fr: Translations = {
       dayShort: "JJ",
       monthShort: "MM",
       yearShort: "AAAA",
+      openCalendar: "Choisir sur le calendrier",
+      previousMonth: "Mois précédent",
+      nextMonth: "Mois suivant",
+      chooseYear: "Choisir l'année",
+      today: "Aujourd'hui",
     },
   },
   tabs: {
@@ -49,6 +54,20 @@ export const fr: Translations = {
         sheep: { title: "Ajoutez votre premier mouton", text: "Numéro de boucle, sexe et date de naissance" },
         feed: { title: "Ajoutez votre stock d'aliments", text: "Pour connaître les jours restants" },
         worker: { title: "Invitez un employé", text: "Partagez un code, il rejoint en une étape" },
+      },
+    },
+    dashboard: {
+      stats: {
+        sheep: "Moutons",
+        lambs: "Agneaux",
+        pregnant: "Gestantes",
+      },
+      today: "Aujourd'hui",
+      seeAll: "Tout voir",
+      seeAllCount: "Tout voir ({{count}})",
+      allCaughtUp: {
+        title: "Rien d'urgent",
+        text: "Aucune tâche en retard ou prévue cette semaine.",
       },
     },
   },

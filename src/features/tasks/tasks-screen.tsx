@@ -224,7 +224,7 @@ function Section({ bucket, items, today, onOpenTask, onOpenReminder, onDone }: S
   );
 }
 
-const reminderKey = (item: BoardItem) =>
+export const reminderKey = (item: BoardItem) =>
   item.source === "health"
     ? `health ${item.care} ${item.title} ${item.day}`
     : item.source === "lambing"
@@ -235,7 +235,7 @@ const reminderKey = (item: BoardItem) =>
 
 // A task that was entered: its kind, how far it is, and the way to do it. A
 // task for several animals opens its checklist; one thing to do is done in one press.
-function TaskRow({ item, task, today, onOpen, onDone }: { item: BoardItem; task: Task; today: string; onOpen: () => void; onDone: () => void }) {
+export function TaskRow({ item, task, today, onOpen, onDone }: { item: BoardItem; task: Task; today: string; onOpen: () => void; onDone: () => void }) {
   const { t } = useTranslation("tasks");
   const dayChip = useDayChip();
   const chip = dayChip(item, today);
@@ -271,7 +271,7 @@ function TaskRow({ item, task, today, onOpen, onDone }: { item: BoardItem; task:
 
 // What the app reminds of: a vaccine or a product due, a lambing expected,
 // a feed that runs out. A press leads to what it is about.
-function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: string; onOpen: () => void }) {
+export function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation("tasks");
   const { t: tSheep } = useTranslation("sheep");
   const dayChip = useDayChip();

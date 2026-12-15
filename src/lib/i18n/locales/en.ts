@@ -15,6 +15,11 @@ export const en = {
       dayShort: "DD",
       monthShort: "MM",
       yearShort: "YYYY",
+      openCalendar: "Choose on calendar",
+      previousMonth: "Previous month",
+      nextMonth: "Next month",
+      chooseYear: "Choose year",
+      today: "Today",
     },
   },
   tabs: {
@@ -48,6 +53,20 @@ export const en = {
         sheep: { title: "Add your first sheep", text: "Tag number, sex and birth date" },
         feed: { title: "Add your feed stock", text: "To know how many days are left" },
         worker: { title: "Invite a worker", text: "Share a code, they join in one step" },
+      },
+    },
+    dashboard: {
+      stats: {
+        sheep: "Sheep",
+        lambs: "Lambs",
+        pregnant: "Pregnant",
+      },
+      today: "Today",
+      seeAll: "See all",
+      seeAllCount: "See all ({{count}})",
+      allCaughtUp: {
+        title: "Nothing urgent",
+        text: "No late or upcoming tasks for this week.",
       },
     },
   },

@@ -94,3 +94,27 @@ export function ageOn(birthDay: string | null, today: string): Age | null {
   const days = Math.max(Math.round((Date.UTC(year, month - 1, day) - Date.UTC(bornYear, bornMonth - 1, bornDay)) / 86400000), 0);
   return { years: Math.floor(wholeMonths / 12), months: wholeMonths % 12, days };
 }
+
+// Moves a 1-based calendar month (1..12) forward or back by `delta` months.
+export function shiftMonth(year: number, month: number, delta: number): { year: number; month: number } {
+  const shifted = new Date(Date.UTC(year, month - 1 + delta, 1));
+  return { year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1 };
+}
+
+// The days of one month arranged in Monday-first weeks, padded with null before
+// the first day and after the last day so every row has 7 cells.
+export function monthGrid(year: number, month: number): (string | null)[] {
+  const firstDay = new Date(Date.UTC(year, month - 1, 1));
+  // JS getUTCDay() is 0 for Sunday..6 for Saturday; convert to 0 for Monday..6 for Sunday.
+  const leading = (firstDay.getUTCDay() + 6) % 7;
+  const totalDays = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const cells: (string | null)[] = Array.from({ length: leading }, () => null);
+  const prefix = `${year}-${twoDigits(month)}-`;
+  for (let day = 1; day <= totalDays; day += 1) {
+    cells.push(`${prefix}${twoDigits(day)}`);
+  }
+  while (cells.length % 7 !== 0) {
+    cells.push(null);
+  }
+  return cells;
+}

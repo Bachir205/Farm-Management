@@ -1,0 +1,96 @@
+import { useRouter, type Href } from "expo-router";
+import { useTranslation } from "react-i18next";
+import { View } from "react-native";
+
+import { countFlock } from "@/features/sheep/sheep-records";
+import { usePregnantEwes } from "@/features/sheep/use-breeding";
+import { useFlock } from "@/features/sheep/use-flock";
+import { boardFor, type BoardItem, type Task } from "@/features/tasks/task-records";
+import { reminderKey, ReminderRow, TaskRow } from "@/features/tasks/tasks-screen";
+import { useBoard, useTaskWriter } from "@/features/tasks/use-tasks";
+import { formatNumber } from "@/lib/i18n/format";
+import { AppText, Button, EmptyState, StatCard } from "@/lib/ui";
+
+import { useFarm } from "../farm-context";
+
+// How many tasks and reminders Home shows before "See all" leads to the Tasks tab.
+const shownLimit = 5;
+
+// What an established farm sees on Home once the first-day steps are done:
+// key flock numbers and what needs attention today or this week.
+export function HomeDashboard({ today }: { today: string }) {
+  const { t, i18n } = useTranslation("home");
+  const router = useRouter();
+  const { species } = useFarm();
+  const { animals } = useFlock();
+  const pregnant = usePregnantEwes();
+  const { board } = useBoard(today);
+  const { complete } = useTaskWriter();
+
+  const counts = countFlock(animals ?? [], today, pregnant ?? {});
+  const shown = board ? boardFor(board, species) : undefined;
+  const toDo = shown ? [...shown.late, ...shown.today, ...shown.week] : [];
+  const preview = toDo.slice(0, shownLimit);
+
+  // Every destination lives in another tab's stack: `withAnchor` keeps that tab's
+  // root screen underneath so Back works naturally.
+  const openElsewhere = (href: Href) => router.push(href, { withAnchor: true });
+  const openTask = (task: Task) =>
+    openElsewhere(task.animals.total > 0 ? { pathname: "/tasks/batch", params: { id: task.id } } : { pathname: "/tasks/edit", params: { id: task.id } });
+  const openReminder = (item: BoardItem) => {
+    if (item.source === "health") {
+      if (item.animals.length === 1) {
+        openElsewhere({ pathname: "/animals/sheep/profile", params: { id: item.animals[0]?.id ?? "", tab: "health" } });
+      } else {
+        openElsewhere({ pathname: "/tasks/new", params: { care: item.care, title: item.title, day: item.day } });
+      }
+    } else if (item.source === "lambing") {
+      openElsewhere({ pathname: "/animals/sheep/profile", params: { id: item.ewe.id, tab: "breeding" } });
+    } else if (item.source === "feed") {
+      openElsewhere("/farm/feed");
+    }
+  };
+
+  return (
+    <>
+      <View className="flex-row gap-2.5" testID="home-stats">
+        <StatCard value={formatNumber(counts.all, i18n.language)} label={t("dashboard.stats.sheep")} />
+        <StatCard value={formatNumber(counts.lambs, i18n.language)} label={t("dashboard.stats.lambs")} />
+        <StatCard value={formatNumber(counts.pregnant, i18n.language)} label={t("dashboard.stats.pregnant")} />
+      </View>
+
+      <View className="gap-2" testID="home-today">
+        <View className="flex-row items-center justify-between gap-2 pt-1">
+          <AppText variant="subtitle" accessibilityRole="header">
+            {t("dashboard.today")}
+          </AppText>
+          <Button
+            variant="ghost"
+            size="small"
+            className="-mr-3"
+            label={toDo.length > 0 ? t("dashboard.seeAllCount", { count: toDo.length }) : t("dashboard.seeAll")}
+            onPress={() => router.push("/tasks")}
+          />
+        </View>
+        {shown === undefined ? null : preview.length === 0 ? (
+          <EmptyState icon="check" title={t("dashboard.allCaughtUp.title")} text={t("dashboard.allCaughtUp.text")} />
+        ) : (
+          preview.map((item) =>
+            item.source === "task" ? (
+              <TaskRow
+                key={item.task.id}
+                item={item}
+                task={item.task}
+                today={today}
+                onOpen={() => openTask(item.task)}
+                onDone={() => void complete(item.task.id, true)}
+              />
+            ) : (
+              <ReminderRow key={reminderKey(item)} item={item} today={today} onOpen={() => openReminder(item)} />
+            ),
+          )
+        )}
+      </View>
+    </>
+  );
+}

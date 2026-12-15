@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { ageOn, dayAfter, dayFromParts, dayOf, daysBetween, emptyDate, isEmptyDate, partsOfDay } from "./calendar-date.ts";
+import { ageOn, dayAfter, dayFromParts, dayOf, daysBetween, emptyDate, isEmptyDate, monthGrid, partsOfDay, shiftMonth } from "./calendar-date.ts";
 
 const typed = (day, month, year) => ({ day, month, year });
 
@@ -150,5 +150,29 @@ describe("how old an animal is", () => {
     assert.equal(ageOn("", today), null);
     assert.equal(ageOn("last spring", today), null);
     assert.equal(ageOn("2024-09-14", "today"), null);
+  });
+});
+
+describe("calendar month grid", () => {
+  test("shifts months cleanly across years", () => {
+    assert.deepEqual(shiftMonth(2026, 12, 1), { year: 2027, month: 1 });
+    assert.deepEqual(shiftMonth(2026, 1, -1), { year: 2025, month: 12 });
+    assert.deepEqual(shiftMonth(2026, 6, 12), { year: 2027, month: 6 });
+  });
+
+  test("builds Monday-first weeks with leap years handled", () => {
+    // Feb 2024 starts on Thursday (3 leading blanks) and has 29 days -> 35 cells.
+    const feb2024 = monthGrid(2024, 2);
+    assert.equal(feb2024.length, 35);
+    assert.deepEqual(feb2024.slice(0, 4), [null, null, null, "2024-02-01"]);
+    assert.equal(feb2024[3 + 28], "2024-02-29");
+    assert.deepEqual(feb2024.slice(32), [null, null, null]);
+
+    // Dec 2026 starts on Tuesday (1 leading blank) and has 31 days -> 35 cells.
+    const dec2026 = monthGrid(2026, 12);
+    assert.equal(dec2026.length, 35);
+    assert.equal(dec2026[0], null);
+    assert.equal(dec2026[1], "2026-12-01");
+    assert.equal(dec2026[31], "2026-12-31");
   });
 });

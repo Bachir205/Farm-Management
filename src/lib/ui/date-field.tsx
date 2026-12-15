@@ -1,12 +1,14 @@
 import { useRef, useState, type ComponentRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Keyboard, Pressable, Text, TextInput, useWindowDimensions, View } from "react-native";
 
-import type { DateParts } from "@/lib/calendar-date";
+import { dayFromParts, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import colors from "@/lib/theme/colors.json";
 
+import { CalendarPicker } from "./calendar-picker";
 import { FieldGroup } from "./field-group";
 import { useFormScroll } from "./form-scroll-view";
+import { Icon } from "./icon";
 
 type Part = keyof DateParts;
 
@@ -40,6 +42,7 @@ export function DateField({ label, optional = false, value, onChange, hint, erro
   const { t } = useTranslation();
   const { fontScale } = useWindowDimensions();
   const [focusedPart, setFocusedPart] = useState<Part | null>(null);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   // Inside a FormScrollView, the field says when it has the cursor, to be kept above the keyboard.
   const formScroll = useFormScroll();
   const wholeField = useRef<ComponentRef<typeof View>>(null);
@@ -74,41 +77,59 @@ export function DateField({ label, optional = false, value, onChange, hint, erro
           disabled={!editable}
           onPress={focusFirstOpenPart}
           className={`min-h-[52px] flex-row items-center rounded-[14px] bg-card ${borderClasses}`}>
-          {parts.map(({ part, digits, width, next }, index) => (
-            <View key={part} className="flex-row items-center">
-              {index > 0 ? <Text className="font-regular text-[16px] text-ink-2">/</Text> : null}
-              <TextInput
-                ref={(input) => {
-                  inputs.current[part] = input;
-                }}
-                accessibilityLabel={`${label}: ${t(`date.${part}`)}`}
-                placeholder={t(`date.${part}Short`)}
-                placeholderTextColor={colors["ink-2"]}
-                value={value[part]}
-                onChangeText={(text) => typeIn(part, digits, next, text)}
-                keyboardType="number-pad"
-                inputMode="numeric"
-                maxLength={digits}
-                editable={editable}
-                selectTextOnFocus
-                onFocus={() => {
-                  setFocusedPart(part);
-                  formScroll.fieldFocused(wholeField.current);
-                }}
-                onBlur={() => {
-                  setFocusedPart((current) => (current === part ? null : current));
-                  formScroll.fieldBlurred(wholeField.current);
-                }}
-                // The numbers start at the left of their part, never in its middle:
-                // Android keeps a drag that starts on a centred one-line input for the
-                // input itself, and the form under it could not be scrolled from there.
-                style={{ width: width * fontScale }}
-                className="py-0 pl-1.5 pr-1 font-regular text-[16px] text-ink web:outline-none"
-              />
-            </View>
-          ))}
+          <View className="flex-1 flex-row items-center">
+            {parts.map(({ part, digits, width, next }, index) => (
+              <View key={part} className="flex-row items-center">
+                {index > 0 ? <Text className="font-regular text-[16px] text-ink-2">/</Text> : null}
+                <TextInput
+                  ref={(input) => {
+                    inputs.current[part] = input;
+                  }}
+                  accessibilityLabel={`${label}: ${t(`date.${part}`)}`}
+                  placeholder={t(`date.${part}Short`)}
+                  placeholderTextColor={colors["ink-2"]}
+                  value={value[part]}
+                  onChangeText={(text) => typeIn(part, digits, next, text)}
+                  keyboardType="number-pad"
+                  inputMode="numeric"
+                  maxLength={digits}
+                  editable={editable}
+                  selectTextOnFocus
+                  onFocus={() => {
+                    setFocusedPart(part);
+                    formScroll.fieldFocused(wholeField.current);
+                  }}
+                  onBlur={() => {
+                    setFocusedPart((current) => (current === part ? null : current));
+                    formScroll.fieldBlurred(wholeField.current);
+                  }}
+                  // The numbers start at the left of their part, never in its middle:
+                  // Android keeps a drag that starts on a centred one-line input for the
+                  // input itself, and the form under it could not be scrolled from there.
+                  style={{ width: width * fontScale }}
+                  className="py-0 pl-1.5 pr-1 font-regular text-[16px] text-ink web:outline-none"
+                />
+              </View>
+            ))}
+          </View>
+          {editable ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${label}: ${t("date.openCalendar")}`}
+              onPress={() => {
+                Keyboard.dismiss();
+                setCalendarOpen(true);
+              }}
+              className="h-11 w-11 items-center justify-center rounded-full active:opacity-70"
+              testID="open-calendar">
+              <Icon name="calendar" size={20} color={colors["ink-2"]} />
+            </Pressable>
+          ) : null}
         </Pressable>
       </View>
+      {calendarOpen ? (
+        <CalendarPicker selected={dayFromParts(value)} title={label} onSelect={(day) => onChange(partsOfDay(day))} onClose={() => setCalendarOpen(false)} />
+      ) : null}
     </FieldGroup>
   );
 }
