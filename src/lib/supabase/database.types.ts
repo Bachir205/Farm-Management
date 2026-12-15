@@ -437,6 +437,77 @@ export type Database = {
           },
         ]
       }
+      sheep_matings: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          ewe_id: string
+          expected_lambing_on: string
+          farm_id: string
+          id: string
+          lambed_on: string | null
+          mated_on: string
+          notes: string | null
+          ram_id: string | null
+          status: string
+          stillborn_count: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          ewe_id: string
+          expected_lambing_on: string
+          farm_id: string
+          id?: string
+          lambed_on?: string | null
+          mated_on?: string
+          notes?: string | null
+          ram_id?: string | null
+          status?: string
+          stillborn_count?: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          ewe_id?: string
+          expected_lambing_on?: string
+          farm_id?: string
+          id?: string
+          lambed_on?: string | null
+          mated_on?: string
+          notes?: string | null
+          ram_id?: string | null
+          status?: string
+          stillborn_count?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sheep_matings_ewe_fkey"
+            columns: ["ewe_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "sheep"
+            referencedColumns: ["id", "farm_id"]
+          },
+          {
+            foreignKeyName: "sheep_matings_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sheep_matings_ram_fkey"
+            columns: ["ram_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "sheep"
+            referencedColumns: ["id", "farm_id"]
+          },
+        ]
+      }
       sheep_prices: {
         Row: {
           created_at: string

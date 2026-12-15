@@ -2,7 +2,7 @@
 // privileges, constraints, row level security, invitations and the names of
 // members, prices that only the owner sees, a migration that arrives on a
 // project with rows, the sync push/pull path, the family tree query, and the
-// feed with its costs that only the owner sees, and the health events.
+// feed with its costs that only the owner sees, the health events and the matings.
 // Run with: node supabase/tests/migrations.test.mjs
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -53,6 +53,7 @@ const expectedTableAccess = {
   "public.feed_movements": { authenticated: ["insert", "select", "update"] },
   "public.feed_purchase_costs": { authenticated: ["insert", "select", "update"] },
   "public.sheep_health_records": { authenticated: ["insert", "select", "update"] },
+  "public.sheep_matings": { authenticated: ["insert", "select", "update"] },
 };
 // Single columns a role may write without having the whole table.
 const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
@@ -65,6 +66,7 @@ const expectedFunctionCallers = {
   "public.accept_farm_invite(text)": ["authenticated"],
   "public.check_sheep_parents()": [],
   "public.sheep_ancestors(uuid, integer)": ["authenticated"],
+  "public.check_sheep_mating()": [],
 };
 // Functions that run with the rights of their owner and that the app itself
 // calls, so they stay in the schema the API exposes. Any other function of
@@ -1037,6 +1039,140 @@ check(
   "the pull returns the corrected vaccination and the deleted visit with its mark",
   pulledHealth.rows.some((row) => row.id === pox.id) && pulledHealth.rows.some((row) => row.id === vetVisit.id && row.deleted_at != null),
   `${pulledHealth.rows.length} rows`,
+);
+
+// Breeding: the matings of the ewes, for every member; the ewe is a female and the ram a male of the farm.
+const matingSql =
+  "insert into public.sheep_matings (farm_id, ewe_id, ram_id, mated_on, expected_lambing_on, status, lambed_on, stillborn_count, notes) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *";
+const mated = expectOk(
+  "owner records a mating of the ewe with the ram, expected to lamb 150 days later",
+  await asUser(db, userA, async () => (await db.query(matingSql, [farm.id, ewe.id, ram.id, "2026-07-15", "2026-12-12", "mated", null, 0, null])).rows[0]),
+);
+check(
+  "the mating is stored as entered, dated by the server",
+  mated?.status === "mated" &&
+    dayOf(mated?.expected_lambing_on) === "2026-12-12" &&
+    mated?.lambed_on === null &&
+    mated?.stillborn_count === 0 &&
+    new Date(mated?.updated_at).getFullYear() > 2020,
+);
+const matedWithoutRam = expectOk(
+  "worker records a mating whose ram is not known",
+  await asUser(
+    db,
+    userB,
+    async () => (await db.query(matingSql, [farm.id, ewe.id, null, "2026-08-03", "2026-12-31", "pregnant", null, 0, "seen by the vet"])).rows[0],
+  ),
+);
+check("without a ram the mating is kept all the same", matedWithoutRam?.ram_id === null && matedWithoutRam?.notes === "seen by the vet");
+expectError(
+  "a mating whose ewe is a male is refused",
+  await asUser(db, userA, () => db.query(matingSql, [farm.id, ram.id, null, "2026-07-15", "2026-12-12", "mated", null, 0, null])),
+  "the ewe of a mating must be a female",
+);
+expectError(
+  "a mating whose ram is a female is refused",
+  await asUser(db, userA, () => db.query(matingSql, [farm.id, ewe.id, ewe.id, "2026-07-15", "2026-12-12", "mated", null, 0, null])),
+  "two animals",
+);
+const otherEwe = expectOk(
+  "a second ewe of the farm",
+  await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "0187", sex: "female", name: "Fatou" })),
+);
+expectError(
+  "a mating whose ram is another ewe is refused",
+  await asUser(db, userA, () => db.query(matingSql, [farm.id, ewe.id, otherEwe.id, "2026-07-15", "2026-12-12", "mated", null, 0, null])),
+  "the ram of a mating must be a male",
+);
+expectError(
+  "a mating pointing at an animal of another farm is rejected",
+  await asUser(db, userA, () => db.query(matingSql, [otherFarm.id, ewe.id, null, "2026-07-15", "2026-12-12", "mated", null, 0, null])),
+  "sheep_matings_ewe_fkey",
+);
+expectError(
+  "a lambing expected before the mating is refused",
+  await asUser(db, userA, () => db.query(matingSql, [farm.id, ewe.id, null, "2026-07-15", "2026-07-14", "mated", null, 0, null])),
+  "sheep_matings_expected_check",
+);
+expectError(
+  "a lambing before the mating is refused",
+  await asUser(db, userA, () => db.query(matingSql, [farm.id, ewe.id, null, "2026-07-15", "2026-12-12", "lambed", "2026-07-01", 0, null])),
+  "sheep_matings_lambed_check",
+);
+expectError(
+  "a status the app does not know is refused",
+  await asUser(db, userA, () => db.query(matingSql, [farm.id, ewe.id, null, "2026-07-15", "2026-12-12", "aborted", null, 0, null])),
+  "sheep_matings_status_check",
+);
+expectError(
+  "eleven stillborn lambs are refused",
+  await asUser(db, userA, () => db.query(matingSql, [farm.id, ewe.id, null, "2026-07-15", "2026-12-12", "lambed", "2026-12-10", 11, null])),
+  "sheep_matings_stillborn_check",
+);
+expectError(
+  "an outsider cannot record a mating",
+  await asUser(db, userC, () => db.query(matingSql, [farm.id, ewe.id, null, "2026-07-15", "2026-12-12", "mated", null, 0, null])),
+  "row-level security",
+);
+const workerMatings = expectOk(
+  "worker reads the matings of the farm",
+  await asUser(db, userB, () => db.query("select status from public.sheep_matings where farm_id = $1 order by mated_on", [farm.id])),
+);
+check("both matings, whoever entered them", workerMatings.rows.map((row) => row.status).join(",") === "mated,pregnant");
+const outsiderMatings = expectOk("outsider mating query does not fail", await asUser(db, userC, () => db.query("select * from public.sheep_matings")));
+check("outsider sees no mating", outsiderMatings.rows.length === 0);
+expectError("nobody calls the check of a mating by name", await asUser(db, userA, () => db.query("select public.check_sheep_mating()")), "permission denied");
+await new Promise((resolve) => setTimeout(resolve, 20));
+const lambed = expectOk(
+  "worker records that the ewe lambed, with one lamb born dead",
+  await asUser(
+    db,
+    userB,
+    async () =>
+      (
+        await db.query(
+          "update public.sheep_matings set status = 'lambed', lambed_on = $2, stillborn_count = 1 where id = $1 returning status, lambed_on, stillborn_count, updated_at",
+          [mated.id, "2026-12-10"],
+        )
+      ).rows[0],
+  ),
+);
+check(
+  "the lambing is stored and the server moves updated_at forward",
+  lambed?.status === "lambed" &&
+    dayOf(lambed?.lambed_on) === "2026-12-10" &&
+    lambed?.stillborn_count === 1 &&
+    new Date(lambed?.updated_at) > new Date(mated?.updated_at),
+);
+const outsiderChangesMating = expectOk(
+  "outsider mating change request does not fail",
+  await asUser(db, userC, () => db.query("update public.sheep_matings set notes = 'Hacked' where id = $1", [mated.id])),
+);
+check("outsider cannot change a mating", outsiderChangesMating.affectedRows === 0);
+const removedMating = expectOk(
+  "owner marks the second mating as deleted",
+  await asUser(
+    db,
+    userA,
+    async () => (await db.query("update public.sheep_matings set deleted_at = now() where id = $1 returning deleted_at", [matedWithoutRam.id])).rows[0],
+  ),
+);
+check("the mark is stored", removedMating?.deleted_at != null);
+expectError(
+  "a mating is never hard-deleted",
+  await asUser(db, userA, () => db.query("delete from public.sheep_matings where id = $1", [mated.id])),
+  "permission denied",
+);
+const pulledMatings = expectOk(
+  "another device pulls the matings changed after its last sync",
+  await asUser(db, userB, () =>
+    db.query("select id, deleted_at from public.sheep_matings where farm_id = $1 and updated_at > $2 order by updated_at, id", [farm.id, mated.updated_at]),
+  ),
+);
+check(
+  "the pull returns the lambing and the deleted mating with its mark",
+  pulledMatings.rows.some((row) => row.id === mated.id) && pulledMatings.rows.some((row) => row.id === matedWithoutRam.id && row.deleted_at != null),
+  `${pulledMatings.rows.length} rows`,
 );
 
 // Family tree: child <- (sire, dam) <- four grandparents <- one great-grandparent.
