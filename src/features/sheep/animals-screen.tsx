@@ -12,9 +12,12 @@ import { dayOf } from "@/lib/calendar-date";
 import { formatNumber } from "@/lib/i18n/format";
 import { useCloseAboveWhenChanged, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { AppText, Button, EmptyState, FilterChips, Icon, IconButton, Row, Screen, ScreenHeader, TextField, Thumb } from "@/lib/ui";
+import { AppText, Button, Chip, EmptyState, FilterChips, Icon, IconButton, Row, Screen, ScreenHeader, TextField, Thumb } from "@/lib/ui";
 
+import type { HealthFlag } from "./health-records";
 import { RefusedAnimal, RemoveQuestion } from "./refused-animal";
+import { useHealthChips } from "./sheep-health";
+import { useHealthFlags } from "./use-health";
 import { countFlock, searchFlock, type FlockAnimal, type FlockFilter } from "./sheep-records";
 import { useLeftWords, useStageWords } from "./sheep-words";
 import { useFlock } from "./use-flock";
@@ -44,6 +47,8 @@ export function AnimalsScreen() {
   const [asking, setAsking] = useState<string | null>(null);
   // Ages count from today. The clock is read when the screen comes into view, not each time it is drawn.
   const [today, setToday] = useState(() => dayOf(new Date()));
+  // What the health of each animal has to say, read beside the flock.
+  const healthFlags = useHealthFlags(today);
 
   // The app can be opened on another farm of the same person. The tab then
   // starts again on the list of that farm: what was searched, the group that
@@ -108,6 +113,8 @@ export function AnimalsScreen() {
         <FlatList
           ref={list}
           data={[...refused, ...found]}
+          // The rows are drawn again when what the health says changes, not only when the animals do.
+          extraData={healthFlags}
           keyExtractor={(animal) => animal.id}
           // The animals in red are the first rows, which the list always has drawn.
           onScrollToIndexFailed={() => undefined}
@@ -155,7 +162,12 @@ export function AnimalsScreen() {
           }
           renderItem={({ item: animal, index }) =>
             animal.refused === null ? (
-              <Animal animal={animal} today={today} onOpen={() => router.push({ pathname: "/animals/sheep/profile", params: { id: animal.id } })} />
+              <Animal
+                animal={animal}
+                today={today}
+                health={healthFlags?.[animal.id] ?? null}
+                onOpen={() => router.push({ pathname: "/animals/sheep/profile", params: { id: animal.id } })}
+              />
             ) : asking === animal.id ? (
               <RemoveQuestion animal={animal} onShown={() => showQuestion(index)} onKeep={() => setAsking(null)} onRemove={() => giveUp(animal.id)} />
             ) : (
@@ -198,14 +210,17 @@ export function AnimalsScreen() {
   );
 }
 
-// One animal of the flock: what it is called at its age, how old it is, and
-// its last weight. A press opens its profile.
-function Animal({ animal, today, onOpen }: { animal: FlockAnimal; today: string; onOpen: () => void }) {
+// One animal of the flock: what it is called at its age, how old it is, its
+// last weight, and what its health has to say (it must not be sold yet, a
+// vaccination is due). A press opens its profile.
+function Animal({ animal, today, health, onOpen }: { animal: FlockAnimal; today: string; health: HealthFlag | null; onOpen: () => void }) {
   const { t, i18n } = useTranslation("sheep");
   const stageWords = useStageWords();
   const leftWords = useLeftWords();
+  const { flagChip } = useHealthChips();
   // An animal that was sold or died says so, with the day, in place of its age and its weight.
   const left = leftWords(animal);
+  const chip = left === null && health ? flagChip(health) : null;
 
   return (
     <Row
@@ -216,8 +231,13 @@ function Animal({ animal, today, onOpen }: { animal: FlockAnimal; today: string;
       shortenTitleAtStart
       description={left ?? stageWords(animal, today)}
       trailing={
-        left !== null || animal.lastWeightKg === null ? undefined : (
-          <AppText variant="strong">{t("weight", { weight: formatNumber(animal.lastWeightKg, i18n.language) })}</AppText>
+        (left !== null || animal.lastWeightKg === null) && chip === null ? undefined : (
+          <View className="items-end gap-1">
+            {left !== null || animal.lastWeightKg === null ? null : (
+              <AppText variant="strong">{t("weight", { weight: formatNumber(animal.lastWeightKg, i18n.language) })}</AppText>
+            )}
+            {chip ? <Chip {...chip} /> : null}
+          </View>
         )
       }
       onPress={onOpen}

@@ -18,7 +18,8 @@ export const speciesActions: Record<Species, QuickAction[]> = {
   sheep: [
     // One weight: the animal is picked first.
     { key: "weight", icon: "scale", href: "/animals/sheep/weigh" },
-    { key: "health", icon: "syringe" },
+    // A vaccination or a treatment: the animal is picked first.
+    { key: "health", icon: "syringe", href: "/animals/sheep/care" },
     { key: "newSheep", icon: "tag", href: "/animals/sheep/new" },
     { key: "mating", icon: "heart" },
     { key: "birth", icon: "sheep" },

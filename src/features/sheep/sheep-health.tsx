@@ -1,0 +1,224 @@
+import { useTranslation } from "react-i18next";
+import { View } from "react-native";
+
+import { formatCalendarDay, formatNearDay } from "@/lib/i18n/format";
+import colors from "@/lib/theme/colors.json";
+import { AppText, Badge, Banner, Button, Card, Chip, EmptyState, Icon, Row, type ChipProps } from "@/lib/ui";
+
+import {
+  dueStatusOf,
+  groupHealth,
+  nextDueOf,
+  withdrawalOf,
+  type Due,
+  type HealthFlag,
+  type HealthGroup,
+  type HealthRecord,
+  type RefusedHealth,
+  type Withdrawal,
+} from "./health-records";
+
+// The chip of an event: what is due of its vaccine or product, or until when
+// the animal must not be sold. Never by the colour alone.
+export function useHealthChips() {
+  const { t, i18n } = useTranslation("sheep");
+
+  const dueChip = (due: Due): ChipProps => {
+    if (due.status === "overdue") {
+      return { tone: "danger", icon: "alert", label: t("health.overdue") };
+    }
+    if (due.status === "dueSoon") {
+      return { tone: "warn", icon: "clock", label: due.daysLeft === 0 ? t("health.dueToday") : t("health.inDays", { count: due.daysLeft }) };
+    }
+    return { tone: "ok", icon: "check-circle", label: t("health.upToDate") };
+  };
+  const withdrawalChip = (withdrawal: Withdrawal, today: string): ChipProps => ({
+    tone: "danger",
+    icon: "alert",
+    label: t("health.until", { date: formatNearDay(withdrawal.until, i18n.language, today) }),
+  });
+  // The chip of a row of the flock, when the animal's health has something to say.
+  const flagChip = (flag: HealthFlag): ChipProps =>
+    flag.kind === "withdrawal"
+      ? { tone: "danger", icon: "alert", label: t("health.doNotSell") }
+      : { tone: "warn", icon: "syringe", label: t(flag.care === "deworming" ? "health.dewormingDue" : "health.vaccineDue") };
+
+  return { dueChip, withdrawalChip, flagChip };
+}
+
+// The red banner of an animal that must not be sold yet, under its head on
+// every section of its profile. A press opens the health section.
+export function WithdrawalBanner({ records, today, onOpen }: { records: readonly HealthRecord[]; today: string; onOpen: () => void }) {
+  const { t, i18n } = useTranslation("sheep");
+  const withdrawal = withdrawalOf(records, today);
+  if (!withdrawal) {
+    return null;
+  }
+  return (
+    <Banner
+      tone="danger"
+      icon="alert"
+      title={t("health.doNotSellBefore", { date: formatNearDay(withdrawal.until, i18n.language, today) })}
+      text={t("health.withdrawalAfter", { date: formatNearDay(withdrawal.day, i18n.language, today) })}
+      onPress={onOpen}
+    />
+  );
+}
+
+// The row of the overview that leads to the health section, with the next
+// thing due, or that nothing is planned.
+export function HealthRow({ records, today, onOpen }: { records: readonly HealthRecord[] | undefined; today: string; onOpen: () => void }) {
+  const { t, i18n } = useTranslation("sheep");
+  const { dueChip } = useHealthChips();
+
+  let description: string | undefined;
+  let chip: ChipProps | undefined;
+  if (records) {
+    const due = nextDueOf(records, today);
+    if (due) {
+      description = t("health.entryDue", { title: due.record.title, date: formatNearDay(due.day, i18n.language, today) });
+      chip = dueChip(due);
+    } else {
+      description = records.length > 0 ? t("health.entryUpToDate") : t("health.entryNone");
+    }
+  }
+  return (
+    <Row
+      leading={<Badge tone={chip?.tone === "danger" || chip?.tone === "warn" ? chip.tone : "neutral"} icon="syringe" />}
+      title={t("health.entry")}
+      description={description}
+      trailing={
+        <View className="flex-row items-center gap-2">
+          {chip ? <Chip {...chip} /> : null}
+          <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
+        </View>
+      }
+      onPress={onOpen}
+    />
+  );
+}
+
+type SheepHealthProps = {
+  records: readonly HealthRecord[];
+  today: string;
+  // Whether the animal is still in the flock: only then is an event recorded.
+  canRecord: boolean;
+  onOpen: (recordId: string) => void;
+  onRecord: () => void;
+  onGiveUp: (recordId: string) => void;
+};
+
+const groups: readonly HealthGroup[] = ["vaccines", "treatments", "vetVisits"];
+
+// The health section of a profile: the events in three parts, each with what
+// is due or until when the animal must not be sold, and the way to record one.
+export function SheepHealth({ records, today, canRecord, onOpen, onRecord, onGiveUp }: SheepHealthProps) {
+  const { t } = useTranslation("sheep");
+  const grouped = groupHealth(records);
+
+  if (records.length === 0) {
+    return (
+      <EmptyState icon="syringe" title={t("health.empty.title")} text={t("health.empty.text")}>
+        {canRecord ? <Button icon="plus" label={t("health.record")} onPress={onRecord} /> : null}
+      </EmptyState>
+    );
+  }
+  return (
+    <View className="gap-4">
+      {groups.map((group) =>
+        grouped[group].length === 0 ? null : (
+          <View key={group} className="gap-2">
+            <AppText variant="subtitle" accessibilityRole="header">
+              {t(`health.groups.${group}`)}
+            </AppText>
+            {grouped[group].map((record) =>
+              record.refused ? (
+                <RefusedHealthCard
+                  key={record.id}
+                  record={record}
+                  refused={record.refused}
+                  onCorrect={() => onOpen(record.id)}
+                  onGiveUp={() => onGiveUp(record.id)}
+                />
+              ) : (
+                <HealthEvent key={record.id} record={record} records={records} today={today} onOpen={() => onOpen(record.id)} />
+              ),
+            )}
+          </View>
+        ),
+      )}
+    </View>
+  );
+}
+
+// One event: its title, the day it was done or when the next is due, its
+// notes, and its chip. A press opens it to be corrected.
+function HealthEvent({ record, records, today, onOpen }: { record: HealthRecord; records: readonly HealthRecord[]; today: string; onOpen: () => void }) {
+  const { t, i18n } = useTranslation("sheep");
+  const { dueChip, withdrawalChip } = useHealthChips();
+  const due = dueStatusOf(record, records, today);
+  const withdrawal =
+    record.withdrawalUntil !== null && record.withdrawalUntil >= today ? { until: record.withdrawalUntil, day: record.day, title: record.title } : null;
+  const chip = withdrawal ? withdrawalChip(withdrawal, today) : due ? dueChip(due) : undefined;
+  const parts = [formatCalendarDay(record.day, i18n.language)];
+  if (due) {
+    parts.push(t("health.next", { date: formatNearDay(due.day, i18n.language, today) }));
+  } else if (record.notes) {
+    parts.push(record.notes);
+  }
+
+  return (
+    <Row
+      title={record.title}
+      description={parts.join(" · ")}
+      trailing={
+        <View className="flex-row items-center gap-2">
+          {chip ? <Chip {...chip} /> : null}
+          <Icon name="edit" size={20} color={colors["ink-2"]} />
+        </View>
+      }
+      onPress={onOpen}
+    />
+  );
+}
+
+// An event the server would not take as this phone has it: the card says so,
+// in red, and offers to correct it or to give it up.
+function RefusedHealthCard({
+  record,
+  refused,
+  onCorrect,
+  onGiveUp,
+}: {
+  record: HealthRecord;
+  refused: RefusedHealth;
+  onCorrect: () => void;
+  onGiveUp: () => void;
+}) {
+  const { t, i18n } = useTranslation("sheep");
+
+  return (
+    <Card className="gap-3">
+      <View className="flex-row items-center gap-3">
+        <Badge tone="danger" icon="alert" />
+        <View className="flex-1">
+          <AppText variant="strong">{`${record.title} · ${formatCalendarDay(record.day, i18n.language)}`}</AppText>
+          <AppText variant="description" color="danger">
+            {t(refused.removal ? "health.refused.removal" : "health.refused.notSaved")}
+          </AppText>
+        </View>
+      </View>
+      {/* Side by side while both labels fit, one under the other when they do not. */}
+      <View className="flex-row flex-wrap gap-2.5">
+        {refused.removal ? null : <Button className="grow" variant="soft" size="small" icon="edit" label={t("refused.correct")} onPress={onCorrect} />}
+        <Button
+          className="grow"
+          variant={refused.removal ? "soft" : "ghost"}
+          size="small"
+          label={t(refused.isNew ? "refused.remove" : "refused.undo")}
+          onPress={onGiveUp}
+        />
+      </View>
+    </Card>
+  );
+}

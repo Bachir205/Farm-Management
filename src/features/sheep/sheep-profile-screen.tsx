@@ -9,17 +9,19 @@ import { dayOf } from "@/lib/calendar-date";
 import { formatCalendarDay, formatMoney } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { AppText, BackHeader, Badge, Button, Chip, EmptyState, Icon, IconButton, Row, Screen, Tabs, Thumb, type ChipProps } from "@/lib/ui";
+import { ActionBar, AppText, BackHeader, Badge, Button, Chip, EmptyState, Icon, IconButton, Row, Screen, Tabs, Thumb, type ChipProps } from "@/lib/ui";
 
 import type { Family } from "./family-records";
 import { RefusedAnimal, RemoveQuestion } from "./refused-animal";
 import { SheepDetailsCard } from "./sheep-details-card";
 import { FamilyTree, MatingCard, Offspring, useTieChip } from "./sheep-family";
+import { HealthRow, SheepHealth, WithdrawalBanner } from "./sheep-health";
 import { SheepPicker } from "./sheep-picker";
 import type { SheepProfile, SheepStatus } from "./sheep-records";
 import { titleOf, useLeftWords, useStageWords } from "./sheep-words";
 import { useFamily, useMatingChoices } from "./use-family";
 import { useSheepProfile } from "./use-flock";
+import { useSheepHealth } from "./use-health";
 import { WeightCard } from "./weight-card";
 
 // How each status shows: never by its colour alone.
@@ -29,10 +31,11 @@ const statusChips: Record<SheepStatus, Pick<ChipProps, "tone" | "icon">> = {
   dead: { tone: "neutral", icon: "minus-circle" },
 };
 
-// The sections of a profile. The overview and the family are built: the two
-// others are named from the start, dimmed, and can be chosen once their
+// The sections of a profile. The overview, the health and the family are
+// built: breeding is named from the start, dimmed, and can be chosen once its
 // feature exists.
 type Section = "overview" | "health" | "breeding" | "family";
+const builtSections: readonly Section[] = ["overview", "health", "family"];
 
 // One animal: who it is and what the phone knows of it, read from the phone's
 // own database. The pencil opens the form that corrects it, where an animal
@@ -50,9 +53,10 @@ export function SheepProfileScreen() {
   const { id, tab } = useLocalSearchParams<{ id?: string | string[]; tab?: string | string[] }>();
   const sheepId = typeof id === "string" && id !== "" ? id : null;
   // The section is in the address: the profile of an ancestor opens on its family, and the tree is found again after a reload.
-  const section: Section = tab === "family" ? "family" : "overview";
+  const section: Section = typeof tab === "string" && (builtSections as readonly string[]).includes(tab) ? (tab as Section) : "overview";
   const { profile, giveUp } = useSheepProfile(sheepId);
   const family = useFamily(sheepId);
+  const health = useSheepHealth(sheepId);
   // Only an animal of the flock is mated, and the check is only read where it shows.
   const mating = useMatingChoices(sheepId, section === "family" && profile?.status === "alive");
   // The list of all the animals it could be mated with takes the place of the profile while one is picked.
@@ -83,6 +87,19 @@ export function SheepProfileScreen() {
       router.push({ pathname: "/animals/sheep/weights", params: { id: sheepId } });
     }
   };
+  const recordHealth = () => {
+    if (sheepId) {
+      router.push({ pathname: "/animals/sheep/health", params: { id: sheepId } });
+    }
+  };
+  const openHealthEvent = (recordId: string) => {
+    if (sheepId) {
+      router.push({ pathname: "/animals/sheep/health", params: { id: sheepId, record: recordId } });
+    }
+  };
+  const openHealth = () => router.setParams({ tab: "health" });
+  // An event is recorded for an animal of the flock: one that is gone keeps its events, to read and to correct.
+  const canRecordHealth = profile != null && profile.status === "alive" && !profile.refused?.removal;
   // A relative opens as a profile of its own, on its family: the back arrow returns to this one.
   const openFamilyOf = (relativeId: string) => router.push({ pathname: "/animals/sheep/profile", params: { id: relativeId, tab: "family" } });
   // Ages and the days of this year count from today. The clock is read when the screen comes into view, not each time it is drawn.
@@ -111,19 +128,31 @@ export function SheepProfileScreen() {
           <ScrollView contentContainerClassName="gap-4 px-5 pb-6 pt-1.5">
             <Refusal profile={profile} onCorrect={edit} onGiveUp={giveUp} onGone={goBack} />
             <Identity profile={profile} today={today} />
+            {health.records ? <WithdrawalBanner records={health.records} today={today} onOpen={openHealth} /> : null}
             <Tabs<Section>
               accessibilityLabel={t("profile.tabs.label")}
               value={section}
               onChange={(chosen) => router.setParams({ tab: chosen })}
               tabs={[
                 { value: "overview", label: t("profile.tabs.overview") },
-                // These two cannot be chosen yet.
-                { value: "health", label: t("profile.tabs.health"), soon },
+                { value: "health", label: t("profile.tabs.health") },
+                // Breeding cannot be chosen yet.
                 { value: "breeding", label: t("profile.tabs.breeding"), soon },
                 { value: "family", label: t("profile.tabs.family") },
               ]}
             />
-            {section === "family" ? (
+            {section === "health" ? (
+              health.records ? (
+                <SheepHealth
+                  records={health.records}
+                  today={today}
+                  canRecord={canRecordHealth}
+                  onOpen={openHealthEvent}
+                  onRecord={recordHealth}
+                  onGiveUp={(recordId) => void health.giveUp(recordId)}
+                />
+              ) : null
+            ) : section === "family" ? (
               family ? (
                 <>
                   <FamilyTree animal={profile} family={family} today={today} onOpen={openFamilyOf} />
@@ -136,6 +165,7 @@ export function SheepProfileScreen() {
             ) : (
               <>
                 <WeightCard profile={profile} today={today} onAdd={addWeight} onOpenAll={openWeights} />
+                <HealthRow records={health.records} today={today} onOpen={openHealth} />
                 <FamilyRow family={family} onOpen={() => router.setParams({ tab: "family" })} />
                 <SheepDetailsCard profile={profile} isOwner={farm?.role === "owner"} />
                 {/* What the server refused is put right first: its card is the way out. */}
@@ -144,6 +174,11 @@ export function SheepProfileScreen() {
             )}
           </ScrollView>
         )}
+        {section === "health" && canRecordHealth && health.records && health.records.length > 0 ? (
+          <ActionBar>
+            <Button className="flex-1" icon="plus" label={t("health.record")} onPress={recordHealth} />
+          </ActionBar>
+        ) : null}
       </View>
       {pickingMate && profile && mating ? (
         <SheepPicker
