@@ -88,6 +88,12 @@ export default function KitScreen() {
           </Card>
         </Section>
 
+        <Section title="Header of a tab whose title opens a choice">
+          <Card padding="none">
+            <ScreenHeader eyebrow="Good morning" title="Baobab Farm" onTitlePress={() => {}} titleAction="Change farm" />
+          </Card>
+        </Section>
+
         <Section title="Tiles">
           <View className="flex-row gap-2.5">
             <Tile

@@ -1,8 +1,11 @@
 import type { ReactNode } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import colors from "@/lib/theme/colors.json";
+
 import { AppText } from "./app-text";
+import { Icon } from "./icon";
 import { IconButton } from "./icon-button";
 
 // A full page on the cream background that stays clear of the phone's status bar.
@@ -21,11 +24,22 @@ export type ScreenHeaderProps = {
   // Small line above the title: a greeting, a count.
   eyebrow?: string;
   title: string;
+  // With onTitlePress the title is a button, with an arrow after it: it opens
+  // a choice of what the screen is about (which farm). `titleAction` says what
+  // the press does to someone who does not see the arrow: "Change farm".
+  onTitlePress?: () => void;
+  titleAction?: string;
   trailing?: ReactNode;
 };
 
 // Header of a main tab: a small line above a large title.
-export function ScreenHeader({ eyebrow, title, trailing }: ScreenHeaderProps) {
+export function ScreenHeader({ eyebrow, title, onTitlePress, titleAction, trailing }: ScreenHeaderProps) {
+  const heading = (
+    <AppText variant="title" accessibilityRole="header" numberOfLines={1} className={onTitlePress ? "shrink" : ""}>
+      {title}
+    </AppText>
+  );
+
   return (
     <View className="min-h-[62px] flex-row items-center justify-between gap-3 px-5 pb-1 pt-0.5">
       <View className="flex-1">
@@ -34,9 +48,21 @@ export function ScreenHeader({ eyebrow, title, trailing }: ScreenHeaderProps) {
             {eyebrow}
           </AppText>
         ) : null}
-        <AppText variant="title" accessibilityRole="header" numberOfLines={1}>
-          {title}
-        </AppText>
+        {onTitlePress ? (
+          // As wide as its words, so that a press beside a short name does nothing. The header keeps its height:
+          // the room a finger needs is around the button, not in it.
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={titleAction ? `${title}, ${titleAction}` : title}
+            onPress={onTitlePress}
+            hitSlop={{ top: 14, bottom: 10, left: 8, right: 12 }}
+            className="max-w-full flex-row items-center gap-1 self-start active:opacity-70">
+            {heading}
+            <Icon name="chevron-down" size={20} color={colors["ink-2"]} />
+          </Pressable>
+        ) : (
+          heading
+        )}
       </View>
       {trailing}
     </View>
