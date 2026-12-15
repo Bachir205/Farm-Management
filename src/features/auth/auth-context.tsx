@@ -2,6 +2,7 @@ import { isAuthRetryableFetchError, type User } from "@supabase/supabase-js";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, Platform } from "react-native";
 
+import { unregister } from "@/features/notifications/registration";
 import { forgetAccount } from "@/lib/db/account";
 import { useDatabase } from "@/lib/db/database-context";
 import { forgetUnlessChangesWait } from "@/lib/sync/local-changes";
@@ -152,6 +153,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = async () => {
     leaving.current = true;
+    if (signedInId.current && Platform.OS !== "web") {
+      await unregister(signedInId.current).catch(() => undefined);
+    }
     try {
       // "local" removes the session from this phone first, then tells the
       // server if it can. A second phone of the same user stays signed in.

@@ -397,6 +397,51 @@ export type Database = {
           },
         ]
       }
+      push_tokens: {
+        Row: {
+          created_at: string
+          device_id: string
+          farm_id: string
+          id: string
+          language: string
+          platform: string
+          token: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          device_id: string
+          farm_id: string
+          id?: string
+          language?: string
+          platform: string
+          token: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          device_id?: string
+          farm_id?: string
+          id?: string
+          language?: string
+          platform?: string
+          token?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "push_tokens_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       sheep: {
         Row: {
           birth_date: string | null
@@ -734,6 +779,22 @@ export type Database = {
     }
     Functions: {
       accept_farm_invite: { Args: { p_code: string }; Returns: string }
+      daily_reminders: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          births: number
+          care: number
+          farm_name: string
+          feed: number
+          language: string
+          registration: string
+          token: string
+        }[]
+      }
+      retire_push_token: {
+        Args: { invalid_token: string; registration: string }
+        Returns: undefined
+      }
       sheep_ancestors: {
         Args: { p_max_depth?: number; p_sheep: string }
         Returns: {

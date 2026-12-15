@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 
 import { AuthProvider, useAuth } from "@/features/auth/auth-context";
 import { FarmProvider, useFarm } from "@/features/farm/farm-context";
+import { NotificationsProvider } from "@/features/notifications/notifications-context";
 import { DatabaseFailedScreen } from "@/features/shell/database-failed-screen";
 import { SyncProvider } from "@/features/sync/sync-context";
 import { DatabaseProvider } from "@/lib/db/database-context";
@@ -42,7 +43,9 @@ export default function RootLayout() {
       <AuthProvider>
         <SyncProvider>
           <FarmProvider>
-            <RootNavigator fontsReady={fontsReady} />
+            <NotificationsProvider>
+              <RootNavigator fontsReady={fontsReady} />
+            </NotificationsProvider>
           </FarmProvider>
         </SyncProvider>
       </AuthProvider>

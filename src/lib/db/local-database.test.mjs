@@ -431,6 +431,7 @@ const localTypeOf = {
 // Tables of the server that the phone does not hold, and why. A new table of
 // the server goes into the phone's schema or into this list.
 const notOnThePhone = {
+  push_tokens: "registrations stay on the server and are never mirrored",
   farm_invites: "an invitation is made and used with a connection",
 };
 

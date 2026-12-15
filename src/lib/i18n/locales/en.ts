@@ -374,6 +374,21 @@ export const en = {
     },
   },
   settings: {
+    notifications: {
+      title: "Notifications",
+      channel: "Reminders",
+      unsupported: "Available on a phone",
+      denied: "Blocked in phone settings",
+      on: "On",
+      off: "Off",
+      enable: "Enable",
+      disable: "Turn off",
+      settings: "Open phone settings",
+      test: "Send test notification",
+      sent: "Test notification sent.",
+      error: "Could not reach the notification service. Check your connection and try again.",
+    },
+
     title: "Settings",
     entry: "Language, sync and your account",
     language: "Language",

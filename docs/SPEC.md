@@ -75,7 +75,7 @@ Tracked by flock or batch, not by individual bird: breed, arrival date, purpose 
 
 ## Required features (must-have)
 
-- **Remote push notifications:** reminders for vaccines, expected lambing, low feed stock, cleaning, and maintenance. Tokens stored per user and farm. A scheduled job on the server checks every day what is due and sends the notifications.
+- **Remote push notifications:** opt in on a phone under Settings, where a test push can be sent. Each morning at 07:00 UTC current members receive a summary per farm in their chosen language: vaccinations and deworming due through the next three days, lambings through the next seven, and low or empty feed. Overdue care counts too. Cleaning and maintenance stay in Tasks. Registrations are not part of offline sync. Sign out online to unregister immediately.
 - **Device feature:** camera for sheep photos (optional ear-tag barcode scan).
 - **Development build** distributed through Firebase App Distribution, with the reviewer invited by email.
 - **Context API with custom hooks:** `useAuth`, `useFarm` (current farm and species), `useSync`, `useNotifications`.

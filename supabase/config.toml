@@ -1,0 +1,5 @@
+project_id = "farm-management"
+
+# Test requests use Supabase Auth. Scheduled requests use a separate Vault secret.
+[functions.send-reminders]
+verify_jwt = false

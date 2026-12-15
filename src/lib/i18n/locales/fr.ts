@@ -361,6 +361,21 @@ export const fr: Translations = {
     },
   },
   settings: {
+    notifications: {
+      title: "Notifications",
+      channel: "Rappels",
+      unsupported: "Disponible sur un téléphone",
+      denied: "Bloquées dans les réglages du téléphone",
+      on: "Activées",
+      off: "Désactivées",
+      enable: "Activer",
+      disable: "Désactiver",
+      settings: "Ouvrir les réglages du téléphone",
+      test: "Envoyer une notification de test",
+      sent: "Notification de test envoyée.",
+      error: "Service de notifications inaccessible. Vérifiez votre connexion et réessayez.",
+    },
+
     title: "Réglages",
     entry: "Langue, synchronisation et compte",
     language: "Langue",

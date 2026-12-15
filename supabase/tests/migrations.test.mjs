@@ -43,6 +43,7 @@ const ownSchemas = [apiSchema, privateSchema];
 // Level Security then decides on which rows. A role that is not listed has no
 // access, and a table that is not listed fails: every new table states its access.
 const expectedTableAccess = {
+  "public.push_tokens": { authenticated: ["delete", "insert", "select", "update"] },
   "public.farms": { authenticated: ["insert", "select", "update"] },
   "public.farm_members": { authenticated: ["select"] },
   "public.farm_invites": { authenticated: ["delete", "insert", "select"] },
@@ -61,6 +62,8 @@ const expectedTableAccess = {
 const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
 // Roles that may call each function. Nobody calls a trigger function directly.
 const expectedFunctionCallers = {
+  "public.daily_reminders()": ["service_role"],
+  "public.retire_push_token(uuid, text)": ["service_role"],
   "public.set_updated_at()": [],
   "public.add_owner_as_member()": [],
   "private.is_farm_member(uuid)": ["authenticated"],
@@ -73,7 +76,7 @@ const expectedFunctionCallers = {
 // Functions that run with the rights of their owner and that the app itself
 // calls, so they stay in the schema the API exposes. Any other function of
 // that kind belongs in the private schema.
-const ownerRightsFunctionsInTheApi = ["public.accept_farm_invite(text)"];
+const ownerRightsFunctionsInTheApi = ["public.accept_farm_invite(text)", "public.daily_reminders()", "public.retire_push_token(uuid, text)"];
 
 const sameList = (first, second) => first.length === second.length && first.every((item, index) => item === second[index]);
 
@@ -549,6 +552,37 @@ expectOk("the second worker joins with that code", await asUser(db, userD, () =>
 const membersWithSecondWorker = await db.query(membersSql, [farm.id]);
 check("the second worker joined under their own name", nameOf(membersWithSecondWorker, userD) === "Awa");
 
+const register = (who, forUser, farmId = farm.id) =>
+  asUser(db, who, () =>
+    db.query("insert into public.push_tokens(user_id,farm_id,device_id,token,platform) values ($1,$2,'phone','sample','android') returning id", [
+      forUser,
+      farmId,
+    ]),
+  );
+expectError("a non-member cannot register", await register(userC, userC), "row-level security");
+expectError("an owner cannot register a worker", await register(userA, userB), "row-level security");
+expectOk("a member registers their phone", await register(userB, userB));
+expectOk("the owner registers independently", await register(userA, userA));
+const ownTokens = expectOk("worker reads registrations", await asUser(db, userB, () => db.query("select user_id from public.push_tokens")));
+check("only their own", ownTokens.rows.length === 1 && ownTokens.rows[0].user_id === userB);
+expectError(
+  "a worker cannot transfer a registration",
+  await asUser(db, userB, () => db.query("update public.push_tokens set user_id=$1", [userC])),
+  "row-level security",
+);
+for (const action of ["delete from public.push_tokens", "update public.push_tokens set language='en'"]) {
+  const result = expectOk(action, await asUser(db, userA, () => db.query(`${action} where user_id=$1`, [userB])));
+  check("the owner cannot change the worker's registration", result.affectedRows === 0);
+}
+expectError(
+  "a member cannot request the delivery list",
+  await asUser(db, userA, () => db.query("select * from public.daily_reminders()")),
+  "permission denied",
+);
+const emptyFeed = await db.query("insert into public.feed_items(farm_id,name,unit) values ($1,'Straw','kg') returning id", [farm.id]);
+const deliveryList = () => asRole(db, "service_role", null, () => db.query("select * from public.daily_reminders()"));
+const delivery = expectOk("only the job reads counts", await deliveryList());
+check("one reminder per device for empty feed", delivery.rows.length === 2 && Number(delivery.rows[0].feed) === 1);
 // Worker limits.
 const workerRename = expectOk(
   "worker rename request does not fail",
@@ -585,6 +619,9 @@ const removal = expectOk(
   await asUser(db, userA, () => db.query("update public.farm_members set deleted_at = now() where farm_id = $1 and user_id = $2", [farm.id, userB])),
 );
 check("removal changes one row", removal.affectedRows === 1);
+check("a removed worker receives nothing", (await deliveryList()).result?.rows.length === 1);
+await db.query("delete from public.feed_items where id=$1", [emptyFeed.rows[0].id]);
+expectOk("the owner unregisters", await asUser(db, userA, () => db.query("delete from public.push_tokens")));
 const removedWorkerSheep = expectOk("removed worker can still query", await asUser(db, userB, () => db.query("select * from public.sheep")));
 check("removed worker no longer sees sheep", removedWorkerSheep.rows.length === 0);
 const removedWorkerMembership = expectOk(

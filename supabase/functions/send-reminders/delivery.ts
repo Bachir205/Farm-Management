@@ -1,0 +1,44 @@
+export type Recipient = {
+  registration: string;
+  token: string;
+  language: string;
+  farm_name?: string;
+  care?: number;
+  births?: number;
+  feed?: number;
+};
+
+export function message(row: Recipient) {
+  const french = row.language === "fr";
+  const counts = [row.care, row.births, row.feed];
+  const names = french ? ["Soins", "Agnelages", "Stocks bas"] : ["Health checks", "Lambings", "Low stocks"];
+  const summary = counts
+    .map((count, index) => (count ? `${names[index]}: ${count}` : null))
+    .filter(Boolean)
+    .join(" · ");
+  return {
+    to: row.token,
+    channelId: "reminders",
+    sound: "default",
+    title: row.farm_name ?? "Farm Management",
+    body: summary || (french ? "Les notifications fonctionnent sur ce téléphone." : "Notifications are working on this phone."),
+  };
+}
+
+type Ticket = { status: string; details?: { error?: string } };
+export async function deliver(
+  rows: Recipient[],
+  send: (batch: ReturnType<typeof message>[]) => Promise<Ticket[]>,
+  retire: (recipient: Recipient) => Promise<void>,
+) {
+  let sent = 0;
+  for (let start = 0; start < rows.length; start += 100) {
+    const batch = rows.slice(start, start + 100);
+    const tickets = await send(batch.map(message));
+    for (const [i, row] of batch.entries()) {
+      if (tickets[i]?.status === "ok") sent++;
+      else if (tickets[i]?.details?.error === "DeviceNotRegistered") await retire(row);
+    }
+  }
+  return { sent, failed: rows.length - sent };
+}
