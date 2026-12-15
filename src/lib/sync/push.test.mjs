@@ -624,7 +624,7 @@ describe("one whole run of the sync", () => {
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
 
     // The sending, then the person's memberships and the ten tables of the farm.
-    assert.deepEqual(order, ["send", ...Array(11).fill("read")]);
+    assert.deepEqual(order, ["send", ...Array(13).fill("read")]);
     assert.equal((await onServer(server, userB)).name, "Changed on this phone", "the last change to reach the server wins");
     assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
     assert.equal((await phoneRows(database, "farm_members")).length, 4);
@@ -937,6 +937,8 @@ describe("a row made on this phone", () => {
       "read feed_purchase_costs by farm_id",
       "read sheep_health_records by farm_id",
       "read sheep_matings by farm_id",
+      "read farm_tasks by farm_id",
+      "read farm_task_animals by farm_id",
     ]);
 
     const farms = await serverRows(server, "farms");
@@ -1031,6 +1033,8 @@ describe("a row made on this phone", () => {
         "feed_purchase_costs by farm_id",
         "sheep_health_records by farm_id",
         "sheep_matings by farm_id",
+        "farm_tasks by farm_id",
+        "farm_task_animals by farm_id",
       ],
       "the phone asks for the farm it made, which the server does not know",
     );
@@ -1577,6 +1581,8 @@ describe("an animal entered on this phone", () => {
       "feed_items",
       "feed_movements",
       "feed_purchase_costs",
+      "farm_tasks",
+      "farm_task_animals",
     ]) {
       const aboutItsState = [...new Set(asked.filter((sql) => new RegExp(`from ${table}\\b`).test(sql) && /\blocal_state\s*(=|<>)/.test(sql)))];
       assert.ok(aboutItsState.length >= 3, `${table}: the push, the pull and the count each ask (${aboutItsState.length})`);
@@ -1862,6 +1868,92 @@ describe("the matings entered on this phone", () => {
     const refused = await database.first("select local_state, local_error from sheep_matings where id = ?", [wrong]);
     assert.equal(refused.local_state, "refused");
     assert.equal(JSON.parse(refused.local_error).code, "23514", "the check of the server");
+    await server.close();
+  });
+});
+
+describe("the tasks entered on this phone", () => {
+  const madeAt = "2026-12-15T08:00:00.000Z";
+  const awa = "7a5e0000-0000-4000-8000-000000000001";
+  const task = "7a5e0000-0000-4000-8000-0000000000e1";
+  const row = "7a5e0000-0000-4000-8000-0000000000f1";
+  const event = "7a5e0000-0000-4000-8000-000000000091";
+  const sent = (requests) => requests.map((request) => `${request.action} ${request.table}`);
+
+  test("the animal, the task, then its row go in that order, a tick with its health event follows, and the server refuses a row of an animal it does not have", async () => {
+    const { server, database, farmId } = await farmWithWorkers(userB);
+    const changes = watched(changesFor(server, userB));
+    await addRow(database, "sheep", { id: awa, farm_id: farmId, tag_number: "0231", sex: "female", status: "alive", created_at: madeAt, deleted_at: null });
+    await addRow(database, "farm_tasks", {
+      id: task,
+      farm_id: farmId,
+      title: "Deworm the ewes",
+      kind: "health",
+      species: "sheep",
+      due_on: "2026-12-20",
+      completed_at: null,
+      health_kind: "deworming",
+      health_title: "Albendazole",
+      health_next_due_on: "2027-03-20",
+      health_withdrawal_until: null,
+      notes: null,
+      created_at: madeAt,
+      deleted_at: null,
+    });
+    await addRow(database, "farm_task_animals", {
+      id: row,
+      task_id: task,
+      sheep_id: awa,
+      farm_id: farmId,
+      done_at: null,
+      health_record_id: null,
+      created_at: madeAt,
+      deleted_at: null,
+    });
+    assert.deepEqual(await syncAccount(database, { fetchPage: pagesFor(server, userB), sendChange: changes.call }, userB), { ok: true });
+    assert.deepEqual(sent(changes.requests), ["add sheep", "add farm_tasks", "add farm_task_animals"]);
+    assert.deepEqual(await phoneRows(database, "farm_tasks"), await serverRows(server, "farm_tasks"), "the phone has the server's row");
+    assert.deepEqual(await phoneRows(database, "farm_task_animals"), await serverRows(server, "farm_task_animals"));
+
+    // The tick: the health event it wrote goes before the row that names it, and the task is completed.
+    await addRow(database, "sheep_health_records", {
+      id: event,
+      farm_id: farmId,
+      sheep_id: awa,
+      kind: "deworming",
+      title: "Albendazole",
+      recorded_on: "2026-12-20",
+      next_due_on: "2027-03-20",
+      withdrawal_until: null,
+      notes: null,
+      created_at: madeAt,
+      deleted_at: null,
+    });
+    await changeRow(database, "farm_task_animals", { id: row }, { done_at: "2026-12-20T08:10:00.000Z", health_record_id: event });
+    await changeRow(database, "farm_tasks", { id: task }, { completed_at: "2026-12-20T08:10:00.000Z" });
+    assert.deepEqual(await syncAccount(database, { fetchPage: pagesFor(server, userB), sendChange: changes.call }, userB), { ok: true });
+    assert.deepEqual(sent(changes.requests).slice(3), ["add sheep_health_records", "change farm_tasks", "change farm_task_animals"]);
+    const [onServer] = await serverRows(server, "farm_task_animals");
+    assert.equal(onServer.health_record_id, event);
+    assert.notEqual(onServer.done_at, null);
+    assert.notEqual((await serverRows(server, "farm_tasks"))[0].completed_at, null);
+
+    // A row of an animal the server does not have: the server says no, the phone keeps it refused.
+    const wrong = "7a5e0000-0000-4000-8000-0000000000f2";
+    await addRow(database, "farm_task_animals", {
+      id: wrong,
+      task_id: task,
+      sheep_id: "7a5e0000-0000-4000-8000-000000000099",
+      farm_id: farmId,
+      done_at: null,
+      health_record_id: null,
+      created_at: madeAt,
+      deleted_at: null,
+    });
+    assert.deepEqual(await pushChanges(database, changes.call, userB), { ok: true });
+    const refused = await database.first("select local_state, local_error from farm_task_animals where id = ?", [wrong]);
+    assert.equal(refused.local_state, "refused");
+    assert.equal(JSON.parse(refused.local_error).code, "23503", "the key of the server");
     await server.close();
   });
 });

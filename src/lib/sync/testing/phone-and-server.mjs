@@ -123,6 +123,14 @@ export const addHealthRecord = (server, userId, farmId, sheepId, values) =>
 export const addMating = (server, userId, farmId, eweId, values) =>
   addRowElsewhere(server, userId, "sheep_matings", { mated_on: "2026-07-15", expected_lambing_on: "2026-12-12", ...values, farm_id: farmId, ewe_id: eweId });
 
+// A task of the farm, due today unless said otherwise, entered by one of its people.
+export const addTask = (server, userId, farmId, values) =>
+  addRowElsewhere(server, userId, "farm_tasks", { title: "Clean the barn", kind: "cleaning", due_on: "2026-12-15", ...values, farm_id: farmId });
+
+// An animal of a task, to be ticked.
+export const addTaskAnimal = (server, userId, farmId, taskId, sheepId, values = {}) =>
+  addRowElsewhere(server, userId, "farm_task_animals", { ...values, farm_id: farmId, task_id: taskId, sheep_id: sheepId });
+
 // What a purchase cost, which only the owner of the farm may write.
 export const setFeedCost = (server, ownerId, farmId, movementId, totalCost) =>
   addRowElsewhere(server, ownerId, "feed_purchase_costs", { total_cost: totalCost, farm_id: farmId, movement_id: movementId }, "movement_id");

@@ -59,6 +59,8 @@ export const mirroredTables = [
   "feed_purchase_costs",
   "sheep_health_records",
   "sheep_matings",
+  "farm_tasks",
+  "farm_task_animals",
 ] as const;
 
 export const localSchema: readonly string[] = [
@@ -315,5 +317,53 @@ export const localSchema: readonly string[] = [
   create index sheep_matings_ewe_idx on sheep_matings (ewe_id, mated_on);
   create index sheep_matings_farm_idx on sheep_matings (farm_id, status, expected_lambing_on);
   create index sheep_matings_waiting_idx on sheep_matings (local_state) where local_state <> 'synced';
+  `,
+
+  // Version 8: the tasks. One row per thing the farm has to do, by its day,
+  // and for a task that is the same thing for several animals, one row per
+  // animal, ticked one by one (done_at), with the health event the app wrote
+  // for it when the task says what to write on each health card.
+  `
+  create table farm_tasks (
+    id text primary key not null,
+    farm_id text not null,
+    title text not null,
+    kind text not null,
+    species text,
+    due_on text not null,
+    completed_at text,
+    health_kind text,
+    health_title text,
+    health_next_due_on text,
+    health_withdrawal_until text,
+    notes text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index farm_tasks_due_idx on farm_tasks (farm_id, due_on);
+  create index farm_tasks_waiting_idx on farm_tasks (local_state) where local_state <> 'synced';
+  create table farm_task_animals (
+    id text primary key not null,
+    task_id text not null,
+    sheep_id text not null,
+    farm_id text not null,
+    done_at text,
+    health_record_id text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index farm_task_animals_task_idx on farm_task_animals (task_id);
+  create index farm_task_animals_sheep_idx on farm_task_animals (sheep_id);
+  create index farm_task_animals_waiting_idx on farm_task_animals (local_state) where local_state <> 'synced';
   `,
 ];

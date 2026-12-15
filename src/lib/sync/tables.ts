@@ -193,6 +193,62 @@ export const syncedTables = {
     // A mating stays with its ewe: the rest of it can be corrected, and its lambing recorded.
     changeable: ["ram_id", "mated_on", "expected_lambing_on", "status", "lambed_on", "stillborn_count", "notes", "deleted_at"],
   },
+  farm_tasks: {
+    columns: [
+      "id",
+      "farm_id",
+      "title",
+      "kind",
+      "species",
+      "due_on",
+      "completed_at",
+      "health_kind",
+      "health_title",
+      "health_next_due_on",
+      "health_withdrawal_until",
+      "notes",
+      "created_at",
+      "updated_at",
+      "deleted_at",
+    ],
+    key: ["id"],
+    creatable: [
+      "id",
+      "farm_id",
+      "title",
+      "kind",
+      "species",
+      "due_on",
+      "completed_at",
+      "health_kind",
+      "health_title",
+      "health_next_due_on",
+      "health_withdrawal_until",
+      "notes",
+      "deleted_at",
+    ],
+    // A task is corrected, done, and removed when it was entered by mistake.
+    changeable: [
+      "title",
+      "kind",
+      "species",
+      "due_on",
+      "completed_at",
+      "health_kind",
+      "health_title",
+      "health_next_due_on",
+      "health_withdrawal_until",
+      "notes",
+      "deleted_at",
+    ],
+  },
+  farm_task_animals: {
+    columns: ["id", "task_id", "sheep_id", "farm_id", "done_at", "health_record_id", "created_at", "updated_at", "deleted_at"],
+    key: ["id"],
+    creatable: ["id", "task_id", "sheep_id", "farm_id", "done_at", "health_record_id", "deleted_at"],
+    // An animal stays on its task: it is ticked, unticked, or taken off the task.
+    changeable: ["done_at", "health_record_id", "deleted_at"],
+  },
 } as const satisfies Record<string, SyncedTable>;
 
 export type SyncedTableName = keyof typeof syncedTables;
@@ -212,6 +268,9 @@ export const pushedTables: readonly SyncedTableName[] = [
   "feed_items",
   "feed_movements",
   "feed_purchase_costs",
+  // After the animals and the health events the rows of their animals point to.
+  "farm_tasks",
+  "farm_task_animals",
 ];
 
 // One question to the server: the rows of a table that have this value in this
@@ -254,6 +313,8 @@ export const farmFeeds: readonly FarmFeed[] = [
   { table: "feed_purchase_costs", scopeColumn: "farm_id", orderedBy: "movement_id", ownerOnly: true },
   { table: "sheep_health_records", scopeColumn: "farm_id", orderedBy: "id" },
   { table: "sheep_matings", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "farm_tasks", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "farm_task_animals", scopeColumn: "farm_id", orderedBy: "id" },
 ];
 
 // The feeds of a farm for someone who is its owner, or a worker in it. Whoever

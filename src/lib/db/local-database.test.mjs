@@ -437,7 +437,7 @@ const notOnThePhone = {
 // The fingerprint of each step that has left this PC. A step that phones have
 // run is never edited: add a new step instead. Add the fingerprint of a new
 // step here when it is committed (the failing check prints it).
-const releasedSteps = ["f6d6f5e9ac35", "142298550f5a", "12c5b5dc7803", "f25472594bfa", "d284aad1f86f", "c9084c04732e", "a1603f6c9507"];
+const releasedSteps = ["f6d6f5e9ac35", "142298550f5a", "12c5b5dc7803", "f25472594bfa", "d284aad1f86f", "c9084c04732e", "a1603f6c9507", "0dd4cc9d40f7"];
 
 const fingerprint = (step) => createHash("sha256").update(step.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 12);
 
