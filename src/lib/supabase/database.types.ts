@@ -376,6 +376,67 @@ export type Database = {
           },
         ]
       }
+      sheep_health_records: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          farm_id: string
+          id: string
+          kind: string
+          next_due_on: string | null
+          notes: string | null
+          recorded_on: string
+          sheep_id: string
+          title: string
+          updated_at: string
+          withdrawal_until: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id: string
+          id?: string
+          kind: string
+          next_due_on?: string | null
+          notes?: string | null
+          recorded_on?: string
+          sheep_id: string
+          title: string
+          updated_at?: string
+          withdrawal_until?: string | null
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id?: string
+          id?: string
+          kind?: string
+          next_due_on?: string | null
+          notes?: string | null
+          recorded_on?: string
+          sheep_id?: string
+          title?: string
+          updated_at?: string
+          withdrawal_until?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sheep_health_records_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sheep_health_records_sheep_fkey"
+            columns: ["sheep_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "sheep"
+            referencedColumns: ["id", "farm_id"]
+          },
+        ]
+      }
       sheep_prices: {
         Row: {
           created_at: string

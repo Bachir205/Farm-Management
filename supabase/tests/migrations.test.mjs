@@ -2,7 +2,7 @@
 // privileges, constraints, row level security, invitations and the names of
 // members, prices that only the owner sees, a migration that arrives on a
 // project with rows, the sync push/pull path, the family tree query, and the
-// feed with its costs that only the owner sees.
+// feed with its costs that only the owner sees, and the health events.
 // Run with: node supabase/tests/migrations.test.mjs
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -52,6 +52,7 @@ const expectedTableAccess = {
   "public.feed_items": { authenticated: ["insert", "select", "update"] },
   "public.feed_movements": { authenticated: ["insert", "select", "update"] },
   "public.feed_purchase_costs": { authenticated: ["insert", "select", "update"] },
+  "public.sheep_health_records": { authenticated: ["insert", "select", "update"] },
 };
 // Single columns a role may write without having the whole table.
 const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
@@ -901,6 +902,141 @@ check(
   "the pull returns the deleted item with its mark",
   pulledFeed.rows.some((row) => row.id === concentrate.id && row.deleted_at != null),
   `${pulledFeed.rows.length} rows`,
+);
+
+// Health: vaccinations, treatments, dewormings and visits of the vet, for every member.
+// PGlite gives a date column as a Date at midnight UTC: `dayOf` writes it as the server does.
+const dayOf = (value) => (value instanceof Date ? value.toISOString().slice(0, 10) : value);
+const healthSql =
+  "insert into public.sheep_health_records (farm_id, sheep_id, kind, title, recorded_on, next_due_on, withdrawal_until, notes) values ($1, $2, $3, $4, $5, $6, $7, $8) returning *";
+const pox = expectOk(
+  "owner records a vaccination with the day the next one is due",
+  await asUser(
+    db,
+    userA,
+    async () => (await db.query(healthSql, [farm.id, ewe.id, "vaccination", "Sheep pox", "2026-06-14", "2026-12-14", null, null])).rows[0],
+  ),
+);
+check(
+  "the vaccination is stored as entered, dated by the server",
+  pox?.kind === "vaccination" &&
+    dayOf(pox?.next_due_on) === "2026-12-14" &&
+    pox?.withdrawal_until === null &&
+    pox?.deleted_at === null &&
+    new Date(pox?.updated_at).getFullYear() > 2020,
+);
+const footRot = expectOk(
+  "worker records a treatment with its withdrawal period",
+  await asUser(
+    db,
+    userB,
+    async () => (await db.query(healthSql, [farm.id, ewe.id, "treatment", "Oxytetracycline", "2026-12-06", null, "2026-12-20", "foot rot"])).rows[0],
+  ),
+);
+check("the treatment keeps its withdrawal day and its notes", dayOf(footRot?.withdrawal_until) === "2026-12-20" && footRot?.notes === "foot rot");
+const vetVisit = expectOk(
+  "a visit of the vet on the day of the record, with nothing planned after it",
+  await asUser(db, userA, async () => (await db.query(healthSql, [farm.id, ram.id, "vet_visit", "Lameness check", "2026-12-15", null, null, null])).rows[0]),
+);
+check("the day of the record is the one given", dayOf(vetVisit?.recorded_on) === "2026-12-15");
+expectError(
+  "a health event of a kind the app does not know is refused",
+  await asUser(db, userA, () => db.query(healthSql, [farm.id, ewe.id, "surgery", "x", "2026-12-15", null, null, null])),
+  "sheep_health_records_kind_check",
+);
+expectError(
+  "a health event needs a title",
+  await asUser(db, userA, () => db.query(healthSql, [farm.id, ewe.id, "deworming", "   ", "2026-12-15", null, null, null])),
+  "sheep_health_records_title_length",
+);
+expectError(
+  "a title of 81 characters is refused",
+  await asUser(db, userA, () => db.query(healthSql, [farm.id, ewe.id, "deworming", "x".repeat(81), "2026-12-15", null, null, null])),
+  "sheep_health_records_title_length",
+);
+expectError(
+  "a next due day before the day of the event is refused",
+  await asUser(db, userA, () => db.query(healthSql, [farm.id, ewe.id, "vaccination", "PPR", "2026-12-15", "2026-12-14", null, null])),
+  "sheep_health_records_next_due_check",
+);
+expectError(
+  "a withdrawal day before the day of the treatment is refused",
+  await asUser(db, userA, () => db.query(healthSql, [farm.id, ewe.id, "treatment", "Penicillin", "2026-12-15", null, "2026-12-01", null])),
+  "sheep_health_records_withdrawal_check",
+);
+expectError(
+  "a health event pointing at an animal of another farm is rejected",
+  await asUser(db, userA, () => db.query(healthSql, [otherFarm.id, ewe.id, "deworming", "Albendazole", "2026-12-15", null, null, null])),
+  "sheep_health_records_sheep_fkey",
+);
+expectError(
+  "an outsider cannot record a health event",
+  await asUser(db, userC, () => db.query(healthSql, [farm.id, ewe.id, "deworming", "Albendazole", "2026-12-15", null, null, null])),
+  "row-level security",
+);
+const workerHealth = expectOk(
+  "worker reads the health events of the farm",
+  await asUser(db, userB, () => db.query("select title from public.sheep_health_records where farm_id = $1 order by title", [farm.id])),
+);
+check(
+  "all three events, whoever entered them",
+  workerHealth.rows.map((row) => row.title).join(",") === "Lameness check,Oxytetracycline,Sheep pox",
+  workerHealth.rows.map((row) => row.title).join(","),
+);
+const outsiderHealth = expectOk("outsider health query does not fail", await asUser(db, userC, () => db.query("select * from public.sheep_health_records")));
+check("outsider sees no health event", outsiderHealth.rows.length === 0);
+expectError(
+  "a visitor who is not signed in cannot query health events",
+  await asRole(db, "anon", null, () => db.query("select * from public.sheep_health_records")),
+  "permission denied",
+);
+await new Promise((resolve) => setTimeout(resolve, 20));
+const poxCorrected = expectOk(
+  "worker corrects the next due day of the vaccination",
+  await asUser(
+    db,
+    userB,
+    async () =>
+      (await db.query("update public.sheep_health_records set next_due_on = $2 where id = $1 returning next_due_on, updated_at", [pox.id, "2026-12-21"]))
+        .rows[0],
+  ),
+);
+check(
+  "the correction is stored and the server moves updated_at forward",
+  dayOf(poxCorrected?.next_due_on) === "2026-12-21" && new Date(poxCorrected?.updated_at) > new Date(pox?.updated_at),
+);
+const outsiderChangesHealth = expectOk(
+  "outsider health change request does not fail",
+  await asUser(db, userC, () => db.query("update public.sheep_health_records set title = 'Hacked' where id = $1", [pox.id])),
+);
+check("outsider cannot change a health event", outsiderChangesHealth.affectedRows === 0);
+const removedHealth = expectOk(
+  "owner marks the visit of the vet as deleted",
+  await asUser(
+    db,
+    userA,
+    async () => (await db.query("update public.sheep_health_records set deleted_at = now() where id = $1 returning deleted_at", [vetVisit.id])).rows[0],
+  ),
+);
+check("the mark is stored", removedHealth?.deleted_at != null);
+expectError(
+  "a health event is never hard-deleted",
+  await asUser(db, userA, () => db.query("delete from public.sheep_health_records where id = $1", [vetVisit.id])),
+  "permission denied",
+);
+const pulledHealth = expectOk(
+  "another device pulls the health events changed after its last sync",
+  await asUser(db, userB, () =>
+    db.query("select id, deleted_at from public.sheep_health_records where farm_id = $1 and updated_at > $2 order by updated_at, id", [
+      farm.id,
+      pox.updated_at,
+    ]),
+  ),
+);
+check(
+  "the pull returns the corrected vaccination and the deleted visit with its mark",
+  pulledHealth.rows.some((row) => row.id === pox.id) && pulledHealth.rows.some((row) => row.id === vetVisit.id && row.deleted_at != null),
+  `${pulledHealth.rows.length} rows`,
 );
 
 // Family tree: child <- (sire, dam) <- four grandparents <- one great-grandparent.
