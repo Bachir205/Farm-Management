@@ -13,7 +13,7 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 - A new user either creates a farm (and becomes its owner) or joins one with a code.
 
 ## Farm core (shared, all species)
-- **Farm and users:** farms, members, auth. The owner invites a worker by name, with a 10-character single-use code that expires after 7 days, and can remove a worker. The name follows the code: the list of members says who each worker is, and nobody sees another member's email. The owner can correct a worker's name. Workers handle daily farm operations and have no access to financial data or prices (owner only, enforced in the database, sync and UI).
+- **Farm and users:** farms, members, auth. The owner invites a worker by name, with a 10-character single-use code that expires after 7 days, and can remove a worker. The name follows the code: the list of members says who each worker is, and nobody sees another member's email. The owner can correct a worker's name. Workers handle daily farm operations and have no access to financial data or prices (owner only, enforced in the database, sync and UI). An account can be in several farms, the owner of one and a worker of another: the app is on one farm at a time, which the person chooses among theirs, and everything it shows is that farm's, with the rights they have there. Another farm is added from the Farm tab: created, or joined with a code.
 - **Feed:** feed items, purchases, usage, stock and days left, low-stock alerts. Usage can target a species or group.
 - **Equipment:** items, status, maintenance log, reminders, consumables stock.
 - **Cleaning:** recurring tasks for shelters and animals, reminders.
