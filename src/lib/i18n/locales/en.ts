@@ -424,6 +424,13 @@ export const en = {
       retake: "Retake",
       use: "Use photo",
       shutter: "Take picture",
+      chooseFile: "Choose from gallery",
+      libraryDenied: "Photo access is blocked. Allow it in phone settings.",
+      libraryNeedsBuild: "Gallery upload will be available in the next app build.",
+      view: "View photo",
+      zoomIn: "Zoom in",
+      zoomOut: "Zoom out",
+      resetZoom: "Reset zoom",
       error: "Could not save the photo. Please try again.",
     },
 

@@ -411,6 +411,13 @@ export const fr: Translations = {
       retake: "Reprendre",
       use: "Utiliser la photo",
       shutter: "Photographier",
+      chooseFile: "Choisir dans la galerie",
+      libraryDenied: "Accès aux photos bloqué. Autorisez-le dans les réglages du téléphone.",
+      libraryNeedsBuild: "L'import depuis la galerie sera disponible dans la prochaine version de l'application.",
+      view: "Voir la photo",
+      zoomIn: "Agrandir",
+      zoomOut: "Réduire",
+      resetZoom: "Taille normale",
       error: "Impossible d’enregistrer la photo. Réessayez.",
     },
 

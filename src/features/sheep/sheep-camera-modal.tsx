@@ -2,22 +2,61 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Device from "expo-device";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Image, Linking, Modal, Platform, View } from "react-native";
+import { Image, Linking, Modal, Platform, Pressable, View } from "react-native";
+
 import { AppText, Banner, Button, IconButton, Screen, Thumb, useNavigationBarInset } from "@/lib/ui";
+
 import type { Capture } from "./photo-storage";
+import { PhotoZoomModal } from "./photo-zoom-modal";
 import { useSheepWriter } from "./use-flock";
 import { useSheepPhotoUri } from "./use-sheep-photo-uri";
 
 type PhotoProps = { path?: string; id?: string; draft?: Capture | null; onDraft?: (value: Capture | null) => void };
 
+type LibraryPickResult = { ok: true; photo: Capture | null } | { ok: false; reason: "denied" | "needsBuild" | "error" };
+
+// Opens the device's gallery / file picker safely. Loaded dynamically so an
+// older development APK that predates expo-image-picker shows a clean notice
+// instead of crashing.
+async function pickImageFromLibrary(): Promise<LibraryPickResult> {
+  try {
+    const ImagePicker = await import("expo-image-picker");
+    if (Platform.OS !== "web") {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        return { ok: false, reason: "denied" };
+      }
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      quality: 1,
+    });
+    if (result.canceled || !result.assets?.[0]) {
+      return { ok: true, photo: null };
+    }
+    const asset = result.assets[0];
+    return { ok: true, photo: { uri: asset.uri, width: asset.width || 1080 } };
+  } catch (caught) {
+    const message = caught instanceof Error ? caught.message : String(caught);
+    if (/native module|ExponentImagePicker|ImagePicker/i.test(message)) {
+      return { ok: false, reason: "needsBuild" };
+    }
+    return { ok: false, reason: "error" };
+  }
+}
+
 // In a form the picture belongs to the draft. From a profile it is saved immediately.
+// Tapping an existing photo opens a full-screen zoomable viewer.
 export function SheepPhoto({ path, id, draft, onDraft }: PhotoProps) {
   const { t } = useTranslation("sheep", { keyPrefix: "photo" });
   const [open, setOpen] = useState(false);
+  const [zoomOpen, setZoomOpen] = useState(false);
   const saved = useSheepPhotoUri(path);
   const { picture } = useSheepWriter();
+  const displayUri = draft === undefined ? saved : draft?.uri;
   const hasPhoto = draft === undefined ? Boolean(path) : Boolean(draft);
   const label = t(hasPhoto ? "replace" : "take");
+
   async function save(value: Capture | null) {
     if (id) {
       const result = await picture(id, value);
@@ -27,10 +66,22 @@ export function SheepPhoto({ path, id, draft, onDraft }: PhotoProps) {
     }
     setOpen(false);
   }
+
   return (
     <View className="flex-row items-center gap-3">
       <View>
-        <Thumb icon="sheep" size="large" photoUri={draft === undefined ? saved : draft?.uri} />
+        {displayUri ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("view")}
+            onPress={() => setZoomOpen(true)}
+            className="active:opacity-80"
+            testID="sheep-photo-zoom-trigger">
+            <Thumb icon="sheep" size="large" photoUri={displayUri} />
+          </Pressable>
+        ) : (
+          <Thumb icon="sheep" size="large" photoUri={displayUri} />
+        )}
         {id ? (
           <View className="absolute -bottom-1 -right-1 rounded-full border-2 border-card bg-card">
             <IconButton variant="soft" icon="camera" accessibilityLabel={label} onPress={() => setOpen(true)} />
@@ -43,26 +94,53 @@ export function SheepPhoto({ path, id, draft, onDraft }: PhotoProps) {
         </View>
       ) : null}
       {open ? <SheepCameraModal hasPhoto={hasPhoto} save={save} close={() => setOpen(false)} /> : null}
+      {zoomOpen && displayUri ? (
+        <PhotoZoomModal
+          uri={displayUri}
+          onClose={() => setZoomOpen(false)}
+          onReplace={() => {
+            setZoomOpen(false);
+            setOpen(true);
+          }}
+        />
+      ) : null}
     </View>
   );
 }
 
 type CameraProps = { hasPhoto: boolean; save: (photo: Capture | null) => Promise<void>; close: () => void };
+
 export function SheepCameraModal({ hasPhoto, save, close }: CameraProps) {
   const { t } = useTranslation("sheep", { keyPrefix: "photo" });
   const inset = useNavigationBarInset();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [preview, setPreview] = useState<Capture | null>(null);
+
   async function commit(value: Capture | null) {
     setBusy(true);
+    setErrorMessage(null);
     try {
       await save(value);
     } catch {
-      setError(true);
+      setErrorMessage(t("error"));
       setBusy(false);
     }
   }
+
+  async function pickFromLibrary() {
+    if (busy) return;
+    setErrorMessage(null);
+    const picked = await pickImageFromLibrary();
+    if (!picked.ok) {
+      setErrorMessage(t(picked.reason === "denied" ? "libraryDenied" : picked.reason === "needsBuild" ? "libraryNeedsBuild" : "error"));
+      return;
+    }
+    if (picked.photo) {
+      setPreview(picked.photo);
+    }
+  }
+
   return (
     <Modal
       visible
@@ -76,7 +154,7 @@ export function SheepCameraModal({ hasPhoto, save, close }: CameraProps) {
             <AppText variant="heading">{t(hasPhoto ? "replace" : "take")}</AppText>
             <IconButton icon="x" accessibilityLabel={t("close")} onPress={close} disabled={busy} />
           </View>
-          {error ? <Banner tone="warn" icon="alert" text={t("error")} /> : null}
+          {errorMessage ? <Banner tone="warn" icon="alert" text={errorMessage} /> : null}
           {preview ? (
             <>
               <Image style={{ flex: 1 }} source={{ uri: preview.uri }} resizeMode="contain" />
@@ -86,7 +164,7 @@ export function SheepCameraModal({ hasPhoto, save, close }: CameraProps) {
                 variant="soft"
                 label={t("retake")}
                 onPress={() => {
-                  setError(false);
+                  setErrorMessage(null);
                   setPreview(null);
                 }}
               />
@@ -94,9 +172,15 @@ export function SheepCameraModal({ hasPhoto, save, close }: CameraProps) {
           ) : (
             <>
               {Platform.OS === "web" || !Device.isDevice ? (
-                <AppText>{t("unsupported")}</AppText>
+                <View className="flex-1 justify-center gap-3">
+                  <AppText color="muted">{t("unsupported")}</AppText>
+                  <Button label={t("chooseFile")} disabled={busy} onPress={() => void pickFromLibrary()} />
+                </View>
               ) : (
-                <Camera capture={setPreview} failed={() => setError(true)} />
+                <>
+                  <Camera capture={setPreview} failed={() => setErrorMessage(t("error"))} />
+                  <Button variant="soft" label={t("chooseFile")} disabled={busy} onPress={() => void pickFromLibrary()} />
+                </>
               )}
               {hasPhoto ? <Button loading={busy} variant="danger" label={t("remove")} onPress={() => void commit(null)} /> : null}
             </>

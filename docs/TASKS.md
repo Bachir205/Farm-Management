@@ -47,10 +47,10 @@ When a screen is built, link it where the app already announces it: its action i
 
 ### Device build and push (done early, while the app is still small)
 
-- [ ] Create the Firebase project (Android app, FCM V1 credentials, App Distribution)
-- [ ] EAS `development` build profile, with the two Supabase values as EAS environment variables (`.env` is not in Git, and the app does not start without them), first development build installed on a physical Android phone
+- [x] Create the Firebase project (Android app `com.bachir205.farm`, `google-services.json`, FCM V1 service account uploaded to EAS, App Distribution enabled)
+- [x] EAS `development` build profile, with the two Supabase values and `GOOGLE_SERVICES_JSON` as EAS environment variables (`.env` is not in Git, and the app does not start without them), first development build installed and verified on a physical Android phone
 - [x] `push_tokens` (0010): one registration per user, farm and device, outside the offline mirror
-- [x] Push notifications: permission, registration, opt-out and test push from Settings. Delivery on a physical phone still needs the development build.
+- [x] Push notifications: permission, registration, opt-out and test push from Settings, verified on a physical Android phone with the development build
 - [ ] Distribute the development build with Firebase App Distribution and invite the reviewer
 
 ### Offline
@@ -80,7 +80,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] New sheep, the first fields: tag number, sex, birth date (typed as day, month, year), breed and name, with "Save" and "Save and add another". It works without a connection. A tag number that the farm already has on this phone is refused under the field. One that another phone took in the meantime is refused by the server: the list then shows the animal first, in red, to be corrected or removed. The quick add sheet and the first step on Home open the form. Checked on the web build and on an Android emulator, against the real project
 - [x] Edit an animal: the pencil of its profile opens the form on it, and "Save" returns to the profile. It works without a connection. A change the server refuses is said on the profile and in the list, to be corrected or undone. Checked on the web build and on an Android emulator, against the real project
 - [x] The closed sections of the form (parents, measurements, purchase, notes): four parts of the form of a sheep that stay closed until they are opened, each saying under its title what it holds. Parents: a sire and a dam picked from a list of the farm's animals that is searched by tag number or name, where only the animals that can be one are offered (a male or a female of the farm that was not deleted, never the animal itself nor one of its descendants), and a parent can be removed. Measurements: colours, traits, height, body length and width in centimetres. Purchase: the day, and the price on the owner's phone only: a worker neither sees nor sends it. Notes. The profile shows what was filled in. An animal that has offspring keeps its sex. It works without a connection. Checked by the tests of the phone's database, with a real server in memory, and on the web build as the owner and as a worker; the Android emulator is still to run
-- [x] Take, replace and remove a sheep photo on the form or profile. Offline captures wait on the phone until sync. Check capture and upload on the physical phone with the development APK.
+- [x] Take, choose from gallery/files, replace, zoom and remove a sheep photo on the form or profile. Offline captures wait on the phone until sync; camera capture and upload verified on a physical Android phone with the development APK.
 - [ ] Optional: scan the ear-tag barcode to find an animal
 - [x] Sheep profile, first part: a press on an animal of the list opens it. It says who the animal is (tag number and name, breed, what it is called at its age, its birth, alive, sold or dead) and gives its last weight with the day it was weighed. An animal that was sold or died keeps its profile. Checked on the web build and on an Android emulator, against the real project
 - [x] Sheep profile, its sections: Overview, Health, Breeding and Family are tabs under the head from the start. Each was dimmed with "Soon" until its feature was built; all four are built now (Family with the family work, Health and Breeding with the herd care). With large text the row of tabs scrolls sideways, with an arrow at its edge. Checked on the web build and on an Android emulator

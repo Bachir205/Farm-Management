@@ -57,7 +57,16 @@ export async function preparePhoto(farmId: string, id: string, capture: Capture 
     saveSheepPhotoLocally(transaction, farmId, id, async (path) => {
       signed.clear();
       versions.delete(path);
-      if (Platform.OS === "web") return null;
+      if (Platform.OS === "web") {
+        if (jpeg) {
+          const response = await fetch(jpeg);
+          const bytes = await response.arrayBuffer();
+          const { error } = await supabase.storage.from(bucket).upload(path, bytes, { upsert: true, contentType: "image/jpeg", cacheControl: "0" });
+          if (error) throw error;
+          listeners.forEach((update) => update(path));
+        }
+        return null;
+      }
       const { File } = await import("expo-file-system");
       const destination = await localFile(path);
       if (jpeg) {
