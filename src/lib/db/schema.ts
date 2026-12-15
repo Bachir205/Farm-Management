@@ -366,4 +366,13 @@ export const localSchema: readonly string[] = [
   create index farm_task_animals_sheep_idx on farm_task_animals (sheep_id);
   create index farm_task_animals_waiting_idx on farm_task_animals (local_state) where local_state <> 'synced';
   `,
+  // Version 9: local files waiting for Storage, not mirrored business rows.
+  `
+  create table pending_photo_uploads (
+    photo_path text primary key not null,
+    farm_id text not null,
+    local_uri text not null,
+    created_at text not null
+  ) strict;
+  `,
 ];

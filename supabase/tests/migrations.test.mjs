@@ -552,6 +552,25 @@ expectOk("the second worker joins with that code", await asUser(db, userD, () =>
 const membersWithSecondWorker = await db.query(membersSql, [farm.id]);
 check("the second worker joined under their own name", nameOf(membersWithSecondWorker, userD) === "Awa");
 
+const photos = await db.query("select * from storage.buckets where id = 'sheep-photos'");
+check("photos are private and limited to 5 MiB", photos.rows[0]?.public === false && Number(photos.rows[0].file_size_limit) === 5242880);
+const putPhoto = (user, path, bucket = "sheep-photos") => asUser(db, user, () => db.query("insert into storage.objects values ($1,$2)", [bucket, path]));
+const photo = `${farm.id}/${ewe.id}.jpg`;
+expectOk("worker uploads a photo", await putPhoto(userB, photo));
+expectError("a non-member cannot upload", await putPhoto(userC, `${farm.id}/x.jpg`), "row-level security");
+expectError("a malformed folder is denied without a cast error", await putPhoto(userB, "bad/path.jpg"), "row-level security");
+expectError("the policy never opens another bucket", await putPhoto(userB, photo, "other"), "row-level security");
+const readPhotos = (user) => asUser(db, user, () => db.query("select * from storage.objects"));
+check("owner sees worker photos", (await readPhotos(userA)).result?.rows.length === 1);
+check("strangers see no photos", (await readPhotos(userC)).result?.rows.length === 0);
+expectError(
+  "a member cannot move a photo outside the farm",
+  await asUser(db, userA, () => db.query("update storage.objects set name='unscoped.jpg'")),
+  "row-level security",
+);
+check("a stranger cannot delete a photo", (await asUser(db, userC, () => db.query("delete from storage.objects"))).result?.affectedRows === 0);
+check("the owner can delete the photo", (await asUser(db, userA, () => db.query("delete from storage.objects"))).result?.affectedRows === 1);
+
 const register = (who, forUser, farmId = farm.id) =>
   asUser(db, who, () =>
     db.query("insert into public.push_tokens(user_id,farm_id,device_id,token,platform) values ($1,$2,'phone','sample','android') returning id", [

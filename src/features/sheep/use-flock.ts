@@ -1,3 +1,4 @@
+import { preparePhoto, type Capture } from "./photo-storage";
 import { useAuth } from "@/features/auth/auth-context";
 import { useFarm } from "@/features/farm/farm-context";
 import { useSync } from "@/features/sync/sync-context";
@@ -85,9 +86,21 @@ export function useSheepWriter() {
 
   return {
     // Enters a new animal, under an id made here that it keeps on the server.
-    add: (entry: SheepEntry) => written((farmId, userId) => createSheep(database, { ...theirs(entry), id: newId(), farmId, userId })),
+    add: (entry: SheepEntry, picture?: Capture | null) =>
+      written(async (farmId, userId) => {
+        const id = newId();
+        return createSheep(database, { ...theirs(entry), id, farmId, userId }, await preparePhoto(farmId, id, picture));
+      }),
     // Corrects what was entered of an animal.
-    correct: (sheepId: string, entry: SheepEntry) => written((farmId) => correctSheep(database, farmId, sheepId, theirs(entry))),
+    correct: (sheepId: string, entry: SheepEntry, picture?: Capture | null) =>
+      written(async (farmId) => correctSheep(database, farmId, sheepId, theirs(entry), undefined, await preparePhoto(farmId, sheepId, picture))),
+    picture: (id: string, capture: Capture | null) =>
+      written(async (farmId) => {
+        const change = await preparePhoto(farmId, id, capture);
+        if (!change) return { ok: false, error: "notHere" };
+        await database.inOneTransaction(change);
+        return { ok: true };
+      }),
     // Deletes an animal that was entered by mistake.
     remove: (sheepId: string) => written((farmId) => removeSheep(database, farmId, sheepId)),
     // Records that an animal was sold or died. The price is the owner's to say:

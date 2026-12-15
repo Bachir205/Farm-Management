@@ -2,6 +2,7 @@ import { isAuthRetryableFetchError, type User } from "@supabase/supabase-js";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, Platform } from "react-native";
 
+import { forgetPhotos } from "@/features/sheep/photo-storage";
 import { unregister } from "@/features/notifications/registration";
 import { forgetAccount } from "@/lib/db/account";
 import { useDatabase } from "@/lib/db/database-context";
@@ -69,7 +70,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Nobody is signed in, and nobody was asked first: what the phone holds
       // of the account goes, as at a sign-out, except work that was not sent
       // yet, which waits for its owner to sign in again.
-      void forgetUnlessChangesWait(database).catch(() => undefined);
+      void forgetUnlessChangesWait(database)
+        .then((emptied) => (emptied ? forgetPhotos() : undefined))
+        .catch(() => undefined);
     };
 
     // Everything that happens to the session later: sign in, renewal, and a
@@ -170,6 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // for the next person. It is removed before the sign-in screen shows. If
     // that fails, it is removed when someone else signs in (see claimFor).
     await forgetAccount(database).catch(() => undefined);
+    await forgetPhotos().catch(() => undefined);
     leaving.current = false;
     setState(signedOut);
   };

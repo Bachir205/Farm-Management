@@ -1,3 +1,4 @@
+import { SheepPhoto } from "./sheep-camera-modal";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -9,7 +10,7 @@ import { dayOf } from "@/lib/calendar-date";
 import { formatCalendarDay, formatMoney } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { ActionBar, AppText, BackHeader, Badge, Button, Chip, EmptyState, Icon, IconButton, Row, Screen, Tabs, Thumb, type ChipProps } from "@/lib/ui";
+import { ActionBar, AppText, BackHeader, Badge, Button, Chip, EmptyState, Icon, IconButton, Row, Screen, Tabs, type ChipProps } from "@/lib/ui";
 
 import { carryingOf, type Mating } from "./breeding-records";
 import type { Family } from "./family-records";
@@ -276,7 +277,7 @@ function Identity({ profile, today, carrying }: { profile: SheepProfile; today: 
 
   return (
     <View className="flex-row items-center gap-3.5">
-      <Thumb icon="sheep" size="large" />
+      <SheepPhoto path={profile.photoPath} id={profile.id} />
       <View className="flex-1 gap-0.5">
         {/* On as many lines as it needs: nothing of a tag number is cut on its own screen. */}
         <AppText variant="number">{titleOf(profile)}</AppText>

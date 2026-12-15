@@ -22,6 +22,18 @@ const supabaseBootstrapSql = `
   create role authenticated nologin;
   create role service_role nologin bypassrls;
 
+  -- Only the parts of Supabase Storage used by the photo policies.
+  create schema storage;
+  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+  create table storage.objects (bucket_id text, name text, primary key (bucket_id, name));
+  create function storage.foldername(path text) returns text[] language sql immutable as $$
+    select (string_to_array(path, '/'))[1:array_length(string_to_array(path, '/'),1)-1]
+  $$;
+  alter table storage.objects enable row level security;
+  grant usage on schema storage to authenticated;
+  grant select, insert, update, delete on storage.objects to authenticated;
+  grant execute on function storage.foldername(text) to authenticated;
+
   create schema auth;
   create table auth.users (id uuid primary key, email text);
   create function auth.uid() returns uuid language sql stable as $$

@@ -175,7 +175,7 @@ export async function dropChanges(database: LocalDatabase, tableName: SyncedTabl
 }
 
 // The tables to listen to for a count that stays right.
-export const waitingTables: readonly string[] = pushedTables;
+export const waitingTables: readonly string[] = [...pushedTables, "pending_photo_uploads"];
 
 export type Waiting = {
   // Rows changed on this phone that the server has not received yet.
@@ -204,6 +204,8 @@ export async function countWaiting(database: LocalDatabase, userId: string): Pro
         }
       }
     }
+    const photos = await transaction.first<{ total: number }>("select count(*) as total from pending_photo_uploads");
+    counts.waiting += photos?.total ?? 0;
     return counts;
   });
 }
@@ -218,6 +220,7 @@ export async function countWaiting(database: LocalDatabase, userId: string): Pro
 // True when the phone was emptied.
 export async function forgetUnlessChangesWait(database: LocalDatabase): Promise<boolean> {
   return database.inOneTransaction(async (transaction) => {
+    if (await transaction.first("select 1 from pending_photo_uploads limit 1")) return false;
     for (const tableName of pushedTables) {
       const waits = await transaction.first(`select 1 as waits from ${tableName} where local_state <> 'synced' limit 1`);
       if (waits) {

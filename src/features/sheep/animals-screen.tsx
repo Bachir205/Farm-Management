@@ -1,3 +1,4 @@
+import { useSheepPhotoUri } from "./use-sheep-photo-uri";
 import { useRouter } from "expo-router";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -311,6 +312,7 @@ function Animal({ animal, today, health, pregnant, onOpen }: AnimalProps) {
   const leftWords = useLeftWords();
   const { flagChip } = useHealthChips();
   // An animal that was sold or died says so, with the day, in place of its age and its weight.
+  const photoUri = useSheepPhotoUri(animal.photoPath);
   const left = leftWords(animal);
   const chips: ChipProps[] = [];
   if (left === null && health) {
@@ -323,7 +325,7 @@ function Animal({ animal, today, health, pregnant, onOpen }: AnimalProps) {
 
   return (
     <Row
-      leading={<Thumb icon="sheep" />}
+      leading={<Thumb icon="sheep" photoUri={photoUri} />}
       // The tag number keeps its place on the line: a long name is cut before it.
       title={`#${animal.tag}`}
       titleEnd={animal.name ? `· ${animal.name}` : undefined}

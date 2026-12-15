@@ -46,6 +46,8 @@ import {
   type SheepSex,
 } from "./sheep-records";
 import { titleOf } from "./sheep-words";
+import { SheepPhoto } from "./sheep-camera-modal";
+import type { Capture } from "./photo-storage";
 import { useParentChoices, useSheepEntry, useSheepWriter } from "./use-flock";
 // A measure is typed like a weight: up to three digits, a comma or a point, one decimal.
 import { kilogramsFrom as numberFrom, weightAsTyped as numberAsTyped, weightToType as numberToType } from "./weight-records";
@@ -242,6 +244,7 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
   const { add, correct } = useSheepWriter();
   const decimalSign = formatNumber(1.5, language).includes(",") ? "," : ".";
 
+  const [photo, setPhoto] = useState<Capture | null>();
   const [typed, setTyped] = useState<Typed>(() => (editing ? typedOf(editing, decimalSign) : nothingTyped));
   const [problems, setProblems] = useState<Problems>(() => (editing ? problemsOf(editing) : {}));
   const [open, setOpen] = useState<Record<Section, boolean>>({ parents: false, measures: false, purchase: false, notes: false });
@@ -381,7 +384,7 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
       ...(editing && sireId === editing.sireId ? {} : { sireId }),
       ...(editing && damId === editing.damId ? {} : { damId }),
     };
-    const result = editing ? await correct(editing.id, entry) : await add(entry);
+    const result = editing ? await correct(editing.id, entry, photo) : await add(entry, photo);
     inFlight.current = false;
     setSaving(null);
 
@@ -399,6 +402,7 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
     }
     if (andAddAnother) {
       // An empty form for the next animal, its closed parts closed again.
+      setPhoto(undefined);
       setTyped(nothingTyped);
       setOpen({ parents: false, measures: false, purchase: false, notes: false });
       setSaved((before) => ({ tag, times: (before?.times ?? 0) + 1 }));
@@ -445,6 +449,7 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
         )}
         <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
           <AboveKeyboard className="gap-3">
+            <SheepPhoto path={editing?.photoPath} draft={photo} onDraft={setPhoto} />
             {/* The fields that can be wrong. A message that appears under one of them is scrolled
                 into view with the three: "Save" is at the other end of the form. */}
             <BroughtIntoView className="gap-3">

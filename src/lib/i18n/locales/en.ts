@@ -411,6 +411,22 @@ export const en = {
     account: "Account",
   },
   sheep: {
+    photo: {
+      take: "Take photo",
+      replace: "Replace photo",
+      remove: "Remove photo",
+      close: "Close",
+      allow: "Allow camera",
+      prompt: "Use the camera to photograph this animal.",
+      denied: "Camera access is blocked. Allow it in phone settings.",
+      settings: "Open settings",
+      unsupported: "Available on a phone",
+      retake: "Retake",
+      use: "Use photo",
+      shutter: "Take picture",
+      error: "Could not save the photo. Please try again.",
+    },
+
     count_one: "{{count}} animal",
     count_other: "{{count}} animals",
     none: "No animals yet",

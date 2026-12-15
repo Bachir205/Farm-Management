@@ -49,7 +49,7 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 - Home and the settings say "Up to date" only after a successful run with no waiting or refused changes. All farm screens show when changes are being sent or waiting and when the phone is offline, even with nothing to send. A tap on a warning tries again. A server error is not called a lost connection.
 - A refusal stays visible while other changes go through. The owner can undo a refused change to a worker in Members. An animal the server refused (its tag number was taken on another phone in the meantime) comes first in the Animals list, in red, and its profile says so too: it is corrected, or removed from the phone after a question when the server never had it. A deletion the server refuses (the animal has a lamb that this phone had not read yet) brings the animal back the same way, to be put back in the flock. If the server refused a new farm, its owner can keep it on the phone or confirm removing that local copy, with what was entered in it meanwhile: the server never had any of it. A farm the server knows anything of cannot be taken back this way.
 - Money stays with the owner in the sync too: a worker's phone never asks the server for prices and never holds one.
-- Photos taken offline are uploaded on the next sync.
+- A sheep photo is saved on the phone as a JPEG up to 1080 pixels wide. The private photo path travels with the animal; the file waits separately for upload, so a picture that cannot be sent does not block other changes. Opening a picture on another phone caches it for offline use. Removing the picture clears the animal’s link and the local copy.
 
 ## Sheep module (first)
 

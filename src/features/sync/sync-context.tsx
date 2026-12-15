@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
 
+import { uploadPhoto } from "@/features/sheep/photo-storage";
+import { uploadWaitingPhotos } from "@/features/sheep/sheep-photos";
 import { useAuth } from "@/features/auth/auth-context";
 import { useDatabase } from "@/lib/db/database-context";
 import { useLocalQuery } from "@/lib/db/use-local-query";
@@ -103,6 +105,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         const result: SyncResult = answer.ok ? answer : { ok: false, error: toRequestError(answer.error) };
         // A reading can turn a new row into a change to send on the next run.
         // Ask the phone now: the counts at the start of the run are too old.
+        if (answer.ok && signedInNow() === mine.forUser) {
+          await uploadWaitingPhotos(database, mine.forUser, () => signedInNow() === mine.forUser, uploadPhoto);
+        }
         const left = await countWaiting(database, mine.forUser);
         return { result, unfinished: left.waiting > 0 };
       })

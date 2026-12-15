@@ -398,6 +398,22 @@ export const fr: Translations = {
     account: "Compte",
   },
   sheep: {
+    photo: {
+      take: "Prendre une photo",
+      replace: "Remplacer la photo",
+      remove: "Retirer la photo",
+      close: "Fermer",
+      allow: "Autoriser la caméra",
+      prompt: "Utilisez la caméra pour photographier cet animal.",
+      denied: "Accès à la caméra bloqué. Autorisez-le dans les réglages du téléphone.",
+      settings: "Ouvrir les réglages",
+      unsupported: "Disponible sur un téléphone",
+      retake: "Reprendre",
+      use: "Utiliser la photo",
+      shutter: "Photographier",
+      error: "Impossible d’enregistrer la photo. Réessayez.",
+    },
+
     count_one: "{{count}} animal",
     count_other: "{{count}} animaux",
     none: "Aucun animal",

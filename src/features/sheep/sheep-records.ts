@@ -1,3 +1,4 @@
+import type { PhotoChange } from "./sheep-photos";
 // What the phone's own database says about the animals of a farm, and what a
 // person enters about them there. Like every "...-records.ts" file, this one is
 // run by the tests in Node on a real SQLite: it imports types with "import
@@ -34,6 +35,7 @@ export type SheepRefusal = "tagTaken" | "hasOffspring" | "other";
 export type RefusedSheep = { reason: SheepRefusal; isNew: boolean; removal: boolean };
 
 export type FlockAnimal = {
+  photoPath?: string;
   id: string;
   tag: string;
   name: string | null;
@@ -134,6 +136,7 @@ export async function readFlock(database: LocalDatabase, farmId: string): Promis
     RefusalColumns & {
       id: string;
       tag_number: string;
+      photo_path: string | null;
       name: string | null;
       sex: string;
       birth_date: string | null;
@@ -143,7 +146,7 @@ export async function readFlock(database: LocalDatabase, farmId: string): Promis
       last_weight_kg: number | null;
     }
   >(
-    `select s.id, s.tag_number, s.name, s.sex, s.birth_date, s.status, s.sale_date, s.death_date,
+    `select s.id, s.tag_number, s.photo_path, s.name, s.sex, s.birth_date, s.status, s.sale_date, s.death_date,
        s.local_state, s.local_error, s.updated_at, s.deleted_at,
        (select w.weight_kg from sheep_weight_records w
         where w.sheep_id = s.id and w.deleted_at is null
@@ -156,6 +159,7 @@ export async function readFlock(database: LocalDatabase, farmId: string): Promis
     .map((row): FlockAnimal => ({
       id: row.id,
       tag: row.tag_number,
+      ...(row.photo_path ? { photoPath: row.photo_path } : {}),
       name: row.name,
       sex: row.sex === "male" ? "male" : "female",
       birthDay: row.birth_date,
@@ -478,10 +482,14 @@ const tagIsTaken = async (calls: Pick<LocalDatabase, "first">, farmId: string, t
 
 // Enters an animal, on the phone: it is in the list at once, with or without a
 // connection, and the sync sends it when it can.
-export async function createSheep(database: LocalDatabase, sheep: NewSheep): Promise<SheepResult> {
+export async function createSheep(database: LocalDatabase, sheep: NewSheep, photo?: PhotoChange): Promise<SheepResult> {
   const columns = columnsOf(sheep);
   const purchasePrice = checkedPrice(sheep.purchasePrice ?? null);
-  return database.inOneTransaction((transaction) => createSheepIn(transaction, sheep, columns, purchasePrice));
+  return database.inOneTransaction(async (transaction) => {
+    const result = await createSheepIn(transaction, sheep, columns, purchasePrice);
+    if (result.ok) await photo?.(transaction);
+    return result;
+  });
 }
 
 // The same, inside a transaction that writes more than the animal: the lambs
@@ -583,6 +591,7 @@ const sectionColumns = "sire_id, dam_id, colors, traits, height_cm, body_length_
 // the phone does not have that parent (yet). The price is the owner's: a
 // worker's phone holds none. Null when the farm has no such animal.
 export type SheepEntryRead = Required<SheepEntry> & {
+  photoPath?: string;
   sire: SheepParent | null;
   dam: SheepParent | null;
   refused: RefusedSheep | null;
@@ -595,13 +604,14 @@ export async function readSheepEntry(database: LocalDatabase, farmId: string, sh
     RefusalColumns &
       SectionRow & {
         tag_number: string;
+        photo_path: string | null;
         name: string | null;
         breed: string | null;
         sex: string;
         birth_date: string | null;
       }
   >(
-    `select tag_number, name, breed, sex, birth_date, ${sectionColumns}, local_state, local_error, updated_at, deleted_at
+    `select tag_number, photo_path, name, breed, sex, birth_date, ${sectionColumns}, local_state, local_error, updated_at, deleted_at
      from sheep where id = ? and farm_id = ? and deleted_at is null`,
     [sheepId, farmId],
   );
@@ -614,6 +624,7 @@ export async function readSheepEntry(database: LocalDatabase, farmId: string, sh
   ]);
   return {
     tag: row.tag_number,
+    ...(row.photo_path ? { photoPath: row.photo_path } : {}),
     name: row.name,
     breed: row.breed,
     sex: row.sex === "male" ? "male" : "female",
@@ -663,6 +674,7 @@ export async function readParentChoices(database: LocalDatabase, farmId: string,
 
 // What the profile shows of one animal.
 export type SheepProfile = {
+  photoPath?: string;
   id: string;
   tag: string;
   name: string | null;
@@ -708,6 +720,7 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
     RefusalColumns &
       SectionRow & {
         tag_number: string;
+        photo_path: string | null;
         name: string | null;
         breed: string | null;
         sex: string;
@@ -717,7 +730,7 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
         death_date: string | null;
       }
   >(
-    `select tag_number, name, breed, sex, birth_date, status, sale_date, death_date, ${sectionColumns}, local_state, local_error, updated_at, deleted_at
+    `select tag_number, photo_path, name, breed, sex, birth_date, status, sale_date, death_date, ${sectionColumns}, local_state, local_error, updated_at, deleted_at
      from sheep where id = ? and farm_id = ? and (deleted_at is null or local_state = 'refused')`,
     [sheepId, farmId],
   );
@@ -741,6 +754,7 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
   return {
     id: sheepId,
     tag: row.tag_number,
+    ...(row.photo_path ? { photoPath: row.photo_path } : {}),
     name: row.name,
     sex: row.sex === "male" ? "male" : "female",
     breed: row.breed,
@@ -788,6 +802,7 @@ export async function correctSheep(
   entry: SheepEntry,
   // The moment by the phone's clock, for a price that is noted for the first time.
   at: string = new Date().toISOString(),
+  photo?: PhotoChange,
 ): Promise<SheepResult> {
   const columns = columnsOf(entry);
   const purchasePrice = entry.purchasePrice === undefined ? undefined : checkedPrice(entry.purchasePrice);
@@ -823,6 +838,7 @@ export async function correctSheep(
     if (purchasePrice !== undefined) {
       await writePrices(transaction, farmId, sheepId, { purchase_price: purchasePrice }, at);
     }
+    await photo?.(transaction);
     // What the server refused because it would not take the animal gets another try with it: its weights, its price.
     for (const table of rowsOfAnAnimal) {
       if (
