@@ -124,15 +124,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     return runs.current;
   };
 
-  const syncNow = (): Promise<SyncResult> => {
-    if (!userId) {
-      return Promise.resolve(unavailable);
-    }
-    const mine = runsOf(userId);
-    return mine.next ?? mine.underWay ?? start(mine);
-  };
-
-  const syncAfterChange = (): Promise<SyncResult> => {
+  // A run now, or one right after the run under way: what that run read may be
+  // older than the reason for asking (a change made on another phone a moment
+  // ago, a change made here). One run is queued at most: every ask in the
+  // meantime gets it.
+  const startOrQueue = (): Promise<SyncResult> => {
     if (!userId) {
       return Promise.resolve(unavailable);
     }
@@ -147,6 +143,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     });
     return mine.next;
   };
+
+  // Asks the server now: when a screen comes into view, or "Sync now".
+  const syncNow = startOrQueue;
+  // Sends what was just changed on this phone, and reads what followed.
+  const syncAfterChange = startOrQueue;
 
   const syncForNewAccount = useEffectEvent(() => {
     void syncNow();
