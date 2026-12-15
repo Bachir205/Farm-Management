@@ -50,12 +50,19 @@ type Runs = {
   next: Promise<SyncResult> | null;
   // When the last run began, by the phone's clock.
   lastStart: number;
+  // When the last run that left work to send ended, by the phone's clock.
+  lastUnfinished: number;
 };
 
 const SyncContext = createContext<SyncContextValue | null>(null);
 
 // Coming back to the app asks the server again, but not more often than this.
 const pauseBetweenReturns = 10000;
+// Runs that end with work left within this much of each other are one
+// attempt: a screen that comes into view and a change made on it ask for a
+// run each, and a run queued behind another ends a moment after it. The
+// pauses between attempts grow with the attempts, not with the asks.
+const oneAttempt = 3000;
 
 const server = { fetchPage: fetchPageFromServer, sendChange: sendChangeToServer };
 
@@ -105,9 +112,17 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         if (mine.underWay === run) {
           mine.underWay = null;
         }
+        const now = Date.now();
+        const sameAttempt = unfinished && now - mine.lastUnfinished < oneAttempt;
+        mine.lastUnfinished = unfinished ? now : 0;
         setState((known) =>
           known.forUser === mine.forUser
-            ? { ...known, syncing: mine.next !== null, lastResult: result, unfinishedRuns: unfinished ? known.unfinishedRuns + 1 : 0 }
+            ? {
+                ...known,
+                syncing: mine.next !== null,
+                lastResult: result,
+                unfinishedRuns: unfinished ? Math.max(1, known.unfinishedRuns + (sameAttempt ? 0 : 1)) : 0,
+              }
             : known,
         );
         return result;
@@ -119,7 +134,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   // The runs of the account that is signed in.
   const runsOf = (forUser: string): Runs => {
     if (runs.current?.forUser !== forUser) {
-      runs.current = { forUser, underWay: null, next: null, lastStart: 0 };
+      runs.current = { forUser, underWay: null, next: null, lastStart: 0, lastUnfinished: 0 };
     }
     return runs.current;
   };
