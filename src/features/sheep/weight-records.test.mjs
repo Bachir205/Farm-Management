@@ -16,9 +16,11 @@ import {
   changeBetween,
   correctWeight,
   heaviestKg,
+  inSessionOrder,
   isFarFrom,
   kilogramsFrom,
   noteWeight,
+  readWeighing,
   readWeight,
   readWeights,
   removeWeight,
@@ -189,6 +191,86 @@ describe("the weights of an animal", () => {
     const listed = (await readWeights(database, baobab, ewe)).map((weight) => ({ day: weight.day, kilograms: weight.kilograms }));
     assert.deepEqual((await readSheepProfile(database, baobab, ewe)).weights, listed.reverse());
     assert.equal(listed.length, 4);
+  });
+});
+
+describe("a weighing session", () => {
+  const day = "2026-12-13";
+  const said = (animals) => animals.map((animal) => [animal.tag, animal.weighed?.kilograms ?? null, animal.before ? `${animal.before.kilograms} on ${animal.before.day}` : null]);
+
+  test("has the living animals of the farm by tag number, each with its weight of the day and the last one before it", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await fromServer(database, { tag_number: "0231", name: "Awa", birth_date: "2024-09-14" });
+    const ram = await fromServer(database, { tag_number: "0150", sex: "male" });
+    await fromServer(database, { tag_number: "9" });
+    await fromServer(database, { tag_number: "0400", status: "sold", sale_date: "2026-10-01" });
+    await fromServer(database, { tag_number: "0401", status: "dead" });
+    await fromServer(database, { tag_number: "0402", deleted_at: noon });
+    await fromServer(database, { tag_number: "0500", farm_id: niayes });
+    // Entered here and refused by the server: it waits to be put right, and so would its weight.
+    await fromServer(database, { tag_number: "0600", updated_at: null, local_state: "refused", local_error: "23505: sheep_tag_key" });
+    await weighed(database, ewe, "2026-11-09", 51.9);
+    await weighed(database, ewe, "2026-12-01", 54);
+    await weighed(database, ewe, day, 54.5);
+    await weighed(database, ewe, "2026-12-05", 99, { deleted_at: noon });
+    // Weighed after the day of the session (a phone whose clock was ahead): not "before".
+    await weighed(database, ram, "2026-12-20", 97);
+    await weighed(database, ram, "2026-11-09", 96);
+
+    const session = await readWeighing(database, baobab, day);
+    assert.deepEqual(said(session), [
+      ["9", null, null],
+      ["0150", null, "96 on 2026-11-09"],
+      ["0231", 54.5, "54 on 2026-12-01"],
+    ]);
+    assert.deepEqual(
+      session.find((animal) => animal.tag === "0231"),
+      { id: ewe, tag: "0231", name: "Awa", sex: "female", birthDay: "2024-09-14", weighed: { kilograms: 54.5, at: noon }, before: { kilograms: 54, day: "2026-12-01" } },
+    );
+    assert.deepEqual(said(await readWeighing(database, niayes, day)), [["0500", null, null]]);
+    assert.deepEqual(said(await readWeighing(database, "a-farm-the-phone-does-not-have", day)), []);
+  });
+
+  test("counts an animal as weighed once its weight is noted, and a second weight of the day corrects the first", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await fromServer(database, { tag_number: "0231" });
+    const ram = await fromServer(database, { tag_number: "0150", sex: "male" });
+    await weighed(database, ewe, "2026-12-01", 54);
+    const weighedOf = async () => (await readWeighing(database, baobab, day)).filter((animal) => animal.weighed !== null).map((animal) => [animal.tag, animal.weighed.kilograms]);
+
+    assert.deepEqual(await weighedOf(), []);
+    assert.deepEqual(await noteWeight(database, noted(ewe, { day, kilograms: 55.2, at: "2026-12-13T09:00:00.000Z" })), { ok: true, replaced: false });
+    assert.deepEqual(await weighedOf(), [["0231", 55.2]]);
+    assert.deepEqual(await noteWeight(database, noted(ram, { day, kilograms: 96.5, at: "2026-12-13T09:05:00.000Z" })), { ok: true, replaced: false });
+    // The ewe goes through the scale again: one weight for the day, the last one typed.
+    assert.deepEqual(await noteWeight(database, noted(ewe, { day, kilograms: 55.4, at: "2026-12-13T09:10:00.000Z" })), { ok: true, replaced: true });
+    assert.deepEqual(await weighedOf(), [
+      ["0150", 96.5],
+      ["0231", 55.4],
+    ]);
+    assert.equal((await database.first("select count(*) as rows from sheep_weight_records where measured_on = ? and deleted_at is null", [day])).rows, 2);
+    // A weight removed by mistake: the animal is to weigh again.
+    const { id } = await database.first("select id from sheep_weight_records where sheep_id = ? and measured_on = ?", [ram, day]);
+    await removeWeight(database, baobab, id);
+    assert.deepEqual(await weighedOf(), [["0231", 55.4]]);
+  });
+
+  test("its list has the animals still to weigh first, then those that are done, the last one weighed first", () => {
+    const animal = (tag, at) => ({ id: tag, tag, name: null, sex: "female", birthDay: null, weighed: at ? { kilograms: 50, at } : null, before: null });
+    const session = [
+      animal("0094", "2026-12-13T09:00:00.000Z"),
+      animal("0150", null),
+      // The server writes its moments another way than the phone: an hour later all the same.
+      animal("0231", "2026-12-13T10:00:00+00:00"),
+      animal("0302", null),
+      animal("0313", "2026-12-13T09:30:00.000Z"),
+    ];
+    assert.deepEqual(
+      inSessionOrder(session).map((each) => each.tag),
+      ["0150", "0302", "0231", "0313", "0094"],
+    );
+    assert.deepEqual(session.map((each) => each.tag), ["0094", "0150", "0231", "0302", "0313"], "what it was given is as it was");
+    assert.deepEqual(inSessionOrder([]), []);
   });
 });
 

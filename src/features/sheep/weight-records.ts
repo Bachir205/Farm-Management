@@ -10,6 +10,7 @@ import { belongsTo } from "../../lib/db/account.ts";
 import { addRow, changeRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
+import { compareTags } from "./sheep-records.ts";
 
 // The tables the weights of an animal depend on: read them again when one changes.
 export const weightTables = ["sheep", "sheep_weight_records"] as const;
@@ -111,6 +112,71 @@ export async function readWeights(database: LocalDatabase, farmId: string, sheep
         row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.sheep_weight_records, row), removal: row.deleted_at !== null } : null,
     };
   });
+}
+
+// One animal of a weighing session, in which the flock is weighed one animal
+// after the other on the same day.
+export type WeighingAnimal = {
+  id: string;
+  tag: string;
+  name: string | null;
+  sex: "female" | "male";
+  // The day it was born, in the server's words, when it is known.
+  birthDay: string | null;
+  // The weight noted for it on the day of the session, and the moment it was
+  // noted: an animal that has one is done, and can be weighed again to correct it.
+  weighed: { kilograms: number; at: string } | null;
+  // Its last weight before that day, which the new one is compared with.
+  before: { kilograms: number; day: string } | null;
+};
+
+// The animals of a weighing session held on that day: the living animals of
+// the farm, by tag number as a person counts, each with the weight it already
+// has for that day and its last weight before it. An animal the server has
+// refused waits to be put right first: its weight would be refused with it.
+export async function readWeighing(database: LocalDatabase, farmId: string, day: string): Promise<WeighingAnimal[]> {
+  const thatDay = "w.sheep_id = s.id and w.deleted_at is null and w.measured_on = ? order by w.created_at desc, w.id desc limit 1";
+  const before = "w.sheep_id = s.id and w.deleted_at is null and w.measured_on < ? order by w.measured_on desc, w.created_at desc, w.id desc limit 1";
+  const rows = await database.all<{
+    id: string;
+    tag_number: string;
+    name: string | null;
+    sex: string;
+    birth_date: string | null;
+    weighed_kg: number | null;
+    weighed_at: string | null;
+    before_kg: number | null;
+    before_day: string | null;
+  }>(
+    `select s.id, s.tag_number, s.name, s.sex, s.birth_date,
+            (select w.weight_kg from sheep_weight_records w where ${thatDay}) as weighed_kg,
+            (select w.created_at from sheep_weight_records w where ${thatDay}) as weighed_at,
+            (select w.weight_kg from sheep_weight_records w where ${before}) as before_kg,
+            (select w.measured_on from sheep_weight_records w where ${before}) as before_day
+     from sheep s
+     where s.farm_id = ? and s.deleted_at is null and s.status = 'alive' and s.local_state <> 'refused'`,
+    [day, day, day, day, farmId],
+  );
+  return rows
+    .map((row): WeighingAnimal => ({
+      id: row.id,
+      tag: row.tag_number,
+      name: row.name,
+      sex: row.sex === "male" ? "male" : "female",
+      birthDay: row.birth_date,
+      weighed: row.weighed_kg !== null && row.weighed_at !== null ? { kilograms: row.weighed_kg, at: row.weighed_at } : null,
+      before: row.before_kg !== null && row.before_day !== null ? { kilograms: row.before_kg, day: row.before_day } : null,
+    }))
+    .sort((one, other) => compareTags(one.tag, other.tag));
+}
+
+// The animals of a session in the order its list shows them: those that are
+// still to weigh first, by tag number, then those that are done, the one
+// weighed last first. The moments are compared as moments: the phone and the
+// server do not write them the same way.
+export function inSessionOrder(animals: readonly WeighingAnimal[]): WeighingAnimal[] {
+  const done = animals.filter((animal) => animal.weighed !== null).sort((one, other) => Date.parse(other.weighed?.at ?? "") - Date.parse(one.weighed?.at ?? ""));
+  return [...animals.filter((animal) => animal.weighed === null), ...done];
 }
 
 // What the form that corrects a weight shows of it, with the animal it

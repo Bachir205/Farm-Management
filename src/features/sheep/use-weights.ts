@@ -5,7 +5,7 @@ import { useDatabase } from "@/lib/db/database-context";
 import { newId } from "@/lib/db/new-id";
 import { useLocalQuery } from "@/lib/db/use-local-query";
 
-import { correctWeight, noteWeight, readWeight, readWeights, removeWeight, undoWeightChange, weightTables, type WeightResult } from "./weight-records";
+import { correctWeight, noteWeight, readWeighing, readWeight, readWeights, removeWeight, undoWeightChange, weightTables, type WeightResult } from "./weight-records";
 
 // The weights of one animal of the current farm, the latest first, read from
 // the phone's own database and kept up to date: a weight noted on this phone,
@@ -30,6 +30,20 @@ export function useSheepWeights(sheepId: string | null) {
   };
 
   return { weights: read.data, giveUp };
+}
+
+// The animals of a weighing session of the current farm held on that day (see
+// readWeighing), kept up to date: an animal that was just weighed is done at
+// once. Undefined for the moment the first reading takes.
+export function useWeighing(day: string) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(
+    weightTables,
+    (local) => (farmId ? readWeighing(local, farmId, day) : Promise.resolve([])),
+    `${farmId ?? "no farm"} ${day}`,
+  ).data;
 }
 
 // One weight, for the form that corrects it. Undefined for the moment the
