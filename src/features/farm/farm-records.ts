@@ -30,6 +30,10 @@ export type MyFarms = {
   // asked for each of them. Before that, "none on this phone" only means that
   // it is not known yet.
   asked: boolean;
+  // True when this person has no farm because they were taken out of the last
+  // one they joined: its owner ended their membership. The phone keeps that
+  // membership, which is how it knows, and nothing else of the farm.
+  removed: boolean;
 };
 
 // The tables this reading depends on: read it again when one of them changes.
@@ -70,7 +74,7 @@ export async function readMyFarms(database: LocalDatabase, userId: string): Prom
     // the reading that follows a sign-out would mark the phone as still
     // belonging to the person who left.
     if (!(await belongsTo(transaction, userId))) {
-      return { farm: null, asked: false };
+      return { farm: null, asked: false, removed: false };
     }
     // The oldest membership first. A farm its owner has deleted is still on
     // the phone, marked as deleted: it no longer counts.
@@ -90,7 +94,12 @@ export async function readMyFarms(database: LocalDatabase, userId: string): Prom
     if (farm?.role === "owner" && current?.local_state === "refused" && isMadeHere(syncedTables.farms, current)) {
       farm.creationRefused = true;
     }
-    return { farm, asked: await serverHasSaid(transaction, userId) };
+    // The membership of the last farm they joined, whatever became of it.
+    const last = await transaction.first<{ deleted_at: string | null }>(
+      "select deleted_at from farm_members where user_id = ? order by created_at desc, farm_id desc limit 1",
+      [userId],
+    );
+    return { farm, asked: await serverHasSaid(transaction, userId), removed: farm === null && last != null && last.deleted_at !== null };
   });
 }
 

@@ -40,6 +40,9 @@ type FarmContextValue = {
   status: FarmStatus;
   // null until the user has created or joined a farm.
   farm: Farm | null;
+  // True when the user has no farm because the owner of the one they worked
+  // on took them out of it: the screen that offers to create or join one says so.
+  wasRemoved: boolean;
   // Both open the app on the farm when they succeed. A farm is created on
   // this phone, with or without a connection, and sent when there is one.
   // Joining needs a connection: the code is the server's to check.
@@ -55,7 +58,7 @@ type FarmContextValue = {
 
 const FarmContext = createContext<FarmContextValue | null>(null);
 
-const nobody: MyFarms = { farm: null, asked: false };
+const nobody: MyFarms = { farm: null, asked: false, removed: false };
 
 // The farm comes from the phone's own database, so someone who has one opens
 // on it at once, with or without a connection. The server is asked at every
@@ -157,7 +160,17 @@ export function FarmProvider({ children }: { children: ReactNode }) {
 
   return (
     <FarmContext.Provider
-      value={{ status, farm: mine.data?.farm ?? null, createFarm, joinFarm, discardRefusedFarm, checkAgain, species, setSpecies }}>
+      value={{
+        status,
+        farm: mine.data?.farm ?? null,
+        wasRemoved: mine.data?.removed ?? false,
+        createFarm,
+        joinFarm,
+        discardRefusedFarm,
+        checkAgain,
+        species,
+        setSpecies,
+      }}>
       {children}
     </FarmContext.Provider>
   );
