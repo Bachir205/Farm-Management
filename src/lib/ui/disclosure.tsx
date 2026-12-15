@@ -24,7 +24,11 @@ export type DisclosureProps = {
 export function Disclosure({ icon, title, description, open, onToggle, children }: DisclosureProps) {
   return (
     <View className="rounded-2xl border border-line bg-card">
-      <Pressable accessibilityRole="button" aria-expanded={open} onPress={onToggle} className="min-h-14 flex-row items-center gap-3 px-3.5 py-2 active:opacity-80">
+      <Pressable
+        accessibilityRole="button"
+        aria-expanded={open}
+        onPress={onToggle}
+        className="min-h-14 flex-row items-center gap-3 px-3.5 py-2 active:opacity-80">
         <Icon name={icon} size={22} color={colors["ink-2"]} />
         <View className="flex-1">
           <AppText variant="strong">{title}</AppText>

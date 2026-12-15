@@ -54,7 +54,8 @@ const fromServer = (database, values) => {
 };
 const entered = (values) => ({ id: nextId(), farmId: baobab, userId: awa, tag: "0313", sex: "female", at: noon, ...values });
 const sheepRow = (database, id) => database.first("select * from sheep where id = ?", [id]);
-const priceRow = (database, id) => database.first("select purchase_price, sale_price, local_state, local_changes, updated_at, deleted_at from sheep_prices where sheep_id = ?", [id]);
+const priceRow = (database, id) =>
+  database.first("select purchase_price, sale_price, local_state, local_changes, updated_at, deleted_at from sheep_prices where sheep_id = ?", [id]);
 const tags = (animals) => animals.map((animal) => animal.tag);
 
 describe("what the closed sections say of a new animal", () => {
@@ -103,7 +104,15 @@ describe("what the closed sections say of a new animal", () => {
     const profile = await readSheepProfile(database, baobab, id);
     assert.deepEqual(
       [profile.sire, profile.dam, profile.colors, profile.heightCm, profile.purchaseDay, profile.purchasePrice, profile.notes],
-      [{ id: sire, tag: "0108", name: "Modou" }, { id: dam, tag: "0094", name: null }, "White, black head", 62.5, "2026-09-01", null, "Bought at the market of Thiès.\nCalm."],
+      [
+        { id: sire, tag: "0108", name: "Modou" },
+        { id: dam, tag: "0094", name: null },
+        "White, black head",
+        62.5,
+        "2026-09-01",
+        null,
+        "Bought at the market of Thiès.\nCalm.",
+      ],
     );
   });
 
@@ -122,7 +131,14 @@ describe("what the closed sections say of a new animal", () => {
     const database = await phoneWithFarm();
     const id = nextId();
     assert.deepEqual(await createSheep(database, entered({ id, purchaseDay: "2026-09-01", purchasePrice: 65000 })), { ok: true });
-    assert.deepEqual(await priceRow(database, id), { purchase_price: 65000, sale_price: null, local_state: "pending", local_changes: null, updated_at: null, deleted_at: null });
+    assert.deepEqual(await priceRow(database, id), {
+      purchase_price: 65000,
+      sale_price: null,
+      local_state: "pending",
+      local_changes: null,
+      updated_at: null,
+      deleted_at: null,
+    });
     assert.equal((await readSheepEntry(database, baobab, id)).purchasePrice, 65000);
     assert.deepEqual(await countWaiting(database, awa), { waiting: 2, refused: 0 });
 
@@ -162,7 +178,18 @@ describe("what the closed sections say of a new animal", () => {
     assert.deepEqual(tags(await readFlock(database, baobab)), [(await sheepRow(database, ram)).tag_number]);
     // The longest and the largest that fit.
     assert.deepEqual(
-      await createSheep(database, entered({ colors: "é".repeat(longestRemark), notes: "n".repeat(longestNotes), heightCm: largestCm, widthCm: 0.1, birthDay: "2026-06-14", purchaseDay: "2026-06-14", purchasePrice: highestPrice })),
+      await createSheep(
+        database,
+        entered({
+          colors: "é".repeat(longestRemark),
+          notes: "n".repeat(longestNotes),
+          heightCm: largestCm,
+          widthCm: 0.1,
+          birthDay: "2026-06-14",
+          purchaseDay: "2026-06-14",
+          purchasePrice: highestPrice,
+        }),
+      ),
       { ok: true },
     );
   });
@@ -204,9 +231,21 @@ describe("the parents of an animal", () => {
       return { tag: row.tag_number, sex: row.sex };
     };
 
-    assert.deepEqual(await correctSheep(database, baobab, grandsire, { ...(await entryOf(grandsire)), sireId: grandsire }), { ok: false, error: "sireUnfit" }, "itself");
-    assert.deepEqual(await correctSheep(database, baobab, grandsire, { ...(await entryOf(grandsire)), sireId: sire }), { ok: false, error: "sireUnfit" }, "its son");
-    assert.deepEqual(await correctSheep(database, baobab, grandsire, { ...(await entryOf(grandsire)), sireId: lamb }), { ok: false, error: "sireUnfit" }, "its grandson");
+    assert.deepEqual(
+      await correctSheep(database, baobab, grandsire, { ...(await entryOf(grandsire)), sireId: grandsire }),
+      { ok: false, error: "sireUnfit" },
+      "itself",
+    );
+    assert.deepEqual(
+      await correctSheep(database, baobab, grandsire, { ...(await entryOf(grandsire)), sireId: sire }),
+      { ok: false, error: "sireUnfit" },
+      "its son",
+    );
+    assert.deepEqual(
+      await correctSheep(database, baobab, grandsire, { ...(await entryOf(grandsire)), sireId: lamb }),
+      { ok: false, error: "sireUnfit" },
+      "its grandson",
+    );
     assert.equal((await sheepRow(database, grandsire)).sire_id, null);
     assert.deepEqual(await correctSheep(database, baobab, grandsire, { ...(await entryOf(grandsire)), sireId: stranger }), { ok: true });
     // The stranger is now at the head of the line: the lamb is its great-grandson, three generations down.
@@ -221,7 +260,11 @@ describe("the parents of an animal", () => {
     const ewe = await fromServer(database, {});
     const lamb = await fromServer(database, { sire_id: ram, dam_id: ewe });
     assert.deepEqual(
-      [(await readSheepEntry(database, baobab, ram)).sexFixed, (await readSheepEntry(database, baobab, ewe)).sexFixed, (await readSheepEntry(database, baobab, lamb)).sexFixed],
+      [
+        (await readSheepEntry(database, baobab, ram)).sexFixed,
+        (await readSheepEntry(database, baobab, ewe)).sexFixed,
+        (await readSheepEntry(database, baobab, lamb)).sexFixed,
+      ],
       ["male", "female", null],
     );
   });
@@ -239,7 +282,10 @@ describe("the parents of an animal", () => {
     assert.deepEqual([row.name, row.sire_id, row.dam_id, row.colors, row.notes], ["Awa", ram, ewe, "White", "Twin"], "what the sections say is as it was");
     assert.deepEqual(JSON.parse(row.local_changes), { name: null }, "and only the name waits to be sent");
 
-    assert.deepEqual(await correctSheep(database, baobab, lamb, { ...basics, name: "Awa", sireId: otherRam, damId: null, colors: null, notes: "Twin of 0314" }), { ok: true });
+    assert.deepEqual(
+      await correctSheep(database, baobab, lamb, { ...basics, name: "Awa", sireId: otherRam, damId: null, colors: null, notes: "Twin of 0314" }),
+      { ok: true },
+    );
     row = await sheepRow(database, lamb);
     assert.deepEqual([row.sire_id, row.dam_id, row.colors, row.notes], [otherRam, null, null, "Twin of 0314"]);
     assert.deepEqual((await readSheepEntry(database, baobab, lamb)).dam, null);
@@ -252,10 +298,20 @@ describe("the parents of an animal", () => {
     await database.run("update sheep set deleted_at = ? where id = ?", [noon, ram]);
 
     const read = await readSheepEntry(database, baobab, lamb);
-    assert.deepEqual([read.sireId, read.sire, read.damId, read.dam], [ram, null, "a-dam-the-phone-never-received", null], "the form knows that it has parents it cannot name");
+    assert.deepEqual(
+      [read.sireId, read.sire, read.damId, read.dam],
+      [ram, null, "a-dam-the-phone-never-received", null],
+      "the form knows that it has parents it cannot name",
+    );
     // Said again as they are: accepted. Another parent that does not fit: refused.
-    assert.deepEqual(await correctSheep(database, baobab, lamb, { tag: "0313", sex: "female", name: "Awa", sireId: ram, damId: "a-dam-the-phone-never-received" }), { ok: true });
-    assert.deepEqual(await correctSheep(database, baobab, lamb, { tag: "0313", sex: "female", damId: "another-unknown-dam" }), { ok: false, error: "damUnfit" });
+    assert.deepEqual(
+      await correctSheep(database, baobab, lamb, { tag: "0313", sex: "female", name: "Awa", sireId: ram, damId: "a-dam-the-phone-never-received" }),
+      { ok: true },
+    );
+    assert.deepEqual(await correctSheep(database, baobab, lamb, { tag: "0313", sex: "female", damId: "another-unknown-dam" }), {
+      ok: false,
+      error: "damUnfit",
+    });
   });
 
   test("the animals offered as a sire or a dam: of that sex, the living first, never itself, its descendants, a deleted or a refused one", async () => {
@@ -272,9 +328,17 @@ describe("the parents of an animal", () => {
     const ewe = await fromServer(database, { tag_number: "0094" });
     await fromServer(database, { tag_number: "0095", dam_id: ewe });
 
-    assert.deepEqual(tags(await readParentChoices(database, baobab, "male", null)), ["0050", "0108", "0200", "0201", "0010", "0020"], "for a new animal: every male, the living first");
+    assert.deepEqual(
+      tags(await readParentChoices(database, baobab, "male", null)),
+      ["0050", "0108", "0200", "0201", "0010", "0020"],
+      "for a new animal: every male, the living first",
+    );
     assert.deepEqual(tags(await readParentChoices(database, baobab, "male", ram)), ["0050", "0010", "0020"], "for the ram: not itself, its son, its grandson");
-    assert.deepEqual(tags(await readParentChoices(database, baobab, "male", son)), ["0050", "0108", "0010", "0020"], "for its son: the ram again, not the grandson");
+    assert.deepEqual(
+      tags(await readParentChoices(database, baobab, "male", son)),
+      ["0050", "0108", "0010", "0020"],
+      "for its son: the ram again, not the grandson",
+    );
     assert.deepEqual(tags(await readParentChoices(database, baobab, "female", ewe)), [], "for the ewe: her lamb is her only female, and descends from her");
     assert.deepEqual(tags(await readParentChoices(database, baobab, "female", ram)), ["0094", "0095"]);
     assert.deepEqual(tags(await readParentChoices(database, niayes, "male", null)), ["0400"]);
@@ -308,14 +372,24 @@ describe("what an animal cost", () => {
     const ewe = await fromServer(database, { tag_number: "0313" });
 
     assert.deepEqual(await correctSheep(database, baobab, ewe, { ...basics, purchaseDay: "2026-09-01", purchasePrice: 65000 }, noon), { ok: true });
-    assert.deepEqual(await priceRow(database, ewe), { purchase_price: 65000, sale_price: null, local_state: "pending", local_changes: null, updated_at: null, deleted_at: null });
+    assert.deepEqual(await priceRow(database, ewe), {
+      purchase_price: 65000,
+      sale_price: null,
+      local_state: "pending",
+      local_changes: null,
+      updated_at: null,
+      deleted_at: null,
+    });
     assert.equal((await readSheepProfile(database, baobab, ewe)).purchasePrice, 65000);
 
     // The server has taken it, and what she was sold for is beside it.
     await database.run("update sheep_prices set updated_at = ?, sale_price = 90000, local_state = 'synced' where sheep_id = ?", [noon, ewe]);
     assert.deepEqual(await correctSheep(database, baobab, ewe, { ...basics, purchaseDay: "2026-09-01", purchasePrice: 60000 }), { ok: true });
     let price = await priceRow(database, ewe);
-    assert.deepEqual([price.purchase_price, price.sale_price, price.local_state, JSON.parse(price.local_changes)], [60000, 90000, "pending", { purchase_price: 65000 }]);
+    assert.deepEqual(
+      [price.purchase_price, price.sale_price, price.local_state, JSON.parse(price.local_changes)],
+      [60000, 90000, "pending", { purchase_price: 65000 }],
+    );
 
     assert.deepEqual(await correctSheep(database, baobab, ewe, { ...basics, purchaseDay: null, purchasePrice: null }), { ok: true });
     price = await priceRow(database, ewe);
@@ -346,7 +420,10 @@ describe("what an animal cost", () => {
     database.onChange(["sheep_prices"], () => told.push("sheep_prices"));
 
     // The tag number of another animal: the correction is refused whole.
-    assert.deepEqual(await correctSheep(database, baobab, ewe, { tag: "0314", sex: "female", notes: "Calm", purchasePrice: 65000 }), { ok: false, error: "tagTaken" });
+    assert.deepEqual(await correctSheep(database, baobab, ewe, { tag: "0314", sex: "female", notes: "Calm", purchasePrice: 65000 }), {
+      ok: false,
+      error: "tagTaken",
+    });
     assert.equal(await priceRow(database, ewe), null);
     assert.equal((await sheepRow(database, ewe)).notes, null);
     // A price that is not one: nothing of the correction is written either.
@@ -356,7 +433,10 @@ describe("what an animal cost", () => {
 
     assert.deepEqual(await correctSheep(database, baobab, ewe, { ...basics, notes: "Calm", purchasePrice: 65000 }), { ok: true });
     assert.deepEqual(told.sort(), ["sheep", "sheep_prices"], "the screens are told of both, once each");
-    assert.equal(await correctSheep(database, baobab, "no-such-animal", { ...basics, tag: "0999", purchasePrice: 1 }).then((result) => result.error), "notHere");
+    assert.equal(
+      await correctSheep(database, baobab, "no-such-animal", { ...basics, tag: "0999", purchasePrice: 1 }).then((result) => result.error),
+      "notHere",
+    );
     assert.equal((await database.first("select count(*) as rows from sheep_prices")).rows, 1);
   });
 });
@@ -407,7 +487,17 @@ describe("with the server", () => {
 
     const [onServer] = await serverRows(server, "sheep", `id = '${lamb}'`);
     assert.deepEqual(
-      [onServer.sire_id, onServer.dam_id, onServer.colors, onServer.traits, onServer.height_cm, onServer.body_length_cm, onServer.width_cm, onServer.purchase_date, onServer.notes],
+      [
+        onServer.sire_id,
+        onServer.dam_id,
+        onServer.colors,
+        onServer.traits,
+        onServer.height_cm,
+        onServer.body_length_cm,
+        onServer.width_cm,
+        onServer.purchase_date,
+        onServer.notes,
+      ],
       [ram, ewe, "White", "Long legs", 62.5, 75, 24, "2026-09-01", "Calm"],
     );
     const [priceOnServer] = await serverRows(server, "sheep_prices");
@@ -419,12 +509,18 @@ describe("with the server", () => {
     const workersCalls = { fetchPage: pagesFor(server, userB), sendChange: changesFor(server, userB) };
     assert.deepEqual(await syncAccount(workersPhone, workersCalls, userB), { ok: true });
     const seen = await readSheepProfile(workersPhone, farmId, lamb);
-    assert.deepEqual([seen.sire?.tag, seen.dam?.tag, seen.colors, seen.heightCm, seen.purchaseDay, seen.purchasePrice, seen.notes], ["0108", "0094", "White", 62.5, "2026-09-01", null, "Calm"]);
+    assert.deepEqual(
+      [seen.sire?.tag, seen.dam?.tag, seen.colors, seen.heightCm, seen.purchaseDay, seen.purchasePrice, seen.notes],
+      ["0108", "0094", "White", 62.5, "2026-09-01", null, "Calm"],
+    );
     assert.equal((await readSheepEntry(workersPhone, farmId, lamb)).purchasePrice, null);
     assert.equal((await workersPhone.first("select count(*) as rows from sheep_prices")).rows, 0);
 
     // He corrects her notes and her measures: the server keeps the owner's price as it is.
-    assert.deepEqual(await correctSheep(workersPhone, farmId, lamb, { tag: "0313", sex: "female", birthDay: "2026-06-14", heightCm: 64, notes: "Calm, eats well" }), { ok: true });
+    assert.deepEqual(
+      await correctSheep(workersPhone, farmId, lamb, { tag: "0313", sex: "female", birthDay: "2026-06-14", heightCm: 64, notes: "Calm, eats well" }),
+      { ok: true },
+    );
     assert.deepEqual(await syncAccount(workersPhone, workersCalls, userB), { ok: true });
     const [corrected] = await serverRows(server, "sheep", `id = '${lamb}'`);
     assert.deepEqual([corrected.height_cm, corrected.notes, corrected.sire_id, corrected.colors], [64, "Calm, eats well", ram, "White"]);

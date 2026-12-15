@@ -32,20 +32,8 @@ export type RowProps = {
 };
 
 // A list entry in its own card: what it is on the left, its status on the right.
-export function Row({
-  title,
-  titleEnd,
-  description,
-  leading,
-  trailing,
-  compact = false,
-  done = false,
-  shortenTitleAtStart = false,
-  onPress,
-}: RowProps) {
-  const containerClasses = `flex-row items-center gap-3 rounded-2xl border border-line bg-card px-3 ${
-    compact ? "min-h-14 py-[7px]" : "min-h-16 py-2.5"
-  }`;
+export function Row({ title, titleEnd, description, leading, trailing, compact = false, done = false, shortenTitleAtStart = false, onPress }: RowProps) {
+  const containerClasses = `flex-row items-center gap-3 rounded-2xl border border-line bg-card px-3 ${compact ? "min-h-14 py-[7px]" : "min-h-16 py-2.5"}`;
   const twoParts = titleEnd !== undefined;
   const firstPart = (
     <AppText

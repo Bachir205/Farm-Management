@@ -30,7 +30,9 @@ export function SheepDetailsCard({ profile, isOwner }: { profile: SheepProfile; 
   say(
     "purchase",
     t("details.purchase"),
-    profile.purchaseDay === null ? null : t(profile.sex === "male" ? "form.boughtMale" : "form.boughtFemale", { date: formatCalendarDay(profile.purchaseDay, language) }),
+    profile.purchaseDay === null
+      ? null
+      : t(profile.sex === "male" ? "form.boughtMale" : "form.boughtFemale", { date: formatCalendarDay(profile.purchaseDay, language) }),
   );
   say("purchasePrice", t("details.purchasePrice"), isOwner && profile.purchasePrice !== null ? formatMoney(profile.purchasePrice, language) : null);
   say("notes", t("details.notes"), profile.notes);

@@ -78,11 +78,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   }
   const runs = useRef<Runs | null>(null);
 
-  const counts = useLocalQuery(
-    waitingTables,
-    (local) => (userId ? countWaiting(local, userId) : Promise.resolve(nothingWaits)),
-    userId ?? "nobody",
-  );
+  const counts = useLocalQuery(waitingTables, (local) => (userId ? countWaiting(local, userId) : Promise.resolve(nothingWaits)), userId ?? "nobody");
   const { waiting, refused } = counts.data ?? nothingWaits;
 
   const start = (mine: Runs): Promise<SyncResult> => {
@@ -200,11 +196,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [userId, somethingWaits, unfinishedRuns, syncing]);
 
-  return (
-    <SyncContext.Provider value={{ status, syncing, lastResult, waiting, refused, syncNow, syncAfterChange }}>
-      {children}
-    </SyncContext.Provider>
-  );
+  return <SyncContext.Provider value={{ status, syncing, lastResult, waiting, refused, syncNow, syncAfterChange }}>{children}</SyncContext.Provider>;
 }
 
 // Whether the phone is talking to the server, how the last time went, what

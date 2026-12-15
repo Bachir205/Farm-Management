@@ -45,9 +45,7 @@ export function useLocalQuery<Result>(
         const data = await latestRead.current(database);
         if (current && reading === lastReading.current) {
           // The same answer as before changes nothing on the screen.
-          setAnswer((known) =>
-            known && known.about === about && JSON.stringify(known.data) === JSON.stringify(data) ? known : { about, data },
-          );
+          setAnswer((known) => (known && known.about === about && JSON.stringify(known.data) === JSON.stringify(data) ? known : { about, data }));
         }
       } catch (error) {
         if (current && reading === lastReading.current) {

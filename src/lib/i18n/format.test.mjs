@@ -80,7 +80,11 @@ describe("the two ends of a stretch of days", () => {
     assert.deepEqual(formatStretch("2026-12-01", "2026-12-14", "en", today), { start: "Dec 1", end: "Dec 14" });
     assert.deepEqual(formatStretch("2026-12-01", "2026-12-14", "fr", today), { start: "1 déc.", end: "14 déc." });
     assert.deepEqual(formatStretch("2024-12-01", "2024-12-14", "en", today), { start: "Dec 1, 2024", end: "Dec 14, 2024" });
-    assert.deepEqual(formatStretch("2025-12-01", "2026-12-14", "en", today), { start: "Dec 2025", end: "Dec 2026" }, "the same month of two years is two months");
+    assert.deepEqual(
+      formatStretch("2025-12-01", "2026-12-14", "en", today),
+      { start: "Dec 2025", end: "Dec 2026" },
+      "the same month of two years is two months",
+    );
   });
 
   test("what is not a day is shown as it is, and a language without words for dates still shows the months", () => {

@@ -219,7 +219,10 @@ function WeightForm({ profile, weights, editing, onRemoving, onDone }: WeightFor
   // Under the field: what the weight typed changes, or the weight to compare it with.
   const weightHint =
     kilograms !== null && before
-      ? t("weights.changeSince", { change: formatSigned(changeBetween(kilograms, before.kilograms), language), date: formatNearDay(before.day, language, today) })
+      ? t("weights.changeSince", {
+          change: formatSigned(changeBetween(kilograms, before.kilograms), language),
+          date: formatNearDay(before.day, language, today),
+        })
       : nearest
         ? t(before ? "weights.previous" : "weights.next", { weight: kg(nearest.kilograms), date: formatNearDay(nearest.day, language, today) })
         : undefined;

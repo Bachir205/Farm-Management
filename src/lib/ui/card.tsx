@@ -13,7 +13,5 @@ export type CardProps = ViewProps & {
 // White surface with a thin border. The border keeps cards visible in sunlight,
 // where white on the cream background is hard to tell apart.
 export function Card({ padding = "normal", className = "", ...props }: CardProps) {
-  return (
-    <View className={`rounded-2xl border border-line bg-card ${paddingClasses[padding]} ${className}`} {...props} />
-  );
+  return <View className={`rounded-2xl border border-line bg-card ${paddingClasses[padding]} ${className}`} {...props} />;
 }

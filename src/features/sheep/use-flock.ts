@@ -39,11 +39,7 @@ export function useFlock() {
   const { farm } = useFarm();
   const farmId = farm?.id ?? null;
 
-  const flock = useLocalQuery(
-    flockTables,
-    (local) => (farmId ? readFlock(local, farmId) : Promise.resolve([])),
-    farmId ?? "no farm",
-  );
+  const flock = useLocalQuery(flockTables, (local) => (farmId ? readFlock(local, farmId) : Promise.resolve([])), farmId ?? "no farm");
 
   // Gives up what the server refused of an animal: a change is taken back, and
   // an animal the server never had leaves the phone. The list has it when this ends.
@@ -161,11 +157,7 @@ export function useHasSheep(): boolean | undefined {
   const { farm } = useFarm();
   const farmId = farm?.id ?? null;
 
-  return useLocalQuery(
-    sheepTable,
-    (local) => (farmId ? hasSheep(local, farmId) : Promise.resolve(false)),
-    farmId ?? "no farm",
-  ).data;
+  return useLocalQuery(sheepTable, (local) => (farmId ? hasSheep(local, farmId) : Promise.resolve(false)), farmId ?? "no farm").data;
 }
 
 // How many animals of the current farm the server refused and that wait for someone.
@@ -173,11 +165,5 @@ export function useRefusedSheepCount(): number {
   const { farm } = useFarm();
   const farmId = farm?.id ?? null;
 
-  return (
-    useLocalQuery(
-      sheepTable,
-      (local) => (farmId ? countRefusedSheep(local, farmId) : Promise.resolve(0)),
-      farmId ?? "no farm",
-    ).data ?? 0
-  );
+  return useLocalQuery(sheepTable, (local) => (farmId ? countRefusedSheep(local, farmId) : Promise.resolve(0)), farmId ?? "no farm").data ?? 0;
 }

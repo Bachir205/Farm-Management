@@ -36,10 +36,7 @@ export function retryDelay(unfinishedRuns: number): number | null {
 // hour it is how long ago: what someone who has just pressed "Sync now"
 // looks for. Before that it is a day and a time, which stay right for as long
 // as the screen stays open. The screen has the words.
-export type LastSyncAge =
-  | { said: "justNow" }
-  | { said: "minutesAgo"; minutes: number }
-  | { said: "today" | "yesterday" | "onDay" };
+export type LastSyncAge = { said: "justNow" } | { said: "minutesAgo"; minutes: number } | { said: "today" | "yesterday" | "onDay" };
 
 const oneMinute = 60000;
 

@@ -80,22 +80,13 @@ export async function wasPulled(calls: DatabaseCalls, feed: Feed): Promise<boole
 }
 
 // Brings one feed up to date. What a page brought is kept even if a later page fails.
-export async function pullFeed(
-  database: LocalDatabase,
-  fetchPage: FetchPage,
-  userId: string,
-  feed: Feed,
-  options: PullOptions = {},
-): Promise<PullResult> {
+export async function pullFeed(database: LocalDatabase, fetchPage: FetchPage, userId: string, feed: Feed, options: PullOptions = {}): Promise<PullResult> {
   const table: SyncedTable = syncedTables[feed.table];
   const pageSize = options.pageSize ?? usualPageSize;
   const now = options.now ?? (() => new Date().toISOString());
   const writeRow = writeRowSql(feed.table, table);
 
-  const place = await database.first<{ updated_at: string | null }>(
-    `select updated_at from sync_cursors where ${ofFeed}`,
-    feedValues(feed),
-  );
+  const place = await database.first<{ updated_at: string | null }>(`select updated_at from sync_cursors where ${ofFeed}`, feedValues(feed));
   // A place that cannot be read as a moment: everything is asked again, which is always right.
   const moment = place?.updated_at ? momentBefore(place.updated_at, secondsReadAgain) : null;
   let start: PageStart = moment ? { from: "moment", updatedAt: moment } : { from: "beginning" };
@@ -130,8 +121,8 @@ export async function pullFeed(
       }
       // The rows this phone has changed and not had accepted keep their changes.
       const withChanges = new Set(
-        (await transaction.all<ServerRow>(`select ${table.key.join(", ")} from ${feed.table} where local_state <> 'synced'`)).map(
-          (changed) => keyOf(table, changed).join(" "),
+        (await transaction.all<ServerRow>(`select ${table.key.join(", ")} from ${feed.table} where local_state <> 'synced'`)).map((changed) =>
+          keyOf(table, changed).join(" "),
         ),
       );
       let changedRows = 0;
@@ -239,12 +230,7 @@ async function keepMyFarmsOnly(database: LocalDatabase, userId: string): Promise
 //
 // The database must already be this account's (see pullAccount): if it is not,
 // or no longer is, nothing is written and the answer is "stopped".
-export async function pullClaimed(
-  database: LocalDatabase,
-  fetchPage: FetchPage,
-  userId: string,
-  options: PullOptions = {},
-): Promise<PullResult> {
+export async function pullClaimed(database: LocalDatabase, fetchPage: FetchPage, userId: string, options: PullOptions = {}): Promise<PullResult> {
   const memberships = await pullFeed(database, fetchPage, userId, membershipsOf(userId), options);
   if (!memberships.ok) {
     return memberships;
@@ -266,12 +252,7 @@ export async function pullClaimed(
 
 // The same, on a phone that may hold another account's data: the database is
 // made this account's first.
-export async function pullAccount(
-  database: LocalDatabase,
-  fetchPage: FetchPage,
-  userId: string,
-  options: PullOptions = {},
-): Promise<PullResult> {
+export async function pullAccount(database: LocalDatabase, fetchPage: FetchPage, userId: string, options: PullOptions = {}): Promise<PullResult> {
   await claimFor(database, userId);
   return pullClaimed(database, fetchPage, userId, options);
 }

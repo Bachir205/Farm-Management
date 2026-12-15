@@ -68,10 +68,7 @@ export async function createDatabase(migrationFiles, defaultsSql) {
   for (const migrationFile of migrationFiles) {
     await db.exec(readFileSync(migrationFile, "utf8"));
   }
-  await db.query(
-    "insert into auth.users (id, email) values ($1, 'a@test'), ($2, 'b@test'), ($3, 'c@test'), ($4, 'd@test')",
-    [userA, userB, userC, userD],
-  );
+  await db.query("insert into auth.users (id, email) values ($1, 'a@test'), ($2, 'b@test'), ($3, 'c@test'), ($4, 'd@test')", [userA, userB, userC, userD]);
   return db;
 }
 

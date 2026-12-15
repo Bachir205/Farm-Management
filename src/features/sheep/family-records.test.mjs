@@ -10,7 +10,16 @@ import { asUser, userA, userB } from "../../../supabase/tests/server-database.mj
 import { claimFor } from "../../lib/db/account.ts";
 import { syncAccount } from "../../lib/sync/sync.ts";
 import { addSheep, createFarm, done, join, newServer, openPhone, pagesFor, changesFor } from "../../lib/sync/testing/phone-and-server.mjs";
-import { checkMating, firstChoices, generationsApart, generationsChecked, readAncestors, readFamily, readMatingChoices, sharedAbove } from "./family-records.ts";
+import {
+  checkMating,
+  firstChoices,
+  generationsApart,
+  generationsChecked,
+  readAncestors,
+  readFamily,
+  readMatingChoices,
+  sharedAbove,
+} from "./family-records.ts";
 import { createSheep } from "./sheep-records.ts";
 
 const awa = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -184,7 +193,11 @@ describe("the family on a profile", () => {
 
     assert.deepEqual(Object.keys(found.ancestors).sort(), ["D", "DD", "S", "SD", "SS"], "the sire of her dam is not known");
     assert.deepEqual(found.ancestors.S, { id: ids["0108"], tag: "0108", name: "Demba", sex: "male", birthDay: "2021-03-04", status: "alive" });
-    assert.deepEqual(found.ancestors.SS, { id: ids["0042"], tag: "0042", name: null, sex: "male", birthDay: null, status: "dead" }, "an ancestor that died is still her grandsire");
+    assert.deepEqual(
+      found.ancestors.SS,
+      { id: ids["0042"], tag: "0042", name: null, sex: "male", birthDay: null, status: "dead" },
+      "an ancestor that died is still her grandsire",
+    );
     assert.deepEqual([found.ancestors.D.tag, found.ancestors.SD.tag, found.ancestors.DD.name], ["0094", "0017", "Sokhna"]);
     assert.deepEqual(found.offspring, []);
   });
@@ -258,7 +271,10 @@ describe("a mating check", () => {
     const ids = await flockOf(database, [...fourGenerations, ["0600", "m"], ["0601", "f"], ["0700", "m", "0600", "0601"]]);
 
     assert.equal(await checked(database, ids, "0500", "0700"), "safe");
-    assert.deepEqual(checkMating(await readAncestors(database, baobab, ids["0500"]), await readAncestors(database, baobab, ids["0700"])), { tie: "safe", shared: [] });
+    assert.deepEqual(checkMating(await readAncestors(database, baobab, ids["0500"]), await readAncestors(database, baobab, ids["0700"])), {
+      tie: "safe",
+      shared: [],
+    });
     assert.equal(await checked(database, ids, "0700", "0500"), "safe");
   });
 
@@ -598,7 +614,11 @@ describe("what a profile shows of a check", () => {
 
     assert.equal(shown(firstChoices([...safe, ...related], 6)), "a b c r s t", "half of the room each");
     assert.equal(shown(firstChoices([...safe, related[0]], 6)), "a b c d e r", "one related animal: the rest of the room goes to the others");
-    assert.equal(shown(firstChoices([safe[0], ...related, choice("v", "dam"), choice("w", "dam")], 6)), "a r s t u v", "one that shares nobody: the related ones take its room");
+    assert.equal(
+      shown(firstChoices([safe[0], ...related, choice("v", "dam"), choice("w", "dam")], 6)),
+      "a r s t u v",
+      "one that shares nobody: the related ones take its room",
+    );
     assert.equal(shown(firstChoices(safe, 6)), "a b c d e f");
     assert.equal(shown(firstChoices([...related, choice("v", "dam"), choice("w", "dam"), choice("x", "dam")], 6)), "r s t u v w");
   });
@@ -667,7 +687,10 @@ describe("with the server", () => {
     assert.ok(compared > 200, String(compared));
     // The depth that is not given is three, on both sides.
     assert.deepEqual((await readAncestors(database, farmId, ids["0050"])).map(asText).sort(), lamb);
-    assert.deepEqual((await done(await asUser(server, userA, () => server.query("select * from public.sheep_ancestors($1)", [ids["0050"]])))).rows.map(asText).sort(), lamb);
+    assert.deepEqual(
+      (await done(await asUser(server, userA, () => server.query("select * from public.sheep_ancestors($1)", [ids["0050"]])))).rows.map(asText).sort(),
+      lamb,
+    );
     await server.close();
   });
 
@@ -697,7 +720,10 @@ describe("with the server", () => {
     assert.deepEqual(lamb, [`${ids["0050"]} - 0 self `, `${ids["0040"]} ${ids["0050"]} 1 dam D`].sort());
     // 0030 lost her dam, and with her the two places of the first ram that were reached through her.
     const ewe = await onPhone(database, farmId, ids["0030"], 3);
-    assert.deepEqual(ewe.filter((place) => place.startsWith(ids["0020"])), []);
+    assert.deepEqual(
+      ewe.filter((place) => place.startsWith(ids["0020"])),
+      [],
+    );
     assert.equal(ewe.filter((place) => place.startsWith(ids["0001"])).length, 1);
     await server.close();
   });
@@ -714,7 +740,9 @@ describe("with the server", () => {
 
     // Without a connection he enters a ram lamb of 0050 by the first ram, and asks whom that lamb could be mated with.
     const lamb = "fa310000-0000-4000-8000-00000000f001";
-    assert.deepEqual(await createSheep(database, { id: lamb, farmId, userId: userB, tag: "0060", sex: "male", sireId: ids["0001"], damId: ids["0050"] }), { ok: true });
+    assert.deepEqual(await createSheep(database, { id: lamb, farmId, userId: userB, tag: "0060", sex: "male", sireId: ids["0001"], damId: ids["0050"] }), {
+      ok: true,
+    });
     const { choices } = await readMatingChoices(database, farmId, lamb);
     assert.deepEqual(
       choices.map(({ mate, check }) => `${mate.tag} ${check.tie}`),

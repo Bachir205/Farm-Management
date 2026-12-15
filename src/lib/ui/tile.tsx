@@ -41,9 +41,7 @@ export function Tile({ icon, tone = "neutral", title, status, statusTone = "neut
       aria-disabled={!onPress}
       disabled={!onPress}
       onPress={onPress}
-      className={`min-h-[116px] gap-1.5 rounded-2xl border border-line bg-card px-3.5 py-3 active:opacity-80 ${
-        onPress ? "" : "opacity-50"
-      } ${className}`}>
+      className={`min-h-[116px] gap-1.5 rounded-2xl border border-line bg-card px-3.5 py-3 active:opacity-80 ${onPress ? "" : "opacity-50"} ${className}`}>
       <Badge tone={tone} icon={icon} />
       <AppText variant="strong" className="mt-0.5" numberOfLines={1}>
         {title}

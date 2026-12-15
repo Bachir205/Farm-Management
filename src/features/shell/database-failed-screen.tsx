@@ -23,9 +23,7 @@ export function DatabaseFailedScreen({ failure }: { failure: DatabaseFailure }) 
     <Screen>
       <StatusBar style="dark" />
       {/* In the middle of the screen, and scrolling on a small phone with large text. */}
-      <ScrollView
-        contentContainerClassName="grow justify-center pt-6"
-        contentContainerStyle={{ paddingBottom: 24 + navigationBar }}>
+      <ScrollView contentContainerClassName="grow justify-center pt-6" contentContainerStyle={{ paddingBottom: 24 + navigationBar }}>
         <EmptyState icon="alert" title={t(tooNew ? "tooNew.title" : "failed.title")} text={t(tooNew ? "tooNew.text" : "failed.text")}>
           {/* Trying again cannot make an old app understand newer data. */}
           {tooNew ? null : <Button icon="refresh" label={t("failed.retry")} loading={failure.retrying} onPress={failure.tryAgain} />}

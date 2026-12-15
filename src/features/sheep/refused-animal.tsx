@@ -22,8 +22,7 @@ type RefusedAnimalProps = {
 // animal's row in the list, and comes first on its profile.
 export function RefusedAnimal({ animal, refused, onCorrect, onRemove, onUndo }: RefusedAnimalProps) {
   const { t } = useTranslation("sheep");
-  const reason =
-    refused.reason === "tagTaken" ? "tagTaken" : refused.reason === "hasOffspring" ? "hasOffspring" : refused.isNew ? "notSaved" : "changeRefused";
+  const reason = refused.reason === "tagTaken" ? "tagTaken" : refused.reason === "hasOffspring" ? "hasOffspring" : refused.isNew ? "notSaved" : "changeRefused";
 
   return (
     <Card className="gap-3">
@@ -40,9 +39,7 @@ export function RefusedAnimal({ animal, refused, onCorrect, onRemove, onUndo }: 
       {/* Side by side while both labels fit, one under the other when they do not (large text, a longer language). */}
       <View className="flex-row flex-wrap gap-2.5">
         {/* An animal that is deleted on this phone has nothing to correct: the way out is to put it back. */}
-        {refused.removal ? null : (
-          <Button className="grow" variant="soft" size="small" icon="edit" label={t("refused.correct")} onPress={onCorrect} />
-        )}
+        {refused.removal ? null : <Button className="grow" variant="soft" size="small" icon="edit" label={t("refused.correct")} onPress={onCorrect} />}
         {refused.isNew ? (
           <Button className="grow" variant="ghost" size="small" label={t("refused.remove")} onPress={onRemove} />
         ) : (

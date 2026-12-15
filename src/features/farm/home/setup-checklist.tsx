@@ -47,13 +47,7 @@ export function SetupChecklist() {
             <Row
               key={step.key}
               done={step.done}
-              leading={
-                step.done ? (
-                  <Checkbox checked />
-                ) : (
-                  <Badge tone={step.key === nextStep ? "ok" : "neutral"} icon={stepIcons[step.key]} />
-                )
-              }
+              leading={step.done ? <Checkbox checked /> : <Badge tone={step.key === nextStep ? "ok" : "neutral"} icon={stepIcons[step.key]} />}
               title={t(`setup.steps.${step.key}.title`)}
               description={step.key === "farm" && farm ? farm.name : t(`setup.steps.${step.key}.text`)}
               // A step whose screen exists opens it, and says so with an arrow.

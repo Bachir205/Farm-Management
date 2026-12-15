@@ -3,16 +3,19 @@
 Design: mockups, tokens and components are in `docs/design/`. The navigation is Home, Animals, quick add, Tasks, Farm.
 
 ## Platforms
+
 - One codebase for Android and iOS (React Native with Expo, NativeWind for styling). Web comes later from the same code.
 - Android package id and iOS bundle id: `com.bachir205.farm`. The name shown to users is set in `app.json` and can change at any time.
 - Only Android is built and distributed for now. iOS must keep working in the code: no Android-only feature without an iOS path, and permission texts for both systems.
 
 ## Accounts and language
+
 - Sign in with email and password. Email confirmation is off during development and must be on, with real email delivery, before the project is delivered.
 - The app starts in the phone's language when it is French or English, and in French otherwise. The user can change it in the settings.
 - A new user either creates a farm (and becomes its owner) or joins one with a code.
 
 ## Farm core (shared, all species)
+
 - **Farm and users:** farms, members, auth. The owner invites a worker by name, with a 10-character single-use code that expires after 7 days, and can remove a worker. The name follows the code: the list of members says who each worker is, and nobody sees another member's email. The owner can correct a worker's name. Workers handle daily farm operations and have no access to financial data or prices (owner only, enforced in the database, sync and UI). An account can be in several farms, the owner of one and a worker of another: the app is on one farm at a time, which the person chooses among theirs, and everything it shows is that farm's, with the rights they have there. Another farm is added from the Farm tab: created, or joined with a code.
 - **Feed:** feed items, purchases, usage, stock and days left, low-stock alerts. Usage can target a species or group.
 - **Equipment:** items, status, maintenance log, reminders, consumables stock.
@@ -24,6 +27,7 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 - Works offline, syncs when online. French and English. Notifications. Currency: FCFA.
 
 ## Offline and sync
+
 - Every screen works without a connection. Data is saved in the phone's database first and sent to the server when a connection is available.
 - Method: our own sync on top of the local SQLite database. It pushes the local changes, then pulls what changed on the server since the last sync.
 - Ids are UUIDs created on the phone. Rows are never hard-deleted: `deleted_at` marks a deletion so the other devices learn about it. `updated_at` is always set by the server.
@@ -48,6 +52,7 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 - Photos taken offline are uploaded on the next sync.
 
 ## Sheep module (first)
+
 - **Animal:** unique ID (tag number), breed, colors and traits, shape (height, body length, width), sex, birth date (age is computed), purchase date and price (price is owner only), sale date and price (price is owner only), death date, status (alive, sold, dead), photo, sire and dam (optional).
 - **Tag number:** one animal of the farm per tag number, among the animals that were not deleted. The phone refuses a tag number it already has for the farm, whatever the capitals; the server has the last word.
 - **List:** the flock is the animals that are alive. An animal is called a ewe or a ram, and a ewe lamb or a ram lamb until it is a year old (one whose birth date is unknown counts as grown). The list is ordered by tag number the way a person counts ("9" before "10"), and is searched by tag number or name. The animals that were sold or died are kept beside the flock, in a group of their own, each with the day it left. A search of the flock that only finds one of them says so and leads to it.
@@ -64,9 +69,11 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 - **Breeding:** mating, pregnancy and expected lambing date (about 150 days), birth record that creates lambs with parents linked. The herd view lists pregnant ewes and upcoming lambings.
 
 ## Poultry module (later)
+
 Tracked by flock or batch, not by individual bird: breed, arrival date, purpose (eggs or meat), head count, daily egg count, mortality, sample weights, vaccination by batch, feed conversion. Reuses the farm core. To be detailed when we reach it.
 
 ## Required features (must-have)
+
 - **Remote push notifications:** reminders for vaccines, expected lambing, low feed stock, cleaning, and maintenance. Tokens stored per user and farm. A scheduled job on the server checks every day what is due and sends the notifications.
 - **Device feature:** camera for sheep photos (optional ear-tag barcode scan).
 - **Development build** distributed through Firebase App Distribution, with the reviewer invited by email.

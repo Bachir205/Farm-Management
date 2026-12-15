@@ -76,11 +76,7 @@ export function MembersProvider({ children }: { children: ReactNode }) {
   const farmId = farm?.id ?? null;
   const isOwner = farm?.role === "owner";
 
-  const people = useLocalQuery(
-    membersTables,
-    (local) => (farmId ? readMembers(local, farmId) : Promise.resolve([])),
-    farmId ?? "no farm",
-  );
+  const people = useLocalQuery(membersTables, (local) => (farmId ? readMembers(local, farmId) : Promise.resolve([])), farmId ?? "no farm");
 
   const [codes, setCodes] = useState<Codes>(() => noCodes(farmId));
   if (codes.farmId !== farmId) {

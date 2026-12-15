@@ -54,11 +54,7 @@ export function LastSyncCard() {
   const { user } = useAuth();
   const { syncing, lastResult, syncNow } = useSync();
   const userId = user?.id ?? null;
-  const kept = useLocalQuery(
-    lastSyncTables,
-    (database) => (userId ? lastSyncOf(database, userId) : Promise.resolve(null)),
-    userId ?? "nobody",
-  );
+  const kept = useLocalQuery(lastSyncTables, (database) => (userId ? lastSyncOf(database, userId) : Promise.resolve(null)), userId ?? "nobody");
   const now = useClock();
   // True from a press of the button whose run failed until a run goes
   // through: the card then says why, next to the button that was pressed.

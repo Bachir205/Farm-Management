@@ -1,12 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  type ComponentRef,
-  type RefObject,
-} from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useRef, type ComponentRef, type RefObject } from "react";
 import { Keyboard, KeyboardAvoidingView, ScrollView, View, type ScrollViewProps, type ViewProps } from "react-native";
 
 import { useNavigationBarInset } from "./navigation-bar-inset";
@@ -56,14 +48,7 @@ export type FormScrollViewProps = ScrollViewProps & {
 // It also moves by itself, as little as possible: the field being typed in is
 // shown whole, and with it the rest of its block down to the button when that
 // fits above the keyboard.
-export function FormScrollView({
-  aboveTabBar = false,
-  children,
-  onLayout,
-  onScroll,
-  onContentSizeChange,
-  ...scrollViewProps
-}: FormScrollViewProps) {
+export function FormScrollView({ aboveTabBar = false, children, onLayout, onScroll, onContentSizeChange, ...scrollViewProps }: FormScrollViewProps) {
   const navigationBar = useNavigationBarInset();
   const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
   const content = useRef<ViewElement>(null);

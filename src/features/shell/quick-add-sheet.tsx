@@ -114,12 +114,7 @@ export function QuickAddSheet({ visible, onClose }: QuickAddSheetProps) {
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       <View className="flex-1 justify-end">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("close")}
-          onPress={onClose}
-          className="absolute inset-0 bg-ink/50"
-        />
+        <Pressable accessibilityRole="button" accessibilityLabel={t("close")} onPress={onClose} className="absolute inset-0 bg-ink/50" />
         <View className="rounded-t-3xl bg-background px-5 pt-2" style={{ paddingBottom: navigationBar + 16 }}>
           <QuickAddPanel onClose={onClose} />
         </View>

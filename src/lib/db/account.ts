@@ -16,9 +16,7 @@ export async function belongsTo(calls: DatabaseCalls, userId: string): Promise<b
 // Removes every row of every table: a new table is covered without being
 // named here. The screens that show a table that had rows are told.
 export async function emptyEveryTable(transaction: DatabaseCalls) {
-  const tables = await transaction.all<{ name: string }>(
-    "select name from sqlite_master where type = 'table' and name not like 'sqlite_%'",
-  );
+  const tables = await transaction.all<{ name: string }>("select name from sqlite_master where type = 'table' and name not like 'sqlite_%'");
   const emptied: string[] = [];
   for (const { name } of tables) {
     // A table name cannot be a "?" value. These come from the database itself.

@@ -22,8 +22,7 @@ function openDatabase() {
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 // Everything SQLite knows about the tables and indexes, to compare two databases.
-const readStructure = (database) =>
-  database.all("select type, name, tbl_name, sql from sqlite_master where name not like 'sqlite_%' order by type, name");
+const readStructure = (database) => database.all("select type, name, tbl_name, sql from sqlite_master where name not like 'sqlite_%' order by type, name");
 
 describe("calls", () => {
   test("values travel beside the SQL, never inside it", async () => {
@@ -148,9 +147,7 @@ describe("transactions", () => {
         mother_id text not null references mothers (id) deferrable initially deferred
       ) strict;
     `);
-    const refused = database.inOneTransaction((transaction) =>
-      transaction.run("insert into lambs (id, mother_id) values (?, ?)", ["lamb", "nobody"]),
-    );
+    const refused = database.inOneTransaction((transaction) => transaction.run("insert into lambs (id, mother_id) values (?, ?)", ["lamb", "nobody"]));
 
     await assert.rejects(refused, /FOREIGN KEY constraint failed/);
     await database.inOneTransaction(async (transaction) => {
@@ -291,7 +288,12 @@ describe("the account the database belongs to", () => {
     const database = await openApp();
     await claimFor(database, awa);
     await fillEveryMirroredTable(database);
-    await database.run("insert into sync_cursors (table_name, scope_column, scope_value, pulled_at) values (?, ?, ?, ?)", ["farms", "id", "farm-1", farmRow[3]]);
+    await database.run("insert into sync_cursors (table_name, scope_column, scope_value, pulled_at) values (?, ?, ?, ?)", [
+      "farms",
+      "id",
+      "farm-1",
+      farmRow[3],
+    ]);
     const before = await countRows(database);
     assert.ok(
       mirroredTables.every((table) => before[table] === 1) && before.sync_cursors === 1,
@@ -452,7 +454,7 @@ describe("the app's schema", () => {
     await server.close();
   });
 
-  const readLocalColumns = (table) => database.all("select name, type, \"notnull\" as required, pk from pragma_table_info(?)", [table]);
+  const readLocalColumns = (table) => database.all('select name, type, "notnull" as required, pk from pragma_table_info(?)', [table]);
 
   test("the steps that phones have run are unchanged", () => {
     assert.equal(localSchema.length, releasedSteps.length, "every step has its fingerprint in releasedSteps");
@@ -489,9 +491,7 @@ describe("the app's schema", () => {
   });
 
   test("every table is strict", async () => {
-    const tables = await database.all(
-      "select name, strict from pragma_table_list where schema = 'main' and type = 'table' and name not like 'sqlite_%'",
-    );
+    const tables = await database.all("select name, strict from pragma_table_list where schema = 'main' and type = 'table' and name not like 'sqlite_%'");
     assert.ok(tables.length > 0);
     assert.deepEqual(
       tables.filter((table) => table.strict !== 1).map((table) => table.name),

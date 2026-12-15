@@ -41,20 +41,9 @@ export function Icon({ name, size = 24, color = colors.ink }: IconProps) {
           case "circle":
             return <Circle key={index} cx={shape.cx} cy={shape.cy} r={shape.r} />;
           case "rect":
-            return (
-              <Rect key={index} x={shape.x} y={shape.y} width={shape.width} height={shape.height} rx={shape.rx} />
-            );
+            return <Rect key={index} x={shape.x} y={shape.y} width={shape.width} height={shape.height} rx={shape.rx} />;
           case "ellipse":
-            return (
-              <Ellipse
-                key={index}
-                cx={shape.cx}
-                cy={shape.cy}
-                rx={shape.rx}
-                ry={shape.ry}
-                fill={shape.filled ? color : "none"}
-              />
-            );
+            return <Ellipse key={index} cx={shape.cx} cy={shape.cy} rx={shape.rx} ry={shape.ry} fill={shape.filled ? color : "none"} />;
         }
       })}
     </Svg>

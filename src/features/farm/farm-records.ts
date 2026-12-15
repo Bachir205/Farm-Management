@@ -209,11 +209,7 @@ export async function discardRefusedFarm(database: LocalDatabase, farmId: string
     await transaction.run("delete from farms where id = ?", [farmId]);
     await transaction.run("delete from local_meta where key = ? and value = ?", [currentFarmKey, farmId]);
     for (const feed of feeds) {
-      await transaction.run("delete from sync_cursors where table_name = ? and scope_column = ? and scope_value = ?", [
-        feed.table,
-        feed.scope.column,
-        farmId,
-      ]);
+      await transaction.run("delete from sync_cursors where table_name = ? and scope_column = ? and scope_value = ?", [feed.table, feed.scope.column, farmId]);
     }
     transaction.changed([...farmTables, ...emptied]);
     return true;

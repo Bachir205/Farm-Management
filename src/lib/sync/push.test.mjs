@@ -58,11 +58,7 @@ const onPhone = (database, userId) =>
 const onServer = async (server, userId) => (await serverRows(server, "farm_members", `user_id = '${userId}'`))[0];
 
 const renameElsewhere = async (server, farmId, userId, name) =>
-  done(
-    await asUser(server, userA, () =>
-      server.query("update public.farm_members set name = $1 where farm_id = $2 and user_id = $3", [name, farmId, userId]),
-    ),
-  );
+  done(await asUser(server, userA, () => server.query("update public.farm_members set name = $1 where farm_id = $2 and user_id = $3", [name, farmId, userId])));
 
 const noon = "2026-12-13T12:00:00.000Z";
 
@@ -844,13 +840,15 @@ describe("a row made on this phone", () => {
   const theFarm = { id: newFarm };
 
   // A request that reaches the server, and whose answer does not come back.
-  const lostAnswer = (toServer, error = "offline") => async (request, number) => {
-    if (number === 1) {
-      await toServer(request);
-      return { ok: false, error };
-    }
-    return null;
-  };
+  const lostAnswer =
+    (toServer, error = "offline") =>
+    async (request, number) => {
+      if (number === 1) {
+        await toServer(request);
+        return { ok: false, error };
+      }
+      return null;
+    };
 
   test("shows at once, whole, and waits to be sent: the server has never had it", async () => {
     const { server, database } = await phoneWithoutFarm();
@@ -1184,7 +1182,11 @@ describe("a row made on this phone", () => {
       assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
       assert.deepEqual(whatWasSent(changes.requests), [{ action: "change", table: "farms", key: theFarm, values: { name: "Renamed since" } }], how);
       assert.deepEqual(await phoneRows(database, "farms"), await serverRows(server, "farms"));
-      assert.deepEqual((await serverRows(server, "farms")).map((farm) => farm.name), ["Renamed since"], how);
+      assert.deepEqual(
+        (await serverRows(server, "farms")).map((farm) => farm.name),
+        ["Renamed since"],
+        how,
+      );
       await server.close();
     }
   });
@@ -1201,7 +1203,11 @@ describe("a row made on this phone", () => {
     assert.deepEqual([refused.local_state, refused.updated_at, refused.local_revision], ["refused", null, 1]);
     assert.equal(JSON.parse(refused.local_error).code, "23514");
     assert.match(JSON.parse(refused.local_error).message, /farms_name_length/);
-    assert.deepEqual((await serverRows(server, "farms")).map((farm) => farm.name), ["Ferme des Niayes"], "the farm after it was sent");
+    assert.deepEqual(
+      (await serverRows(server, "farms")).map((farm) => farm.name),
+      ["Ferme des Niayes"],
+      "the farm after it was sent",
+    );
     assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 1 });
     assert.equal(await forgetUnlessChangesWait(database), false);
 
@@ -1215,7 +1221,10 @@ describe("a row made on this phone", () => {
     const corrected = await farmOnPhone(database);
     assert.deepEqual([corrected.local_state, corrected.local_error, corrected.local_changes], ["pending", null, null]);
     assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
-    assert.deepEqual(requests.map((request) => request.action), ["add"]);
+    assert.deepEqual(
+      requests.map((request) => request.action),
+      ["add"],
+    );
     assert.deepEqual(await phoneRows(database, "farms"), await serverRows(server, "farms"));
     assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
     await server.close();
@@ -1249,7 +1258,11 @@ describe("a row made on this phone", () => {
     // One the server refuses, then one that could not be sent.
     await makeFarm(database, { id: otherFarm, name: "B".repeat(61) });
     await makeFarm(database);
-    await pushChanges(database, async (request) => (request.key.id === otherFarm ? changesFor(server, userA)(request) : { ok: false, error: "offline" }), userA);
+    await pushChanges(
+      database,
+      async (request) => (request.key.id === otherFarm ? changesFor(server, userA)(request) : { ok: false, error: "offline" }),
+      userA,
+    );
     assert.deepEqual(await countWaiting(database, userA), { waiting: 1, refused: 1 });
     const heard = listenTo(database, ["farms"]);
 
@@ -1386,7 +1399,11 @@ describe("an animal entered on this phone", () => {
     assert.deepEqual(sent(changes.requests), ["add sheep"]);
     const [request] = changes.requests;
     assert.deepEqual(request.key, { id: ewe });
-    assert.deepEqual(Object.keys(request.values).sort(), [...syncedTables.sheep.creatable].sort(), "everything the phone may say of an animal, and nothing of the server's");
+    assert.deepEqual(
+      Object.keys(request.values).sort(),
+      [...syncedTables.sheep.creatable].sort(),
+      "everything the phone may say of an animal, and nothing of the server's",
+    );
     assert.deepEqual(
       [request.values.farm_id, request.values.tag_number, request.values.sex, request.values.status, request.values.birth_date, request.values.height_cm],
       [farmId, "0231", "female", "alive", "2024-09-14", 78.5],

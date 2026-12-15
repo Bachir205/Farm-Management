@@ -1,0 +1,27 @@
+# What Prettier leaves alone, besides what Git ignores.
+
+# Written by a tool from the database, never by hand
+src/lib/supabase/database.types.ts
+
+# A migration is applied as it was written, and never rewritten afterwards
+supabase/migrations/
+
+# The design mockups and what comes with them: made with other tools, kept as they are
+docs/design/mockups/
+docs/design/*/
+
+# Written by Expo's tools and by the tool that draws the icon, in their own format
+app.json
+assets/
+
+# Work folders, builds and dependencies
+.scratch-*
+dist/
+node_modules/
+
+# Every other folder whose name starts with a dot belongs to a tool
+/.*/
+
+# Notes at the root of a checkout are personal. The README is the project's.
+/*.md
+!/README.md

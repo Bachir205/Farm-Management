@@ -51,7 +51,12 @@ async function phoneWithFarm() {
     await database.run("insert into farms (id, name, owner_id, created_at, updated_at) values (?, ?, ?, ?, ?)", [id, name, awa, noon, noon]);
     await database.run("insert into farm_members (farm_id, user_id, role, created_at, updated_at) values (?, ?, 'owner', ?, ?)", [id, awa, noon, noon]);
   }
-  await database.run("insert into farm_members (farm_id, user_id, role, name, created_at, updated_at) values (?, ?, 'worker', 'Moussa', ?, ?)", [baobab, moussa, noon, noon]);
+  await database.run("insert into farm_members (farm_id, user_id, role, name, created_at, updated_at) values (?, ?, 'worker', 'Moussa', ?, ?)", [
+    baobab,
+    moussa,
+    noon,
+    noon,
+  ]);
   return database;
 }
 
@@ -70,7 +75,10 @@ const weighed = (database, sheepId, measuredOn, kilograms, more = {}) => {
 };
 const noted = (sheepId, values) => ({ id: nextId(), farmId: baobab, sheepId, userId: awa, day: "2026-12-13", kilograms: 54.5, at: noon, ...values });
 const weightRow = (database, id) =>
-  database.first("select sheep_id, farm_id, measured_on, weight_kg, notes, created_at, updated_at, deleted_at, local_state, local_changes from sheep_weight_records where id = ?", [id]);
+  database.first(
+    "select sheep_id, farm_id, measured_on, weight_kg, notes, created_at, updated_at, deleted_at, local_state, local_changes from sheep_weight_records where id = ?",
+    [id],
+  );
 const shown = (weights) => weights.map((weight) => [weight.day, weight.kilograms, weight.change]);
 
 describe("a weight as it is typed", () => {
@@ -139,7 +147,10 @@ describe("the weights of an animal", () => {
       ["2026-11-09", 51.9, { kilograms: 31.9, since: "2026-06-09" }],
       ["2026-06-09", 20, null],
     ]);
-    assert.equal((await readWeights(database, baobab, ewe)).every((weight) => weight.refused === null), true);
+    assert.equal(
+      (await readWeights(database, baobab, ewe)).every((weight) => weight.refused === null),
+      true,
+    );
     assert.deepEqual(await readWeights(database, niayes, ewe), [], "nothing for another farm");
     assert.deepEqual(await readWeights(database, baobab, "no-such-animal"), []);
     assert.deepEqual([...weightTables], ["sheep", "sheep_weight_records"]);
@@ -196,7 +207,8 @@ describe("the weights of an animal", () => {
 
 describe("a weighing session", () => {
   const day = "2026-12-13";
-  const said = (animals) => animals.map((animal) => [animal.tag, animal.weighed?.kilograms ?? null, animal.before ? `${animal.before.kilograms} on ${animal.before.day}` : null]);
+  const said = (animals) =>
+    animals.map((animal) => [animal.tag, animal.weighed?.kilograms ?? null, animal.before ? `${animal.before.kilograms} on ${animal.before.day}` : null]);
 
   test("has the living animals of the farm by tag number, each with its weight of the day and the last one before it", async () => {
     const database = await phoneWithFarm();
@@ -225,7 +237,15 @@ describe("a weighing session", () => {
     ]);
     assert.deepEqual(
       session.find((animal) => animal.tag === "0231"),
-      { id: ewe, tag: "0231", name: "Awa", sex: "female", birthDay: "2024-09-14", weighed: { kilograms: 54.5, at: noon }, before: { kilograms: 54, day: "2026-12-01" } },
+      {
+        id: ewe,
+        tag: "0231",
+        name: "Awa",
+        sex: "female",
+        birthDay: "2024-09-14",
+        weighed: { kilograms: 54.5, at: noon },
+        before: { kilograms: 54, day: "2026-12-01" },
+      },
     );
     assert.deepEqual(said(await readWeighing(database, niayes, day)), [["0500", null, null]]);
     assert.deepEqual(said(await readWeighing(database, "a-farm-the-phone-does-not-have", day)), []);
@@ -236,7 +256,8 @@ describe("a weighing session", () => {
     const ewe = await fromServer(database, { tag_number: "0231" });
     const ram = await fromServer(database, { tag_number: "0150", sex: "male" });
     await weighed(database, ewe, "2026-12-01", 54);
-    const weighedOf = async () => (await readWeighing(database, baobab, day)).filter((animal) => animal.weighed !== null).map((animal) => [animal.tag, animal.weighed.kilograms]);
+    const weighedOf = async () =>
+      (await readWeighing(database, baobab, day)).filter((animal) => animal.weighed !== null).map((animal) => [animal.tag, animal.weighed.kilograms]);
 
     assert.deepEqual(await weighedOf(), []);
     assert.deepEqual(await noteWeight(database, noted(ewe, { day, kilograms: 55.2, at: "2026-12-13T09:00:00.000Z" })), { ok: true, replaced: false });
@@ -269,7 +290,11 @@ describe("a weighing session", () => {
       inSessionOrder(session).map((each) => each.tag),
       ["0150", "0302", "0231", "0313", "0094"],
     );
-    assert.deepEqual(session.map((each) => each.tag), ["0094", "0150", "0231", "0302", "0313"], "what it was given is as it was");
+    assert.deepEqual(
+      session.map((each) => each.tag),
+      ["0094", "0150", "0231", "0302", "0313"],
+      "what it was given is as it was",
+    );
     assert.deepEqual(inSessionOrder([]), []);
   });
 });
@@ -351,7 +376,11 @@ describe("a weight noted on the phone", () => {
     const unknownBirth = await fromServer(database, { tag_number: "0303" });
 
     assert.deepEqual(await noteWeight(database, noted(lamb, { day: "2026-06-13", kilograms: 4 })), { ok: false, error: "dayBeforeBirth" });
-    assert.deepEqual(await noteWeight(database, noted(lamb, { day: "2026-06-14", kilograms: 4 })), { ok: true, replaced: false }, "weighed the day it was born");
+    assert.deepEqual(
+      await noteWeight(database, noted(lamb, { day: "2026-06-14", kilograms: 4 })),
+      { ok: true, replaced: false },
+      "weighed the day it was born",
+    );
     assert.deepEqual(await noteWeight(database, noted(unknownBirth, { day: "2001-01-01", kilograms: 40 })), { ok: true, replaced: false });
 
     for (const day of ["2026-02-31", "13/12/2026", ""]) {
@@ -401,15 +430,27 @@ describe("a weight corrected or removed", () => {
       ["2026-11-09", 51.9, null],
     ]);
 
-    assert.deepEqual(await correctWeight(database, baobab, latest, { day: "2026-11-09", kilograms: 54 }), { ok: false, error: "dayTaken" }, "the other weight has that day");
+    assert.deepEqual(
+      await correctWeight(database, baobab, latest, { day: "2026-11-09", kilograms: 54 }),
+      { ok: false, error: "dayTaken" },
+      "the other weight has that day",
+    );
     assert.deepEqual(await correctWeight(database, baobab, latest, { day: "2024-09-13", kilograms: 54 }), { ok: false, error: "dayBeforeBirth" });
     await removeWeight(database, baobab, older, noon);
-    assert.deepEqual(await correctWeight(database, baobab, latest, { day: "2026-11-09", kilograms: 54 }), { ok: true, replaced: false }, "a removed weight does not hold its day");
+    assert.deepEqual(
+      await correctWeight(database, baobab, latest, { day: "2026-11-09", kilograms: 54 }),
+      { ok: true, replaced: false },
+      "a removed weight does not hold its day",
+    );
 
     await assert.rejects(correctWeight(database, baobab, latest, { day: "2026-12-02", kilograms: 0 }), /more than 0/);
     await assert.rejects(correctWeight(database, baobab, latest, { day: "tomorrow", kilograms: 54 }), /not a day of the calendar/);
     assert.deepEqual(await correctWeight(database, niayes, latest, { day: "2026-12-02", kilograms: 54 }), { ok: false, error: "notHere" });
-    assert.deepEqual(await correctWeight(database, baobab, older, { day: "2026-12-03", kilograms: 54 }), { ok: false, error: "notHere" }, "a removed weight is not corrected");
+    assert.deepEqual(
+      await correctWeight(database, baobab, older, { day: "2026-12-03", kilograms: 54 }),
+      { ok: false, error: "notHere" },
+      "a removed weight is not corrected",
+    );
     assert.deepEqual(await correctWeight(database, baobab, "no-such-weight", { day: "2026-12-02", kilograms: 54 }), { ok: false, error: "notHere" });
     assert.equal(await readWeight(database, baobab, older), null);
     assert.equal(await readWeight(database, niayes, latest), null);
@@ -477,13 +518,22 @@ describe("with the server", () => {
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
     const id = nextId();
 
-    assert.deepEqual(await noteWeight(database, { id, farmId, sheepId: ewe, userId: userA, day: "2026-12-01", kilograms: 54.5 }), { ok: true, replaced: false });
+    assert.deepEqual(await noteWeight(database, { id, farmId, sheepId: ewe, userId: userA, day: "2026-12-01", kilograms: 54.5 }), {
+      ok: true,
+      replaced: false,
+    });
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
     let [onServer] = await weights(server);
-    assert.deepEqual([onServer.id, onServer.farm_id, onServer.sheep_id, onServer.measured_on, onServer.weight_kg, onServer.deleted_at], [id, farmId, ewe, "2026-12-01", 54.5, null]);
+    assert.deepEqual(
+      [onServer.id, onServer.farm_id, onServer.sheep_id, onServer.measured_on, onServer.weight_kg, onServer.deleted_at],
+      [id, farmId, ewe, "2026-12-01", 54.5, null],
+    );
     assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
 
-    assert.deepEqual(await noteWeight(database, { id: nextId(), farmId, sheepId: ewe, userId: userA, day: "2026-12-01", kilograms: 55 }), { ok: true, replaced: true });
+    assert.deepEqual(await noteWeight(database, { id: nextId(), farmId, sheepId: ewe, userId: userA, day: "2026-12-01", kilograms: 55 }), {
+      ok: true,
+      replaced: true,
+    });
     assert.deepEqual(await correctWeight(database, farmId, id, { day: "2026-12-02", kilograms: 55 }), { ok: true, replaced: false });
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
     const afterCorrection = await weights(server);
@@ -509,7 +559,10 @@ describe("with the server", () => {
     const workersCalls = { fetchPage: pagesFor(server, userB), sendChange: changesFor(server, userB) };
     assert.deepEqual(await syncAccount(workersPhone, workersCalls, userB), { ok: true });
 
-    assert.deepEqual(await noteWeight(workersPhone, { id: nextId(), farmId, sheepId: ewe, userId: userB, day: "2026-12-01", kilograms: 54 }), { ok: true, replaced: false });
+    assert.deepEqual(await noteWeight(workersPhone, { id: nextId(), farmId, sheepId: ewe, userId: userB, day: "2026-12-01", kilograms: 54 }), {
+      ok: true,
+      replaced: false,
+    });
     assert.deepEqual(await syncAccount(workersPhone, workersCalls, userB), { ok: true });
     assert.deepEqual(await countWaiting(workersPhone, userB), { waiting: 0, refused: 0 });
 
@@ -527,11 +580,18 @@ describe("with the server", () => {
     const mine = nextId();
     const weight = nextId();
     await createSheep(database, { id: mine, farmId, userId: userA, tag: "0231", sex: "female", name: "Awa" });
-    assert.deepEqual(await noteWeight(database, { id: weight, farmId, sheepId: mine, userId: userA, day: "2026-12-01", kilograms: 54 }), { ok: true, replaced: false });
+    assert.deepEqual(await noteWeight(database, { id: weight, farmId, sheepId: mine, userId: userA, day: "2026-12-01", kilograms: 54 }), {
+      ok: true,
+      replaced: false,
+    });
 
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
 
-    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 2 }, "the server takes neither the animal nor a weight for an animal it does not have");
+    assert.deepEqual(
+      await countWaiting(database, userA),
+      { waiting: 0, refused: 2 },
+      "the server takes neither the animal nor a weight for an animal it does not have",
+    );
     assert.equal((await weights(server)).length, 0);
     const [refused] = await readWeights(database, farmId, mine);
     assert.deepEqual([refused.kilograms, refused.refused], [54, { isNew: true, removal: false }], "the weight is still the animal's on the phone");
@@ -540,7 +600,10 @@ describe("with the server", () => {
     assert.deepEqual(await countWaiting(database, userA), { waiting: 2, refused: 0 }, "corrected, the animal gets another try, and so does its weight");
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
 
-    assert.deepEqual((await weights(server)).map((row) => [row.id, row.sheep_id, row.weight_kg]), [[weight, mine, 54]]);
+    assert.deepEqual(
+      (await weights(server)).map((row) => [row.id, row.sheep_id, row.weight_kg]),
+      [[weight, mine, 54]],
+    );
     assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
     await server.close();
   });
@@ -576,7 +639,10 @@ describe("with the server", () => {
     assert.deepEqual(shown(await readWeights(database, farmId, ewe)), [["2026-12-01", 54, null]]);
     assert.deepEqual(await countWaiting(database, userA), { waiting: 1, refused: 0 }, "the weight still waits to be sent");
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
-    assert.deepEqual((await weights(server)).map((row) => [row.id, row.weight_kg]), [[weight, 54]]);
+    assert.deepEqual(
+      (await weights(server)).map((row) => [row.id, row.weight_kg]),
+      [[weight, 54]],
+    );
     await server.close();
   });
 });

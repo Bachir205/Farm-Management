@@ -23,9 +23,7 @@ type Report = {
 async function readReport(database: LocalDatabase): Promise<Report> {
   const sqlite = await database.first<{ version: string }>("select sqlite_version() as version");
   const journal = await database.first<{ journal_mode: string }>("pragma journal_mode");
-  const names = await database.all<{ name: string }>(
-    "select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name",
-  );
+  const names = await database.all<{ name: string }>("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name");
   const tables = [];
   for (const { name } of names) {
     // A table name cannot be a "?" value. This one comes from the database itself.
@@ -105,9 +103,7 @@ export default function DatabaseScreen() {
               <Fact label="Schema version" value={`${report.schemaVersion} of ${localSchema.length}`} />
               <Fact label="Journal mode" value={report.journalMode} />
               <Fact label="Platform" value={Platform.OS} />
-              {Platform.OS === "web" ? (
-                <Fact label="Cross-origin isolated" value={globalThis.crossOriginIsolated ? "yes" : "no"} />
-              ) : null}
+              {Platform.OS === "web" ? <Fact label="Cross-origin isolated" value={globalThis.crossOriginIsolated ? "yes" : "no"} /> : null}
             </Card>
 
             <AppText variant="label" color="muted" className="mt-2">

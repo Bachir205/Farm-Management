@@ -63,8 +63,7 @@ export function FarmWays({ onDone }: FarmWaysProps) {
     if (sending) {
       return;
     }
-    const codeCheck: CodeProblem | null =
-      code === "" ? "codeRequired" : code.length < inviteCodeLength ? "codeTooShort" : null;
+    const codeCheck: CodeProblem | null = code === "" ? "codeRequired" : code.length < inviteCodeLength ? "codeTooShort" : null;
     setJoinProblem(null);
     setCodeProblem(codeCheck);
     if (codeCheck) {
@@ -110,12 +109,7 @@ export function FarmWays({ onDone }: FarmWaysProps) {
             onSubmitEditing={create}
           />
           {notCreated ? <RequestBanner problem="unknown" /> : null}
-          <Button
-            label={t("create.button")}
-            loading={sending === "create"}
-            disabled={sending === "join"}
-            onPress={create}
-          />
+          <Button label={t("create.button")} loading={sending === "create"} disabled={sending === "join"} onPress={create} />
         </Card>
       </AboveKeyboard>
 
@@ -153,13 +147,7 @@ export function FarmWays({ onDone }: FarmWaysProps) {
             onSubmitEditing={join}
           />
           {joinProblem ? <RequestBanner problem={joinProblem} /> : null}
-          <Button
-            variant="soft"
-            label={t("join.button")}
-            loading={sending === "join"}
-            disabled={sending === "create"}
-            onPress={join}
-          />
+          <Button variant="soft" label={t("join.button")} loading={sending === "join"} disabled={sending === "create"} onPress={join} />
         </Card>
       </AboveKeyboard>
     </>
@@ -184,11 +172,5 @@ function OptionHead({ tone, icon, title, text }: { tone: "ok" | "neutral"; icon:
 function RequestBanner({ problem }: { problem: RequestProblem }) {
   const { t } = useTranslation("farmSetup");
 
-  return (
-    <Banner
-      tone={problem === "offline" ? "warn" : "danger"}
-      icon={problem === "offline" ? "cloud-off" : "alert"}
-      text={t(`errors.${problem}`)}
-    />
-  );
+  return <Banner tone={problem === "offline" ? "warn" : "danger"} icon={problem === "offline" ? "cloud-off" : "alert"} text={t(`errors.${problem}`)} />;
 }

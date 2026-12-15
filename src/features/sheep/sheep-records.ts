@@ -118,9 +118,7 @@ type RefusalColumns = { local_state: string; local_error: string | null; updated
 
 // What they say of a row the server refused.
 const refusalOf = (row: RefusalColumns): RefusedSheep | null =>
-  row.local_state === "refused"
-    ? { reason: reasonOf(row.local_error), isNew: isMadeHere(syncedTables.sheep, row), removal: row.deleted_at !== null }
-    : null;
+  row.local_state === "refused" ? { reason: reasonOf(row.local_error), isNew: isMadeHere(syncedTables.sheep, row), removal: row.deleted_at !== null } : null;
 
 // The animals of this farm that were not entered by mistake, each with its
 // last weight and what became of it: the flock is those that are alive, and
@@ -155,19 +153,17 @@ export async function readFlock(database: LocalDatabase, farmId: string): Promis
     [farmId],
   );
   return rows
-    .map(
-      (row): FlockAnimal => ({
-        id: row.id,
-        tag: row.tag_number,
-        name: row.name,
-        sex: row.sex === "male" ? "male" : "female",
-        birthDay: row.birth_date,
-        lastWeightKg: row.last_weight_kg,
-        status: statusOf(row.status),
-        leftOn: leftOnOf(row),
-        refused: refusalOf(row),
-      }),
-    )
+    .map((row): FlockAnimal => ({
+      id: row.id,
+      tag: row.tag_number,
+      name: row.name,
+      sex: row.sex === "male" ? "male" : "female",
+      birthDay: row.birth_date,
+      lastWeightKg: row.last_weight_kg,
+      status: statusOf(row.status),
+      leftOn: leftOnOf(row),
+      refused: refusalOf(row),
+    }))
     .sort((first, second) => Number(second.refused !== null) - Number(first.refused !== null) || compareTags(first.tag, second.tag));
 }
 
@@ -239,7 +235,9 @@ export function searchWords(text: string): string {
 // whatever became of them: for a list to pick one animal from.
 export function findAnimals<Animal extends Pick<FlockAnimal, "tag" | "name">>(animals: readonly Animal[], typed: string): Animal[] {
   const wanted = searchWords(typed);
-  return animals.filter((animal) => wanted === "" || searchWords(animal.tag).includes(wanted) || (animal.name !== null && searchWords(animal.name).includes(wanted)));
+  return animals.filter(
+    (animal) => wanted === "" || searchWords(animal.tag).includes(wanted) || (animal.name !== null && searchWords(animal.name).includes(wanted)),
+  );
 }
 
 // The animals of one choice whose tag number or name holds what was typed.
@@ -307,8 +305,7 @@ export type NewSheep = SheepEntry & {
 //                 longer in this farm, or the phone has no such animal: they
 //                 signed out, were removed, or the animal left the phone meanwhile
 export type SheepResult =
-  | { ok: true }
-  | { ok: false; error: "tagTaken" | "hasOffspring" | "sexFixed" | "sireUnfit" | "damUnfit" | "dayBeforeBirth" | "notHere" };
+  { ok: true } | { ok: false; error: "tagTaken" | "hasOffspring" | "sexFixed" | "sireUnfit" | "damUnfit" | "dayBeforeBirth" | "notHere" };
 
 const lengthOf = (text: string) => [...text].length;
 
@@ -464,10 +461,11 @@ const descendsFrom = async (calls: Pick<DatabaseCalls, "first">, sheepId: string
 // capitals. The server keeps a tag number to one animal among those that were
 // not entered by mistake, sold and dead ones included.
 const tagIsTaken = async (calls: Pick<LocalDatabase, "first">, farmId: string, tag: string, exceptId: string | null) =>
-  (await calls.first(
-    "select 1 as taken from sheep where farm_id = ? and deleted_at is null and lower(tag_number) = lower(?) and id <> ? limit 1",
-    [farmId, tag, exceptId ?? ""],
-  )) !== null;
+  (await calls.first("select 1 as taken from sheep where farm_id = ? and deleted_at is null and lower(tag_number) = lower(?) and id <> ? limit 1", [
+    farmId,
+    tag,
+    exceptId ?? "",
+  ])) !== null;
 
 // Enters an animal, on the phone: it is in the list at once, with or without a
 // connection, and the sync sends it when it can.
@@ -479,7 +477,10 @@ export async function createSheep(database: LocalDatabase, sheep: NewSheep): Pro
   return database.inOneTransaction(async (transaction): Promise<SheepResult> => {
     const stillTheirs =
       (await belongsTo(transaction, sheep.userId)) &&
-      (await transaction.first("select 1 as member from farm_members where farm_id = ? and user_id = ? and deleted_at is null", [sheep.farmId, sheep.userId])) !== null;
+      (await transaction.first("select 1 as member from farm_members where farm_id = ? and user_id = ? and deleted_at is null", [
+        sheep.farmId,
+        sheep.userId,
+      ])) !== null;
     if (!stillTheirs) {
       return { ok: false, error: "notHere" };
     }
@@ -537,7 +538,10 @@ async function sexAsParent(calls: Pick<LocalDatabase, "first">, sheepId: string)
 
 // One parent of an animal as the screens name it, when the phone has it and it is not deleted.
 const readParent = async (calls: Pick<DatabaseCalls, "first">, parentId: string | null): Promise<SheepParent | null> => {
-  const parent = parentId === null ? null : await calls.first<{ tag_number: string; name: string | null }>("select tag_number, name from sheep where id = ? and deleted_at is null", [parentId]);
+  const parent =
+    parentId === null
+      ? null
+      : await calls.first<{ tag_number: string; name: string | null }>("select tag_number, name from sheep where id = ? and deleted_at is null", [parentId]);
   return parent && parentId !== null ? { id: parentId, tag: parent.tag_number, name: parent.name } : null;
 };
 
@@ -589,7 +593,9 @@ export async function readSheepEntry(database: LocalDatabase, farmId: string, sh
     return null;
   }
   // No row on a worker's phone: the prices are never sent there.
-  const price = await database.first<{ purchase_price: number | null }>("select purchase_price from sheep_prices where sheep_id = ? and deleted_at is null", [sheepId]);
+  const price = await database.first<{ purchase_price: number | null }>("select purchase_price from sheep_prices where sheep_id = ? and deleted_at is null", [
+    sheepId,
+  ]);
   return {
     tag: row.tag_number,
     name: row.name,
@@ -803,7 +809,12 @@ export async function correctSheep(
     }
     // What the server refused because it would not take the animal gets another try with it: its weights, its price.
     for (const table of rowsOfAnAnimal) {
-      if ((await transaction.run(`update ${table} set local_state = 'pending', local_error = null, local_revision = local_revision + 1 where sheep_id = ? and local_state = 'refused'`, [sheepId])) > 0) {
+      if (
+        (await transaction.run(
+          `update ${table} set local_state = 'pending', local_error = null, local_revision = local_revision + 1 where sheep_id = ? and local_state = 'refused'`,
+          [sheepId],
+        )) > 0
+      ) {
         transaction.changed([table]);
       }
     }
@@ -851,7 +862,10 @@ export async function recordLeaving(
   const price = checkedPrice(leaving.salePrice ?? null);
 
   return database.inOneTransaction(async (transaction): Promise<SheepResult> => {
-    const animal = await transaction.first<{ birth_date: string | null }>("select birth_date from sheep where id = ? and farm_id = ? and deleted_at is null", [sheepId, farmId]);
+    const animal = await transaction.first<{ birth_date: string | null }>("select birth_date from sheep where id = ? and farm_id = ? and deleted_at is null", [
+      sheepId,
+      farmId,
+    ]);
     if (!animal) {
       return { ok: false, error: "notHere" };
     }
@@ -860,7 +874,14 @@ export async function recordLeaving(
       return { ok: false, error: "dayBeforeBirth" };
     }
     const sold = leaving.kind === "sold";
-    if (!(await changeRowIn(transaction, "sheep", { id: sheepId }, { status: leaving.kind, sale_date: sold ? leaving.day : null, death_date: sold ? null : leaving.day }))) {
+    if (
+      !(await changeRowIn(
+        transaction,
+        "sheep",
+        { id: sheepId },
+        { status: leaving.kind, sale_date: sold ? leaving.day : null, death_date: sold ? null : leaving.day },
+      ))
+    ) {
       return { ok: false, error: "notHere" };
     }
     if (leaving.salePrice !== undefined) {
@@ -907,7 +928,15 @@ async function writePrices(
   if ((await transaction.first("select 1 as found from sheep_prices where sheep_id = ?", [sheepId])) !== null) {
     await changeRowIn(transaction, "sheep_prices", { sheep_id: sheepId }, { ...prices, deleted_at: null });
   } else if (Object.values(prices).some((price) => price != null)) {
-    await addRow(transaction, "sheep_prices", { sheep_id: sheepId, farm_id: farmId, purchase_price: null, sale_price: null, ...prices, created_at: at, deleted_at: null });
+    await addRow(transaction, "sheep_prices", {
+      sheep_id: sheepId,
+      farm_id: farmId,
+      purchase_price: null,
+      sale_price: null,
+      ...prices,
+      created_at: at,
+      deleted_at: null,
+    });
   }
 }
 

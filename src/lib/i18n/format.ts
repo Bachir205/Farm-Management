@@ -64,7 +64,9 @@ function formatMonth(day: string, language: string, withYear: boolean) {
   }
   const [year, month] = parts.slice(1).map(Number);
   try {
-    return new Intl.DateTimeFormat(language, { month: "short", year: withYear ? "numeric" : undefined, timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, 1)));
+    return new Intl.DateTimeFormat(language, { month: "short", year: withYear ? "numeric" : undefined, timeZone: "UTC" }).format(
+      new Date(Date.UTC(year, month - 1, 1)),
+    );
   } catch {
     return withYear ? `${parts[2]}/${parts[1]}` : parts[2];
   }

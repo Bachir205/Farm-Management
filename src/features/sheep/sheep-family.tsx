@@ -227,7 +227,9 @@ export function Offspring({ offspring, today, onOpen }: OffspringProps) {
           onPress={() => onOpen(lamb.id)}
         />
       ))}
-      {offspring.length > shown.length ? <Button variant="ghost" label={t("family.offspring.showAll", { count: offspring.length })} onPress={() => setAll(true)} /> : null}
+      {offspring.length > shown.length ? (
+        <Button variant="ghost" label={t("family.offspring.showAll", { count: offspring.length })} onPress={() => setAll(true)} />
+      ) : null}
     </View>
   );
 }

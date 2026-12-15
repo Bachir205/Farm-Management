@@ -46,12 +46,12 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 
 ### Herd level and animal level
 
-| Where | What |
-| --- | --- |
-| Animals > Breeding | The herd: pregnant ewes, upcoming lambings, rams in use |
-| Animals > Weighing | A weighing session for many animals: pick or scan, enter the weight, next |
-| Tasks | Health work for a group (vaccinate 6 lambs, deworm 4 ewes) |
-| Sheep > Health, Breeding, Family | One animal only |
+| Where                            | What                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| Animals > Breeding               | The herd: pregnant ewes, upcoming lambings, rams in use                   |
+| Animals > Weighing               | A weighing session for many animals: pick or scan, enter the weight, next |
+| Tasks                            | Health work for a group (vaccinate 6 lambs, deworm 4 ewes)                |
+| Sheep > Health, Breeding, Family | One animal only                                                           |
 
 ## Rules that apply everywhere
 
@@ -82,18 +82,18 @@ Bottom tabs: **Home**, **Animals**, **+** (quick add), **Tasks**, **Farm**. The 
 
 ## Tokens
 
-| Token | Value | Use |
-| --- | --- | --- |
-| Background | `#F6F3EC` | Screen background |
-| Card | `#FFFFFF` | Cards, rows, inputs, navigation bar |
-| Line | `#E2DDD0` | Card borders and dividers |
-| Primary | `#2F5D3A` | Main buttons, selection, links, "good" status |
-| Primary soft | `#E3EBDD` | Fill behind primary text and icons |
-| Text | `#1F2A21` | Main text |
-| Secondary text | `#5B6558` | Descriptions and labels |
-| Neutral soft | `#E9E4D6` | Inactive controls, neutral status |
-| Warning | `#9A4408` on `#FBE3CC` | Due soon, low stock, offline |
-| Danger | `#A12A21` on `#F9DDD8` | Late, not allowed, loss, refused change |
+| Token          | Value                  | Use                                           |
+| -------------- | ---------------------- | --------------------------------------------- |
+| Background     | `#F6F3EC`              | Screen background                             |
+| Card           | `#FFFFFF`              | Cards, rows, inputs, navigation bar           |
+| Line           | `#E2DDD0`              | Card borders and dividers                     |
+| Primary        | `#2F5D3A`              | Main buttons, selection, links, "good" status |
+| Primary soft   | `#E3EBDD`              | Fill behind primary text and icons            |
+| Text           | `#1F2A21`              | Main text                                     |
+| Secondary text | `#5B6558`              | Descriptions and labels                       |
+| Neutral soft   | `#E9E4D6`              | Inactive controls, neutral status             |
+| Warning        | `#9A4408` on `#FBE3CC` | Due soon, low stock, offline                  |
+| Danger         | `#A12A21` on `#F9DDD8` | Late, not allowed, loss, refused change       |
 
 - **Font:** Inter. Sizes: 26 screen title, 22 to 24 key numbers, 17 section title, 15 to 16 body and inputs, 14 description, 13 chips and labels, 12 tab labels.
 - **Shape:** cards 16 px radius with a 1 px border, inputs 14 px radius, chips and buttons fully rounded.

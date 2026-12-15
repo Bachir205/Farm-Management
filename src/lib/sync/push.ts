@@ -115,10 +115,7 @@ function settle(answer: ChangeAnswer, table: SyncedTable, key: SqlValue[]): Sett
 // How the sending of one row ended. `sent` is what the server's row answers:
 // without it the row is taken as a reading, and what the phone says otherwise
 // goes on waiting.
-type Outcome =
-  | { serverRow: ServerRow; sent?: { values: Record<string, SqlValue>; revision: number } }
-  | { refusal: Refusal }
-  | { error: PushError };
+type Outcome = { serverRow: ServerRow; sent?: { values: Record<string, SqlValue>; revision: number } } | { refusal: Refusal } | { error: PushError };
 
 const pick = (row: Record<string, SqlValue>, columns: readonly string[]): Record<string, SqlValue> =>
   Object.fromEntries(columns.map((column) => [column, row[column]]));

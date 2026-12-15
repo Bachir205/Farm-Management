@@ -115,7 +115,9 @@ export function SheepPicker<Animal extends PickedAnimal>({
               titleEnd={animal.name ? `· ${animal.name}` : undefined}
               shortenTitleAtStart
               // An animal that was sold or died says so, with the day, in place of its age.
-              description={(animal.status ? leftWords({ sex: animal.sex, status: animal.status, leftOn: animal.leftOn ?? null }) : null) ?? stageWords(animal, today)}
+              description={
+                (animal.status ? leftWords({ sex: animal.sex, status: animal.status, leftOn: animal.leftOn ?? null }) : null) ?? stageWords(animal, today)
+              }
               trailing={trailingOf?.(animal)}
               onPress={() => onPick(animal)}
             />

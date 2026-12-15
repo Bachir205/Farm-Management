@@ -22,17 +22,9 @@ export type SegmentedControlProps<Value extends string> = {
 };
 
 // One choice among a few: the species switcher, ewe or ram, sign in or create an account.
-export function SegmentedControl<Value extends string>({
-  segments,
-  value,
-  onChange,
-  accessibilityLabel,
-}: SegmentedControlProps<Value>) {
+export function SegmentedControl<Value extends string>({ segments, value, onChange, accessibilityLabel }: SegmentedControlProps<Value>) {
   return (
-    <View
-      accessibilityRole="tablist"
-      accessibilityLabel={accessibilityLabel}
-      className="flex-row gap-1 rounded-2xl bg-neutral-soft p-1">
+    <View accessibilityRole="tablist" accessibilityLabel={accessibilityLabel} className="flex-row gap-1 rounded-2xl bg-neutral-soft p-1">
       {segments.map((segment) => {
         const selected = segment.value === value;
         return (
@@ -46,19 +38,13 @@ export function SegmentedControl<Value extends string>({
             // Every segment carries a shadow class from its first render, "none" when it
             // is not selected. On a phone, a class that brings a shadow later forces the
             // segment to be rebuilt, and in development that shows an error screen.
-            className={`min-h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl ${
-              selected ? "bg-card shadow-sm" : "shadow-none"
-            }`}>
-            {segment.icon ? (
-              <Icon name={segment.icon} size={20} color={selected ? colors.ink : colors["ink-2"]} />
-            ) : null}
+            className={`min-h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl ${selected ? "bg-card shadow-sm" : "shadow-none"}`}>
+            {segment.icon ? <Icon name={segment.icon} size={20} color={selected ? colors.ink : colors["ink-2"]} /> : null}
             <View>
               <Text className={`font-semibold text-body ${selected ? "text-ink" : "text-ink-2"}`} numberOfLines={1}>
                 {segment.label}
               </Text>
-              {segment.caption ? (
-                <Text className="font-semibold text-[11px] leading-[13px] text-ink-2">{segment.caption}</Text>
-              ) : null}
+              {segment.caption ? <Text className="font-semibold text-[11px] leading-[13px] text-ink-2">{segment.caption}</Text> : null}
             </View>
           </Pressable>
         );

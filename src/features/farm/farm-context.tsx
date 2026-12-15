@@ -81,11 +81,7 @@ export function FarmProvider({ children }: { children: ReactNode }) {
   // The farm that is being created, if one is: see createFarm.
   const creating = useRef<Promise<FarmResult> | null>(null);
 
-  const mine = useLocalQuery(
-    farmTables,
-    (local) => (userId ? readMyFarms(local, userId) : Promise.resolve(nobody)),
-    userId ?? "nobody",
-  );
+  const mine = useLocalQuery(farmTables, (local) => (userId ? readMyFarms(local, userId) : Promise.resolve(nobody)), userId ?? "nobody");
 
   let status: FarmStatus;
   if (!userId) {

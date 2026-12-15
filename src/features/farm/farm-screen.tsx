@@ -74,13 +74,7 @@ export function FarmScreen() {
                     onPress={() => router.push("/farm/members")}
                   />
                 ) : (
-                  <Tile
-                    key={module.key}
-                    className="flex-1"
-                    icon={module.icon}
-                    title={t(`modules.${module.key}`)}
-                    status={tCommon("soon")}
-                  />
+                  <Tile key={module.key} className="flex-1" icon={module.icon} title={t(`modules.${module.key}`)} status={tCommon("soon")} />
                 ),
               )}
               {/* An empty place keeps a tile that is alone on its row the same width as the others. */}

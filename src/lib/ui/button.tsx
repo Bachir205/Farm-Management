@@ -31,16 +31,7 @@ export type ButtonProps = {
   className?: string;
 };
 
-export function Button({
-  label,
-  onPress,
-  variant = "primary",
-  size = "large",
-  icon,
-  disabled = false,
-  loading = false,
-  className = "",
-}: ButtonProps) {
+export function Button({ label, onPress, variant = "primary", size = "large", icon, disabled = false, loading = false, className = "" }: ButtonProps) {
   const variantStyle = variantStyles[variant];
   const sizeStyle = sizeStyles[size];
 

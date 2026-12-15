@@ -3,14 +3,7 @@ import { isAuthError, isAuthRetryableFetchError } from "@supabase/supabase-js";
 // What can go wrong when signing in or creating an account, as the names the
 // screens translate. The server's own messages are in English and are never shown.
 export type AuthErrorCode =
-  | "offline"
-  | "invalidCredentials"
-  | "emailTaken"
-  | "invalidEmail"
-  | "weakPassword"
-  | "emailNotConfirmed"
-  | "tooManyAttempts"
-  | "unknown";
+  "offline" | "invalidCredentials" | "emailTaken" | "invalidEmail" | "weakPassword" | "emailNotConfirmed" | "tooManyAttempts" | "unknown";
 
 const codeFromServer: Partial<Record<string, AuthErrorCode>> = {
   invalid_credentials: "invalidCredentials",

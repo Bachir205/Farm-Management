@@ -8,7 +8,21 @@ import { dayOf } from "@/lib/calendar-date";
 import { formatNearDay, formatNumber, formatSigned } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus, usePhoneBackButton } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { AboveKeyboard, AppText, BackHeader, Badge, Banner, BroughtIntoView, Button, Card, FormScrollView, Icon, Screen, TextField, type TextFieldInput } from "@/lib/ui";
+import {
+  AboveKeyboard,
+  AppText,
+  BackHeader,
+  Badge,
+  Banner,
+  BroughtIntoView,
+  Button,
+  Card,
+  FormScrollView,
+  Icon,
+  Screen,
+  TextField,
+  type TextFieldInput,
+} from "@/lib/ui";
 
 import { SheepPicker } from "./sheep-picker";
 import { titleOf, useStageWords } from "./sheep-words";
@@ -182,7 +196,10 @@ function WeighOne({ animal, today, onDone }: { animal: WeighingAnimal; today: st
   // Under the field: what the weight typed changes, or the weighing to compare it with.
   const hint =
     kilograms !== null && before
-      ? t("weights.changeSince", { change: formatSigned(changeBetween(kilograms, before.kilograms), language), date: formatNearDay(before.day, language, today) })
+      ? t("weights.changeSince", {
+          change: formatSigned(changeBetween(kilograms, before.kilograms), language),
+          date: formatNearDay(before.day, language, today),
+        })
       : before
         ? t("weights.previous", { weight: kg(before.kilograms), date: formatNearDay(before.day, language, today) })
         : undefined;

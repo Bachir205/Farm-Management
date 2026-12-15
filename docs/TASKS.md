@@ -7,6 +7,7 @@ When a screen is built, link it where the app already announces it: its action i
 ## Phase 0: Foundations
 
 ### Project
+
 - [x] Git repository connected to GitHub, folder layout (`docs/`, `supabase/`)
 - [x] Database migrations for the farm core and the sheep module written and tested (`npm test`)
 - [x] Decisions: our own sync on local SQLite, NativeWind for the UI
@@ -14,10 +15,11 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Android package id and iOS bundle id: `com.bachir205.farm`
 - [x] Create the Expo project in this folder (TypeScript, Expo Router, NativeWind), `.env.example`
 - [x] ESLint and typecheck (`npm run lint`, `npm run typecheck`)
-- [ ] Prettier, and a test runner for the app code so `npm test` runs it with the migration checks
+- [x] Prettier, and a test runner for the app code so `npm test` runs it with the migration checks. `npm run format` writes the code the way Prettier does and `npm run format:check` says whether it is written so: lines of 160 characters at most, double quotes, semicolons, a comma after the last item of a list, and the `>` of a tag on the line of its last attribute. That is how the code was already written: the width is the one that changed the fewest lines, which was measured from 100 to 300. What a tool writes is left alone (the database types, the migrations, the mockups, `app.json`, the assets). `npm test` runs the checks of the server's schema, then Node's own test runner on every `src/**/*.test.mjs`
 - [ ] Choose the final app name ("Farm Management" is a working name), then the icon and splash image
 
 ### Backend
+
 - [x] Migrations grant their own privileges: a new Supabase project gives the API roles nothing on a new table
 - [x] Supabase project created, its URL and publishable key in `.env`, CLI linked, `0001_farm_core.sql` and `0002_sheep.sql` applied. Checked on the real project: access per table and function, a visitor is refused, a new account creates a farm, animals and an invitation
 - [x] Auth settings: email and password, email confirmation off during development
@@ -26,6 +28,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] `0004_member_names.sql` applied. The owner types the worker's name when making a code and the name follows the code, so the list of members says who is who without showing anyone's email. The owner can correct that name. A code typed by someone who is already in the farm is not used up. The server refuses an empty or very long farm name, as the app already does
 
 ### App shell
+
 - [x] i18n (fr, en): phone language at first start, French as the fallback, translation keys checked by TypeScript
 - [x] Language chosen in the app and remembered on the phone, with a button on the sign-in screen
 - [x] Language switch in the settings: both languages side by side, each under its own name. One press changes every screen, and the choice is kept on the phone
@@ -43,6 +46,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Settings, opened from the Farm tab: the language, when the phone last synced with "Sync now", the account and "Sign out", which still asks before it loses a change that was not sent. The same for an owner and a worker. Checked on the web build and on an Android emulator, against the real project
 
 ### Device build and push (done early, while the app is still small)
+
 - [ ] Create the Firebase project (Android app, FCM V1 credentials, App Distribution)
 - [ ] EAS `development` build profile, with the two Supabase values as EAS environment variables (`.env` is not in Git, and the app does not start without them), first development build installed on a physical Android phone
 - [ ] `push_tokens` migration (one token per user, farm and device)
@@ -50,6 +54,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Distribute the development build with Firebase App Distribution and invite the reviewer
 
 ### Offline
+
 - [x] Local SQLite database with its own versioned schema, mirroring the server tables. It opens before the app is drawn and holds the farm and its members for now: each feature adds its own tables as a new version. If it cannot be opened the app says so and offers to try again. Checked on the web build and on an Android emulator
 - [x] Ids made on the phone for every new row, farms included: a farm is created on the phone, with or without a connection, opens at once and is sent when there is one. A row made on the phone is sent whole, in one request. When its answer is lost it is sent again and the server keeps the row it has, so nothing is created twice. A new row the server refuses is kept as "to fix", like a refused change. Checked against the real project, on the web build and on an Android emulator
 - [x] Sync engine, push: what is changed on the phone is saved there first, shows at once, and is sent when there is a connection: table by table in dependency order, one row at a time, with only the columns that changed. A change the server refuses is kept as "to fix" with the reason and does not block the others. A failure that is not about the row (no connection, a server error) refuses nothing, and the app tries again by itself while something waits. The first changes that go this way are a worker's name and a worker's removal. Checked against the real project, on the web build and on an Android emulator
@@ -59,6 +64,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Settings: "Sync now" and the time of the last successful sync. The phone keeps the moment of the last run in which everything could be sent and read, so it is still told after a restart without a connection: "Just now", the minutes for an hour, then the day and the time. A sync that could not go through says why beside the button
 
 ### Members
+
 - [x] Members: the owner invites a worker by name with a code, shares or cancels the code, sees who is in the farm and removes a worker. A worker sees the list only. Pressing "Create a code" twice on a bad connection makes one code. The step "Invite a worker" of the checklist opens the screen and is ticked once a code exists. Checked on the web build and on an Android emulator, against the real project
 - [x] Correct a worker's name from the members screen: the pencil on the worker's row. It works without a connection, like removing a worker
 - [x] The list of members without a connection: it is read from the phone's database, with a warning when the server could not be asked. The codes that wait still need a connection: they are made and used with one
@@ -66,6 +72,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Someone who belongs to several farms chooses which one to open, and can join another farm from the Farm tab. The name of the farm at the top of Home and of the Farm tab is a button, and the Farm tab has a row for it: both open "Your farms", which lists the farms of the account with what the person is in each (its owner, or a worker) and says which one the app is on. A press on another opens the app on it: Home, Animals and Members then read that farm, the Farm tab has Finance for an owner only, and an animal's prices show on the farms the person owns only. The choice is kept on the phone and works without a connection. "Add another farm" has the two ways of the set-up screen: a farm created on the phone, with or without a connection, or one joined with the code of its owner. Someone taken out of the farm the app was on, who still has another, opens on that one. A worker's phone never asks for the prices of a farm they work on. Checked by the tests of the phone's database and on the web build; the Android emulator is still to run
 
 ## Phase 1: Sheep core
+
 - [x] Migration: move `purchase_price` and `sale_price` out of `public.sheep` into an owner-only table (RLS via `is_farm_owner`) so workers have no access to animal prices. Applied as `0005_sheep_prices.sql`, and checked on the real project with an owner and a worker
 - [x] Add the sheep tables to the local database and to the sync (workers skip owner-only price tables). The animals, their weights and their prices are on the phone (version 4 of its database) and go both ways: an animal entered on a phone is sent whole, under the id the phone gave it. A worker's phone never asks for the prices and never holds one. Checked against the real project, with an owner and a worker
 - [ ] Storage: private bucket for sheep photos with farm-based access rules (new migration)
@@ -86,6 +93,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Mark an animal as sold or dead: a row of its profile opens a screen that asks what happened and the day, with today ready. The owner can add the sale price, which a worker neither sees nor sends. The animal leaves the flock and stays in the group "Sold or dead" of the list, with its profile. What was recorded can be corrected, and an animal recorded by mistake is put back in the flock after a question. It works without a connection, and the form of an animal that has offspring points to it instead of deleting. Checked on the web build and on an Android emulator, against the real project
 
 ## Phase 2: Sheep herd care
+
 - [ ] Migration: health records (vaccinations, treatments, deworming, vet visits) with next-due dates and withdrawal periods
 - [ ] Sheep health screen. "Do not sell" on the list row and on the profile during a withdrawal period
 - [ ] Migration: breeding (matings, pregnancies, births)
@@ -95,12 +103,14 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] Reminders: daily scheduled job (Supabase Cron) that calls the Edge Function and sends a push for vaccines due and expected lambings
 
 ## Phase 3: Farm operations (shared)
+
 - [ ] Migration: feed items, purchases and usage, with the `species` column (purchase costs owner only)
 - [ ] Feed: items, purchases, usage, stock and days left, low-stock reminder
 - [ ] Equipment: migration, items, maintenance log, maintenance reminder
 - [ ] Cleaning cycle: migration, recurring tasks, cleaning reminder
 
 ## Phase 4: Money and polish
+
 - [ ] Finance: migration (owner only, enforced with `is_farm_owner` RLS and hidden from workers in sync and UI), income and expenses by category, profit per species and per animal
 - [ ] Dashboard and reports (PDF, Excel export)
 - [ ] Quick add sheet: slides up from the bottom and closes with a swipe down (it fades in and closes with its button, a tap outside or the back button for now)
@@ -108,10 +118,12 @@ When a screen is built, link it where the app already announces it: its action i
 - [ ] iOS: build and test on a device (needs an Apple Developer account), then distribution
 
 ## Before delivery
+
 - [ ] Email confirmation on, with a real email service (custom SMTP) so any address receives the message. "Forgot password?" needs the same service
 - [ ] Production build profile
 - [ ] Full run on a physical phone: offline use, sync, push, camera, both languages
 
 ## Phase 5: Poultry module
+
 - [ ] Spec and schema for flocks, eggs, mortality, health (new migration)
 - [ ] Screens, reusing feed, equipment, cleaning, and finance

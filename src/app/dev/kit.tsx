@@ -96,16 +96,7 @@ export default function KitScreen() {
 
         <Section title="Tiles">
           <View className="flex-row gap-2.5">
-            <Tile
-              className="flex-1"
-              icon="sack"
-              tone="warn"
-              title="Feed"
-              status="Hay: 9 days left"
-              statusTone="warn"
-              statusIcon="clock"
-              onPress={() => {}}
-            />
+            <Tile className="flex-1" icon="sack" tone="warn" title="Feed" status="Hay: 9 days left" statusTone="warn" statusIcon="clock" onPress={() => {}} />
             <Tile className="flex-1" icon="users" title="Members" status="3 people" onPress={() => {}} />
           </View>
           <View className="flex-row gap-2.5">
@@ -319,13 +310,7 @@ export default function KitScreen() {
         <Section title="Banners">
           <Banner tone="warn" icon="cloud-off" text="Hors ligne · 3 modifications gardées sur ce téléphone" />
           <Banner tone="neutral" icon="refresh" text="Sending 3 changes…" />
-          <Banner
-            tone="danger"
-            icon="alert"
-            title="Do not sell before Dec 20"
-            text="Withdrawal period after a treatment"
-            onPress={() => {}}
-          />
+          <Banner tone="danger" icon="alert" title="Do not sell before Dec 20" text="Withdrawal period after a treatment" onPress={() => {}} />
         </Section>
 
         <Section title="Segmented control">
@@ -362,14 +347,7 @@ export default function KitScreen() {
             onChangeText={setTagNumber}
             trailing={<IconButton variant="soft" icon="scan" accessibilityLabel="Scan ear tag" />}
           />
-          <TextField
-            label="Name"
-            optional
-            value={name}
-            onChangeText={setName}
-            placeholder="For example Awa"
-            hint="Shown beside the tag number"
-          />
+          <TextField label="Name" optional value={name} onChangeText={setName} placeholder="For example Awa" hint="Shown beside the tag number" />
           <TextField label="Email" value="awa@farm" editable={false} error="This email address does not look right." />
           <TextField
             label="Password"

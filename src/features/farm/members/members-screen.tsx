@@ -8,21 +8,7 @@ import { formatDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import type { RequestErrorCode } from "@/lib/supabase/request-tools";
 import colors from "@/lib/theme/colors.json";
-import {
-  AboveKeyboard,
-  AppText,
-  BackHeader,
-  Badge,
-  Banner,
-  BroughtIntoView,
-  Button,
-  Card,
-  FormScrollView,
-  IconButton,
-  Row,
-  Screen,
-  TextField,
-} from "@/lib/ui";
+import { AboveKeyboard, AppText, BackHeader, Badge, Banner, BroughtIntoView, Button, Card, FormScrollView, IconButton, Row, Screen, TextField } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
 import { RefusedChanges } from "../refused-changes";
@@ -81,12 +67,7 @@ function Loading() {
 
   return (
     // One thing for a screen reader, read with its words: without them Android only says "busy".
-    <View
-      accessible
-      accessibilityRole="progressbar"
-      accessibilityLabel={t("loading")}
-      aria-busy
-      className="flex-1 items-center justify-center gap-3">
+    <View accessible accessibilityRole="progressbar" accessibilityLabel={t("loading")} aria-busy className="flex-1 items-center justify-center gap-3">
       <ActivityIndicator size="large" color={colors.primary} accessible={false} importantForAccessibility="no" />
       <AppText variant="description" color="muted">
         {t("loading")}
@@ -113,9 +94,7 @@ function Lists({ pulled, readAgain }: { pulled: boolean; readAgain: () => void }
     <FormScrollView
       aboveTabBar
       contentContainerClassName="gap-3 px-5 pb-6 pt-1.5"
-      refreshControl={
-        <RefreshControl refreshing={pulled} onRefresh={readAgain} colors={[colors.primary]} tintColor={colors.primary} />
-      }>
+      refreshControl={<RefreshControl refreshing={pulled} onRefresh={readAgain} colors={[colors.primary]} tintColor={colors.primary} />}>
       <RefusedChanges inMembers />
 
       {isOwner ? (
@@ -188,13 +167,7 @@ function SectionTitle({ title }: { title: string }) {
 function RequestBanner({ problem }: { problem: RequestErrorCode }) {
   const { t } = useTranslation("members");
 
-  return (
-    <Banner
-      tone={problem === "offline" ? "warn" : "danger"}
-      icon={problem === "offline" ? "cloud-off" : "alert"}
-      text={t(`errors.${problem}`)}
-    />
-  );
+  return <Banner tone={problem === "offline" ? "warn" : "danger"} icon={problem === "offline" ? "cloud-off" : "alert"} text={t(`errors.${problem}`)} />;
 }
 
 // The owner types who the code is for. The name follows the code: it is the
@@ -268,9 +241,7 @@ function InviteCard({ busy, setBusy, onCode }: BusyProps & { onCode: (inviteId: 
         onSubmitEditing={send}
       />
       {problem ? <RequestBanner problem={problem} /> : null}
-      {alreadyWaiting ? (
-        <Banner tone="neutral" icon="info" text={t("invite.alreadyWaiting", { name: alreadyWaiting })} />
-      ) : null}
+      {alreadyWaiting ? <Banner tone="neutral" icon="info" text={t("invite.alreadyWaiting", { name: alreadyWaiting })} /> : null}
       <Button label={t("invite.button")} loading={sending} disabled={busy !== null && !sending} onPress={send} />
     </Card>
   );
@@ -332,15 +303,7 @@ function WaitingCode({ invite, busy, setBusy }: BusyProps & { invite: Invite }) 
           a longer language): a button cut to "Cancel co…" cannot be read. */}
       <View className="flex-row flex-wrap gap-2.5">
         {canShare ? (
-          <Button
-            className="grow"
-            variant="soft"
-            size="small"
-            icon="share"
-            label={t("waiting.share")}
-            disabled={busy !== null}
-            onPress={share}
-          />
+          <Button className="grow" variant="soft" size="small" icon="share" label={t("waiting.share")} disabled={busy !== null} onPress={share} />
         ) : null}
         <Button
           className="grow"
@@ -395,12 +358,8 @@ function Person({ member, isMe, onRename, onRemove, disabled = false }: PersonPr
       trailing={
         onRename || onRemove ? (
           <View className="flex-row items-center">
-            {onRename ? (
-              <IconButton icon="edit" accessibilityLabel={t("rename.button", { name: title })} disabled={disabled} onPress={onRename} />
-            ) : null}
-            {onRemove ? (
-              <Button variant="ghost" size="small" label={t("remove.button")} disabled={disabled} onPress={onRemove} />
-            ) : null}
+            {onRename ? <IconButton icon="edit" accessibilityLabel={t("rename.button", { name: title })} disabled={disabled} onPress={onRename} /> : null}
+            {onRemove ? <Button variant="ghost" size="small" label={t("remove.button")} disabled={disabled} onPress={onRemove} /> : null}
           </View>
         ) : undefined
       }

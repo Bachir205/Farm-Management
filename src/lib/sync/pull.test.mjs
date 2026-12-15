@@ -319,13 +319,13 @@ describe("an owner's phone", () => {
     await pullAccount(database, fetchPage, userA);
     const moussa = { farm_id: farmId, user_id: userB };
     const readRow = () =>
-      database.first("select name, updated_at, deleted_at, local_state, local_error, local_revision, local_changes from farm_members where user_id = ?", [userB]);
+      database.first("select name, updated_at, deleted_at, local_state, local_error, local_revision, local_changes from farm_members where user_id = ?", [
+        userB,
+      ]);
     const onServer = async () => (await serverRows(server, "farm_members", `user_id = '${userB}'`))[0];
     const renameElsewhere = async (name) =>
       done(
-        await asUser(server, userA, () =>
-          server.query("update public.farm_members set name = $1 where farm_id = $2 and user_id = $3", [name, farmId, userB]),
-        ),
+        await asUser(server, userA, () => server.query("update public.farm_members set name = $1 where farm_id = $2 and user_id = $3", [name, farmId, userB])),
       );
 
     // The name is changed on this phone, and to something else on another one.
@@ -594,7 +594,10 @@ describe("the animals of a farm", () => {
       assert.deepEqual(await phoneRows(database, table), await serverRows(server, table), `${table}, value for value`);
     }
     assert.deepEqual(heard, { sheep: 1, sheep_weight_records: 1, sheep_prices: 1 });
-    const onPhone = await database.first("select tag_number, sex, status, birth_date, height_cm, body_length_cm, width_cm, local_state from sheep where id = ?", [ewe]);
+    const onPhone = await database.first(
+      "select tag_number, sex, status, birth_date, height_cm, body_length_cm, width_cm, local_state from sheep where id = ?",
+      [ewe],
+    );
     assert.deepEqual(onPhone, {
       tag_number: "0231",
       sex: "female",
@@ -606,14 +609,13 @@ describe("the animals of a farm", () => {
       local_state: "synced",
     });
     assert.deepEqual(await database.first("select sire_id, dam_id from sheep where id = ?", [lamb]), { sire_id: ram, dam_id: ewe });
-    assert.deepEqual(
-      await database.all("select measured_on, weight_kg from sheep_weight_records where sheep_id = ? order by measured_on", [ewe]),
-      [
-        { measured_on: "2026-11-02", weight_kg: 52.4 },
-        { measured_on: "2026-12-01", weight_kg: 54 },
-      ],
-    );
-    assert.deepEqual(await database.all("select sheep_id, purchase_price, sale_price from sheep_prices"), [{ sheep_id: ewe, purchase_price: 350000, sale_price: null }]);
+    assert.deepEqual(await database.all("select measured_on, weight_kg from sheep_weight_records where sheep_id = ? order by measured_on", [ewe]), [
+      { measured_on: "2026-11-02", weight_kg: 52.4 },
+      { measured_on: "2026-12-01", weight_kg: 54 },
+    ]);
+    assert.deepEqual(await database.all("select sheep_id, purchase_price, sale_price from sheep_prices"), [
+      { sheep_id: ewe, purchase_price: 350000, sale_price: null },
+    ]);
 
     // Read again with nothing new: no screen is told.
     assert.deepEqual(await pullAccount(database, pagesFor(server, userA), userA), { ok: true });
@@ -636,7 +638,10 @@ describe("the animals of a farm", () => {
 
     // If a phone asked all the same, the server would give a worker nothing.
     const pricesOfTheFarm = feedsOfFarm(farmId, true).find((feed) => feed.table === "sheep_prices");
-    const answer = await pagesFor(server, userB)({ feed: pricesOfTheFarm, columns: syncedTables.sheep_prices.columns, start: { from: "beginning" }, limit: 50 });
+    const answer = await pagesFor(
+      server,
+      userB,
+    )({ feed: pricesOfTheFarm, columns: syncedTables.sheep_prices.columns, start: { from: "beginning" }, limit: 50 });
     assert.deepEqual(answer, { ok: true, rows: [] });
     assert.equal((await serverRows(server, "sheep_prices")).length, 1, "which the server does have");
     await server.close();
@@ -668,12 +673,18 @@ describe("the animals of a farm", () => {
       "insert into sheep_prices (sheep_id, farm_id, purchase_price, created_at, updated_at, local_state, local_revision) values (?, ?, ?, ?, ?, 'pending', 1)",
       [ewe, farmId, 1, "2026-12-13T08:00:00+00:00", "2026-12-13T08:00:00+00:00"],
     );
-    await database.run("insert into sync_cursors (table_name, scope_column, scope_value, pulled_at) values ('sheep_prices', 'farm_id', ?, ?)", [farmId, "2026-12-13T08:00:00Z"]);
+    await database.run("insert into sync_cursors (table_name, scope_column, scope_value, pulled_at) values ('sheep_prices', 'farm_id', ?, ?)", [
+      farmId,
+      "2026-12-13T08:00:00Z",
+    ]);
     const heard = listenTo(database, ["sheep_prices", "sheep"]);
 
     assert.deepEqual(await pullAccount(database, fetchPage, userB), { ok: true });
 
-    assert.deepEqual((await database.all("select farm_id from sheep_prices")).map((row) => row.farm_id), [ownFarm]);
+    assert.deepEqual(
+      (await database.all("select farm_id from sheep_prices")).map((row) => row.farm_id),
+      [ownFarm],
+    );
     assert.deepEqual(
       (await phoneFeeds(database)).filter((feed) => feed.startsWith("sheep_prices")),
       [`sheep_prices where farm_id = ${ownFarm}`],

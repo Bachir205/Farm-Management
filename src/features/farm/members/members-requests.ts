@@ -89,12 +89,7 @@ export async function createInvite(farmId: string, memberName: string): Promise<
 // left alone: the list of members then shows who joined with it.
 export async function cancelInvite(inviteId: string): Promise<DoneAnswer> {
   const limit = withPatience();
-  const { error, status } = await supabase
-    .from("farm_invites")
-    .delete()
-    .eq("id", inviteId)
-    .is("accepted_at", null)
-    .abortSignal(limit.signal);
+  const { error, status } = await supabase.from("farm_invites").delete().eq("id", inviteId).is("accepted_at", null).abortSignal(limit.signal);
   limit.done();
   return error ? failure(status) : { ok: true };
 }

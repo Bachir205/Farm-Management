@@ -33,6 +33,7 @@ Then scan the QR code with the Expo Go app (Android or iOS), or press `w` for th
 | `npm start` | Start the development server |
 | `npm run lint` | Check the code with ESLint |
 | `npm run typecheck` | Check the types |
+| `npm run format` | Write the code the way Prettier does (`npm run format:check` only says whether it is written so) |
 | `npm test` | Run the checks of the two databases: the server's schema (`npm run test:db`), then the phone's own and the sync between the two (`npm run test:local`) |
 | `npm run db:types` | Remake the database types from the linked Supabase project, after a migration |
 

@@ -436,9 +436,23 @@ export const en = {
         pickFor: "To mate with {{animal}}",
         safe: "Safe",
         // What a ram is to the ewe whose profile this is.
-        ram: { sire: "Her sire", grandsire: "Her grandsire", greatGrandsire: "Her great-grandsire", son: "Her son", grandson: "Her grandson", greatGrandson: "Her great-grandson" },
+        ram: {
+          sire: "Her sire",
+          grandsire: "Her grandsire",
+          greatGrandsire: "Her great-grandsire",
+          son: "Her son",
+          grandson: "Her grandson",
+          greatGrandson: "Her great-grandson",
+        },
         // What an ewe is to the ram whose profile this is.
-        ewe: { dam: "His dam", granddam: "His granddam", greatGranddam: "His great-granddam", daughter: "His daughter", granddaughter: "His granddaughter", greatGranddaughter: "His great-granddaughter" },
+        ewe: {
+          dam: "His dam",
+          granddam: "His granddam",
+          greatGranddam: "His great-granddam",
+          daughter: "His daughter",
+          granddaughter: "His granddaughter",
+          greatGranddaughter: "His great-granddaughter",
+        },
         sameParents: "Same sire and dam",
         sameSire: "Same sire",
         sameDam: "Same dam",

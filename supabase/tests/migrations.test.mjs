@@ -6,18 +6,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import {
-  asRole,
-  asUser,
-  createDatabase,
-  listMigrationFiles,
-  migrationsFolder,
-  projectDefaults,
-  userA,
-  userB,
-  userC,
-  userD,
-} from "./server-database.mjs";
+import { asRole, asUser, createDatabase, listMigrationFiles, migrationsFolder, projectDefaults, userA, userB, userC, userD } from "./server-database.mjs";
 
 let failures = 0;
 function check(label, condition, detail = "") {
@@ -38,10 +27,7 @@ function expectError(label, outcome, messagePart) {
 async function insertSheep(db, row) {
   const columns = Object.keys(row);
   const placeholders = columns.map((_, index) => `$${index + 1}`);
-  const inserted = await db.query(
-    `insert into public.sheep (${columns.join(", ")}) values (${placeholders.join(", ")}) returning *`,
-    Object.values(row),
-  );
+  const inserted = await db.query(`insert into public.sheep (${columns.join(", ")}) values (${placeholders.join(", ")}) returning *`, Object.values(row));
   return inserted.rows[0];
 }
 
@@ -64,10 +50,7 @@ const expectedTableAccess = {
   "public.sheep_prices": { authenticated: ["insert", "select", "update"] },
 };
 // Single columns a role may write without having the whole table.
-const expectedColumnAccess = [
-  "authenticated may update public.farm_members.deleted_at",
-  "authenticated may update public.farm_members.name",
-];
+const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
 // Roles that may call each function. Nobody calls a trigger function directly.
 const expectedFunctionCallers = {
   "public.set_updated_at()": [],
@@ -239,7 +222,10 @@ for (const projectKind of ["older", "bare"]) {
   check(
     "before the later migrations: a farm, a worker, a code that waits and animals with prices",
     rowsBefore.every((outcome) => outcome.ok),
-    rowsBefore.map((outcome) => outcome.error).filter(Boolean).join(" ; "),
+    rowsBefore
+      .map((outcome) => outcome.error)
+      .filter(Boolean)
+      .join(" ; "),
   );
 
   let applied = { ok: true };
@@ -358,9 +344,7 @@ const ewe = expectOk(
 // Server timestamp wins over a device timestamp.
 const backdated = expectOk(
   "insert with a device timestamp is accepted",
-  await asUser(db, userA, () =>
-    insertSheep(db, { farm_id: farm.id, tag_number: "0003", sex: "female", updated_at: "2000-01-01T00:00:00Z" }),
-  ),
+  await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "0003", sex: "female", updated_at: "2000-01-01T00:00:00Z" })),
 );
 check("updated_at is set by the server on insert", new Date(backdated.updated_at).getFullYear() > 2020, String(backdated.updated_at));
 
@@ -413,10 +397,7 @@ expectError(
   await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "0001", sex: "female" })),
   "sheep_tag_key",
 );
-expectOk(
-  "soft-deleting an animal works",
-  await asUser(db, userA, () => db.query("update public.sheep set deleted_at = now() where id = $1", [backdated.id])),
-);
+expectOk("soft-deleting an animal works", await asUser(db, userA, () => db.query("update public.sheep set deleted_at = now() where id = $1", [backdated.id])));
 expectOk(
   "the tag of a deleted animal can be used again",
   await asUser(db, userA, () => insertSheep(db, { farm_id: farm.id, tag_number: "0003", sex: "male" })),
@@ -498,29 +479,19 @@ const ownerNamesSelf = expectOk(
   await asUser(db, userA, () => db.query(renameSql, [farm.id, userA, "The owner"])),
 );
 check("the owner's own row keeps no name", ownerNamesSelf.affectedRows === 0);
-expectError(
-  "a worker cannot be given a blank name",
-  await asUser(db, userA, () => db.query(renameSql, [farm.id, userB, "   "])),
-  "farm_members_name_length",
-);
+expectError("a worker cannot be given a blank name", await asUser(db, userA, () => db.query(renameSql, [farm.id, userB, "   "])), "farm_members_name_length");
 expectError(
   "the owner cannot make a worker an owner",
   await asUser(db, userA, () => db.query("update public.farm_members set role = 'owner' where farm_id = $1 and user_id = $2", [farm.id, userB])),
   "permission denied",
 );
-const correction = expectOk(
-  "owner corrects the name of the worker",
-  await asUser(db, userA, () => db.query(renameSql, [farm.id, userB, "Moussa"])),
-);
+const correction = expectOk("owner corrects the name of the worker", await asUser(db, userA, () => db.query(renameSql, [farm.id, userB, "Moussa"])));
 check("the correction changes one row", correction.affectedRows === 1);
 const membersAfterCorrection = await db.query(membersSql, [farm.id]);
 check("the corrected name is stored", nameOf(membersAfterCorrection, userB) === "Moussa", String(nameOf(membersAfterCorrection, userB)));
 const workerSheep = expectOk("worker can read sheep", await asUser(db, userB, () => db.query("select * from public.sheep")));
 check("worker now sees the farm's sheep", workerSheep.rows.length > 0, `${workerSheep.rows.length} rows`);
-expectOk(
-  "worker can add a sheep",
-  await asUser(db, userB, () => insertSheep(db, { farm_id: farm.id, tag_number: "0050", sex: "female" })),
-);
+expectOk("worker can add a sheep", await asUser(db, userB, () => insertSheep(db, { farm_id: farm.id, tag_number: "0050", sex: "female" })));
 expectError(
   "an invitation code works only once",
   await asUser(db, userC, () => db.query("select public.accept_farm_invite($1)", [invite.code])),
@@ -570,13 +541,12 @@ const membersWithSecondWorker = await db.query(membersSql, [farm.id]);
 check("the second worker joined under their own name", nameOf(membersWithSecondWorker, userD) === "Awa");
 
 // Worker limits.
-const workerRename = expectOk("worker rename request does not fail", await asUser(db, userB, () => db.query("update public.farms set name = 'Hacked' where id = $1", [farm.id])));
-check("worker cannot rename the farm", workerRename.affectedRows === 0);
-expectError(
-  "worker cannot create invitations",
-  await asUser(db, userB, () => db.query(inviteSql, [farm.id, "A friend"])),
-  "row-level security",
+const workerRename = expectOk(
+  "worker rename request does not fail",
+  await asUser(db, userB, () => db.query("update public.farms set name = 'Hacked' where id = $1", [farm.id])),
 );
+check("worker cannot rename the farm", workerRename.affectedRows === 0);
+expectError("worker cannot create invitations", await asUser(db, userB, () => db.query(inviteSql, [farm.id, "A friend"])), "row-level security");
 const workerRemovesOwner = expectOk(
   "worker membership update request does not fail",
   await asUser(db, userB, () => db.query("update public.farm_members set deleted_at = now() where farm_id = $1 and user_id = $2", [farm.id, userA])),
@@ -636,7 +606,9 @@ expectOk(
 );
 expectError(
   "weight record pointing at another farm is rejected",
-  await asUser(db, userA, () => db.query("insert into public.sheep_weight_records (farm_id, sheep_id, weight_kg) values ($1, $2, 54.0)", [otherFarm.id, ewe.id])),
+  await asUser(db, userA, () =>
+    db.query("insert into public.sheep_weight_records (farm_id, sheep_id, weight_kg) values ($1, $2, 54.0)", [otherFarm.id, ewe.id]),
+  ),
   "sheep_weight_records_sheep_fkey",
 );
 
@@ -655,12 +627,11 @@ const bought = expectOk(
   "owner records what an animal cost",
   await asUser(db, userA, async () => (await db.query(priceSql, [ewe.id, farm.id, 150000, null])).rows[0]),
 );
-check("the price is stored, dated by the server", Number(bought?.purchase_price) === 150000 && bought?.sale_price === null && new Date(bought?.updated_at).getFullYear() > 2020);
-expectError(
-  "an animal has one row of prices, not two",
-  await asUser(db, userA, () => db.query(priceSql, [ewe.id, farm.id, 1, 1])),
-  "sheep_prices_pkey",
+check(
+  "the price is stored, dated by the server",
+  Number(bought?.purchase_price) === 150000 && bought?.sale_price === null && new Date(bought?.updated_at).getFullYear() > 2020,
 );
+expectError("an animal has one row of prices, not two", await asUser(db, userA, () => db.query(priceSql, [ewe.id, farm.id, 1, 1])), "sheep_prices_pkey");
 await new Promise((resolve) => setTimeout(resolve, 20));
 const sold = expectOk(
   "owner adds the sale price by pushing the row again",
@@ -670,11 +641,7 @@ check(
   "both prices are stored and the server moves updated_at forward",
   sold?.purchase_price === 150000 && sold?.sale_price === 210000.5 && new Date(sold?.updated_at) > new Date(bought?.updated_at),
 );
-expectError(
-  "a negative price is refused",
-  await asUser(db, userA, () => db.query(priceSql, [ram.id, farm.id, -1, null])),
-  "sheep_prices_purchase_price_check",
-);
+expectError("a negative price is refused", await asUser(db, userA, () => db.query(priceSql, [ram.id, farm.id, -1, null])), "sheep_prices_purchase_price_check");
 expectError(
   "a price pointing at another farm is rejected",
   await asUser(db, userA, () => db.query(priceSql, [ram.id, otherFarm.id, 100, null])),
@@ -687,11 +654,7 @@ expectError(
 );
 const workerPrices = expectOk("worker price query does not fail", await asUser(db, userB, () => db.query("select * from public.sheep_prices")));
 check("worker sees no price", workerPrices.rows.length === 0, `${workerPrices.rows.length} rows`);
-expectError(
-  "worker cannot record a price",
-  await asUser(db, userB, () => db.query(priceSql, [ram.id, farm.id, 100, null])),
-  "row-level security",
-);
+expectError("worker cannot record a price", await asUser(db, userB, () => db.query(priceSql, [ram.id, farm.id, 100, null])), "row-level security");
 const workerChangesPrice = expectOk(
   "worker price change request does not fail",
   await asUser(db, userB, () => db.query("update public.sheep_prices set sale_price = 1 where sheep_id = $1", [ewe.id])),
@@ -714,15 +677,24 @@ expectError(
   await asUser(db, userB, () => db.query("select purchase_price, sale_price from public.sheep where id = $1", [ewe.id])),
   "does not exist",
 );
-const eweForTheWorker = expectOk("worker still reads the animal", await asUser(db, userB, () => db.query("select * from public.sheep where id = $1", [ewe.id])));
+const eweForTheWorker = expectOk(
+  "worker still reads the animal",
+  await asUser(db, userB, () => db.query("select * from public.sheep where id = $1", [ewe.id])),
+);
 const columnsForTheWorker = Object.keys(eweForTheWorker.rows[0] ?? {});
 check(
   "with its dates of purchase and sale, and nothing about money",
   columnsForTheWorker.includes("purchase_date") && columnsForTheWorker.includes("sale_date") && !columnsForTheWorker.some((column) => column.includes("price")),
   columnsForTheWorker.filter((column) => /purchase|sale|price/.test(column)).join(","),
 );
-const pricesAfterTheWorker = await db.query("select purchase_price::float8 as purchase_price, sale_price::float8 as sale_price from public.sheep_prices where sheep_id = $1", [ewe.id]);
-check("the prices are as the owner left them", pricesAfterTheWorker.rows[0]?.purchase_price === 150000 && pricesAfterTheWorker.rows[0]?.sale_price === 210000.5);
+const pricesAfterTheWorker = await db.query(
+  "select purchase_price::float8 as purchase_price, sale_price::float8 as sale_price from public.sheep_prices where sheep_id = $1",
+  [ewe.id],
+);
+check(
+  "the prices are as the owner left them",
+  pricesAfterTheWorker.rows[0]?.purchase_price === 150000 && pricesAfterTheWorker.rows[0]?.sale_price === 210000.5,
+);
 
 // Family tree: child <- (sire, dam) <- four grandparents <- one great-grandparent.
 const tree = {
@@ -814,12 +786,18 @@ check(
 );
 const deletePush = expectOk(
   "worker pushes a soft delete (upsert)",
-  await asUser(db, userB, async () => (await db.query(upsertSql, [pushedLambId, farm.id, "P-001", "male", "Bélier 2", tree.sire, tree.dam, new Date().toISOString()])).rows[0]),
+  await asUser(
+    db,
+    userB,
+    async () => (await db.query(upsertSql, [pushedLambId, farm.id, "P-001", "male", "Bélier 2", tree.sire, tree.dam, new Date().toISOString()])).rows[0],
+  ),
 );
 check("the soft delete is stored", deletePush?.deleted_at != null);
 const pullAfterCursor = expectOk(
   "another device pulls the changes made after its last sync",
-  await asUser(db, userA, () => db.query("select id, deleted_at from public.sheep where farm_id = $1 and updated_at > $2 order by updated_at", [farm.id, firstPush.updated_at])),
+  await asUser(db, userA, () =>
+    db.query("select id, deleted_at from public.sheep where farm_id = $1 and updated_at > $2 order by updated_at", [farm.id, firstPush.updated_at]),
+  ),
 );
 check(
   "the pull returns the changed row, including its deletion mark",
@@ -926,21 +904,10 @@ check(
 const createFarmSql = "insert into public.farms (name) values ($1)";
 expectError("a farm without a name is refused", await asUser(db, userA, () => db.query(createFarmSql, [""])), "farms_name_length");
 expectError("a farm with a blank name is refused", await asUser(db, userA, () => db.query(createFarmSql, ["   "])), "farms_name_length");
-expectError(
-  "a farm with a name of 61 characters is refused",
-  await asUser(db, userA, () => db.query(createFarmSql, ["x".repeat(61)])),
-  "farms_name_length",
-);
+expectError("a farm with a name of 61 characters is refused", await asUser(db, userA, () => db.query(createFarmSql, ["x".repeat(61)])), "farms_name_length");
 const renameFarmSql = "update public.farms set name = $2 where id = $1 returning name";
-expectError(
-  "a farm cannot be renamed to nothing",
-  await asUser(db, userA, () => db.query(renameFarmSql, [otherFarm.id, ""])),
-  "farms_name_length",
-);
-const longestName = expectOk(
-  "a farm takes a name of 60 characters",
-  await asUser(db, userA, () => db.query(renameFarmSql, [otherFarm.id, "x".repeat(60)])),
-);
+expectError("a farm cannot be renamed to nothing", await asUser(db, userA, () => db.query(renameFarmSql, [otherFarm.id, ""])), "farms_name_length");
+const longestName = expectOk("a farm takes a name of 60 characters", await asUser(db, userA, () => db.query(renameFarmSql, [otherFarm.id, "x".repeat(60)])));
 check("the 60-character name is stored", longestName.rows[0]?.name.length === 60);
 
 // Soft-deleting a farm.

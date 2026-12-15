@@ -17,10 +17,7 @@ export type SignInResult = { ok: true } | { ok: false; error: AuthErrorCode };
 export type SignUpResult = { ok: true; confirmEmail: boolean } | { ok: false; error: AuthErrorCode };
 
 // "loading" only lasts while the phone's storage is read, at start.
-type AuthState =
-  | { status: "loading"; user: null }
-  | { status: "signedOut"; user: null }
-  | { status: "signedIn"; user: AuthUser };
+type AuthState = { status: "loading"; user: null } | { status: "signedOut"; user: null } | { status: "signedIn"; user: AuthUser };
 
 type AuthContextValue = AuthState & {
   signIn: (email: string, password: string) => Promise<SignInResult>;
@@ -62,9 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signedInId.current = user.id;
       rememberUser(user);
       // A renewed session of the same user changes nothing for the screens.
-      setState((current) =>
-        current.user?.id === user.id && current.user.email === user.email ? current : { status: "signedIn", user },
-      );
+      setState((current) => (current.user?.id === user.id && current.user.email === user.email ? current : { status: "signedIn", user }));
     };
     const showSignedOut = () => {
       signedInId.current = null;

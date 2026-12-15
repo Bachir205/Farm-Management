@@ -415,8 +415,15 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
 
   // What each closed part holds, said under its title: what was filled in, or what it is for.
   const nameOf = (parent: ParentTyped) => (parent.named ? titleOf(parent.named) : t("form.parentNotHere"));
-  const parentsSaid = [typed.sire ? t("form.sireIs", { animal: nameOf(typed.sire) }) : null, typed.dam ? t("form.damIs", { animal: nameOf(typed.dam) }) : null].filter((part) => part !== null);
-  const measuresSaid = [typed.colors.trim(), typed.traits.trim(), ...measures.map((measure) => (typed[measure] === "" ? "" : t("form.inCm", { value: typed[measure] })))].filter((part) => part !== "");
+  const parentsSaid = [
+    typed.sire ? t("form.sireIs", { animal: nameOf(typed.sire) }) : null,
+    typed.dam ? t("form.damIs", { animal: nameOf(typed.dam) }) : null,
+  ].filter((part) => part !== null);
+  const measuresSaid = [
+    typed.colors.trim(),
+    typed.traits.trim(),
+    ...measures.map((measure) => (typed[measure] === "" ? "" : t("form.inCm", { value: typed[measure] }))),
+  ].filter((part) => part !== "");
   const purchaseDay = isEmptyDate(typed.purchase) ? null : dayFromParts(typed.purchase);
   const purchaseSaid = [
     purchaseDay ? t(typed.sex === "male" ? "form.boughtMale" : "form.boughtFemale", { date: formatCalendarDay(purchaseDay, language) }) : null,
@@ -518,11 +525,7 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
                   {(["sire", "dam"] as const).map((parent) => {
                     const chosen = typed[parent];
                     return (
-                      <FieldGroup
-                        key={parent}
-                        label={t(`form.${parent}`)}
-                        optional
-                        error={problems[parent] ? t(`form.errors.${problems[parent]}`) : undefined}>
+                      <FieldGroup key={parent} label={t(`form.${parent}`)} optional error={problems[parent] ? t(`form.errors.${problems[parent]}`) : undefined}>
                         {chosen ? (
                           <Row
                             compact
@@ -537,7 +540,13 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
                             }
                           />
                         ) : (
-                          <Button variant="soft" size="small" icon="search" label={t(parent === "sire" ? "form.chooseSire" : "form.chooseDam")} onPress={() => openPicker(parent)} />
+                          <Button
+                            variant="soft"
+                            size="small"
+                            icon="search"
+                            label={t(parent === "sire" ? "form.chooseSire" : "form.chooseDam")}
+                            onPress={() => openPicker(parent)}
+                          />
                         )}
                       </FieldGroup>
                     );
@@ -599,7 +608,9 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
               <Disclosure
                 icon="wallet"
                 title={t("form.sections.purchase")}
-                description={purchaseSaid.length > 0 ? purchaseSaid.join(" · ") : t(isOwner ? "form.sections.purchaseHint" : "form.sections.purchaseHintWorker")}
+                description={
+                  purchaseSaid.length > 0 ? purchaseSaid.join(" · ") : t(isOwner ? "form.sections.purchaseHint" : "form.sections.purchaseHintWorker")
+                }
                 open={open.purchase}
                 onToggle={() => toggle("purchase")}>
                 <BroughtIntoView className="gap-3">

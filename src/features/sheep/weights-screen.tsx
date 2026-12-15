@@ -113,7 +113,17 @@ function Weight({ weight, onOpen }: { weight: WeightRecord; onOpen: () => void }
 
 // A weight the server would not take as this phone has it: the card says so,
 // in red, and offers to correct it or to give it up.
-function RefusedWeightCard({ weight, refused, onCorrect, onGiveUp }: { weight: WeightRecord; refused: RefusedWeight; onCorrect: () => void; onGiveUp: () => void }) {
+function RefusedWeightCard({
+  weight,
+  refused,
+  onCorrect,
+  onGiveUp,
+}: {
+  weight: WeightRecord;
+  refused: RefusedWeight;
+  onCorrect: () => void;
+  onGiveUp: () => void;
+}) {
   const { t, i18n } = useTranslation("sheep");
 
   return (

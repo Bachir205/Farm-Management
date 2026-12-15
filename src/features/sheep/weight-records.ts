@@ -108,8 +108,7 @@ export async function readWeights(database: LocalDatabase, farmId: string, sheep
       day: row.measured_on,
       kilograms: row.weight_kg,
       change: before ? { kilograms: changeBetween(row.weight_kg, before.weight_kg), since: before.measured_on } : null,
-      refused:
-        row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.sheep_weight_records, row), removal: row.deleted_at !== null } : null,
+      refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.sheep_weight_records, row), removal: row.deleted_at !== null } : null,
     };
   });
 }
@@ -175,13 +174,19 @@ export async function readWeighing(database: LocalDatabase, farmId: string, day:
 // weighed last first. The moments are compared as moments: the phone and the
 // server do not write them the same way.
 export function inSessionOrder(animals: readonly WeighingAnimal[]): WeighingAnimal[] {
-  const done = animals.filter((animal) => animal.weighed !== null).sort((one, other) => Date.parse(other.weighed?.at ?? "") - Date.parse(one.weighed?.at ?? ""));
+  const done = animals
+    .filter((animal) => animal.weighed !== null)
+    .sort((one, other) => Date.parse(other.weighed?.at ?? "") - Date.parse(one.weighed?.at ?? ""));
   return [...animals.filter((animal) => animal.weighed === null), ...done];
 }
 
 // What the form that corrects a weight shows of it, with the animal it
 // belongs to. Null when the farm has no such weight.
-export async function readWeight(database: LocalDatabase, farmId: string, weightId: string): Promise<{ id: string; sheepId: string; day: string; kilograms: number } | null> {
+export async function readWeight(
+  database: LocalDatabase,
+  farmId: string,
+  weightId: string,
+): Promise<{ id: string; sheepId: string; day: string; kilograms: number } | null> {
   const row = await database.first<{ sheep_id: string; measured_on: string; weight_kg: number }>(
     "select sheep_id, measured_on, weight_kg from sheep_weight_records where id = ? and farm_id = ? and deleted_at is null",
     [weightId, farmId],
@@ -232,7 +237,10 @@ export async function noteWeight(database: LocalDatabase, weight: NewWeight): Pr
   return database.inOneTransaction(async (transaction): Promise<WeightResult> => {
     const stillTheirs =
       (await belongsTo(transaction, weight.userId)) &&
-      (await transaction.first("select 1 as member from farm_members where farm_id = ? and user_id = ? and deleted_at is null", [weight.farmId, weight.userId])) !== null;
+      (await transaction.first("select 1 as member from farm_members where farm_id = ? and user_id = ? and deleted_at is null", [
+        weight.farmId,
+        weight.userId,
+      ])) !== null;
     if (!stillTheirs) {
       return { ok: false, error: "notHere" };
     }
@@ -271,7 +279,12 @@ export async function noteWeight(database: LocalDatabase, weight: NewWeight): Pr
 
 // Corrects a weight that was noted: its kilograms, its day, or both. A weight
 // the server refused gets another try with its new values.
-export async function correctWeight(database: LocalDatabase, farmId: string, weightId: string, entry: { day: string; kilograms: number }): Promise<WeightResult> {
+export async function correctWeight(
+  database: LocalDatabase,
+  farmId: string,
+  weightId: string,
+  entry: { day: string; kilograms: number },
+): Promise<WeightResult> {
   checked(entry.day, entry.kilograms);
 
   return database.inOneTransaction(async (transaction): Promise<WeightResult> => {
@@ -313,7 +326,9 @@ export async function removeWeight(
   if ((await database.first("select 1 as found from sheep_weight_records where id = ? and farm_id = ? and deleted_at is null", [weightId, farmId])) === null) {
     return { ok: false, error: "notHere" };
   }
-  return (await changeRow(database, "sheep_weight_records", { id: weightId }, { deleted_at: at })) ? { ok: true, replaced: false } : { ok: false, error: "notHere" };
+  return (await changeRow(database, "sheep_weight_records", { id: weightId }, { deleted_at: at }))
+    ? { ok: true, replaced: false }
+    : { ok: false, error: "notHere" };
 }
 
 // Gives up what the server has not accepted about a weight: it is again as the

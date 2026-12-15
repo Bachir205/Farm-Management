@@ -11,7 +11,5 @@ export function LanguagePill() {
   const current = isSupportedLanguage(i18n.language) ? i18n.language : fallbackLanguage;
   const other = supportedLanguages.find((language) => language !== current) ?? fallbackLanguage;
 
-  return (
-    <Button variant="soft" size="small" icon="globe" label={languageNames[other]} onPress={() => setLanguage(other)} />
-  );
+  return <Button variant="soft" size="small" icon="globe" label={languageNames[other]} onPress={() => setLanguage(other)} />;
 }

@@ -4,19 +4,7 @@ import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
 import colors from "@/lib/theme/colors.json";
-import {
-  AboveKeyboard,
-  AppText,
-  Banner,
-  Button,
-  FormScrollView,
-  Icon,
-  IconButton,
-  Screen,
-  SegmentedControl,
-  TextField,
-  type TextFieldInput,
-} from "@/lib/ui";
+import { AboveKeyboard, AppText, Banner, Button, FormScrollView, Icon, IconButton, Screen, SegmentedControl, TextField, type TextFieldInput } from "@/lib/ui";
 
 import { useAuth } from "./auth-context";
 import type { AuthErrorCode } from "./auth-errors";
@@ -77,8 +65,7 @@ export function SignInScreen() {
       return;
     }
     const typedEmail = email.trim();
-    const emailCheck: EmailProblem | null =
-      typedEmail === "" ? "emailRequired" : emailShape.test(typedEmail) ? null : "invalidEmail";
+    const emailCheck: EmailProblem | null = typedEmail === "" ? "emailRequired" : emailShape.test(typedEmail) ? null : "invalidEmail";
     const passwordCheck: PasswordProblem | null =
       password === "" ? "passwordRequired" : creating && password.length < minimumPasswordLength ? "weakPassword" : null;
     setEmailProblem(emailCheck);
@@ -133,12 +120,7 @@ export function SignInScreen() {
         />
 
         {confirmationSentTo ? (
-          <Banner
-            tone="neutral"
-            icon="info"
-            title={t("confirmEmail.title")}
-            text={t("confirmEmail.text", { email: confirmationSentTo })}
-          />
+          <Banner tone="neutral" icon="info" title={t("confirmEmail.title")} text={t("confirmEmail.text", { email: confirmationSentTo })} />
         ) : null}
 
         {/* With the keyboard open, the field being typed in and the button below it stay in view. */}

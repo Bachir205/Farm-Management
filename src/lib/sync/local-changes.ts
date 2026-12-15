@@ -12,12 +12,7 @@ import { has, isMadeHere, keyOf, readChanges, whereKey, type ServerRow } from ".
 import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
 // Writes a row of the phone's own making, with the state the sync reads.
-async function writeNewRow(
-  calls: DatabaseCalls,
-  tableName: SyncedTableName,
-  values: Record<string, SqlValue>,
-  state: "pending" | "synced",
-): Promise<void> {
+async function writeNewRow(calls: DatabaseCalls, tableName: SyncedTableName, values: Record<string, SqlValue>, state: "pending" | "synced"): Promise<void> {
   const table: SyncedTable = syncedTables[tableName];
   const columns = Object.keys(values);
   for (const column of columns) {

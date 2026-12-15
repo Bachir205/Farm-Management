@@ -20,11 +20,6 @@ export function SpeciesSwitcher({ includeAll }: { includeAll: boolean }) {
   }
 
   return (
-    <SegmentedControl
-      accessibilityLabel={t("label")}
-      segments={segments}
-      value={!includeAll && species === "all" ? "sheep" : species}
-      onChange={setSpecies}
-    />
+    <SegmentedControl accessibilityLabel={t("label")} segments={segments} value={!includeAll && species === "all" ? "sheep" : species} onChange={setSpecies} />
   );
 }

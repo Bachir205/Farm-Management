@@ -187,7 +187,10 @@ export function changesFor(server, userId) {
       throw new Error(`a request of the push that this server does not know: ${action}`);
     }
     const answer = await asUser(server, userId, () =>
-      server.query(`with rows_of_the_answer as (${statement}) select coalesce(json_agg(rows_of_the_answer), '[]'::json) as rows from rows_of_the_answer`, given),
+      server.query(
+        `with rows_of_the_answer as (${statement}) select coalesce(json_agg(rows_of_the_answer), '[]'::json) as rows from rows_of_the_answer`,
+        given,
+      ),
     );
     return answer.ok
       ? { ok: true, rows: answer.result.rows[0].rows }

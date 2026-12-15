@@ -34,12 +34,7 @@ function Checking() {
   return (
     <Screen>
       {/* One thing for a screen reader, read with its words: without them Android only says "busy". */}
-      <View
-        accessible
-        accessibilityRole="progressbar"
-        accessibilityLabel={t("checking")}
-        aria-busy
-        className="flex-1 items-center justify-center gap-3">
+      <View accessible accessibilityRole="progressbar" accessibilityLabel={t("checking")} aria-busy className="flex-1 items-center justify-center gap-3">
         <ActivityIndicator size="large" color={colors.primary} accessible={false} importantForAccessibility="no" />
         <AppText variant="description" color="muted">
           {t("checking")}

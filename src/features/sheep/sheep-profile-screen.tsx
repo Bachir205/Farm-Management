@@ -233,7 +233,8 @@ function Leaving({ profile, isOwner, onOpen }: { profile: SheepProfile; isOwner:
 
   let description: string | undefined = t("leave.entryText");
   if (left !== null) {
-    description = profile.status === "sold" && isOwner ? (profile.salePrice === null ? t("leave.noPrice") : formatMoney(profile.salePrice, i18n.language)) : undefined;
+    description =
+      profile.status === "sold" && isOwner ? (profile.salePrice === null ? t("leave.noPrice") : formatMoney(profile.salePrice, i18n.language)) : undefined;
   }
   return (
     <Row

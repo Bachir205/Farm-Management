@@ -51,8 +51,7 @@ export type LocalDatabase = DatabaseCalls & {
   onChange(tables: readonly string[], listener: () => void): () => void;
 };
 
-const usedTooLate =
-  "This call belongs to a transaction that has ended. A call inside the work was probably not awaited.";
+const usedTooLate = "This call belongs to a transaction that has ended. A call inside the work was probably not awaited.";
 
 // One connection, used by one call at a time. The app has several things going
 // on at once (a screen that reads, a form that saves, the sync), and a
@@ -102,8 +101,7 @@ export function createLocalDatabase(driver: DatabaseDriver): LocalDatabase {
     const changedTables = new Set<string>();
     // A call that arrives after the end would be written outside the
     // transaction, without anyone noticing: it is refused instead.
-    const whileOpen = <Value>(call: () => Promise<Value>): Promise<Value> =>
-      open ? call() : Promise.reject(new Error(usedTooLate));
+    const whileOpen = <Value>(call: () => Promise<Value>): Promise<Value> => (open ? call() : Promise.reject(new Error(usedTooLate)));
     const calls: DatabaseCalls = {
       exec: (sql) => whileOpen(() => direct.exec(sql)),
       run: (sql, values) => whileOpen(() => direct.run(sql, values)),

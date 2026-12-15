@@ -55,5 +55,4 @@ export const removeMember = (database: LocalDatabase, farmId: string, userId: st
 
 // Gives up what the server has not accepted about this person: they are again
 // as the server has them.
-export const undoMemberChange = (database: LocalDatabase, farmId: string, userId: string) =>
-  dropChanges(database, "farm_members", member(farmId, userId));
+export const undoMemberChange = (database: LocalDatabase, farmId: string, userId: string) => dropChanges(database, "farm_members", member(farmId, userId));

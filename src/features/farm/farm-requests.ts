@@ -51,9 +51,7 @@ export async function loadMyFarms(userId: string, { retry }: { retry: boolean })
 // who has a farm can join another.
 export async function joinFarm(userId: string, code: string, alreadyIn: readonly string[] = []): Promise<FarmAnswer> {
   const limit = withPatience();
-  const { data: farmId, error, status } = await supabase
-    .rpc("accept_farm_invite", { p_code: code })
-    .abortSignal(limit.signal);
+  const { data: farmId, error, status } = await supabase.rpc("accept_farm_invite", { p_code: code }).abortSignal(limit.signal);
   limit.done();
 
   if (error && error.code !== raisedByFunction) {

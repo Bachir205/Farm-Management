@@ -115,9 +115,7 @@ export function AnimalsScreen() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           contentContainerClassName="px-5 pb-6 pt-1.5"
-          refreshControl={
-            <RefreshControl refreshing={pulled} onRefresh={readAgain} colors={[colors.primary]} tintColor={colors.primary} />
-          }
+          refreshControl={<RefreshControl refreshing={pulled} onRefresh={readAgain} colors={[colors.primary]} tintColor={colors.primary} />}
           ItemSeparatorComponent={BetweenRows}
           ListHeaderComponent={
             <View className="gap-3 pb-3">
@@ -159,12 +157,7 @@ export function AnimalsScreen() {
             animal.refused === null ? (
               <Animal animal={animal} today={today} onOpen={() => router.push({ pathname: "/animals/sheep/profile", params: { id: animal.id } })} />
             ) : asking === animal.id ? (
-              <RemoveQuestion
-                animal={animal}
-                onShown={() => showQuestion(index)}
-                onKeep={() => setAsking(null)}
-                onRemove={() => giveUp(animal.id)}
-              />
+              <RemoveQuestion animal={animal} onShown={() => showQuestion(index)} onKeep={() => setAsking(null)} onRemove={() => giveUp(animal.id)} />
             ) : (
               <RefusedAnimal
                 animal={animal}

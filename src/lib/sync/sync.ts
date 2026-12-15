@@ -25,12 +25,7 @@ const lastSyncKey = "last-sync";
 // The tables to listen to for a moment that stays right.
 export const lastSyncTables: readonly string[] = ["local_meta"];
 
-export async function syncAccount(
-  database: LocalDatabase,
-  server: SyncServer,
-  userId: string,
-  options: PullOptions = {},
-): Promise<SyncAccountResult> {
+export async function syncAccount(database: LocalDatabase, server: SyncServer, userId: string, options: PullOptions = {}): Promise<SyncAccountResult> {
   // Before anything of this account is sent or written: what another account
   // left is removed. The database is made this account's here and nowhere else
   // in the run: if the account signs out on the way, the run finds the
@@ -55,10 +50,7 @@ export async function syncAccount(
     if (!(await belongsTo(transaction, userId))) {
       return false;
     }
-    await transaction.run(
-      "insert into local_meta (key, value) values (?, ?) on conflict (key) do update set value = excluded.value",
-      [lastSyncKey, moment],
-    );
+    await transaction.run("insert into local_meta (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", [lastSyncKey, moment]);
     transaction.changed(lastSyncTables);
     return true;
   });

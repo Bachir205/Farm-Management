@@ -122,7 +122,10 @@ export async function readFamily(database: LocalDatabase, farmId: string, sheepI
     return null;
   }
   const tree = (await readAncestors(database, farmId, sheepId, 2)).filter((place) => place.generation > 0);
-  const animals = await animalsById(database, tree.map((place) => place.sheepId));
+  const animals = await animalsById(
+    database,
+    tree.map((place) => place.sheepId),
+  );
   const ancestors: Partial<Record<string, FamilyAnimal>> = {};
   for (const place of tree) {
     const animal = animals.get(place.sheepId);
@@ -131,7 +134,11 @@ export async function readFamily(database: LocalDatabase, farmId: string, sheepI
     }
   }
   const offspring = (
-    await database.all<FamilyRow>(`select ${familyColumns} from sheep where farm_id = ? and deleted_at is null and (sire_id = ? or dam_id = ?)`, [farmId, sheepId, sheepId])
+    await database.all<FamilyRow>(`select ${familyColumns} from sheep where farm_id = ? and deleted_at is null and (sire_id = ? or dam_id = ?)`, [
+      farmId,
+      sheepId,
+      sheepId,
+    ])
   )
     .map(familyAnimalOf)
     // Days written as the server writes them compare as texts.

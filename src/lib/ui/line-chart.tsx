@@ -57,7 +57,10 @@ export function LineChart({ points, formatValue, startLabel, endLabel, accessibi
           {longest}
         </AppText>
         {numbers.map((number) => (
-          <View key={number.value} style={{ top: number.y - numberHeight / 2, height: numberHeight }} className="absolute left-0 right-2 items-end justify-center">
+          <View
+            key={number.value}
+            style={{ top: number.y - numberHeight / 2, height: numberHeight }}
+            className="absolute left-0 right-2 items-end justify-center">
             <AppText variant="caption" color="muted">
               {number.text}
             </AppText>

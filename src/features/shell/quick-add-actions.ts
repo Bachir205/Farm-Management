@@ -3,16 +3,7 @@ import type { Href } from "expo-router";
 import type { Species } from "@/features/farm/farm-context";
 import type { IconName } from "@/lib/ui";
 
-export type QuickActionKey =
-  | "weight"
-  | "health"
-  | "newSheep"
-  | "mating"
-  | "birth"
-  | "weighSeveral"
-  | "feeding"
-  | "expense"
-  | "income";
+export type QuickActionKey = "weight" | "health" | "newSheep" | "mating" | "birth" | "weighSeveral" | "feeding" | "expense" | "income";
 
 export type QuickAction = {
   key: QuickActionKey;

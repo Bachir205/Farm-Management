@@ -24,7 +24,10 @@ export function openNodeDatabase(file = ":memory:") {
     async all(sql, values) {
       await later();
       // Node gives rows without a prototype: plain objects compare more simply.
-      return connection.prepare(sql).all(...values).map((row) => ({ ...row }));
+      return connection
+        .prepare(sql)
+        .all(...values)
+        .map((row) => ({ ...row }));
     },
   };
   return { connection, driver };
