@@ -201,17 +201,23 @@ export function stageOf(animal: Pick<FlockAnimal, "sex" | "birthDay">, today: st
 
 // The choices of the list. "all" is the flock: the animals that are alive.
 // "gone" is beside it: those that were sold or died.
-export type FlockFilter = "all" | "ewes" | "rams" | "lambs" | "gone";
+export type FlockFilter = "all" | "ewes" | "rams" | "lambs" | "pregnant" | "gone";
 
-const groupOf = (stage: SheepStage): Exclude<FlockFilter, "all" | "gone"> => (stage === "ewe" ? "ewes" : stage === "ram" ? "rams" : "lambs");
+const groupOf = (stage: SheepStage): Exclude<FlockFilter, "all" | "pregnant" | "gone"> => (stage === "ewe" ? "ewes" : stage === "ram" ? "rams" : "lambs");
+
+// The ewes that carry, by their id (see readPregnantEwes): a choice of the list.
+export type Pregnant = Readonly<Record<string, true>>;
 
 // How many animals each choice of the list holds.
-export function countFlock(animals: readonly FlockAnimal[], today: string): Record<FlockFilter, number> {
-  const counts: Record<FlockFilter, number> = { all: 0, ewes: 0, rams: 0, lambs: 0, gone: 0 };
+export function countFlock(animals: readonly FlockAnimal[], today: string, pregnant: Pregnant = {}): Record<FlockFilter, number> {
+  const counts: Record<FlockFilter, number> = { all: 0, ewes: 0, rams: 0, lambs: 0, pregnant: 0, gone: 0 };
   for (const animal of animals) {
     if (animal.status === "alive") {
       counts.all += 1;
       counts[groupOf(stageOf(animal, today).stage)] += 1;
+      if (pregnant[animal.id]) {
+        counts.pregnant += 1;
+      }
     } else {
       counts.gone += 1;
     }
@@ -241,11 +247,14 @@ export function findAnimals<Animal extends Pick<FlockAnimal, "tag" | "name">>(an
 }
 
 // The animals of one choice whose tag number or name holds what was typed.
-export function searchFlock(animals: readonly FlockAnimal[], filter: FlockFilter, typed: string, today: string): FlockAnimal[] {
+export function searchFlock(animals: readonly FlockAnimal[], filter: FlockFilter, typed: string, today: string, pregnant: Pregnant = {}): FlockAnimal[] {
   return findAnimals(animals, typed).filter((animal) => {
     // An animal that was sold or died is in its own choice and in no other.
     if ((animal.status !== "alive") !== (filter === "gone")) {
       return false;
+    }
+    if (filter === "pregnant") {
+      return pregnant[animal.id] === true;
     }
     return filter === "all" || filter === "gone" || groupOf(stageOf(animal, today).stage) === filter;
   });
@@ -472,52 +481,59 @@ const tagIsTaken = async (calls: Pick<LocalDatabase, "first">, farmId: string, t
 export async function createSheep(database: LocalDatabase, sheep: NewSheep): Promise<SheepResult> {
   const columns = columnsOf(sheep);
   const purchasePrice = checkedPrice(sheep.purchasePrice ?? null);
-  const at = sheep.at ?? new Date().toISOString();
+  return database.inOneTransaction((transaction) => createSheepIn(transaction, sheep, columns, purchasePrice));
+}
 
-  return database.inOneTransaction(async (transaction): Promise<SheepResult> => {
-    const stillTheirs =
-      (await belongsTo(transaction, sheep.userId)) &&
-      (await transaction.first("select 1 as member from farm_members where farm_id = ? and user_id = ? and deleted_at is null", [
-        sheep.farmId,
-        sheep.userId,
-      ])) !== null;
-    if (!stillTheirs) {
-      return { ok: false, error: "notHere" };
-    }
-    if (await tagIsTaken(transaction, sheep.farmId, columns.tag_number, null)) {
-      return { ok: false, error: "tagTaken" };
-    }
-    const unfit = await unfitParent(transaction, sheep.farmId, sheep.id, { sire: columns.sire_id, dam: columns.dam_id });
-    if (unfit) {
-      return { ok: false, error: unfit };
-    }
-    await addRow(transaction, "sheep", {
-      id: sheep.id,
-      farm_id: sheep.farmId,
-      // What the closed sections of the form did not say is empty.
-      colors: null,
-      traits: null,
-      sire_id: null,
-      dam_id: null,
-      height_cm: null,
-      body_length_cm: null,
-      width_cm: null,
-      purchase_date: null,
-      notes: null,
-      ...columns,
-      status: "alive",
-      sale_date: null,
-      death_date: null,
-      photo_path: null,
-      created_at: at,
-      deleted_at: null,
-    });
-    if (purchasePrice !== null) {
-      // The owner's price is a row of its own, written with the animal as a whole.
-      await writePrices(transaction, sheep.farmId, sheep.id, { purchase_price: purchasePrice }, at);
-    }
-    return { ok: true };
+// The same, inside a transaction that writes more than the animal: the lambs
+// of a birth go with the lambing, as a whole. It throws for what the form
+// checks first, as createSheep does before its transaction.
+export async function createSheepIn(
+  transaction: DatabaseCalls,
+  sheep: NewSheep,
+  columns = columnsOf(sheep),
+  purchasePrice = checkedPrice(sheep.purchasePrice ?? null),
+): Promise<SheepResult> {
+  const at = sheep.at ?? new Date().toISOString();
+  const stillTheirs =
+    (await belongsTo(transaction, sheep.userId)) &&
+    (await transaction.first("select 1 as member from farm_members where farm_id = ? and user_id = ? and deleted_at is null", [sheep.farmId, sheep.userId])) !==
+      null;
+  if (!stillTheirs) {
+    return { ok: false, error: "notHere" };
+  }
+  if (await tagIsTaken(transaction, sheep.farmId, columns.tag_number, null)) {
+    return { ok: false, error: "tagTaken" };
+  }
+  const unfit = await unfitParent(transaction, sheep.farmId, sheep.id, { sire: columns.sire_id, dam: columns.dam_id });
+  if (unfit) {
+    return { ok: false, error: unfit };
+  }
+  await addRow(transaction, "sheep", {
+    id: sheep.id,
+    farm_id: sheep.farmId,
+    // What the closed sections of the form did not say is empty.
+    colors: null,
+    traits: null,
+    sire_id: null,
+    dam_id: null,
+    height_cm: null,
+    body_length_cm: null,
+    width_cm: null,
+    purchase_date: null,
+    notes: null,
+    ...columns,
+    status: "alive",
+    sale_date: null,
+    death_date: null,
+    photo_path: null,
+    created_at: at,
+    deleted_at: null,
   });
+  if (purchasePrice !== null) {
+    // The owner's price is a row of its own, written with the animal as a whole.
+    await writePrices(transaction, sheep.farmId, sheep.id, { purchase_price: purchasePrice }, at);
+  }
+  return { ok: true };
 }
 
 // True when the phone knows a lamb of this animal. The server keeps such an

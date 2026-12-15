@@ -240,8 +240,15 @@ describe("the flock of a farm", () => {
       animal("male", "2023-01-01", "sold"),
       animal("female", "2026-06-14", "dead"),
     ];
-    assert.deepEqual(countFlock(flock, today), { all: 5, ewes: 2, rams: 1, lambs: 2, gone: 2 });
-    assert.deepEqual(countFlock([], today), { all: 0, ewes: 0, rams: 0, lambs: 0, gone: 0 });
+    assert.deepEqual(countFlock(flock, today), { all: 5, ewes: 2, rams: 1, lambs: 2, pregnant: 0, gone: 2 });
+    assert.deepEqual(countFlock([], today), { all: 0, ewes: 0, rams: 0, lambs: 0, pregnant: 0, gone: 0 });
+    const carrying = { [flock[0].id]: true, [flock[1].id]: true };
+    assert.equal(countFlock(flock, today, carrying).pregnant, [flock[0], flock[1]].filter((animal) => animal.status === "alive").length);
+    assert.deepEqual(
+      searchFlock(flock, "pregnant", "", today, carrying).map((animal) => animal.id),
+      [flock[0], flock[1]].filter((animal) => animal.status === "alive").map((animal) => animal.id),
+    );
+    assert.deepEqual(searchFlock(flock, "pregnant", "", today), []);
   });
 
   test("the search finds a tag number or a name, whatever the capitals, the accents and the #", () => {
@@ -586,7 +593,7 @@ describe("an animal that leaves the flock", () => {
       [["0150", "sold", "2026-12-10"]],
       "it is among the animals that are gone, with its day",
     );
-    assert.deepEqual(countFlock(flock, today), { all: 1, ewes: 1, rams: 0, lambs: 0, gone: 1 });
+    assert.deepEqual(countFlock(flock, today), { all: 1, ewes: 1, rams: 0, lambs: 0, pregnant: 0, gone: 1 });
     assert.deepEqual(await sheepRow(database, ram), {
       status: "sold",
       sale_date: "2026-12-10",
