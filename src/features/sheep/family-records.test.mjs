@@ -351,7 +351,7 @@ describe("a mating check", () => {
 
   test("finds a grandparent that two cousins share, and names every one of them", async () => {
     const database = await phoneWithFarm();
-    // 0010 and 0011 are full brothers; each has a lamb with an ewe from elsewhere.
+    // 0010 and 0011 are full brothers; each has a lamb with a ewe from elsewhere.
     const ids = await flockOf(database, [
       ["0001", "m"],
       ["0002", "f"],
@@ -514,7 +514,7 @@ describe("the animals one can be mated with", () => {
 
   test("a flock of some size is checked in one go", async () => {
     const database = await phoneWithFarm();
-    // Sixty rams by three sires, and an ewe by the first of them.
+    // Sixty rams by three sires, and a ewe by the first of them.
     const animals = [
       ["S1", "m"],
       ["S2", "m"],

@@ -432,7 +432,7 @@ export const en = {
         allEwes: "See all ewes ({{count}})",
         // The list of all of them, to pick one from.
         pickRam: "Choose a ram",
-        pickEwe: "Choose an ewe",
+        pickEwe: "Choose a ewe",
         pickFor: "To mate with {{animal}}",
         safe: "Safe",
         // What a ram is to the ewe whose profile this is.
@@ -444,7 +444,7 @@ export const en = {
           grandson: "Her grandson",
           greatGrandson: "Her great-grandson",
         },
-        // What an ewe is to the ram whose profile this is.
+        // What a ewe is to the ram whose profile this is.
         ewe: {
           dam: "His dam",
           granddam: "His granddam",
