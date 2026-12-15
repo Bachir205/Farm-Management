@@ -1,7 +1,8 @@
 // Checks the database migrations against a throwaway in-memory Postgres (PGlite):
 // privileges, constraints, row level security, invitations and the names of
 // members, prices that only the owner sees, a migration that arrives on a
-// project with rows, the sync push/pull path and the family tree query.
+// project with rows, the sync push/pull path, the family tree query, and the
+// feed with its costs that only the owner sees.
 // Run with: node supabase/tests/migrations.test.mjs
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -48,6 +49,9 @@ const expectedTableAccess = {
   "public.sheep": { authenticated: ["insert", "select", "update"] },
   "public.sheep_weight_records": { authenticated: ["insert", "select", "update"] },
   "public.sheep_prices": { authenticated: ["insert", "select", "update"] },
+  "public.feed_items": { authenticated: ["insert", "select", "update"] },
+  "public.feed_movements": { authenticated: ["insert", "select", "update"] },
+  "public.feed_purchase_costs": { authenticated: ["insert", "select", "update"] },
 };
 // Single columns a role may write without having the whole table.
 const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
@@ -694,6 +698,209 @@ const pricesAfterTheWorker = await db.query(
 check(
   "the prices are as the owner left them",
   pricesAfterTheWorker.rows[0]?.purchase_price === 150000 && pricesAfterTheWorker.rows[0]?.sale_price === 210000.5,
+);
+
+// Feed: items and movements for every member, what a purchase cost for the owner only.
+const feedItemSql = "insert into public.feed_items (farm_id, name, unit, species, low_stock_days) values ($1, $2, $3, $4, $5) returning *";
+const movementSql =
+  "insert into public.feed_movements (farm_id, feed_item_id, kind, quantity, recorded_on, species) values ($1, $2, $3, $4, $5, $6) returning *";
+const costSql = "insert into public.feed_purchase_costs (movement_id, farm_id, total_cost) values ($1, $2, $3) returning *";
+const hay = expectOk(
+  "owner adds a feed item, for the whole farm, with the usual warning of 14 days",
+  await asUser(db, userA, async () => (await db.query(feedItemSql, [farm.id, "Hay", "kg", null, 14])).rows[0]),
+);
+check(
+  "the item is stored with its defaults, dated by the server",
+  hay?.low_stock_days === 14 && hay?.species === null && hay?.deleted_at === null && new Date(hay?.updated_at).getFullYear() > 2020,
+);
+const concentrate = expectOk(
+  "worker adds a feed item for the sheep",
+  await asUser(db, userB, async () => (await db.query(feedItemSql, [farm.id, "Concentrate", "kg", "sheep", 7])).rows[0]),
+);
+expectError("a feed item needs a name", await asUser(db, userA, () => db.query(feedItemSql, [farm.id, "  ", "kg", null, 14])), "feed_items_name_length");
+expectError("a feed item needs a unit", await asUser(db, userA, () => db.query(feedItemSql, [farm.id, "Hay", "", null, 14])), "feed_items_unit_length");
+expectError(
+  "a species the app does not know is refused",
+  await asUser(db, userA, () => db.query(feedItemSql, [farm.id, "Grain", "kg", "goats", 14])),
+  "feed_items_species_check",
+);
+expectError(
+  "a warning of zero days is refused",
+  await asUser(db, userA, () => db.query(feedItemSql, [farm.id, "Grain", "kg", null, 0])),
+  "feed_items_low_stock_days_check",
+);
+expectError(
+  "a warning of more than a year is refused",
+  await asUser(db, userA, () => db.query(feedItemSql, [farm.id, "Grain", "kg", null, 366])),
+  "feed_items_low_stock_days_check",
+);
+expectError(
+  "an outsider cannot add a feed item to the farm",
+  await asUser(db, userC, () => db.query(feedItemSql, [farm.id, "Grain", "kg", null, 14])),
+  "row-level security",
+);
+const workerItems = expectOk(
+  "worker reads the feed items",
+  await asUser(db, userB, () => db.query("select name from public.feed_items where farm_id = $1 order by name", [farm.id])),
+);
+check(
+  "both items, whoever entered them",
+  workerItems.rows.map((row) => row.name).join(",") === "Concentrate,Hay",
+  workerItems.rows.map((row) => row.name).join(","),
+);
+const outsiderItems = expectOk("outsider feed query does not fail", await asUser(db, userC, () => db.query("select * from public.feed_items")));
+check("outsider sees no feed item", outsiderItems.rows.length === 0);
+expectError(
+  "a visitor who is not signed in cannot query feed items",
+  await asRole(db, "anon", null, () => db.query("select * from public.feed_items")),
+  "permission denied",
+);
+
+const purchase = expectOk(
+  "owner records a purchase of hay",
+  await asUser(db, userA, async () => (await db.query(movementSql, [farm.id, hay.id, "purchase", 500, "2026-12-01", null])).rows[0]),
+);
+const feeding = expectOk(
+  "worker records what the sheep ate today",
+  await asUser(db, userB, async () => (await db.query(movementSql, [farm.id, hay.id, "usage", 23.5, "2026-12-15", "sheep"])).rows[0]),
+);
+check("a quantity keeps its hundredths", Number(feeding?.quantity) === 23.5 && feeding?.species === "sheep");
+expectError(
+  "a movement of nothing is refused",
+  await asUser(db, userA, () => db.query(movementSql, [farm.id, hay.id, "usage", 0, "2026-12-15", null])),
+  "feed_movements_quantity_check",
+);
+expectError(
+  "a movement of a kind the app does not know is refused",
+  await asUser(db, userA, () => db.query(movementSql, [farm.id, hay.id, "loss", 1, "2026-12-15", null])),
+  "feed_movements_kind_check",
+);
+expectError(
+  "a movement pointing at an item of another farm is rejected",
+  await asUser(db, userA, () => db.query(movementSql, [otherFarm.id, hay.id, "purchase", 1, "2026-12-15", null])),
+  "feed_movements_item_fkey",
+);
+expectError(
+  "an outsider cannot record a movement",
+  await asUser(db, userC, () => db.query(movementSql, [farm.id, hay.id, "usage", 1, "2026-12-15", null])),
+  "row-level security",
+);
+const workerMovements = expectOk(
+  "worker reads the movements",
+  await asUser(db, userB, () => db.query("select kind from public.feed_movements where farm_id = $1 order by kind", [farm.id])),
+);
+check("both movements, whoever entered them", workerMovements.rows.map((row) => row.kind).join(",") === "purchase,usage");
+
+// What the purchase cost: the owner's alone.
+const pushCostSql = `
+  insert into public.feed_purchase_costs (movement_id, farm_id, total_cost)
+  values ($1, $2, $3)
+  on conflict (movement_id) do update set total_cost = excluded.total_cost, deleted_at = null
+  returning total_cost::float8 as total_cost, updated_at`;
+const paid = expectOk(
+  "owner records what the purchase cost",
+  await asUser(db, userA, async () => (await db.query(costSql, [purchase.id, farm.id, 96000])).rows[0]),
+);
+check("the cost is stored, dated by the server", Number(paid?.total_cost) === 96000 && new Date(paid?.updated_at).getFullYear() > 2020);
+expectError("a purchase has one cost, not two", await asUser(db, userA, () => db.query(costSql, [purchase.id, farm.id, 1])), "feed_purchase_costs_pkey");
+await new Promise((resolve) => setTimeout(resolve, 20));
+const paidAgain = expectOk(
+  "owner corrects the cost by pushing the row again",
+  await asUser(db, userA, async () => (await db.query(pushCostSql, [purchase.id, farm.id, 98000])).rows[0]),
+);
+check(
+  "the corrected cost is stored and the server moves updated_at forward",
+  paidAgain?.total_cost === 98000 && new Date(paidAgain?.updated_at) > new Date(paid?.updated_at),
+);
+expectError("a negative cost is refused", await asUser(db, userA, () => db.query(costSql, [feeding.id, farm.id, -1])), "feed_purchase_costs_total_cost_check");
+expectError(
+  "a cost pointing at another farm is rejected",
+  await asUser(db, userA, () => db.query(costSql, [feeding.id, otherFarm.id, 100])),
+  "feed_purchase_costs_movement_fkey",
+);
+expectError(
+  "a cost is never hard-deleted",
+  await asUser(db, userA, () => db.query("delete from public.feed_purchase_costs where movement_id = $1", [purchase.id])),
+  "permission denied",
+);
+const workerCosts = expectOk("worker cost query does not fail", await asUser(db, userB, () => db.query("select * from public.feed_purchase_costs")));
+check("worker sees no cost", workerCosts.rows.length === 0, `${workerCosts.rows.length} rows`);
+expectError("worker cannot record a cost", await asUser(db, userB, () => db.query(costSql, [feeding.id, farm.id, 100])), "row-level security");
+const workerChangesCost = expectOk(
+  "worker cost change request does not fail",
+  await asUser(db, userB, () => db.query("update public.feed_purchase_costs set total_cost = 1 where movement_id = $1", [purchase.id])),
+);
+check("worker cannot change a cost", workerChangesCost.affectedRows === 0);
+expectError(
+  "worker cannot overwrite a cost by pushing the row",
+  await asUser(db, userB, () => db.query(pushCostSql, [purchase.id, farm.id, 1])),
+  "row-level security",
+);
+const outsiderCosts = expectOk("outsider cost query does not fail", await asUser(db, userC, () => db.query("select * from public.feed_purchase_costs")));
+check("outsider sees no cost", outsiderCosts.rows.length === 0);
+expectError(
+  "a visitor who is not signed in cannot query costs",
+  await asRole(db, "anon", null, () => db.query("select * from public.feed_purchase_costs")),
+  "permission denied",
+);
+const costAfterTheWorker = await db.query("select total_cost::float8 as total_cost from public.feed_purchase_costs where movement_id = $1", [purchase.id]);
+check("the cost is as the owner left it", costAfterTheWorker.rows[0]?.total_cost === 98000);
+
+// A member of another farm sees nothing of this one, and the movements of a farm stay with it.
+const otherFarmItem = expectOk(
+  "owner adds a feed item to the second farm",
+  await asUser(db, userA, async () => (await db.query(feedItemSql, [otherFarm.id, "Grain", "bags", "poultry", 30])).rows[0]),
+);
+const workerSeesOtherFarm = expectOk(
+  "worker of the first farm asks for the items of the second",
+  await asUser(db, userB, () => db.query("select id from public.feed_items where farm_id = $1", [otherFarm.id])),
+);
+check("and gets none", workerSeesOtherFarm.rows.length === 0 && otherFarmItem?.id !== undefined);
+expectError(
+  "a movement of the second farm cannot point at an item of the first",
+  await asUser(db, userA, () => db.query(movementSql, [otherFarm.id, concentrate.id, "purchase", 1, "2026-12-15", null])),
+  "feed_movements_item_fkey",
+);
+
+// Soft deletion, as for every synced table.
+await new Promise((resolve) => setTimeout(resolve, 20));
+const removedItem = expectOk(
+  "worker marks a feed item as deleted",
+  await asUser(
+    db,
+    userB,
+    async () => (await db.query("update public.feed_items set deleted_at = now() where id = $1 returning deleted_at, updated_at", [concentrate.id])).rows[0],
+  ),
+);
+check(
+  "the mark is stored and the server moves updated_at forward",
+  removedItem?.deleted_at != null && new Date(removedItem?.updated_at) > new Date(concentrate?.updated_at),
+);
+expectError(
+  "a feed item is never hard-deleted",
+  await asUser(db, userA, () => db.query("delete from public.feed_items where id = $1", [concentrate.id])),
+  "permission denied",
+);
+expectError(
+  "a movement is never hard-deleted",
+  await asUser(db, userA, () => db.query("delete from public.feed_movements where id = $1", [feeding.id])),
+  "permission denied",
+);
+const outsiderChangesItem = expectOk(
+  "outsider feed item change request does not fail",
+  await asUser(db, userC, () => db.query("update public.feed_items set name = 'Hacked' where id = $1", [hay.id])),
+);
+check("outsider cannot change a feed item", outsiderChangesItem.affectedRows === 0);
+const pulledFeed = expectOk(
+  "another device pulls the feed changed after its last sync",
+  await asUser(db, userB, () =>
+    db.query("select id, deleted_at from public.feed_items where farm_id = $1 and updated_at > $2 order by updated_at, id", [farm.id, concentrate.updated_at]),
+  ),
+);
+check(
+  "the pull returns the deleted item with its mark",
+  pulledFeed.rows.some((row) => row.id === concentrate.id && row.deleted_at != null),
+  `${pulledFeed.rows.length} rows`,
 );
 
 // Family tree: child <- (sire, dam) <- four grandparents <- one great-grandparent.
