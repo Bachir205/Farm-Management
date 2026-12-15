@@ -1,0 +1,152 @@
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { FlatList, Pressable, View } from "react-native";
+
+import { SyncBanner } from "@/features/sync/sync-banner";
+import { useStageWords } from "@/features/sheep/sheep-words";
+import { dayOf, daysBetween } from "@/lib/calendar-date";
+import { formatTime } from "@/lib/i18n/format";
+import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
+import { ActionBar, AppText, BackHeader, Button, Card, Checkbox, Chip, EmptyState, IconButton, ProgressBar, Screen } from "@/lib/ui";
+
+import { bucketOf, type TaskAnimal, type TaskEntry } from "./task-records";
+import { useDayChip } from "./tasks-screen";
+import { useTaskEntry, useTaskWriter } from "./use-tasks";
+
+// The space between two animals of the list.
+function BetweenRows() {
+  return <View className="h-2" />;
+}
+
+// The checklist of a task for several animals: how far it is, then one row
+// per animal, ticked with a press and unticked with another. When the task
+// says what to write on the health cards, each tick records it on the
+// animal's card. The bar at the bottom ticks all the others at once.
+export function TaskBatchScreen() {
+  const { t, i18n } = useTranslation("tasks");
+  const { t: tCommon } = useTranslation("common");
+  const router = useRouter();
+  const goBack = useGoBack("/tasks");
+  const { id } = useLocalSearchParams<{ id?: string | string[] }>();
+  const taskId = typeof id === "string" && id !== "" ? id : null;
+  const task = useTaskEntry(taskId);
+  const { tick, untick } = useTaskWriter();
+  const stageWords = useStageWords();
+  const [today, setToday] = useState(() => dayOf(new Date()));
+  useOnScreenFocus(() => setToday(dayOf(new Date())));
+
+  const edit = () => {
+    if (taskId) {
+      router.push({ pathname: "/tasks/edit", params: { id: taskId } });
+    }
+  };
+  const toggle = (animal: TaskAnimal) => {
+    if (!task) {
+      return;
+    }
+    void (animal.doneAt === null ? tick(task.id, [animal.id], today) : untick(animal.id));
+  };
+  const tickOthers = () => {
+    if (task) {
+      void tick(
+        task.id,
+        task.list.filter((animal) => animal.doneAt === null).map((animal) => animal.id),
+        today,
+      );
+    }
+  };
+
+  const left = task ? task.list.filter((animal) => animal.doneAt === null).length : 0;
+
+  return (
+    <Screen>
+      <BackHeader
+        title={task?.title ?? t("title")}
+        subtitle={task ? [task.health?.title ?? null, task.notes].filter((part) => part !== null).join(" · ") || undefined : undefined}
+        backLabel={tCommon("back")}
+        onBack={goBack}
+        trailing={task ? <IconButton icon="edit" accessibilityLabel={t("batch.edit")} onPress={edit} /> : undefined}
+      />
+      <SyncBanner />
+      {task === undefined ? null : task === null ? (
+        <EmptyState icon="tasks" title={t("gone.title")} text={t("gone.text")}>
+          <Button variant="soft" label={tCommon("back")} onPress={goBack} />
+        </EmptyState>
+      ) : (
+        <FlatList
+          className="flex-1"
+          data={task.list}
+          keyExtractor={(animal) => animal.id}
+          extraData={task}
+          contentContainerClassName="px-5 pb-6 pt-1.5"
+          ItemSeparatorComponent={BetweenRows}
+          ListHeaderComponent={<Progress task={task} today={today} />}
+          renderItem={({ item: animal }) => (
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: animal.doneAt !== null }}
+              accessibilityLabel={t(animal.doneAt === null ? "batch.tick" : "batch.untick", { tag: animal.tag })}
+              onPress={() => toggle(animal)}
+              className="min-h-14 flex-row items-center gap-3 rounded-2xl border border-line bg-card px-3 py-[7px] active:opacity-80"
+              testID="task-animal">
+              <Checkbox checked={animal.doneAt !== null} />
+              <View className="flex-1">
+                <AppText variant="strong" numberOfLines={1}>
+                  {animal.name ? `#${animal.tag} · ${animal.name}` : `#${animal.tag}`}
+                </AppText>
+                <AppText variant="description" color="muted" numberOfLines={1}>
+                  {stageWords(animal, today)}
+                </AppText>
+              </View>
+              {animal.doneAt ? (
+                <AppText variant="description" color="muted">
+                  {t("batch.doneAt", { time: formatTime(animal.doneAt, i18n.language) })}
+                </AppText>
+              ) : null}
+            </Pressable>
+          )}
+          ListEmptyComponent={<EmptyState icon="sheep" title={t("batch.noAnimals.title")} text={t("batch.noAnimals.text")} />}
+        />
+      )}
+      {task && left > 0 ? (
+        <ActionBar>
+          <Button className="flex-1" icon="check" label={t("batch.markOthers", { count: left })} onPress={tickOthers} />
+        </ActionBar>
+      ) : null}
+    </Screen>
+  );
+}
+
+// How far the task is: the animals done out of all, the bar, and the day.
+function Progress({ task, today }: { task: TaskEntry; today: string }) {
+  const { t } = useTranslation("tasks");
+  const dayChip = useDayChip();
+  const total = task.list.length;
+  const done = task.list.filter((animal) => animal.doneAt !== null).length;
+  const allDone = total > 0 && done === total;
+  const daysLeft = daysBetween(today, task.dueOn) ?? 0;
+  const chip = allDone
+    ? { tone: "ok" as const, icon: "check-circle" as const, label: t("done") }
+    : dayChip({ day: task.dueOn, daysLeft, bucket: bucketOf(task.dueOn, today) }, today);
+  const progress = t("progress", { done, total });
+
+  return (
+    <View className="pb-3">
+      <Card className="gap-2.5" testID="task-progress">
+        <View className="flex-row flex-wrap items-start gap-x-3 gap-y-1.5">
+          <View className="min-w-[45%] flex-1">
+            <AppText variant="strong">{progress}</AppText>
+            {task.health ? (
+              <AppText variant="description" color="muted">
+                {t("batch.savedOnCards")}
+              </AppText>
+            ) : null}
+          </View>
+          <Chip {...chip} />
+        </View>
+        <ProgressBar value={total === 0 ? 0 : done / total} tone={allDone ? "ok" : chip.tone === "danger" ? "danger" : "warn"} accessibilityLabel={progress} />
+      </Card>
+    </View>
+  );
+}

@@ -1,8 +1,10 @@
 import { TabTrigger, type TabTriggerSlotProps } from "expo-router/ui";
-import type { ComponentRef, Ref } from "react";
+import type { ComponentRef, ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, Text, View } from "react-native";
 
+import { useToDoCount } from "@/features/tasks/use-tasks";
+import { dayOf } from "@/lib/calendar-date";
 import colors from "@/lib/theme/colors.json";
 import { Icon, useNavigationBarInset, type IconName } from "@/lib/ui";
 
@@ -11,22 +13,48 @@ type TabButtonProps = Omit<TabTriggerSlotProps, "ref"> & {
   ref?: Ref<ComponentRef<typeof Pressable>>;
   icon: IconName;
   label: string;
-  // Number shown on the icon, for example the tasks that are late or due today.
-  count?: number;
+  // A number on the icon, for example the tasks that are late or due today: a
+  // component of its own, so that the bar is not drawn again each time it counts.
+  badge?: ReactNode;
 };
+
+// The number on the icon of a tab. Nothing while it is zero.
+function TabCount({ count }: { count: number }) {
+  if (count <= 0) {
+    return null;
+  }
+  return (
+    <View className="absolute -top-1 right-0.5 h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warn px-[5px]">
+      <Text className="font-bold text-[11px] leading-[14px] text-on-primary">{count}</Text>
+    </View>
+  );
+}
+
+// What is late or for today, on the Tasks tab. The day is read each time
+// the badge is drawn: it changes with what the tables hold, not at midnight.
+function TasksCount() {
+  const toDo = useToDoCount(dayOf(new Date()));
+  return <TabCount count={toDo} />;
+}
 
 // One tab. The selected tab has a filled shape behind its icon and a bold
 // label, so it does not rely on colour alone.
 // TabTrigger also hands over its own row layout in `style`. It is left out:
-// this button stacks its icon above its label.
-function TabButton({ icon, label, count = 0, isFocused = false, ref, style, ...pressableProps }: TabButtonProps) {
+// this button stacks its icon above its label. The label comes first in the
+// order of the elements, and the column is reversed to draw the icon above
+// it: what reads the tab (a screen reader, a check) then meets its name
+// before the number on its icon.
+function TabButton({ icon, label, badge, isFocused = false, ref, style, ...pressableProps }: TabButtonProps) {
   return (
     <Pressable
       ref={ref}
       {...pressableProps}
       accessibilityRole="tab"
       aria-selected={isFocused}
-      className="h-[52px] min-w-16 flex-col items-center justify-center gap-0.5">
+      className="h-[52px] min-w-16 flex-col-reverse items-center justify-center gap-0.5">
+      <Text className={`text-tab ${isFocused ? "font-bold text-primary" : "font-medium text-ink-2"}`} numberOfLines={1}>
+        {label}
+      </Text>
       <View className="h-[30px] w-[54px] items-center justify-center">
         {/* The filled shape is its own element, added when the tab is selected. On Android,
             a background that arrives later on an element that had none loses its round corners. */}
@@ -35,15 +63,8 @@ function TabButton({ icon, label, count = 0, isFocused = false, ref, style, ...p
         <View>
           <Icon name={icon} color={isFocused ? colors.primary : colors["ink-2"]} />
         </View>
-        {count > 0 ? (
-          <View className="absolute -top-1 right-0.5 h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warn px-[5px]">
-            <Text className="font-bold text-[11px] leading-[14px] text-on-primary">{count}</Text>
-          </View>
-        ) : null}
+        {badge}
       </View>
-      <Text className={`text-tab ${isFocused ? "font-bold text-primary" : "font-medium text-ink-2"}`} numberOfLines={1}>
-        {label}
-      </Text>
     </Pressable>
   );
 }
@@ -74,7 +95,7 @@ export function TabBar({ onQuickAdd }: { onQuickAdd: () => void }) {
           <Icon name="plus" color={colors["on-primary"]} />
         </Pressable>
         <TabTrigger name="tasks" asChild>
-          <TabButton icon="tasks" label={t("tasks")} />
+          <TabButton icon="tasks" label={t("tasks")} badge={<TasksCount />} />
         </TabTrigger>
         <TabTrigger name="farm" asChild>
           <TabButton icon="grid" label={t("farm")} />
