@@ -1,0 +1,731 @@
+// The feed of a farm as the screens show it, read from the phone's own
+// database, and what a person enters about it there: the kinds of feed the
+// farm keeps, what it buys of them and what it gives its animals each day. The
+// stock of an item is never stored: it is the purchases minus the usage,
+// computed here, on the phone, as the server would. Like every
+// "...-records.ts" file, this one is run by the tests in Node on a real SQLite:
+// it imports types with "import type", and values from files named by their
+// path with the ".ts" at the end.
+import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
+
+import { dayAfter, dayFromParts, daysBetween, partsOfDay } from "../../../lib/calendar-date.ts";
+import { belongsTo } from "../../../lib/db/account.ts";
+import { addRow, changeRow, changeRowIn, dropChanges } from "../../../lib/sync/local-changes.ts";
+import { isMadeHere } from "../../../lib/sync/rows.ts";
+import { syncedTables } from "../../../lib/sync/tables.ts";
+
+// The tables the feed depends on: read it again when one of them changes. The
+// animals are among them: the cost of the feed is also given per sheep.
+export const feedTables = ["feed_items", "feed_movements", "feed_purchase_costs", "sheep"] as const;
+
+// Which animals a kind of feed, or a feeding, is for. Null is the whole farm.
+export type FeedSpecies = "sheep" | "poultry";
+
+// What a screen shows: everything, or one species. An item for the whole farm
+// shows under every choice.
+export type FeedFilter = "all" | FeedSpecies;
+
+export const inSpecies = (species: FeedSpecies | null, filter: FeedFilter) => filter === "all" || species === null || species === filter;
+
+export type MovementKind = "purchase" | "usage";
+
+// The limits the forms hold to. The server has the same rules.
+export const longestFeedName = 60;
+export const longestUnit = 20;
+export const longestFeedNotes = 1000;
+// The days of stock left under which the app warns, unless the item says otherwise.
+export const usualLowStockDays = 14;
+export const mostLowStockDays = 365;
+// The largest quantity of one movement, in the unit of the item, to a hundredth.
+export const largestQuantity = 999_999.99;
+// The highest cost of one purchase, a whole number of the farm's money.
+export const highestCost = 999_999_999;
+// How many days back the daily usage is counted over.
+export const usageWindowDays = 30;
+
+// What a person may type for a quantity: up to six digits, then a comma or a
+// point and up to two digits. The server keeps a hundredth.
+const typedQuantity = /^(\d{1,6})(?:[.,](\d{1,2})?)?$/;
+
+// Keeps what can be part of a quantity while it is typed: digits and one
+// decimal sign, the comma of a French keyboard like the point of an English one.
+export function quantityAsTyped(text: string): string {
+  const kept = text.replace(/[^\d.,]/g, "");
+  const sign = kept.search(/[.,]/);
+  if (sign === -1) {
+    return kept.slice(0, 6);
+  }
+  const whole = kept.slice(0, sign).slice(0, 6);
+  const hundredths = kept
+    .slice(sign + 1)
+    .replace(/[.,]/g, "")
+    .slice(0, 2);
+  // A sign typed first has a zero before it: ",5" is half a unit.
+  return `${whole === "" ? "0" : whole}${kept[sign]}${hundredths}`;
+}
+
+// The quantity that was typed: "23,5" and "23.5" are the same. Null for what
+// is not a quantity: nothing, letters, a second decimal, zero.
+export function quantityFrom(typed: string): number | null {
+  const parts = typedQuantity.exec(typed.trim());
+  if (!parts) {
+    return null;
+  }
+  const quantity = Number(`${parts[1]}.${parts[2] ?? "0"}`);
+  return quantity > 0 ? quantity : null;
+}
+
+// A quantity as a person types it again, with the decimal sign of their language.
+export const quantityToType = (quantity: number, decimalSign: string) => String(quantity).replace(".", decimalSign);
+
+// To a hundredth, as the server keeps a quantity. Sums of hundredths drift in
+// a computer's numbers: this puts them right.
+export const toHundredths = (value: number) => Math.round(value * 100) / 100;
+
+// Why the server would not take what this phone said of a row.
+export type RefusedFeed = {
+  // The server never had this row: giving it up takes it off the phone.
+  isNew: boolean;
+  // The row is removed on this phone, and the server keeps it.
+  removal: boolean;
+};
+
+export type FeedItem = {
+  id: string;
+  name: string;
+  unit: string;
+  species: FeedSpecies | null;
+  lowStockDays: number;
+  notes: string | null;
+  // Set when the server refused what this phone said of this item.
+  refused: RefusedFeed | null;
+};
+
+// Where the stock of an item stands:
+//   empty    nothing is left: a purchase is due
+//   low      the days left are within the warning of the item: an order is due
+//   ok       enough for longer than that
+//   noUsage  something is in stock, and no feeding of the last days says how
+//            long it lasts
+export type StockStatus = "empty" | "low" | "ok" | "noUsage";
+
+export type StockState = {
+  status: StockStatus;
+  // Whole days of stock left at the daily usage, and the day it runs out.
+  // Nothing when the stock is empty or the usage unknown.
+  daysLeft: number | null;
+  runsOutOn: string | null;
+  // How full the bar is, from 0 to 1: full at four times the warning of the
+  // item, so that the warning itself is a quarter. Nothing without a usage.
+  fill: number | null;
+};
+
+// The state of a stock from its numbers. `perDay` is the daily usage, null
+// when no feeding of the last days is known.
+export function stockStateOf(stock: number, perDay: number | null, lowStockDays: number, today: string): StockState {
+  if (stock <= 0) {
+    return { status: "empty", daysLeft: null, runsOutOn: null, fill: 0 };
+  }
+  if (perDay === null || perDay <= 0) {
+    return { status: "noUsage", daysLeft: null, runsOutOn: null, fill: null };
+  }
+  const daysLeft = Math.floor(stock / perDay);
+  return {
+    status: daysLeft <= lowStockDays ? "low" : "ok",
+    daysLeft,
+    runsOutOn: dayAfter(today, daysLeft),
+    fill: Math.min(1, daysLeft / (lowStockDays * 4)),
+  };
+}
+
+export type FeedStock = {
+  item: FeedItem;
+  // What is left: the purchases minus the usage, in the unit of the item.
+  stock: number;
+  // What is used a day: the usage of the last days (usageWindowDays, or since
+  // the first feeding when that is later) divided by those days. Null when
+  // nothing was given in those days.
+  perDay: number | null;
+  state: StockState;
+  // What was given of it today.
+  fedToday: number;
+  // What its purchases of this month cost, on the owner's phone: a worker's
+  // phone holds no cost and sums zero.
+  costThisMonth: number;
+};
+
+export type FeedOverview = {
+  // The items of the farm by name, those the server refused first.
+  stocks: FeedStock[];
+  // The animals of the flock, which the cost of the feed is also given per head of.
+  livingSheep: number;
+};
+
+type ItemRow = {
+  id: string;
+  name: string;
+  unit: string;
+  species: string | null;
+  low_stock_days: number;
+  notes: string | null;
+  updated_at: string | null;
+  deleted_at: string | null;
+  local_state: string;
+};
+
+const itemColumns = "id, name, unit, species, low_stock_days, notes, updated_at, deleted_at, local_state";
+
+const speciesOf = (species: string | null): FeedSpecies | null => (species === "sheep" || species === "poultry" ? species : null);
+
+const feedItemOf = (row: ItemRow): FeedItem => ({
+  id: row.id,
+  name: row.name,
+  unit: row.unit,
+  species: speciesOf(row.species),
+  lowStockDays: row.low_stock_days,
+  notes: row.notes,
+  refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.feed_items, row), removal: row.deleted_at !== null } : null,
+});
+
+// Names compare as a person reads them, whatever the capitals.
+const compareNames = (one: string, other: string) => one.localeCompare(other, undefined, { sensitivity: "base" }) || (one < other ? -1 : one > other ? 1 : 0);
+
+// The first day of the month of `day`, and the first day of the month after.
+function monthAround(day: string): { first: string; next: string } {
+  const [year, month] = day.split("-").map(Number);
+  const twoDigits = (value: number) => String(value).padStart(2, "0");
+  const nextMonth = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
+  return { first: `${year}-${twoDigits(month)}-01`, next: `${nextMonth.year}-${twoDigits(nextMonth.month)}-01` };
+}
+
+// The feed of the farm as the Feed screen shows it, on `today` (in the
+// server's words, see dayOf): every item that is not deleted, with its stock,
+// its daily usage and where that leaves it, what was given of it today, and
+// what its purchases of this month cost. An item the server refused is there
+// too, first, to be put right or given up.
+export async function readFeedOverview(database: LocalDatabase, farmId: string, today: string): Promise<FeedOverview> {
+  const windowStart = dayAfter(today, -(usageWindowDays - 1)) ?? today;
+  const month = monthAround(today);
+  const active = "m.feed_item_id = i.id and m.deleted_at is null";
+  const rows = await database.all<
+    ItemRow & { stock: number; first_usage_day: string | null; recent_usage: number; fed_today: number; cost_this_month: number }
+  >(
+    `select ${itemColumns
+      .split(", ")
+      .map((column) => `i.${column}`)
+      .join(", ")},
+            (select coalesce(sum(case when m.kind = 'purchase' then m.quantity else -m.quantity end), 0) from feed_movements m where ${active}) as stock,
+            (select min(m.recorded_on) from feed_movements m where ${active} and m.kind = 'usage' and m.recorded_on <= ?) as first_usage_day,
+            (select coalesce(sum(m.quantity), 0) from feed_movements m where ${active} and m.kind = 'usage' and m.recorded_on >= ? and m.recorded_on <= ?) as recent_usage,
+            (select coalesce(sum(m.quantity), 0) from feed_movements m where ${active} and m.kind = 'usage' and m.recorded_on = ?) as fed_today,
+            (select coalesce(sum(c.total_cost), 0) from feed_purchase_costs c join feed_movements m on m.id = c.movement_id
+             where ${active} and c.deleted_at is null and m.kind = 'purchase' and m.recorded_on >= ? and m.recorded_on < ?) as cost_this_month
+     from feed_items i
+     where i.farm_id = ? and (i.deleted_at is null or i.local_state = 'refused')`,
+    [today, windowStart, today, today, month.first, month.next, farmId],
+  );
+  const stocks = rows
+    .map((row): FeedStock => {
+      const item = feedItemOf(row);
+      const stock = toHundredths(row.stock);
+      // The days the usage is counted over: from the first feeding when it is
+      // within the window, else the whole window. Never less than one day.
+      const countedFrom = row.first_usage_day !== null && row.first_usage_day > windowStart ? row.first_usage_day : windowStart;
+      const days = Math.max((daysBetween(countedFrom, today) ?? 0) + 1, 1);
+      const perDay = row.first_usage_day === null || row.recent_usage <= 0 ? null : toHundredths(row.recent_usage / days);
+      return {
+        item,
+        stock,
+        perDay,
+        state: stockStateOf(stock, perDay, item.lowStockDays, today),
+        fedToday: toHundredths(row.fed_today),
+        costThisMonth: toHundredths(row.cost_this_month),
+      };
+    })
+    .sort((one, other) => Number(other.item.refused !== null) - Number(one.item.refused !== null) || compareNames(one.item.name, other.item.name));
+  const flock = await database.first<{ living: number }>("select count(*) as living from sheep where farm_id = ? and deleted_at is null and status = 'alive'", [
+    farmId,
+  ]);
+  return { stocks, livingSheep: flock?.living ?? 0 };
+}
+
+// The stocks a screen shows under one choice of species.
+export const stocksFor = (overview: FeedOverview, filter: FeedFilter) => overview.stocks.filter((stock) => inSpecies(stock.item.species, filter));
+
+// What the feed of this month cost under one choice of species, and per head
+// of the flock when the choice includes the sheep and there are some. For the
+// owner's phone: a worker's holds no cost.
+export function monthlyCostOf(overview: FeedOverview, filter: FeedFilter): { total: number; perSheep: number | null } {
+  const total = toHundredths(stocksFor(overview, filter).reduce((sum, stock) => sum + stock.costThisMonth, 0));
+  const perSheep = filter !== "poultry" && overview.livingSheep > 0 ? Math.round(total / overview.livingSheep) : null;
+  return { total, perSheep };
+}
+
+// The stocks of the day's feedings, under one choice of species: what the
+// "Fed today" line says.
+export const fedTodayOf = (overview: FeedOverview, filter: FeedFilter) => stocksFor(overview, filter).filter((stock) => stock.fedToday > 0);
+
+// The stock the Farm tab speaks of: the one that runs out first, else nothing.
+export function soonestOut(overview: FeedOverview): FeedStock | null {
+  const ordered = overview.stocks
+    .filter((stock) => stock.item.refused === null && (stock.state.status === "empty" || stock.state.status === "low"))
+    .sort((one, other) => (one.state.daysLeft ?? -1) - (other.state.daysLeft ?? -1));
+  return ordered[0] ?? null;
+}
+
+// True once the farm has a kind of feed, whatever happened to its stock since.
+export async function hasFeedItems(database: LocalDatabase, farmId: string): Promise<boolean> {
+  return (await database.first("select 1 as found from feed_items where farm_id = ? and deleted_at is null limit 1", [farmId])) !== null;
+}
+
+// The items a movement can be of: those that are not deleted and that the
+// server did not refuse, by name.
+export async function readFeedItems(database: LocalDatabase, farmId: string): Promise<FeedItem[]> {
+  const rows = await database.all<ItemRow>(`select ${itemColumns} from feed_items where farm_id = ? and deleted_at is null and local_state <> 'refused'`, [
+    farmId,
+  ]);
+  return rows.map(feedItemOf).sort((one, other) => compareNames(one.name, other.name));
+}
+
+// How many items of the farm the server refused and that still wait for someone.
+export async function countRefusedFeed(database: LocalDatabase, farmId: string): Promise<number> {
+  // "<> 'synced'" are the words of the index on the rows that wait.
+  const items = await database.first<{ refused: number }>(
+    "select count(*) as refused from feed_items where local_state <> 'synced' and local_state = 'refused' and farm_id = ?",
+    [farmId],
+  );
+  const movements = await database.first<{ refused: number }>(
+    "select count(*) as refused from feed_movements where local_state <> 'synced' and local_state = 'refused' and farm_id = ?",
+    [farmId],
+  );
+  return (items?.refused ?? 0) + (movements?.refused ?? 0);
+}
+
+// What the form that corrects an item shows of it, with how many movements it
+// has, which go with it when it is deleted. Null when the farm has no such item.
+export type FeedItemEntry = FeedItem & { movements: number };
+
+export async function readFeedItem(database: LocalDatabase, farmId: string, itemId: string): Promise<FeedItemEntry | null> {
+  const row = await database.first<ItemRow & { movements: number }>(
+    `select ${itemColumns}, (select count(*) from feed_movements m where m.feed_item_id = feed_items.id and m.deleted_at is null) as movements
+     from feed_items where id = ? and farm_id = ? and (deleted_at is null or local_state = 'refused')`,
+    [itemId, farmId],
+  );
+  return row ? { ...feedItemOf(row), movements: row.movements } : null;
+}
+
+// --- Writing ------------------------------------------------------------------------
+
+// notHere  the phone's database is no longer this person's, they are no longer
+//          in this farm, or the phone has no such item or movement
+export type FeedResult = { ok: true } | { ok: false; error: "notHere" };
+
+export type FeedItemValues = {
+  name: string;
+  unit: string;
+  species: FeedSpecies | null;
+  lowStockDays: number;
+  notes: string | null;
+};
+
+// What the forms check first; the server has the same rules.
+function checkedItem(values: FeedItemValues): FeedItemValues {
+  const name = values.name.trim();
+  const unit = values.unit.trim();
+  const notes = values.notes?.trim() || null;
+  if ([...name].length === 0 || [...name].length > longestFeedName) {
+    throw new Error(`The name of a kind of feed has 1 to ${longestFeedName} characters.`);
+  }
+  if ([...unit].length === 0 || [...unit].length > longestUnit) {
+    throw new Error(`The unit of a kind of feed has 1 to ${longestUnit} characters.`);
+  }
+  if (notes !== null && [...notes].length > longestFeedNotes) {
+    throw new Error(`The notes have at most ${longestFeedNotes} characters.`);
+  }
+  if (!Number.isInteger(values.lowStockDays) || values.lowStockDays < 1 || values.lowStockDays > mostLowStockDays) {
+    throw new Error(`The warning is between 1 and ${mostLowStockDays} days.`);
+  }
+  return { name, unit, species: values.species, lowStockDays: values.lowStockDays, notes };
+}
+
+function checkedQuantity(quantity: number, day: string) {
+  if (dayFromParts(partsOfDay(day)) !== day) {
+    throw new Error("The day is not a day of the calendar, written as the server writes one.");
+  }
+  if (!(quantity > 0) || quantity > largestQuantity || toHundredths(quantity) !== quantity) {
+    throw new Error(`A quantity is more than 0 and at most ${largestQuantity}, to a hundredth.`);
+  }
+}
+
+function checkedCost(cost: number | null | undefined) {
+  if (cost != null && (!Number.isInteger(cost) || cost < 0 || cost > highestCost)) {
+    throw new Error(`A cost is a whole number of the farm's money, up to ${highestCost}.`);
+  }
+}
+
+// Whether this phone is still this person's, and they still in the farm.
+async function stillTheirs(transaction: DatabaseCalls, farmId: string, userId: string): Promise<boolean> {
+  return (
+    (await belongsTo(transaction, userId)) &&
+    (await transaction.first("select 1 as member from farm_members where farm_id = ? and user_id = ? and deleted_at is null", [farmId, userId])) !== null
+  );
+}
+
+// Writes what a purchase cost, on the owner's phone: in its row of the costs
+// when it has one, in a new row otherwise. No cost takes the row away, marked
+// as deleted, and nothing is made to hold none.
+async function writeCost(transaction: DatabaseCalls, farmId: string, movementId: string, cost: number | null, at: string): Promise<void> {
+  if ((await transaction.first("select 1 as found from feed_purchase_costs where movement_id = ?", [movementId])) !== null) {
+    await changeRowIn(
+      transaction,
+      "feed_purchase_costs",
+      { movement_id: movementId },
+      cost === null ? { deleted_at: at } : { total_cost: cost, deleted_at: null },
+    );
+  } else if (cost !== null) {
+    await addRow(transaction, "feed_purchase_costs", { movement_id: movementId, farm_id: farmId, total_cost: cost, created_at: at, deleted_at: null });
+  }
+}
+
+export type NewFeedItem = FeedItemValues & {
+  // Made on the phone, see newId.
+  id: string;
+  farmId: string;
+  // Who enters it: nothing is written when the phone is no longer theirs.
+  userId: string;
+  // What is in stock as the item is entered, written as a purchase of that
+  // day, with what it cost on the owner's phone. The movement has an id of
+  // the phone's making too.
+  openingStock?: { movementId: string; quantity: number; day: string; cost?: number | null };
+  // The moment by the phone's clock.
+  at?: string;
+};
+
+// Enters a kind of feed, on the phone: it shows at once, with or without a
+// connection, and the sync sends it when it can. With an opening stock the
+// purchase and its cost are written with it: all of it, or none.
+//
+// It throws for what the screen checks first (see checkedItem).
+export async function createFeedItem(database: LocalDatabase, item: NewFeedItem): Promise<FeedResult> {
+  const values = checkedItem(item);
+  if (item.openingStock) {
+    checkedQuantity(item.openingStock.quantity, item.openingStock.day);
+    checkedCost(item.openingStock.cost);
+  }
+  const at = item.at ?? new Date().toISOString();
+
+  return database.inOneTransaction(async (transaction): Promise<FeedResult> => {
+    if (!(await stillTheirs(transaction, item.farmId, item.userId))) {
+      return { ok: false, error: "notHere" };
+    }
+    await addRow(transaction, "feed_items", {
+      id: item.id,
+      farm_id: item.farmId,
+      name: values.name,
+      unit: values.unit,
+      species: values.species,
+      low_stock_days: values.lowStockDays,
+      notes: values.notes,
+      created_at: at,
+      deleted_at: null,
+    });
+    if (item.openingStock) {
+      await addRow(transaction, "feed_movements", {
+        id: item.openingStock.movementId,
+        farm_id: item.farmId,
+        feed_item_id: item.id,
+        kind: "purchase",
+        quantity: item.openingStock.quantity,
+        recorded_on: item.openingStock.day,
+        species: null,
+        notes: null,
+        created_at: at,
+        deleted_at: null,
+      });
+      if (item.openingStock.cost != null) {
+        await writeCost(transaction, item.farmId, item.openingStock.movementId, item.openingStock.cost, at);
+      }
+    }
+    return { ok: true };
+  });
+}
+
+// Corrects what is said of a kind of feed. An item the server refused gets
+// another try with its new values.
+export async function correctFeedItem(database: LocalDatabase, farmId: string, itemId: string, item: FeedItemValues): Promise<FeedResult> {
+  const values = checkedItem(item);
+  return (await changeRow(
+    database,
+    "feed_items",
+    { id: itemId },
+    {
+      name: values.name,
+      unit: values.unit,
+      species: values.species,
+      low_stock_days: values.lowStockDays,
+      notes: values.notes,
+    },
+  ))
+    ? { ok: true }
+    : { ok: false, error: "notHere" };
+}
+
+// Removes a kind of feed the farm no longer keeps, or that was entered by
+// mistake. It leaves the Feed screen of this phone at once, and of the others
+// when the sync has sent it: the server keeps the row, marked as deleted, and
+// its purchases and feedings with it, which no longer count anywhere. One this
+// phone made and has not sent yet goes the same way: its sending may be on its way.
+export async function removeFeedItem(database: LocalDatabase, farmId: string, itemId: string, at: string = new Date().toISOString()): Promise<FeedResult> {
+  if ((await database.first("select 1 as found from feed_items where id = ? and farm_id = ? and deleted_at is null", [itemId, farmId])) === null) {
+    return { ok: false, error: "notHere" };
+  }
+  return (await changeRow(database, "feed_items", { id: itemId }, { deleted_at: at })) ? { ok: true } : { ok: false, error: "notHere" };
+}
+
+// --- The movements ------------------------------------------------------------------------
+
+export type FeedMovement = {
+  id: string;
+  itemId: string;
+  itemName: string;
+  unit: string;
+  kind: MovementKind;
+  quantity: number;
+  // The day, in the server's words.
+  day: string;
+  // Which animals a feeding was for; null for the farm.
+  species: FeedSpecies | null;
+  notes: string | null;
+  // What a purchase cost, on the owner's phone. Null for a feeding, for a
+  // purchase without a cost, and on a worker's phone.
+  cost: number | null;
+  refused: RefusedFeed | null;
+};
+
+type MovementRow = {
+  id: string;
+  feed_item_id: string;
+  item_name: string;
+  unit: string;
+  kind: string;
+  quantity: number;
+  recorded_on: string;
+  species: string | null;
+  notes: string | null;
+  updated_at: string | null;
+  deleted_at: string | null;
+  local_state: string;
+  total_cost: number | null;
+};
+
+const movementSelect = `select m.id, m.feed_item_id, i.name as item_name, i.unit, m.kind, m.quantity, m.recorded_on, m.species, m.notes,
+         m.updated_at, m.deleted_at, m.local_state,
+         (select c.total_cost from feed_purchase_costs c where c.movement_id = m.id and c.deleted_at is null) as total_cost
+  from feed_movements m join feed_items i on i.id = m.feed_item_id`;
+
+const movementOf = (row: MovementRow): FeedMovement => ({
+  id: row.id,
+  itemId: row.feed_item_id,
+  itemName: row.item_name,
+  unit: row.unit,
+  kind: row.kind === "purchase" ? "purchase" : "usage",
+  quantity: row.quantity,
+  day: row.recorded_on,
+  species: speciesOf(row.species),
+  notes: row.notes,
+  cost: row.kind === "purchase" ? row.total_cost : null,
+  refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.feed_movements, row), removal: row.deleted_at !== null } : null,
+});
+
+// Every purchase and feeding of the farm, the latest day first, and within a
+// day the one entered last first: the history. A movement entered on this
+// phone is there at once. One that was removed is gone, unless the server
+// refused its removal: it then waits for someone. The movements of a deleted
+// item went with it.
+export async function readFeedMovements(database: LocalDatabase, farmId: string): Promise<FeedMovement[]> {
+  const rows = await database.all<MovementRow>(
+    `${movementSelect}
+     where m.farm_id = ? and i.deleted_at is null and (m.deleted_at is null or m.local_state = 'refused')
+     order by m.recorded_on desc, m.created_at desc, m.id desc`,
+    [farmId],
+  );
+  return rows.map(movementOf);
+}
+
+// The movements a screen shows under one choice of kind and of species.
+export const movementsFor = (movements: readonly FeedMovement[], kind: MovementKind | "all", filter: FeedFilter) =>
+  movements.filter((movement) => (kind === "all" || movement.kind === kind) && inSpecies(movement.species, filter));
+
+// One movement, for the form that corrects it. Null when the farm has no such
+// movement (any more), or its item is gone.
+export async function readFeedMovement(database: LocalDatabase, farmId: string, movementId: string): Promise<FeedMovement | null> {
+  const row = await database.first<MovementRow>(
+    `${movementSelect} where m.id = ? and m.farm_id = ? and i.deleted_at is null and (m.deleted_at is null or m.local_state = 'refused')`,
+    [movementId, farmId],
+  );
+  return row ? movementOf(row) : null;
+}
+
+export type MovementValues = {
+  quantity: number;
+  // In the server's words ("2026-12-15"), see dayFromParts.
+  day: string;
+  species: FeedSpecies | null;
+  notes: string | null;
+  // What a purchase cost, from the owner's phone only: left out, the cost is
+  // not touched; null takes it away. A worker's screen never gives one.
+  cost?: number | null;
+};
+
+export type NewMovement = MovementValues & {
+  // Made on the phone, see newId.
+  id: string;
+  farmId: string;
+  itemId: string;
+  kind: MovementKind;
+  // Who notes it: nothing is written when the phone is no longer theirs.
+  userId: string;
+  // The moment by the phone's clock.
+  at?: string;
+};
+
+// Records a purchase, or what was given to the animals on a day, on the phone:
+// it shows at once, with or without a connection, and the sync sends it when
+// it can. What a purchase cost goes with it on the owner's phone, in the same
+// transaction: both, or neither.
+//
+// It throws for what the screen checks first: a day that is not one, a
+// quantity or a cost out of bounds.
+export async function recordMovement(database: LocalDatabase, movement: NewMovement): Promise<FeedResult> {
+  checkedQuantity(movement.quantity, movement.day);
+  checkedCost(movement.cost);
+  const notes = movement.notes?.trim() || null;
+  if (notes !== null && [...notes].length > longestFeedNotes) {
+    throw new Error(`The notes have at most ${longestFeedNotes} characters.`);
+  }
+  const at = movement.at ?? new Date().toISOString();
+
+  return database.inOneTransaction(async (transaction): Promise<FeedResult> => {
+    if (!(await stillTheirs(transaction, movement.farmId, movement.userId))) {
+      return { ok: false, error: "notHere" };
+    }
+    const item = await transaction.first("select 1 as found from feed_items where id = ? and farm_id = ? and deleted_at is null", [
+      movement.itemId,
+      movement.farmId,
+    ]);
+    if (!item) {
+      return { ok: false, error: "notHere" };
+    }
+    await addRow(transaction, "feed_movements", {
+      id: movement.id,
+      farm_id: movement.farmId,
+      feed_item_id: movement.itemId,
+      kind: movement.kind,
+      quantity: movement.quantity,
+      recorded_on: movement.day,
+      // Only a feeding is for some animals: a purchase is the farm's.
+      species: movement.kind === "usage" ? movement.species : null,
+      notes,
+      created_at: at,
+      deleted_at: null,
+    });
+    if (movement.kind === "purchase" && movement.cost != null) {
+      await writeCost(transaction, movement.farmId, movement.id, movement.cost, at);
+    }
+    return { ok: true };
+  });
+}
+
+// Corrects a movement that was recorded: its quantity, its day, its animals,
+// its notes, and on the owner's phone what a purchase cost. A movement the
+// server refused gets another try with its new values.
+export async function correctMovement(
+  database: LocalDatabase,
+  farmId: string,
+  movementId: string,
+  values: MovementValues,
+  at: string = new Date().toISOString(),
+): Promise<FeedResult> {
+  checkedQuantity(values.quantity, values.day);
+  checkedCost(values.cost);
+  const notes = values.notes?.trim() || null;
+  if (notes !== null && [...notes].length > longestFeedNotes) {
+    throw new Error(`The notes have at most ${longestFeedNotes} characters.`);
+  }
+
+  return database.inOneTransaction(async (transaction): Promise<FeedResult> => {
+    const found = await transaction.first<{ kind: string }>("select kind from feed_movements where id = ? and farm_id = ? and deleted_at is null", [
+      movementId,
+      farmId,
+    ]);
+    if (!found) {
+      return { ok: false, error: "notHere" };
+    }
+    const changed = await changeRowIn(
+      transaction,
+      "feed_movements",
+      { id: movementId },
+      {
+        quantity: values.quantity,
+        recorded_on: values.day,
+        species: found.kind === "usage" ? values.species : null,
+        notes,
+      },
+    );
+    if (!changed) {
+      return { ok: false, error: "notHere" };
+    }
+    if (found.kind === "purchase" && values.cost !== undefined) {
+      await writeCost(transaction, farmId, movementId, values.cost, at);
+    }
+    return { ok: true };
+  });
+}
+
+// Removes a movement that was recorded by mistake. It leaves the phone's
+// screens at once, and the others' when the sync has sent it: the server keeps
+// the row, marked as deleted, and the cost of a purchase no longer counts with
+// it. One this phone made and has not sent yet goes the same way: its sending
+// may be on its way.
+export async function removeMovement(database: LocalDatabase, farmId: string, movementId: string, at: string = new Date().toISOString()): Promise<FeedResult> {
+  if ((await database.first("select 1 as found from feed_movements where id = ? and farm_id = ? and deleted_at is null", [movementId, farmId])) === null) {
+    return { ok: false, error: "notHere" };
+  }
+  return (await changeRow(database, "feed_movements", { id: movementId }, { deleted_at: at })) ? { ok: true } : { ok: false, error: "notHere" };
+}
+
+// Gives up what the server has not accepted about an item: it is again as
+// the server has it. One that was entered on this phone and never taken by
+// the server leaves the phone: it was nowhere else, and neither were the
+// movements and the costs noted for it, which go with it. False when the
+// phone has no such item.
+export async function undoFeedItemChange(database: LocalDatabase, itemId: string): Promise<boolean> {
+  const item = await database.first<{ updated_at: string | null; local_state: string }>("select updated_at, local_state from feed_items where id = ?", [
+    itemId,
+  ]);
+  if (item && isMadeHere(syncedTables.feed_items, item)) {
+    const costs = await database.run(
+      "delete from feed_purchase_costs where updated_at is null and movement_id in (select id from feed_movements where feed_item_id = ? and updated_at is null)",
+      [itemId],
+    );
+    const movements = await database.run("delete from feed_movements where feed_item_id = ? and updated_at is null", [itemId]);
+    if (costs > 0 || movements > 0) {
+      database.changed(["feed_movements", "feed_purchase_costs"]);
+    }
+  }
+  return dropChanges(database, "feed_items", { id: itemId });
+}
+
+// The same for a movement. A purchase the server never had takes its cost
+// with it.
+export async function undoMovementChange(database: LocalDatabase, movementId: string): Promise<boolean> {
+  const movement = await database.first<{ updated_at: string | null; local_state: string }>("select updated_at, local_state from feed_movements where id = ?", [
+    movementId,
+  ]);
+  if (movement && isMadeHere(syncedTables.feed_movements, movement)) {
+    if ((await database.run("delete from feed_purchase_costs where movement_id = ? and updated_at is null", [movementId])) > 0) {
+      database.changed(["feed_purchase_costs"]);
+    }
+  }
+  return dropChanges(database, "feed_movements", { id: movementId });
+}
