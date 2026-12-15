@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
+import { useRefusedFeedCount } from "@/features/farm/feed/use-feed";
 import { useRefusedSheepCount } from "@/features/sheep/use-flock";
 import { useSync } from "@/features/sync/sync-context";
 import { AppText, Badge, Banner, Button, Card } from "@/lib/ui";
@@ -15,17 +16,19 @@ type RefusedChangesProps = {
   // banner then points below instead of leading there.
   inMembers?: boolean;
   inAnimals?: boolean;
+  inFeed?: boolean;
 };
 
 // First in the scrolling content: the question that opens here must fit even
 // on small phones. A refusal is separate from any other changes being sent.
-export function RefusedChanges({ inMembers = false, inAnimals = false }: RefusedChangesProps) {
+export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = false }: RefusedChangesProps) {
   const { t } = useTranslation("sync");
   const router = useRouter();
   const { refused: count } = useSync();
   const { farm } = useFarm();
   const { members } = useMembers();
   const refusedSheep = useRefusedSheepCount();
+  const refusedFeed = useRefusedFeedCount();
 
   if (count === 0) {
     return null;
@@ -56,8 +59,19 @@ export function RefusedChanges({ inMembers = false, inAnimals = false }: Refused
       />
     );
   }
-  // The count is for the whole account. Do not direct someone to the people
-  // or the animals of this farm for a change that does not belong to them.
+  if (refusedFeed > 0) {
+    return (
+      <Banner
+        tone="danger"
+        icon="alert"
+        title={title}
+        text={inFeed ? t("reviewFeedBelow") : t("reviewFeed")}
+        onPress={inFeed ? undefined : () => router.push("/farm/feed")}
+      />
+    );
+  }
+  // The count is for the whole account. Do not direct someone to the people,
+  // the animals or the feed of this farm for a change that does not belong to them.
   return <Banner tone="danger" icon="alert" title={title} text={t("notAccepted")} />;
 }
 

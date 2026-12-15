@@ -1,0 +1,399 @@
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Keyboard, View } from "react-native";
+
+import { useFarm } from "@/features/farm/farm-context";
+import { QuestionAtEnd } from "@/features/sheep/question-at-end";
+import { SyncBanner } from "@/features/sync/sync-banner";
+import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
+import { formatNumber } from "@/lib/i18n/format";
+import { useGoBack } from "@/lib/navigation";
+import {
+  AboveKeyboard,
+  AppText,
+  BackHeader,
+  Banner,
+  BroughtIntoView,
+  Button,
+  DateField,
+  EmptyState,
+  FieldGroup,
+  FilterChips,
+  FormScrollView,
+  Screen,
+  SegmentedControl,
+  TextField,
+  type Segment,
+  type TextFieldInput,
+} from "@/lib/ui";
+
+import {
+  highestCost,
+  largestQuantity,
+  longestFeedNotes,
+  quantityAsTyped,
+  quantityFrom,
+  quantityToType,
+  type FeedItem,
+  type FeedMovement,
+  type FeedSpecies,
+  type MovementKind,
+} from "./feed-records";
+import { useFeedItems, useFeedMovementEntry, useFeedWriter } from "./use-feed";
+
+// Which animals a feeding is for, as the choice names it: the whole farm, or one species.
+type SpeciesChoice = "farm" | FeedSpecies;
+
+// What the form holds while someone types.
+type Typed = {
+  itemId: string | null;
+  // As typed, with the comma or the point of the keyboard.
+  quantity: string;
+  day: DateParts;
+  species: SpeciesChoice;
+  // Digits.
+  cost: string;
+  notes: string;
+};
+
+type Problems = {
+  item?: "itemRequired";
+  quantity?: "quantityRequired" | "quantityInvalid" | "quantityTooLarge";
+  day?: "dayRequired" | "dayInvalid" | "dayInFuture";
+  form?: "unknown";
+};
+
+// As many digits as the highest cost has.
+const costDigits = String(highestCost).length;
+
+// A purchase, or what was given to the animals on a day: a new one, with its
+// kind in the address (`kind`, and the feed in `item` when it is known), or
+// one that is corrected, with its id (`id`). The feed, the quantity in its
+// unit, the day, which is today unless another is typed, the animals of a
+// feeding, what a purchase cost on the owner's phone, and notes.
+export function FeedMovementFormScreen() {
+  const { t } = useTranslation("feed");
+  const { t: tCommon } = useTranslation("common");
+  const router = useRouter();
+  const goBack = useGoBack("/farm/feed");
+  const { farm } = useFarm();
+  const { id, kind, item } = useLocalSearchParams<{ id?: string | string[]; kind?: string | string[]; item?: string | string[] }>();
+  const movementId = typeof id === "string" && id !== "" ? id : null;
+  const askedKind: MovementKind = kind === "purchase" ? "purchase" : "usage";
+  const presetItemId = typeof item === "string" && item !== "" ? item : null;
+  const items = useFeedItems();
+  const entry = useFeedMovementEntry(movementId);
+  // The movement is being removed from this screen: it leaves the phone a
+  // moment before the screen is left, and is then not "not found".
+  const [removing, setRemoving] = useState(false);
+
+  const reading = items === undefined || (movementId !== null && entry === undefined);
+  const noSuchMovement = movementId !== null && entry == null;
+  const movementKind = entry?.kind ?? askedKind;
+  const title = movementId
+    ? t(movementKind === "purchase" ? "movement.editPurchaseTitle" : "movement.editFeedingTitle")
+    : t(movementKind === "purchase" ? "movement.purchaseTitle" : "movement.feedingTitle");
+
+  return (
+    <Screen>
+      <BackHeader title={title} subtitle={farm?.name} backLabel={tCommon("back")} onBack={goBack} />
+      <SyncBanner />
+      {reading || (noSuchMovement && removing) ? null : noSuchMovement ? (
+        <EmptyState icon="sack" title={t("movement.gone.title")} text={t("movement.gone.text")}>
+          <Button variant="soft" label={t("movement.gone.back")} onPress={() => router.replace("/farm/feed/history")} />
+        </EmptyState>
+      ) : items.length === 0 && !entry ? (
+        // Nothing to record a movement of yet: the feed comes first.
+        <EmptyState icon="sack" title={t("movement.noItems.title")} text={t("movement.noItems.text")}>
+          <Button icon="plus" label={t("movement.noItems.button")} onPress={() => router.replace("/farm/feed/item")} />
+        </EmptyState>
+      ) : (
+        // The form keeps what is typed: a new reading does not take its place.
+        <MovementForm
+          key={movementId ?? "new"}
+          kind={movementKind}
+          items={items}
+          editing={entry ?? undefined}
+          presetItemId={presetItemId}
+          onRemoving={setRemoving}
+          onDone={goBack}
+        />
+      )}
+    </Screen>
+  );
+}
+
+type MovementFormProps = {
+  kind: MovementKind;
+  // The kinds of feed to choose from, by name.
+  items: FeedItem[];
+  // The movement that is corrected. Without one the form records a new one.
+  editing?: FeedMovement;
+  presetItemId: string | null;
+  onRemoving: (removing: boolean) => void;
+  onDone: () => void;
+};
+
+function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }: MovementFormProps) {
+  const { t, i18n } = useTranslation("feed");
+  const { t: tSpecies } = useTranslation("species");
+  const { t: tCommon } = useTranslation("common");
+  const { farm } = useFarm();
+  // What a purchase cost is the owner's: a worker neither sees nor types it.
+  const isOwner = farm?.role === "owner";
+  const { record, correctMovement, removeMovement } = useFeedWriter();
+  const language = i18n.language;
+  // The sign a person of this language types between the units and their hundredths.
+  const decimalSign = formatNumber(1.5, language).includes(",") ? "," : ".";
+  // A movement that is corrected keeps its feed, even one that is gone from the choice.
+  const choices =
+    editing && !items.some((item) => item.id === editing.itemId) ? [...items, { id: editing.itemId, name: editing.itemName, unit: editing.unit }] : items;
+
+  const [typed, setTyped] = useState<Typed>(() => {
+    const firstItem = editing?.itemId ?? presetItemId ?? (items.length === 1 ? items[0].id : null);
+    const chosen = items.find((item) => item.id === firstItem);
+    return {
+      itemId: firstItem,
+      quantity: editing ? quantityToType(editing.quantity, decimalSign) : "",
+      // Most often a feeding is noted the day it is given: today is there, to be changed.
+      day: partsOfDay(editing ? editing.day : dayOf(new Date())),
+      species: editing ? (editing.species ?? "farm") : (chosen?.species ?? "farm"),
+      cost: editing?.cost == null ? "" : String(editing.cost),
+      notes: editing?.notes ?? "",
+    };
+  });
+  const [problems, setProblems] = useState<Problems>({});
+  // Which button is at work. The other one waits.
+  const [saving, setSaving] = useState<"one" | "another" | null>(null);
+  // What "Save and add another" has just saved, said under the header.
+  const [saved, setSaved] = useState<{ words: string; times: number } | null>(null);
+  // A second press that comes before the screen has drawn the first one must not save twice.
+  const inFlight = useRef(false);
+  const quantityInput = useRef<TextFieldInput>(null);
+
+  // After "Save and add another" the cursor goes back to the quantity, once the
+  // emptied form is drawn: the next quantity is typed without another press.
+  const savedTimes = saved?.times ?? 0;
+  useEffect(() => {
+    if (savedTimes > 0) {
+      quantityInput.current?.focus();
+    }
+  }, [savedTimes]);
+
+  const chosenItem = choices.find((item) => item.id === typed.itemId) ?? null;
+  const unitWords = chosenItem?.unit ?? "?";
+  const speciesSegments: Segment<SpeciesChoice>[] = [
+    { value: "farm", label: t("movement.forFarm") },
+    { value: "sheep", label: tSpecies("sheep"), icon: "sheep" },
+    { value: "poultry", label: tSpecies("poultry"), icon: "egg", caption: tCommon("soon"), disabled: true },
+  ];
+  const quantityWords = (quantity: number, unit: string) => t("quantity", { quantity: formatNumber(quantity, language, 2), unit });
+
+  // A message goes away as soon as the person changes what it was about.
+  const type = (change: Partial<Typed>, solved: (keyof Problems)[]) => {
+    setTyped((current) => ({ ...current, ...change }));
+    setProblems((current) => {
+      const left = { ...current };
+      for (const problem of [...solved, "form" as const]) {
+        delete left[problem];
+      }
+      return left;
+    });
+  };
+
+  const chooseItem = (itemId: string) => {
+    const item = items.find((candidate) => candidate.id === itemId);
+    // The animals of a feeding follow the feed that was chosen, until they are chosen themselves.
+    type({ itemId, species: editing ? typed.species : (item?.species ?? "farm") }, ["item"]);
+  };
+
+  const save = async (andAnother: boolean) => {
+    if (inFlight.current) {
+      return;
+    }
+    const found: Problems = {};
+    if (typed.itemId === null) {
+      found.item = "itemRequired";
+    }
+    const quantity = quantityFrom(typed.quantity);
+    if (typed.quantity.trim() === "") {
+      found.quantity = "quantityRequired";
+    } else if (quantity === null) {
+      found.quantity = "quantityInvalid";
+    } else if (quantity > largestQuantity) {
+      found.quantity = "quantityTooLarge";
+    }
+    const day = isEmptyDate(typed.day) ? null : dayFromParts(typed.day);
+    if (isEmptyDate(typed.day)) {
+      found.day = "dayRequired";
+    } else if (day === null) {
+      found.day = "dayInvalid";
+    } else if (day > dayOf(new Date())) {
+      // Days written this way compare as texts.
+      found.day = "dayInFuture";
+    }
+    if (typed.itemId === null || quantity === null || day === null || Object.keys(found).length > 0) {
+      // The messages are at the start of the form: the keyboard would keep the screen on the field that has the cursor.
+      Keyboard.dismiss();
+      setProblems(found);
+      return;
+    }
+    setProblems({});
+
+    inFlight.current = true;
+    setSaving(andAnother ? "another" : "one");
+    const values = {
+      quantity,
+      day,
+      species: typed.species === "farm" ? null : typed.species,
+      notes: typed.notes,
+      cost: kind === "purchase" && isOwner ? (typed.cost === "" ? null : Number(typed.cost)) : undefined,
+    };
+    const result = editing ? await correctMovement(editing.id, values) : await record(typed.itemId, kind, values);
+    inFlight.current = false;
+    setSaving(null);
+
+    if (!result.ok) {
+      setProblems({ form: "unknown" });
+      return;
+    }
+    if (andAnother) {
+      // The feed, the day and the animals stay: the next entry is often the same but for its quantity.
+      setTyped((current) => ({ ...current, quantity: "", cost: "", notes: "" }));
+      setSaved((before) => ({ words: `${chosenItem?.name ?? ""} ${quantityWords(quantity, unitWords)}`, times: (before?.times ?? 0) + 1 }));
+      return;
+    }
+    onDone();
+  };
+
+  const whatItIs = editing ? `${editing.itemName} ${quantityWords(editing.quantity, editing.unit)}` : "";
+
+  return (
+    <>
+      {saved === null ? null : (
+        // Under the header, outside the scrolling: it is in view wherever the form is.
+        <View className="px-5 py-1.5">
+          <Banner tone="neutral" icon="check-circle" text={t("movement.saved", { what: saved.words })} />
+        </View>
+      )}
+      <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
+        <AboveKeyboard className="gap-3">
+          {/* The fields that can be wrong: a message that appears under one of them is scrolled into view with them. */}
+          <BroughtIntoView className="gap-3">
+            <FieldGroup label={t("movement.item")} error={problems.item ? t(`movement.errors.${problems.item}`) : undefined}>
+              {/* The row of chips runs to the edges of the screen, as the groups of the Animals tab do. */}
+              <View className="-mx-5">
+                <FilterChips
+                  accessibilityLabel={t("movement.chooseItem")}
+                  filters={choices.map((item) => ({ value: item.id, label: item.name }))}
+                  value={typed.itemId ?? ""}
+                  onChange={chooseItem}
+                />
+              </View>
+            </FieldGroup>
+            <TextField
+              ref={quantityInput}
+              label={t("movement.quantity")}
+              variant="number"
+              value={typed.quantity}
+              onChangeText={(quantity) => type({ quantity: quantityAsTyped(quantity) }, ["quantity"])}
+              placeholder="0"
+              keyboardType="decimal-pad"
+              inputMode="decimal"
+              // The one number this screen asks: the number keys are there when it opens, once the feed is known.
+              autoFocus={!editing && typed.itemId !== null}
+              autoCorrect={false}
+              autoComplete="off"
+              returnKeyType="done"
+              maxLength={9}
+              trailing={
+                <AppText variant="heading" color="muted" className="pr-2">
+                  {unitWords}
+                </AppText>
+              }
+              error={problems.quantity ? t(`movement.errors.${problems.quantity}`, { max: formatNumber(largestQuantity, language, 2) }) : undefined}
+            />
+            <DateField
+              label={t("movement.day")}
+              value={typed.day}
+              onChange={(day) => type({ day }, ["day"])}
+              error={problems.day ? t(`movement.errors.${problems.day}`) : undefined}
+            />
+          </BroughtIntoView>
+          {kind === "usage" ? (
+            <FieldGroup label={t("movement.species")}>
+              <SegmentedControl
+                accessibilityLabel={t("movement.species")}
+                segments={speciesSegments}
+                value={typed.species}
+                onChange={(species) => type({ species }, [])}
+              />
+            </FieldGroup>
+          ) : null}
+          {kind === "purchase" && isOwner ? (
+            <TextField
+              label={t("movement.cost")}
+              optional
+              value={typed.cost}
+              // Digits only: a cost is a whole number of the farm's money.
+              onChangeText={(cost) => type({ cost: cost.replace(/\D/g, "").slice(0, costDigits) }, [])}
+              placeholder={t("movement.costPlaceholder")}
+              hint={t("movement.costHint")}
+              keyboardType="number-pad"
+              inputMode="numeric"
+              autoCorrect={false}
+              autoComplete="off"
+              returnKeyType="done"
+              maxLength={costDigits}
+            />
+          ) : null}
+          <TextField
+            label={t("movement.notes")}
+            optional
+            value={typed.notes}
+            onChangeText={(notes) => type({ notes }, [])}
+            placeholder={t("movement.notesPlaceholder")}
+            maxLength={longestFeedNotes}
+            multiline
+            autoCapitalize="sentences"
+          />
+          {problems.form ? <Banner tone="danger" icon="alert" text={t(`movement.errors.${problems.form}`)} /> : null}
+          <View className="gap-1 pt-1">
+            <Button label={t("movement.save")} loading={saving === "one"} disabled={saving === "another"} onPress={() => void save(false)} />
+            {editing ? null : (
+              <Button
+                variant="ghost"
+                label={t("movement.saveAndAdd")}
+                loading={saving === "another"}
+                disabled={saving === "one"}
+                onPress={() => void save(true)}
+              />
+            )}
+          </View>
+        </AboveKeyboard>
+        {editing ? (
+          <QuestionAtEnd
+            action={t("movement.remove.action")}
+            hint={t("movement.remove.hint")}
+            question={t("movement.remove.question", { what: whatItIs })}
+            text={t("movement.remove.text")}
+            keep={t("movement.remove.keep")}
+            confirm={t("movement.remove.confirm")}
+            failed={t("movement.remove.failed")}
+            icon="alert"
+            onConfirm={async () => {
+              onRemoving(true);
+              if ((await removeMovement(editing.id)).ok) {
+                onDone();
+                return true;
+              }
+              onRemoving(false);
+              return false;
+            }}
+          />
+        ) : null}
+      </FormScrollView>
+    </>
+  );
+}

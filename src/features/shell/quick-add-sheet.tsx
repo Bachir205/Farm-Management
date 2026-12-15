@@ -3,10 +3,11 @@ import { useTranslation } from "react-i18next";
 import { Modal, Pressable, View } from "react-native";
 
 import { useFarm, type Species } from "@/features/farm/farm-context";
+import { useHasFeedItems } from "@/features/farm/feed/use-feed";
 import colors from "@/lib/theme/colors.json";
 import { AppText, Badge, Icon, IconButton, useNavigationBarInset, type IconName } from "@/lib/ui";
 
-import { farmActions, speciesActions, type QuickAction } from "./quick-add-actions";
+import { farmActions, feedingWithoutFeed, speciesActions, type QuickAction } from "./quick-add-actions";
 
 const speciesIcons: Record<Species, IconName> = {
   sheep: "sheep",
@@ -81,6 +82,9 @@ export function QuickAddPanel({ onClose }: { onClose: () => void }) {
   const { species } = useFarm();
   // With "All" selected the sheet offers the first species: sheep.
   const currentSpecies: Species = species === "all" ? "sheep" : species;
+  // Without a kind of feed, "Feeding" opens the Feed screen, which asks for one first.
+  const hasFeed = useHasFeedItems() ?? true;
+  const actionsForTheFarm = farmActions.map((action) => (action.key === "feeding" && !hasFeed ? { ...action, href: feedingWithoutFeed } : action));
 
   return (
     <View className="gap-2.5">
@@ -96,7 +100,7 @@ export function QuickAddPanel({ onClose }: { onClose: () => void }) {
       <ActionGrid actions={speciesActions[currentSpecies]} onDone={onClose} />
 
       <GroupLabel icon="grid" label={t("farmGroup")} />
-      <ActionGrid actions={farmActions} onDone={onClose} />
+      <ActionGrid actions={actionsForTheFarm} onDone={onClose} />
     </View>
   );
 }

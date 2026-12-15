@@ -28,9 +28,14 @@ export const speciesActions: Record<Species, QuickAction[]> = {
   poultry: [],
 };
 
-// What it offers for the farm, whatever the species.
+// What it offers for the farm, whatever the species. "Feeding" records what
+// was given today, once the farm has a kind of feed: before that it opens the
+// Feed screen, which asks for one (see QuickAddPanel).
 export const farmActions: QuickAction[] = [
-  { key: "feeding", icon: "sack" },
+  { key: "feeding", icon: "sack", href: "/farm/feed/movement?kind=usage" },
   { key: "expense", icon: "minus-circle" },
   { key: "income", icon: "plus-circle" },
 ];
+
+// The Feed screen, for "Feeding" while the farm has no kind of feed yet.
+export const feedingWithoutFeed: Href = "/farm/feed";

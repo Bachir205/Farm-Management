@@ -1,13 +1,17 @@
 import { useRouter } from "expo-router";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, View } from "react-native";
 
 import { SyncBanner } from "@/features/sync/sync-banner";
+import { dayOf } from "@/lib/calendar-date";
 import { useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { Badge, Icon, Row, Screen, ScreenHeader, Tile, type IconName } from "@/lib/ui";
+import { Badge, Icon, Row, Screen, ScreenHeader, Tile, type IconName, type TileProps } from "@/lib/ui";
 
 import { useFarm } from "./farm-context";
+import { soonestOut, type FeedOverview } from "./feed/feed-records";
+import { useFeedOverview } from "./feed/use-feed";
 import { useMembers } from "./members/members-context";
 import { RefusedChanges } from "./refused-changes";
 
@@ -40,9 +44,14 @@ export function FarmScreen() {
   const { farm, farms } = useFarm();
   const { status, members, refresh } = useMembers();
   const openFarms = () => router.push("/farm/farms");
+  // The stock of feed is counted on the day the tab is looked at.
+  const [today, setToday] = useState(() => dayOf(new Date()));
+  const feed = useFeedOverview(today);
+  const feedWords = useFeedTileWords();
 
-  // The number of people may have changed since this tab was last looked at.
+  // The number of people, and the stock of feed, may have changed since this tab was last looked at.
   useOnScreenFocus(() => {
+    setToday(dayOf(new Date()));
     void refresh();
   });
 
@@ -72,6 +81,16 @@ export function FarmScreen() {
                     // No number until the server has given the list.
                     status={status === "ready" ? t("people", { count: members.length }) : undefined}
                     onPress={() => router.push("/farm/members")}
+                  />
+                ) : module.key === "feed" ? (
+                  <Tile
+                    key={module.key}
+                    className="flex-1"
+                    icon={module.icon}
+                    title={t("modules.feed")}
+                    // Nothing until the phone has read the stock.
+                    {...(feed ? feedWords(feed) : {})}
+                    onPress={() => router.push("/farm/feed")}
                   />
                 ) : (
                   <Tile key={module.key} className="flex-1" icon={module.icon} title={t(`modules.${module.key}`)} status={tCommon("soon")} />
@@ -104,4 +123,29 @@ export function FarmScreen() {
       </ScrollView>
     </Screen>
   );
+}
+
+// What the Feed tile says of the stock: the kind of feed that runs out first,
+// with a warning, else how many kinds there are, or that there is none yet.
+function useFeedTileWords() {
+  const { t } = useTranslation("feed");
+
+  return (feed: FeedOverview): Pick<TileProps, "status" | "statusTone" | "statusIcon"> => {
+    const stocks = feed.stocks.filter((stock) => stock.item.refused === null);
+    if (stocks.length === 0) {
+      return { status: t("tile.none") };
+    }
+    const soonest = soonestOut(feed);
+    if (soonest === null) {
+      return { status: t("tile.items", { count: stocks.length }), statusTone: "ok", statusIcon: "check-circle" };
+    }
+    if (soonest.state.status === "empty") {
+      return { status: t("tile.soonestOut", { name: soonest.item.name, state: t("outOfStock") }), statusTone: "danger", statusIcon: "alert" };
+    }
+    return {
+      status: t("tile.soonestOut", { name: soonest.item.name, state: t("daysLeft", { count: soonest.state.daysLeft ?? 0 }) }),
+      statusTone: "warn",
+      statusIcon: "clock",
+    };
+  };
 }

@@ -1,0 +1,156 @@
+import { useAuth } from "@/features/auth/auth-context";
+import { useFarm } from "@/features/farm/farm-context";
+import { useSync } from "@/features/sync/sync-context";
+import { useDatabase } from "@/lib/db/database-context";
+import { newId } from "@/lib/db/new-id";
+import { useLocalQuery } from "@/lib/db/use-local-query";
+
+import {
+  correctFeedItem,
+  correctMovement,
+  countRefusedFeed,
+  createFeedItem,
+  feedTables,
+  hasFeedItems,
+  readFeedItem,
+  readFeedItems,
+  readFeedMovement,
+  readFeedMovements,
+  readFeedOverview,
+  recordMovement,
+  removeFeedItem,
+  removeMovement,
+  undoFeedItemChange,
+  undoMovementChange,
+  type FeedItemValues,
+  type FeedResult,
+  type MovementKind,
+  type MovementValues,
+  type NewFeedItem,
+} from "./feed-records";
+
+// The feed of the current farm as the Feed screen shows it on that day (see
+// readFeedOverview), read from the phone's own database and kept up to date:
+// a purchase or a feeding noted on this phone, or brought by the sync, counts
+// at once. Undefined for the moment the first reading takes.
+export function useFeedOverview(today: string) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(feedTables, (local) => (farmId ? readFeedOverview(local, farmId, today) : Promise.resolve(null)), `${farmId ?? "no farm"} ${today}`)
+    .data;
+}
+
+// True once the current farm has a kind of feed. Undefined for the moment the reading takes.
+export function useHasFeedItems(): boolean | undefined {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(feedTables, (local) => (farmId ? hasFeedItems(local, farmId) : Promise.resolve(false)), farmId ?? "no farm").data;
+}
+
+// How many items and movements of the current farm the server refused and that wait for someone.
+export function useRefusedFeedCount(): number {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(feedTables, (local) => (farmId ? countRefusedFeed(local, farmId) : Promise.resolve(0)), farmId ?? "no farm").data ?? 0;
+}
+
+// The kinds of feed a movement can be of, by name.
+export function useFeedItems() {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(feedTables, (local) => (farmId ? readFeedItems(local, farmId) : Promise.resolve([])), farmId ?? "no farm").data;
+}
+
+// One kind of feed, for the form that corrects it. Undefined for the moment
+// the reading takes, null when the farm has no such item (any more).
+export function useFeedItemEntry(itemId: string | null) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(
+    feedTables,
+    (local) => (farmId && itemId ? readFeedItem(local, farmId, itemId) : Promise.resolve(null)),
+    `${farmId ?? "no farm"} ${itemId ?? "no item"}`,
+  ).data;
+}
+
+// Every purchase and feeding of the current farm, the latest first: the history.
+export function useFeedMovements() {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(feedTables, (local) => (farmId ? readFeedMovements(local, farmId) : Promise.resolve([])), farmId ?? "no farm").data;
+}
+
+// One movement, for the form that corrects it. Undefined for the moment the
+// reading takes, null when the farm has no such movement (any more).
+export function useFeedMovementEntry(movementId: string | null) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(
+    feedTables,
+    (local) => (farmId && movementId ? readFeedMovement(local, farmId, movementId) : Promise.resolve(null)),
+    `${farmId ?? "no farm"} ${movementId ?? "no movement"}`,
+  ).data;
+}
+
+export type OpeningStock = { quantity: number; day: string; cost?: number | null };
+
+// What the screens write about the feed. All of it is written on this phone,
+// shows at once and is sent when there is a connection: nothing waits for
+// one. What a purchase cost is the owner's: a worker's screen never gives one,
+// and this takes it out of what a worker's screen would give all the same.
+export function useFeedWriter() {
+  const database = useDatabase();
+  const { user } = useAuth();
+  const { farm } = useFarm();
+  const { syncAfterChange } = useSync();
+  const isOwner = farm?.role === "owner";
+
+  const written = async (write: (farmId: string, userId: string) => Promise<FeedResult>): Promise<FeedResult> => {
+    if (!farm || !user) {
+      return { ok: false, error: "notHere" };
+    }
+    let result: FeedResult;
+    try {
+      result = await write(farm.id, user.id);
+    } catch {
+      // The phone could not write it.
+      return { ok: false, error: "notHere" };
+    }
+    if (result.ok) {
+      // On its way to the server, which nobody waits for.
+      void syncAfterChange();
+    }
+    return result;
+  };
+  const costOf = (cost: number | null | undefined) => (isOwner ? cost : undefined);
+
+  return {
+    // Enters a kind of feed, under an id made here that it keeps on the server, with its opening stock if there is one.
+    createItem: (values: FeedItemValues, openingStock?: OpeningStock) =>
+      written((farmId, userId) => {
+        const item: NewFeedItem = { ...values, id: newId(), farmId, userId };
+        if (openingStock) {
+          item.openingStock = { movementId: newId(), quantity: openingStock.quantity, day: openingStock.day, cost: costOf(openingStock.cost) };
+        }
+        return createFeedItem(database, item);
+      }),
+    correctItem: (itemId: string, values: FeedItemValues) => written((farmId) => correctFeedItem(database, farmId, itemId, values)),
+    removeItem: (itemId: string) => written((farmId) => removeFeedItem(database, farmId, itemId)),
+    // Gives up what the server refused of an item: a change is taken back, and an item the server never had leaves the phone.
+    giveUpItem: (itemId: string) => undoFeedItemChange(database, itemId),
+    // Records a purchase, or what was given on a day, under an id made here.
+    record: (itemId: string, kind: MovementKind, values: MovementValues) =>
+      written((farmId, userId) => recordMovement(database, { ...values, cost: costOf(values.cost), id: newId(), farmId, itemId, kind, userId })),
+    correctMovement: (movementId: string, values: MovementValues) =>
+      written((farmId) => correctMovement(database, farmId, movementId, { ...values, cost: costOf(values.cost) })),
+    removeMovement: (movementId: string) => written((farmId) => removeMovement(database, farmId, movementId)),
+    giveUpMovement: (movementId: string) => undoMovementChange(database, movementId),
+  };
+}
