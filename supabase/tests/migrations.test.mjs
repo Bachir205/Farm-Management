@@ -54,6 +54,8 @@ const expectedTableAccess = {
   "public.feed_purchase_costs": { authenticated: ["insert", "select", "update"] },
   "public.sheep_health_records": { authenticated: ["insert", "select", "update"] },
   "public.sheep_matings": { authenticated: ["insert", "select", "update"] },
+  "public.farm_tasks": { authenticated: ["insert", "select", "update"] },
+  "public.farm_task_animals": { authenticated: ["insert", "select", "update"] },
 };
 // Single columns a role may write without having the whole table.
 const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
@@ -1173,6 +1175,194 @@ check(
   "the pull returns the lambing and the deleted mating with its mark",
   pulledMatings.rows.some((row) => row.id === mated.id) && pulledMatings.rows.some((row) => row.id === matedWithoutRam.id && row.deleted_at != null),
   `${pulledMatings.rows.length} rows`,
+);
+
+// Tasks: what the farm has to do, for every member; a task for several animals has one row per animal.
+const taskSql =
+  "insert into public.farm_tasks (farm_id, title, kind, species, due_on, health_kind, health_title, health_next_due_on, health_withdrawal_until, notes) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning *";
+const dewormTask = expectOk(
+  "owner adds a task for several animals that writes a deworming on each health card",
+  await asUser(
+    db,
+    userA,
+    async () =>
+      (await db.query(taskSql, [farm.id, "Deworm the ewes", "health", "sheep", "2026-12-20", "deworming", "Albendazole", "2027-03-20", null, null])).rows[0],
+  ),
+);
+check(
+  "the task is stored as entered, not completed, dated by the server",
+  dewormTask?.kind === "health" &&
+    dayOf(dewormTask?.due_on) === "2026-12-20" &&
+    dewormTask?.completed_at === null &&
+    dewormTask?.health_kind === "deworming" &&
+    dayOf(dewormTask?.health_next_due_on) === "2027-03-20" &&
+    new Date(dewormTask?.updated_at).getFullYear() > 2020,
+);
+const hayTask = expectOk(
+  "worker adds a task of the whole farm",
+  await asUser(db, userB, async () => (await db.query(taskSql, [farm.id, "Buy hay", "feed", null, "2026-12-16", null, null, null, null, "two bales"])).rows[0]),
+);
+check(
+  "without a species or a health card the task is kept all the same",
+  hayTask?.species === null && hayTask?.health_kind === null && hayTask?.notes === "two bales",
+);
+expectError(
+  "a task without a title is refused",
+  await asUser(db, userA, () => db.query(taskSql, [farm.id, "  ", "general", null, "2026-12-16", null, null, null, null, null])),
+  "farm_tasks_title_check",
+);
+expectError(
+  "a kind the app does not know is refused",
+  await asUser(db, userA, () => db.query(taskSql, [farm.id, "Shear", "shearing", null, "2026-12-16", null, null, null, null, null])),
+  "farm_tasks_kind_check",
+);
+expectError(
+  "a species the app does not know is refused",
+  await asUser(db, userA, () => db.query(taskSql, [farm.id, "Feed", "feed", "goats", "2026-12-16", null, null, null, null, null])),
+  "farm_tasks_species_check",
+);
+expectError(
+  "a health kind the app does not know is refused",
+  await asUser(db, userA, () => db.query(taskSql, [farm.id, "Care", "health", "sheep", "2026-12-16", "surgery", "x", null, null, null])),
+  "farm_tasks_health_kind_check",
+);
+expectError(
+  "a health title too long for a health card is refused",
+  await asUser(db, userA, () => db.query(taskSql, [farm.id, "Care", "health", "sheep", "2026-12-16", "vaccination", "x".repeat(81), null, null, null])),
+  "farm_tasks_health_title_check",
+);
+expectError(
+  "an outsider cannot add a task",
+  await asUser(db, userC, () => db.query(taskSql, [farm.id, "Hack", "general", null, "2026-12-16", null, null, null, null, null])),
+  "row-level security",
+);
+const taskAnimalSql = "insert into public.farm_task_animals (task_id, sheep_id, farm_id) values ($1, $2, $3) returning *";
+const eweRow = expectOk(
+  "owner puts the ewe on the task",
+  await asUser(db, userA, async () => (await db.query(taskAnimalSql, [dewormTask.id, ewe.id, farm.id])).rows[0]),
+);
+check("the animal's row is stored, not done", eweRow?.done_at === null && eweRow?.health_record_id === null);
+const otherEweRow = expectOk(
+  "worker puts the second ewe on the task",
+  await asUser(db, userB, async () => (await db.query(taskAnimalSql, [dewormTask.id, otherEwe.id, farm.id])).rows[0]),
+);
+expectError(
+  "an animal is on a task once",
+  await asUser(db, userA, () => db.query(taskAnimalSql, [dewormTask.id, ewe.id, farm.id])),
+  "farm_task_animals_task_sheep_key",
+);
+const otherFarmSheep = expectOk(
+  "an animal of the second farm",
+  await asUser(db, userA, () => insertSheep(db, { farm_id: otherFarm.id, tag_number: "B-0001", sex: "female" })),
+);
+expectError(
+  "an animal of another farm cannot be put on the task",
+  await asUser(db, userA, () => db.query(taskAnimalSql, [dewormTask.id, otherFarmSheep.id, farm.id])),
+  "farm_task_animals_sheep_fkey",
+);
+expectError(
+  "a row pointing at a task of another farm is rejected",
+  await asUser(db, userA, () => db.query(taskAnimalSql, [dewormTask.id, ram.id, otherFarm.id])),
+  "farm_task_animals_task_fkey",
+);
+expectError(
+  "an outsider cannot put an animal on a task",
+  await asUser(db, userC, () => db.query(taskAnimalSql, [dewormTask.id, ewe.id, farm.id])),
+  "row-level security",
+);
+const workerTasks = expectOk(
+  "worker reads the tasks of the farm and their animals",
+  await asUser(db, userB, () =>
+    db.query(
+      "select t.title, count(a.id) as animals from public.farm_tasks t left join public.farm_task_animals a on a.task_id = t.id where t.farm_id = $1 group by t.id, t.title, t.due_on order by t.due_on",
+      [farm.id],
+    ),
+  ),
+);
+check(
+  "both tasks, whoever entered them, with the animals of the first",
+  workerTasks.rows.map((row) => `${row.title}:${row.animals}`).join(",") === "Buy hay:0,Deworm the ewes:2",
+  workerTasks.rows.map((row) => `${row.title}:${row.animals}`).join(","),
+);
+const outsiderTasks = expectOk("outsider task query does not fail", await asUser(db, userC, () => db.query("select * from public.farm_tasks")));
+const outsiderTaskAnimals = expectOk(
+  "outsider task animals query does not fail",
+  await asUser(db, userC, () => db.query("select * from public.farm_task_animals")),
+);
+check("outsider sees no task and no animal of one", outsiderTasks.rows.length === 0 && outsiderTaskAnimals.rows.length === 0);
+await new Promise((resolve) => setTimeout(resolve, 20));
+const ticked = expectOk(
+  "worker ticks the ewe with the health event written for her",
+  await asUser(
+    db,
+    userB,
+    async () =>
+      (
+        await db.query(
+          "update public.farm_task_animals set done_at = now(), health_record_id = $2 where id = $1 returning done_at, health_record_id, updated_at",
+          [eweRow.id, pox.id],
+        )
+      ).rows[0],
+  ),
+);
+check(
+  "the tick is stored with the event and the server moves updated_at forward",
+  ticked?.done_at != null && ticked?.health_record_id === pox.id && new Date(ticked?.updated_at) > new Date(eweRow?.updated_at),
+);
+const completed = expectOk(
+  "owner marks the task of the farm completed",
+  await asUser(
+    db,
+    userA,
+    async () => (await db.query("update public.farm_tasks set completed_at = now() where id = $1 returning completed_at, updated_at", [hayTask.id])).rows[0],
+  ),
+);
+check("the completion is stored", completed?.completed_at != null && new Date(completed?.updated_at) > new Date(hayTask?.updated_at));
+const outsiderChangesTask = expectOk(
+  "outsider task change request does not fail",
+  await asUser(db, userC, () => db.query("update public.farm_tasks set title = 'Hacked' where id = $1", [hayTask.id])),
+);
+check("outsider cannot change a task", outsiderChangesTask.affectedRows === 0);
+const removedTaskAnimal = expectOk(
+  "owner marks the second ewe's row as deleted",
+  await asUser(
+    db,
+    userA,
+    async () => (await db.query("update public.farm_task_animals set deleted_at = now() where id = $1 returning deleted_at", [otherEweRow.id])).rows[0],
+  ),
+);
+check("the mark is stored", removedTaskAnimal?.deleted_at != null);
+expectError(
+  "a task is never hard-deleted",
+  await asUser(db, userA, () => db.query("delete from public.farm_tasks where id = $1", [hayTask.id])),
+  "permission denied",
+);
+expectError(
+  "an animal's row is never hard-deleted",
+  await asUser(db, userA, () => db.query("delete from public.farm_task_animals where id = $1", [eweRow.id])),
+  "permission denied",
+);
+const pulledTasks = expectOk(
+  "another device pulls the tasks changed after its last sync",
+  await asUser(db, userB, () =>
+    db.query("select id, completed_at from public.farm_tasks where farm_id = $1 and updated_at > $2 order by updated_at, id", [farm.id, hayTask.updated_at]),
+  ),
+);
+const pulledTaskAnimals = expectOk(
+  "and the animals of the tasks changed after its last sync",
+  await asUser(db, userB, () =>
+    db.query("select id, done_at, deleted_at from public.farm_task_animals where farm_id = $1 and updated_at > $2 order by updated_at, id", [
+      farm.id,
+      otherEweRow.updated_at,
+    ]),
+  ),
+);
+check(
+  "the pull returns the completed task, the ticked ewe and the deleted row with its mark",
+  pulledTasks.rows.some((row) => row.id === hayTask.id && row.completed_at != null) &&
+    pulledTaskAnimals.rows.some((row) => row.id === eweRow.id && row.done_at != null) &&
+    pulledTaskAnimals.rows.some((row) => row.id === otherEweRow.id && row.deleted_at != null),
+  `${pulledTasks.rows.length} tasks, ${pulledTaskAnimals.rows.length} rows`,
 );
 
 // Family tree: child <- (sire, dam) <- four grandparents <- one great-grandparent.

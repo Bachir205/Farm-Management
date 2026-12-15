@@ -98,6 +98,128 @@ export type Database = {
           },
         ]
       }
+      farm_task_animals: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          done_at: string | null
+          farm_id: string
+          health_record_id: string | null
+          id: string
+          sheep_id: string
+          task_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          done_at?: string | null
+          farm_id: string
+          health_record_id?: string | null
+          id?: string
+          sheep_id: string
+          task_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          done_at?: string | null
+          farm_id?: string
+          health_record_id?: string | null
+          id?: string
+          sheep_id?: string
+          task_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "farm_task_animals_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "farm_task_animals_sheep_fkey"
+            columns: ["sheep_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "sheep"
+            referencedColumns: ["id", "farm_id"]
+          },
+          {
+            foreignKeyName: "farm_task_animals_task_fkey"
+            columns: ["task_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "farm_tasks"
+            referencedColumns: ["id", "farm_id"]
+          },
+        ]
+      }
+      farm_tasks: {
+        Row: {
+          completed_at: string | null
+          created_at: string
+          deleted_at: string | null
+          due_on: string
+          farm_id: string
+          health_kind: string | null
+          health_next_due_on: string | null
+          health_title: string | null
+          health_withdrawal_until: string | null
+          id: string
+          kind: string
+          notes: string | null
+          species: string | null
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          completed_at?: string | null
+          created_at?: string
+          deleted_at?: string | null
+          due_on: string
+          farm_id: string
+          health_kind?: string | null
+          health_next_due_on?: string | null
+          health_title?: string | null
+          health_withdrawal_until?: string | null
+          id?: string
+          kind: string
+          notes?: string | null
+          species?: string | null
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          completed_at?: string | null
+          created_at?: string
+          deleted_at?: string | null
+          due_on?: string
+          farm_id?: string
+          health_kind?: string | null
+          health_next_due_on?: string | null
+          health_title?: string | null
+          health_withdrawal_until?: string | null
+          id?: string
+          kind?: string
+          notes?: string | null
+          species?: string | null
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "farm_tasks_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       farms: {
         Row: {
           created_at: string
