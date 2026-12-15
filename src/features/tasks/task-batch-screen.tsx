@@ -85,7 +85,7 @@ export function TaskBatchScreen() {
           renderItem={({ item: animal }) => (
             <Pressable
               accessibilityRole="checkbox"
-              accessibilityState={{ checked: animal.doneAt !== null }}
+              aria-checked={animal.doneAt !== null}
               accessibilityLabel={t(animal.doneAt === null ? "batch.tick" : "batch.untick", { tag: animal.tag })}
               onPress={() => toggle(animal)}
               className="min-h-14 flex-row items-center gap-3 rounded-2xl border border-line bg-card px-3 py-[7px] active:opacity-80"
