@@ -13,6 +13,7 @@
     },
     "android": {
       "package": "com.bachir205.farm",
+      "versionCode": 2,
       "adaptiveIcon": {
         "backgroundColor": "#23452C",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -57,7 +58,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow $(PRODUCT_NAME) to use the camera to take animal photos and scan ear tags.",
+          "cameraPermission": "Allow $(PRODUCT_NAME) to use the camera to take animal photos.",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }
@@ -66,7 +67,7 @@
         "expo-image-picker",
         {
           "photosPermission": "Allow $(PRODUCT_NAME) to choose animal photos from your library.",
-          "cameraPermission": false,
+          "cameraPermission": "Allow $(PRODUCT_NAME) to use the camera to take animal photos.",
           "microphonePermission": false
         }
       ]

@@ -51,7 +51,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] EAS `development` build profile, with the two Supabase values and `GOOGLE_SERVICES_JSON` as EAS environment variables (`.env` is not in Git, and the app does not start without them), first development build installed and verified on a physical Android phone
 - [x] `push_tokens` (0010): one registration per user, farm and device, outside the offline mirror
 - [x] Push notifications: permission, registration, opt-out and test push from Settings, verified on a physical Android phone with the development build
-- [ ] Distribute the development build with Firebase App Distribution and invite the reviewer
+- [x] Distribute the preview build with Firebase App Distribution and invite the reviewer
 
 ### Offline
 
