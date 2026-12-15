@@ -119,6 +119,10 @@ export const addFeedMovement = (server, userId, farmId, feedItemId, values) =>
 export const addHealthRecord = (server, userId, farmId, sheepId, values) =>
   addRowElsewhere(server, userId, "sheep_health_records", { kind: "vaccination", title: "PPR", ...values, farm_id: farmId, sheep_id: sheepId });
 
+// A mating of a ewe of the farm, expected to lamb 150 days later unless said otherwise, entered by one of the farm's people.
+export const addMating = (server, userId, farmId, eweId, values) =>
+  addRowElsewhere(server, userId, "sheep_matings", { mated_on: "2026-07-15", expected_lambing_on: "2026-12-12", ...values, farm_id: farmId, ewe_id: eweId });
+
 // What a purchase cost, which only the owner of the farm may write.
 export const setFeedCost = (server, ownerId, farmId, movementId, totalCost) =>
   addRowElsewhere(server, ownerId, "feed_purchase_costs", { total_cost: totalCost, farm_id: farmId, movement_id: movementId }, "movement_id");

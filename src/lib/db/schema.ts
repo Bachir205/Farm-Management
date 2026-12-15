@@ -58,6 +58,7 @@ export const mirroredTables = [
   "feed_movements",
   "feed_purchase_costs",
   "sheep_health_records",
+  "sheep_matings",
 ] as const;
 
 export const localSchema: readonly string[] = [
@@ -284,5 +285,35 @@ export const localSchema: readonly string[] = [
   create index sheep_health_records_sheep_idx on sheep_health_records (sheep_id, recorded_on);
   create index sheep_health_records_farm_due_idx on sheep_health_records (farm_id, next_due_on);
   create index sheep_health_records_waiting_idx on sheep_health_records (local_state) where local_state <> 'synced';
+  `,
+
+  // Version 7: the breeding. One row per mating of a ewe, with the ram when
+  // it is known, the lambing expected about 150 days later, what became of it
+  // (mated, pregnant, lambed, failed), the day she lambed and the lambs born
+  // dead. The lambs born alive are animals of the flock (the sheep table),
+  // with the ewe and the ram as their parents.
+  `
+  create table sheep_matings (
+    id text primary key not null,
+    farm_id text not null,
+    ewe_id text not null,
+    ram_id text,
+    mated_on text not null,
+    expected_lambing_on text not null,
+    status text not null,
+    lambed_on text,
+    stillborn_count integer not null,
+    notes text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index sheep_matings_ewe_idx on sheep_matings (ewe_id, mated_on);
+  create index sheep_matings_farm_idx on sheep_matings (farm_id, status, expected_lambing_on);
+  create index sheep_matings_waiting_idx on sheep_matings (local_state) where local_state <> 'synced';
   `,
 ];

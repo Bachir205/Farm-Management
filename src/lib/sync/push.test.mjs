@@ -623,8 +623,8 @@ describe("one whole run of the sync", () => {
 
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
 
-    // The sending, then the person's memberships and the nine tables of the farm.
-    assert.deepEqual(order, ["send", ...Array(10).fill("read")]);
+    // The sending, then the person's memberships and the ten tables of the farm.
+    assert.deepEqual(order, ["send", ...Array(11).fill("read")]);
     assert.equal((await onServer(server, userB)).name, "Changed on this phone", "the last change to reach the server wins");
     assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
     assert.equal((await phoneRows(database, "farm_members")).length, 4);
@@ -936,6 +936,7 @@ describe("a row made on this phone", () => {
       "read feed_movements by farm_id",
       "read feed_purchase_costs by farm_id",
       "read sheep_health_records by farm_id",
+      "read sheep_matings by farm_id",
     ]);
 
     const farms = await serverRows(server, "farms");
@@ -1029,6 +1030,7 @@ describe("a row made on this phone", () => {
         "feed_movements by farm_id",
         "feed_purchase_costs by farm_id",
         "sheep_health_records by farm_id",
+        "sheep_matings by farm_id",
       ],
       "the phone asks for the farm it made, which the server does not know",
     );
@@ -1566,7 +1568,16 @@ describe("an animal entered on this phone", () => {
     assert.deepEqual(await syncAccount(listened, { fetchPage: pagesFor(server, userA), sendChange: changesFor(server, userA) }, userA), { ok: true });
     await forgetUnlessChangesWait(listened);
 
-    for (const table of ["sheep", "sheep_weight_records", "sheep_prices", "sheep_health_records", "feed_items", "feed_movements", "feed_purchase_costs"]) {
+    for (const table of [
+      "sheep",
+      "sheep_weight_records",
+      "sheep_prices",
+      "sheep_health_records",
+      "sheep_matings",
+      "feed_items",
+      "feed_movements",
+      "feed_purchase_costs",
+    ]) {
       const aboutItsState = [...new Set(asked.filter((sql) => new RegExp(`from ${table}\\b`).test(sql) && /\blocal_state\s*(=|<>)/.test(sql)))];
       assert.ok(aboutItsState.length >= 3, `${table}: the push, the pull and the count each ask (${aboutItsState.length})`);
       for (const sql of aboutItsState) {
@@ -1776,6 +1787,81 @@ describe("the health events entered on this phone", () => {
       "change sheep_health_records",
       "change sheep_health_records",
     ]);
+    await server.close();
+  });
+});
+
+describe("the matings entered on this phone", () => {
+  const madeAt = "2026-12-15T07:00:00.000Z";
+  const awa = "6a7e0000-0000-4000-8000-000000000001";
+  const samba = "6a7e0000-0000-4000-8000-000000000002";
+  const mating = "6a7e0000-0000-4000-8000-0000000000c1";
+  const lamb = "6a7e0000-0000-4000-8000-0000000000d1";
+  const animal = (farmId, id, values) => ({
+    id,
+    farm_id: farmId,
+    tag_number: "0231",
+    sex: "female",
+    status: "alive",
+    created_at: madeAt,
+    deleted_at: null,
+    ...values,
+  });
+  const sent = (requests) => requests.map((request) => `${request.action} ${request.table}`);
+
+  test("the ewe, the ram, their mating, then the lamb of the birth go in that order, and the server refuses a mating whose ewe is a male", async () => {
+    const { server, database, farmId } = await farmWithWorkers(userB);
+    const changes = watched(changesFor(server, userB));
+    await addRow(database, "sheep", animal(farmId, awa, {}));
+    await addRow(database, "sheep", animal(farmId, samba, { tag_number: "0150", sex: "male" }));
+    await addRow(database, "sheep_matings", {
+      id: mating,
+      farm_id: farmId,
+      ewe_id: awa,
+      ram_id: samba,
+      mated_on: "2026-07-15",
+      expected_lambing_on: "2026-12-12",
+      status: "mated",
+      lambed_on: null,
+      stillborn_count: 0,
+      notes: null,
+      created_at: madeAt,
+      deleted_at: null,
+    });
+    assert.deepEqual(await syncAccount(database, { fetchPage: pagesFor(server, userB), sendChange: changes.call }, userB), { ok: true });
+    assert.deepEqual(sent(changes.requests), ["add sheep", "add sheep", "add sheep_matings"]);
+    assert.deepEqual(await phoneRows(database, "sheep_matings"), await serverRows(server, "sheep_matings"), "the phone has the server's row");
+
+    // The birth: the mating is lambed, and the lamb names its parents.
+    await changeRow(database, "sheep_matings", { id: mating }, { status: "lambed", lambed_on: "2026-12-10", stillborn_count: 1 });
+    await addRow(database, "sheep", animal(farmId, lamb, { tag_number: "0302", birth_date: "2026-12-10", dam_id: awa, sire_id: samba }));
+    assert.deepEqual(await syncAccount(database, { fetchPage: pagesFor(server, userB), sendChange: changes.call }, userB), { ok: true });
+    assert.deepEqual(sent(changes.requests).slice(3), ["add sheep", "change sheep_matings"]);
+    const [onServer] = await serverRows(server, "sheep_matings");
+    assert.deepEqual([onServer.status, onServer.lambed_on, onServer.stillborn_count], ["lambed", "2026-12-10", 1]);
+    const [theLamb] = await serverRows(server, "sheep", `id = '${lamb}'`);
+    assert.deepEqual([theLamb.dam_id, theLamb.sire_id, theLamb.birth_date], [awa, samba, "2026-12-10"]);
+
+    // A mating whose ewe is the ram: the server says no, the phone keeps it refused.
+    const wrong = "6a7e0000-0000-4000-8000-0000000000c2";
+    await addRow(database, "sheep_matings", {
+      id: wrong,
+      farm_id: farmId,
+      ewe_id: samba,
+      ram_id: null,
+      mated_on: "2026-07-15",
+      expected_lambing_on: "2026-12-12",
+      status: "mated",
+      lambed_on: null,
+      stillborn_count: 0,
+      notes: null,
+      created_at: madeAt,
+      deleted_at: null,
+    });
+    assert.deepEqual(await pushChanges(database, changes.call, userB), { ok: true });
+    const refused = await database.first("select local_state, local_error from sheep_matings where id = ?", [wrong]);
+    assert.equal(refused.local_state, "refused");
+    assert.equal(JSON.parse(refused.local_error).code, "23514", "the check of the server");
     await server.close();
   });
 });
