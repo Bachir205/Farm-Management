@@ -115,6 +115,10 @@ export const addFeedItem = (server, userId, farmId, values) => addRowElsewhere(s
 export const addFeedMovement = (server, userId, farmId, feedItemId, values) =>
   addRowElsewhere(server, userId, "feed_movements", { kind: "usage", ...values, farm_id: farmId, feed_item_id: feedItemId });
 
+// A health event of an animal: a vaccination unless said otherwise, entered by one of the farm's people.
+export const addHealthRecord = (server, userId, farmId, sheepId, values) =>
+  addRowElsewhere(server, userId, "sheep_health_records", { kind: "vaccination", title: "PPR", ...values, farm_id: farmId, sheep_id: sheepId });
+
 // What a purchase cost, which only the owner of the farm may write.
 export const setFeedCost = (server, ownerId, farmId, movementId, totalCost) =>
   addRowElsewhere(server, ownerId, "feed_purchase_costs", { total_cost: totalCost, farm_id: farmId, movement_id: movementId }, "movement_id");

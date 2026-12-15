@@ -152,6 +152,26 @@ export const syncedTables = {
     creatable: ["movement_id", "farm_id", "total_cost", "deleted_at"],
     changeable: ["total_cost", "deleted_at"],
   },
+  sheep_health_records: {
+    columns: [
+      "id",
+      "farm_id",
+      "sheep_id",
+      "kind",
+      "title",
+      "recorded_on",
+      "next_due_on",
+      "withdrawal_until",
+      "notes",
+      "created_at",
+      "updated_at",
+      "deleted_at",
+    ],
+    key: ["id"],
+    creatable: ["id", "farm_id", "sheep_id", "kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "notes", "deleted_at"],
+    // An event noted by mistake is corrected or removed. It stays with its animal.
+    changeable: ["kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "notes", "deleted_at"],
+  },
 } as const satisfies Record<string, SyncedTable>;
 
 export type SyncedTableName = keyof typeof syncedTables;
@@ -166,6 +186,7 @@ export const pushedTables: readonly SyncedTableName[] = [
   "sheep",
   "sheep_weight_records",
   "sheep_prices",
+  "sheep_health_records",
   "feed_items",
   "feed_movements",
   "feed_purchase_costs",
@@ -209,6 +230,7 @@ export const farmFeeds: readonly FarmFeed[] = [
   { table: "feed_items", scopeColumn: "farm_id", orderedBy: "id" },
   { table: "feed_movements", scopeColumn: "farm_id", orderedBy: "id" },
   { table: "feed_purchase_costs", scopeColumn: "farm_id", orderedBy: "movement_id", ownerOnly: true },
+  { table: "sheep_health_records", scopeColumn: "farm_id", orderedBy: "id" },
 ];
 
 // The feeds of a farm for someone who is its owner, or a worker in it. Whoever

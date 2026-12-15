@@ -57,6 +57,7 @@ export const mirroredTables = [
   "feed_items",
   "feed_movements",
   "feed_purchase_costs",
+  "sheep_health_records",
 ] as const;
 
 export const localSchema: readonly string[] = [
@@ -254,5 +255,34 @@ export const localSchema: readonly string[] = [
     local_changes text
   ) strict;
   create index feed_purchase_costs_waiting_idx on feed_purchase_costs (local_state) where local_state <> 'synced';
+  `,
+
+  // Version 6: the health of the animals. One row per event: a vaccination, a
+  // treatment, a deworming or a visit of the vet, with the day it was done,
+  // the day the next one is due, and the day until which the animal must not
+  // be sold after a treatment (the withdrawal period). The kind is the
+  // server's word, kept as the server writes it.
+  `
+  create table sheep_health_records (
+    id text primary key not null,
+    farm_id text not null,
+    sheep_id text not null,
+    kind text not null,
+    title text not null,
+    recorded_on text not null,
+    next_due_on text,
+    withdrawal_until text,
+    notes text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index sheep_health_records_sheep_idx on sheep_health_records (sheep_id, recorded_on);
+  create index sheep_health_records_farm_due_idx on sheep_health_records (farm_id, next_due_on);
+  create index sheep_health_records_waiting_idx on sheep_health_records (local_state) where local_state <> 'synced';
   `,
 ];
