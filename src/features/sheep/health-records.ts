@@ -1,0 +1,381 @@
+// The health of an animal as the screens show it, read from the phone's own
+// database, and what a person enters about it there: a vaccination, a
+// treatment, a deworming or a visit of the vet, each with its day, the day the
+// next one is due, and the day until which the animal must not be sold. Like
+// every "...-records.ts" file, this one is run by the tests in Node on a real
+// SQLite: it imports types with "import type", and values from files named by
+// their path with the ".ts" at the end.
+import type { LocalDatabase } from "@/lib/db/local-database";
+
+import { dayFromParts, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
+import { belongsTo } from "../../lib/db/account.ts";
+import { addRow, changeRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
+import { isMadeHere } from "../../lib/sync/rows.ts";
+import { syncedTables } from "../../lib/sync/tables.ts";
+
+// The tables the health of an animal depends on: read them again when one changes.
+export const healthTables = ["sheep", "sheep_health_records"] as const;
+
+export type HealthKind = "vaccination" | "treatment" | "deworming" | "vet_visit";
+export const healthKinds: readonly HealthKind[] = ["vaccination", "treatment", "deworming", "vet_visit"];
+
+// The limits the form holds to. The server has the same rules.
+export const longestHealthTitle = 80;
+export const longestHealthNotes = 1000;
+// A vaccination or a deworming due within this many days is said to be due.
+export const dueSoonDays = 7;
+
+// Why the server would not take what this phone said of an event.
+export type RefusedHealth = {
+  // The server never had this event: giving it up takes it off the phone.
+  isNew: boolean;
+  // The event is removed on this phone, and the server keeps it.
+  removal: boolean;
+};
+
+export type HealthRecord = {
+  id: string;
+  sheepId: string;
+  kind: HealthKind;
+  title: string;
+  // The day it was done, in the server's words ("2026-12-14").
+  day: string;
+  // The day the next one is due, for a vaccination or a deworming the farm plans again.
+  nextDueOn: string | null;
+  // Until when the animal must not be sold, after a treatment.
+  withdrawalUntil: string | null;
+  notes: string | null;
+  // Set when the server refused what this phone said of this event.
+  refused: RefusedHealth | null;
+};
+
+type HealthRow = {
+  id: string;
+  sheep_id: string;
+  kind: string;
+  title: string;
+  recorded_on: string;
+  next_due_on: string | null;
+  withdrawal_until: string | null;
+  notes: string | null;
+  updated_at: string | null;
+  deleted_at: string | null;
+  local_state: string;
+};
+
+const healthColumns = "id, sheep_id, kind, title, recorded_on, next_due_on, withdrawal_until, notes, updated_at, deleted_at, local_state";
+
+const recordOf = (row: HealthRow): HealthRecord => ({
+  id: row.id,
+  sheepId: row.sheep_id,
+  kind: row.kind as HealthKind,
+  title: row.title,
+  day: row.recorded_on,
+  nextDueOn: row.next_due_on,
+  withdrawalUntil: row.withdrawal_until,
+  notes: row.notes,
+  refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.sheep_health_records, row), removal: row.deleted_at !== null } : null,
+});
+
+// The health events of an animal, the latest first. An event noted on this
+// phone is there at once, before the server knows. One that was removed is
+// gone, unless the server refused its removal: it is then still the animal's,
+// and waits for someone.
+export async function readHealth(database: LocalDatabase, farmId: string, sheepId: string): Promise<HealthRecord[]> {
+  const rows = await database.all<HealthRow>(
+    `select ${healthColumns} from sheep_health_records
+     where sheep_id = ? and farm_id = ? and (deleted_at is null or local_state = 'refused')
+     order by recorded_on desc, created_at desc, id desc`,
+    [sheepId, farmId],
+  );
+  return rows.map(recordOf);
+}
+
+// One event, for the form that corrects it. Null when the farm has no such event.
+export async function readHealthEntry(database: LocalDatabase, farmId: string, recordId: string): Promise<HealthRecord | null> {
+  const row = await database.first<HealthRow>(`select ${healthColumns} from sheep_health_records where id = ? and farm_id = ? and deleted_at is null`, [
+    recordId,
+    farmId,
+  ]);
+  return row ? recordOf(row) : null;
+}
+
+// --- What the events say of the animal ---------------------------------------------------------
+
+// The events that count: not those the server refused as removed, which are shown to be dealt with.
+const standing = (records: readonly HealthRecord[]) => records.filter((record) => !record.refused?.removal);
+
+export type Withdrawal = {
+  // Until when the animal must not be sold.
+  until: string;
+  // The treatment that says so: its day and its title.
+  day: string;
+  title: string;
+};
+
+// The withdrawal period the animal is in on `today`: the one that ends last,
+// with the treatment it comes from. Null when it may be sold.
+export function withdrawalOf(records: readonly HealthRecord[], today: string): Withdrawal | null {
+  let found: Withdrawal | null = null;
+  for (const record of standing(records)) {
+    // Days written this way compare as texts.
+    if (record.withdrawalUntil !== null && record.withdrawalUntil >= today && (found === null || record.withdrawalUntil > found.until)) {
+      found = { until: record.withdrawalUntil, day: record.day, title: record.title };
+    }
+  }
+  return found;
+}
+
+// Events of the same vaccine or product are one line of care: the latest of
+// them says when the next is due. "Sheep pox" and "sheep pox " are the same.
+const careKey = (record: Pick<HealthRecord, "kind" | "title">) => `${record.kind}\n${record.title.trim().toLowerCase()}`;
+
+// The latest event of each vaccine or product, the latest first. Only the
+// kinds that come again have a next due day that matters.
+export function latestOfEachCare(records: readonly HealthRecord[]): HealthRecord[] {
+  const seen = new Set<string>();
+  const latest: HealthRecord[] = [];
+  for (const record of [...standing(records)].sort((first, second) => second.day.localeCompare(first.day))) {
+    const key = careKey(record);
+    if (!seen.has(key)) {
+      seen.add(key);
+      latest.push(record);
+    }
+  }
+  return latest;
+}
+
+export type DueStatus = "overdue" | "dueSoon" | "upToDate";
+
+export type Due = {
+  record: HealthRecord;
+  day: string;
+  // Days from today to the due day: under zero when it has passed.
+  daysLeft: number;
+  status: DueStatus;
+};
+
+const dueOf = (record: HealthRecord, today: string): Due | null => {
+  if (record.nextDueOn === null) {
+    return null;
+  }
+  // Both are days the server wrote: the count is never null.
+  const daysLeft = daysBetween(today, record.nextDueOn) ?? 0;
+  return { record, day: record.nextDueOn, daysLeft, status: daysLeft < 0 ? "overdue" : daysLeft <= dueSoonDays ? "dueSoon" : "upToDate" };
+};
+
+// What is due for this event's vaccine or product, when this event is the
+// latest of them and plans a next one. Null for the others: an older event
+// of a vaccine given again since has nothing due any more.
+export function dueStatusOf(record: HealthRecord, records: readonly HealthRecord[], today: string): Due | null {
+  const latest = latestOfEachCare(records).find((candidate) => careKey(candidate) === careKey(record));
+  return latest?.id === record.id ? dueOf(record, today) : null;
+}
+
+// The next thing due for the animal: the soonest next due day among the
+// latest events of each vaccine or product, overdue ones first. Null when
+// nothing is planned.
+export function nextDueOf(records: readonly HealthRecord[], today: string): Due | null {
+  let soonest: Due | null = null;
+  for (const record of latestOfEachCare(records)) {
+    const due = dueOf(record, today);
+    if (due && (soonest === null || due.day < soonest.day)) {
+      soonest = due;
+    }
+  }
+  return soonest;
+}
+
+// What the list of the flock says of an animal's health, when there is
+// something to say: a withdrawal period, which comes first, or a vaccination
+// or a deworming due within a week or overdue.
+export type HealthFlag = { kind: "withdrawal"; until: string } | { kind: "due"; care: HealthKind; day: string; daysLeft: number };
+
+export function healthFlagOf(records: readonly HealthRecord[], today: string): HealthFlag | null {
+  const withdrawal = withdrawalOf(records, today);
+  if (withdrawal) {
+    return { kind: "withdrawal", until: withdrawal.until };
+  }
+  const due = nextDueOf(records, today);
+  return due && due.status !== "upToDate" ? { kind: "due", care: due.record.kind, day: due.day, daysLeft: due.daysLeft } : null;
+}
+
+// The flags of every animal of the flock that has one, by the animal's id, in
+// one reading: the list shows them beside the animals. A plain object, not a
+// Map: a reading is compared with the one before as JSON (see useLocalQuery).
+export async function readHealthFlags(database: LocalDatabase, farmId: string, today: string): Promise<Record<string, HealthFlag>> {
+  const rows = await database.all<HealthRow>(
+    `select ${healthColumns} from sheep_health_records
+     where farm_id = ? and deleted_at is null and (next_due_on is not null or withdrawal_until >= ?)
+     order by sheep_id, recorded_on desc`,
+    [farmId, today],
+  );
+  const bySheep = new Map<string, HealthRecord[]>();
+  for (const row of rows) {
+    const records = bySheep.get(row.sheep_id) ?? [];
+    records.push(recordOf(row));
+    bySheep.set(row.sheep_id, records);
+  }
+  const flags: Record<string, HealthFlag> = {};
+  for (const [sheepId, records] of bySheep) {
+    const flag = healthFlagOf(records, today);
+    if (flag) {
+      flags[sheepId] = flag;
+    }
+  }
+  return flags;
+}
+
+// The three parts of the health section: the vaccines, the treatments with
+// the dewormings, and the visits of the vet.
+export type HealthGroup = "vaccines" | "treatments" | "vetVisits";
+export const groupOf = (kind: HealthKind): HealthGroup => (kind === "vaccination" ? "vaccines" : kind === "vet_visit" ? "vetVisits" : "treatments");
+
+export function groupHealth(records: readonly HealthRecord[]): Record<HealthGroup, HealthRecord[]> {
+  const groups: Record<HealthGroup, HealthRecord[]> = { vaccines: [], treatments: [], vetVisits: [] };
+  for (const record of records) {
+    groups[groupOf(record.kind)].push(record);
+  }
+  return groups;
+}
+
+// --- What a person enters ----------------------------------------------------------------------
+
+// dayBeforeBirth  the day of the event is before the birth of the animal
+// notHere         the phone's database is no longer this person's, they are no
+//                 longer in this farm, or the phone has no such animal or event
+export type HealthResult = { ok: true } | { ok: false; error: "dayBeforeBirth" | "notHere" };
+
+export type HealthEntry = {
+  kind: HealthKind;
+  title: string;
+  // In the server's words ("2026-12-14"), see dayFromParts.
+  day: string;
+  nextDueOn: string | null;
+  withdrawalUntil: string | null;
+  notes: string | null;
+};
+
+const isDay = (day: string) => dayFromParts(partsOfDay(day)) === day;
+
+// Throws for what the screen checks first.
+function checked(entry: HealthEntry) {
+  if (!healthKinds.includes(entry.kind)) {
+    throw new Error("The kind of a health event is one of the four the app knows.");
+  }
+  const title = entry.title.trim();
+  if (title.length === 0 || title.length > longestHealthTitle) {
+    throw new Error(`A health event has a title of 1 to ${longestHealthTitle} characters.`);
+  }
+  if (!isDay(entry.day)) {
+    throw new Error("The day is not a day of the calendar, written as the server writes one.");
+  }
+  for (const later of [entry.nextDueOn, entry.withdrawalUntil]) {
+    // Days written this way compare as texts.
+    if (later !== null && (!isDay(later) || later < entry.day)) {
+      throw new Error("A next due day or a withdrawal day is a day of the calendar, not before the day of the event.");
+    }
+  }
+  if (entry.notes !== null && entry.notes.length > longestHealthNotes) {
+    throw new Error(`Notes have at most ${longestHealthNotes} characters.`);
+  }
+}
+
+const valuesOf = (entry: HealthEntry) => ({
+  kind: entry.kind,
+  title: entry.title.trim(),
+  recorded_on: entry.day,
+  next_due_on: entry.nextDueOn,
+  withdrawal_until: entry.withdrawalUntil,
+  notes: entry.notes === null || entry.notes.trim() === "" ? null : entry.notes.trim(),
+});
+
+export type NewHealth = HealthEntry & {
+  // Made on the phone, see newId.
+  id: string;
+  farmId: string;
+  sheepId: string;
+  // Who notes it: nothing is written when the phone is no longer theirs.
+  userId: string;
+  // The moment by the phone's clock.
+  at?: string;
+};
+
+// Records a health event for an animal, on the phone: it shows at once, with
+// or without a connection, and the sync sends it when it can.
+export async function recordHealth(database: LocalDatabase, event: NewHealth): Promise<HealthResult> {
+  checked(event);
+  const at = event.at ?? new Date().toISOString();
+
+  return database.inOneTransaction(async (transaction): Promise<HealthResult> => {
+    const stillTheirs =
+      (await belongsTo(transaction, event.userId)) &&
+      (await transaction.first("select 1 as member from farm_members where farm_id = ? and user_id = ? and deleted_at is null", [
+        event.farmId,
+        event.userId,
+      ])) !== null;
+    if (!stillTheirs) {
+      return { ok: false, error: "notHere" };
+    }
+    const animal = await transaction.first<{ birth_date: string | null }>("select birth_date from sheep where id = ? and farm_id = ? and deleted_at is null", [
+      event.sheepId,
+      event.farmId,
+    ]);
+    if (!animal) {
+      return { ok: false, error: "notHere" };
+    }
+    if (animal.birth_date !== null && event.day < animal.birth_date) {
+      return { ok: false, error: "dayBeforeBirth" };
+    }
+    await addRow(transaction, "sheep_health_records", {
+      id: event.id,
+      farm_id: event.farmId,
+      sheep_id: event.sheepId,
+      ...valuesOf(event),
+      created_at: at,
+      deleted_at: null,
+    });
+    return { ok: true };
+  });
+}
+
+// Corrects an event that was recorded. One the server refused gets another
+// try with its new values.
+export async function correctHealth(database: LocalDatabase, farmId: string, recordId: string, entry: HealthEntry): Promise<HealthResult> {
+  checked(entry);
+
+  return database.inOneTransaction(async (transaction): Promise<HealthResult> => {
+    const found = await transaction.first<{ birth_date: string | null }>(
+      `select s.birth_date from sheep_health_records h join sheep s on s.id = h.sheep_id
+       where h.id = ? and h.farm_id = ? and h.deleted_at is null`,
+      [recordId, farmId],
+    );
+    if (!found) {
+      return { ok: false, error: "notHere" };
+    }
+    if (found.birth_date !== null && entry.day < found.birth_date) {
+      return { ok: false, error: "dayBeforeBirth" };
+    }
+    return (await changeRowIn(transaction, "sheep_health_records", { id: recordId }, valuesOf(entry))) ? { ok: true } : { ok: false, error: "notHere" };
+  });
+}
+
+// Removes an event that was recorded by mistake. It leaves the animal on this
+// phone at once, and on the others when the sync has sent it: the server
+// keeps the row, marked as deleted.
+export async function removeHealth(
+  database: LocalDatabase,
+  farmId: string,
+  recordId: string,
+  // The moment by the phone's clock.
+  at: string = new Date().toISOString(),
+): Promise<HealthResult> {
+  if ((await database.first("select 1 as found from sheep_health_records where id = ? and farm_id = ? and deleted_at is null", [recordId, farmId])) === null) {
+    return { ok: false, error: "notHere" };
+  }
+  return (await changeRow(database, "sheep_health_records", { id: recordId }, { deleted_at: at })) ? { ok: true } : { ok: false, error: "notHere" };
+}
+
+// Gives up what the server has not accepted about an event: it is again as
+// the server has it, and one the server never had leaves the phone.
+export const undoHealthChange = (database: LocalDatabase, recordId: string) => dropChanges(database, "sheep_health_records", { id: recordId });
