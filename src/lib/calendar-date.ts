@@ -58,6 +58,19 @@ export function daysBetween(from: string, to: string): number | null {
   return Math.round((Date.UTC(secondYear, secondMonth - 1, secondDay) - Date.UTC(firstYear, firstMonth - 1, firstDay)) / 86400000);
 }
 
+// The day that is `days` after `day` (before it for a negative number), in
+// the server's words. Null when `day` is not a day written as the server
+// writes one.
+export function dayAfter(day: string, days: number): string | null {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!parts) {
+    return null;
+  }
+  const [year, month, dayOfMonth] = parts.slice(1).map(Number);
+  const moved = new Date(Date.UTC(year, month - 1, dayOfMonth + days));
+  return `${moved.getUTCFullYear()}-${twoDigits(moved.getUTCMonth() + 1)}-${twoDigits(moved.getUTCDate())}`;
+}
+
 export type Age = {
   // Whole years, and the whole months after them.
   years: number;

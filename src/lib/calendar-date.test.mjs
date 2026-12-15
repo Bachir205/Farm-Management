@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { ageOn, dayFromParts, dayOf, daysBetween, emptyDate, isEmptyDate, partsOfDay } from "./calendar-date.ts";
+import { ageOn, dayAfter, dayFromParts, dayOf, daysBetween, emptyDate, isEmptyDate, partsOfDay } from "./calendar-date.ts";
 
 const typed = (day, month, year) => ({ day, month, year });
 
@@ -93,6 +93,29 @@ describe("the days between two days", () => {
     assert.equal(daysBetween("yesterday", "2026-12-14"), null);
     assert.equal(daysBetween("2026-12-14", ""), null);
     assert.equal(daysBetween("2026-12-1", "2026-12-14"), null);
+  });
+});
+
+describe("the day some days after a day", () => {
+  test("is counted on the calendar, across the months and the years, forward and back", () => {
+    assert.equal(dayAfter("2026-12-15", 0), "2026-12-15");
+    assert.equal(dayAfter("2026-12-15", 9), "2026-12-24");
+    assert.equal(dayAfter("2026-12-15", 17), "2027-01-01");
+    assert.equal(dayAfter("2026-12-15", 60), "2027-02-13");
+    assert.equal(dayAfter("2026-03-01", -1), "2026-02-28");
+    assert.equal(dayAfter("2024-03-01", -1), "2024-02-29");
+    assert.equal(dayAfter("2026-12-15", -29), "2026-11-16");
+  });
+
+  test("agrees with the days between two days", () => {
+    for (const days of [-400, -31, -1, 0, 1, 28, 365, 1000]) {
+      assert.equal(daysBetween("2026-12-15", dayAfter("2026-12-15", days)), days);
+    }
+  });
+
+  test("is not counted from what is not a day", () => {
+    assert.equal(dayAfter("yesterday", 1), null);
+    assert.equal(dayAfter("", 1), null);
   });
 });
 
