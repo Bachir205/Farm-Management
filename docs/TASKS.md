@@ -16,7 +16,7 @@ When a screen is built, link it where the app already announces it: its action i
 - [x] Create the Expo project in this folder (TypeScript, Expo Router, NativeWind), `.env.example`
 - [x] ESLint and typecheck (`npm run lint`, `npm run typecheck`)
 - [x] Prettier, and a test runner for the app code so `npm test` runs it with the migration checks. `npm run format` writes the code the way Prettier does and `npm run format:check` says whether it is written so: lines of 160 characters at most, double quotes, semicolons, a comma after the last item of a list, and the `>` of a tag on the line of its last attribute. That is how the code was already written: the width is the one that changed the fewest lines, which was measured from 100 to 300. What a tool writes is left alone (the database types, the migrations, the mockups, `app.json`, the assets). `npm test` runs the checks of the server's schema, then Node's own test runner on every `src/**/*.test.mjs`
-- [ ] Choose the final app name ("Farm Management" is a working name), then the icon and splash image
+- [x] Choose the final app name ("Farm Management"), then the icon and splash image (custom green and gold emblem in `assets/images/`, adaptive background `#23452C`, splash width `200`, placeholder `ios.icon` removed)
 
 ### Backend
 

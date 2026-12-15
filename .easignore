@@ -1,0 +1,39 @@
+# Dependencies and generated outputs
+node_modules/
+.git/
+.expo/
+dist/
+web-build/
+coverage/
+/android
+/ios
+.kotlin/
+*.tsbuildinfo
+*.log
+*.apk
+*.aab
+*.ipa
+
+# Secrets and local credentials (injected via EAS environment variables)
+.env
+.env.*
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+*-firebase-adminsdk-*.json
+*.jks
+*.keystore
+*.p8
+*.p12
+*.pem
+*.key
+*.mobileprovision
+
+# Local tools, docs, scratch folders, and database tests
+.scratch-*/
+/.*/
+/*.md
+!/README.md
+skills-lock.json
+docs/
+supabase/
