@@ -1,4 +1,4 @@
-export { ActionBar } from "./action-bar";
+export { ActionBar, type ActionBarProps } from "./action-bar";
 export { AppText, type AppTextProps } from "./app-text";
 export { Badge, type BadgeProps } from "./badge";
 export { Banner, type BannerProps } from "./banner";

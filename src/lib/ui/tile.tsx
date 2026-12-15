@@ -13,6 +13,7 @@ const statusStyles = {
   neutral: { color: "muted", iconColor: colors["ink-2"] },
   ok: { color: "primary", iconColor: colors.primary },
   warn: { color: "warn", iconColor: colors.warn },
+  danger: { color: "danger", iconColor: colors.danger },
 } as const;
 
 export type TileProps = {
@@ -22,7 +23,7 @@ export type TileProps = {
   title: string;
   // One short line under the title: what there is to know before opening.
   status?: string;
-  // Give an icon with "ok" and "warn": a status is never the colour alone.
+  // Give an icon with "ok", "warn" and "danger": a status is never the colour alone.
   statusTone?: keyof typeof statusStyles;
   statusIcon?: IconName;
   // Without onPress the tile is dimmed and cannot be pressed: its screen does not exist yet.
