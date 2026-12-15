@@ -1,13 +1,13 @@
 # Dependencies and generated outputs
-node_modules/
-.git/
-.expo/
-dist/
-web-build/
-coverage/
+/node_modules/
+/.git/
+/.expo/
+/dist/
+/web-build/
+/coverage/
 /android
 /ios
-.kotlin/
+/.kotlin/
 *.tsbuildinfo
 *.log
 *.apk
@@ -30,10 +30,10 @@ GoogleService-Info.plist
 *.mobileprovision
 
 # Local tools, docs, scratch folders, and database tests
-.scratch-*/
+/.scratch-*/
 /.*/
 /*.md
 !/README.md
-skills-lock.json
-docs/
-supabase/
+/skills-lock.json
+/docs/
+/supabase/
