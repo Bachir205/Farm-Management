@@ -126,6 +126,155 @@ export type Database = {
         }
         Relationships: []
       }
+      feed_items: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          farm_id: string
+          id: string
+          low_stock_days: number
+          name: string
+          notes: string | null
+          species: string | null
+          unit: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id: string
+          id?: string
+          low_stock_days?: number
+          name: string
+          notes?: string | null
+          species?: string | null
+          unit: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id?: string
+          id?: string
+          low_stock_days?: number
+          name?: string
+          notes?: string | null
+          species?: string | null
+          unit?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "feed_items_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      feed_movements: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          farm_id: string
+          feed_item_id: string
+          id: string
+          kind: string
+          notes: string | null
+          quantity: number
+          recorded_on: string
+          species: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id: string
+          feed_item_id: string
+          id?: string
+          kind: string
+          notes?: string | null
+          quantity: number
+          recorded_on?: string
+          species?: string | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id?: string
+          feed_item_id?: string
+          id?: string
+          kind?: string
+          notes?: string | null
+          quantity?: number
+          recorded_on?: string
+          species?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "feed_movements_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "feed_movements_item_fkey"
+            columns: ["feed_item_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "feed_items"
+            referencedColumns: ["id", "farm_id"]
+          },
+        ]
+      }
+      feed_purchase_costs: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          farm_id: string
+          movement_id: string
+          total_cost: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id: string
+          movement_id: string
+          total_cost: number
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id?: string
+          movement_id?: string
+          total_cost?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "feed_purchase_costs_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "feed_purchase_costs_movement_fkey"
+            columns: ["movement_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "feed_movements"
+            referencedColumns: ["id", "farm_id"]
+          },
+        ]
+      }
       sheep: {
         Row: {
           birth_date: string | null
