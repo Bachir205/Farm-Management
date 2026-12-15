@@ -166,6 +166,10 @@ export const fr: Translations = {
       codePlaceholder: "A1B2C 3D4E5",
       button: "Rejoindre avec ce code",
     },
+    removed: {
+      title: "Vous ne faites plus partie de la ferme où vous travailliez",
+      text: "Son propriétaire a retiré votre accès : la ferme n'est plus sur ce téléphone. Pour y revenir, demandez-lui un nouveau code. Vous pouvez aussi créer votre propre ferme.",
+    },
     signedInAs: "Connecté avec",
     checking: "Un instant…",
     notChecked: {

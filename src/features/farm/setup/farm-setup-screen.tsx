@@ -30,10 +30,11 @@ type NameProblem = "nameRequired";
 type CodeProblem = "codeRequired" | "codeTooShort" | "invalidCode";
 type RequestProblem = "offline" | "unknown";
 
-// Where someone who is signed in and has no farm yet arrives: they create
-// their farm, or join one with the code its owner gave them. Creating needs
-// no connection once the server has said that this account has no farm:
-// joining always does.
+// Where someone who is signed in and has no farm arrives: they create their
+// farm, or join one with the code its owner gave them. Creating needs no
+// connection once the server has said that this account has no farm: joining
+// always does. Someone who is here because the owner of their farm took them
+// out of it is told so first.
 export function FarmSetupScreen() {
   const { status } = useFarm();
 
@@ -90,7 +91,7 @@ function NotChecked() {
 
 function SetupForms() {
   const { t } = useTranslation("farmSetup");
-  const { createFarm, joinFarm } = useFarm();
+  const { createFarm, joinFarm, wasRemoved } = useFarm();
 
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
@@ -150,6 +151,8 @@ function SetupForms() {
       <ScreenHeader eyebrow={t("welcome")} title={t("title")} />
       <SyncBanner offlineText={t("offlineHint")} />
       <FormScrollView contentContainerClassName="gap-3 px-5 pb-8 pt-1.5">
+        {/* Someone who had a farm yesterday is told why this screen is back, before being offered to start again. */}
+        {wasRemoved ? <Banner tone="neutral" icon="info" title={t("removed.title")} text={t("removed.text")} /> : null}
         {/* Each card is a form of its own: with the keyboard open, the field being typed in and the button of its card stay in view. */}
         <AboveKeyboard>
           <Card className="gap-3">

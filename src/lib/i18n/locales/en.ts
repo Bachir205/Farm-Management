@@ -165,6 +165,11 @@ export const en = {
       codePlaceholder: "A1B2C 3D4E5",
       button: "Join with this code",
     },
+    // Said first to someone whose farm was taken from them: the owner ended their membership.
+    removed: {
+      title: "You are no longer in the farm you worked on",
+      text: "Its owner removed your access, so the farm is no longer on this phone. To come back, ask the owner for a new code. You can also create a farm of your own.",
+    },
     signedInAs: "Signed in as",
     checking: "One moment…",
     notChecked: {
