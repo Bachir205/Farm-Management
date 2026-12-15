@@ -432,6 +432,18 @@ export const en = {
         notSaved: "The server did not accept this weight.",
         removal: "The server did not accept that this weight was removed.",
       },
+      // Many animals weighed one after the other on the same day. "Dec 9 · 12 of 48 weighed".
+      session: {
+        title: "Weighing",
+        progress_one: "{{date}} · {{count}} of {{total}} weighed",
+        progress_other: "{{date}} · {{count}} of {{total}} weighed",
+        saveNext: "Save and next animal",
+        // At the end of the row of an animal that is done, before its weight of the day.
+        done: "Weighed",
+        empty: { title: "No animal to weigh", text: "The flock has no animal yet. Enter one first." },
+        // The list to pick one animal from, for one weight.
+        pickTitle: "Weigh an animal",
+      },
       gone: {
         title: "Weight not found",
         text: "It may have been removed on another phone.",

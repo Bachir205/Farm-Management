@@ -411,6 +411,15 @@ export const fr: Translations = {
         notSaved: "Le serveur n'a pas accepté cette pesée.",
         removal: "Le serveur n'a pas accepté la suppression de cette pesée.",
       },
+      session: {
+        title: "Pesée",
+        progress_one: "{{date}} · {{count}} pesé sur {{total}}",
+        progress_other: "{{date}} · {{count}} pesés sur {{total}}",
+        saveNext: "Enregistrer et suivant",
+        done: "Pesé",
+        empty: { title: "Aucun animal à peser", text: "Le troupeau n'a pas encore d'animal. Saisissez-en un d'abord." },
+        pickTitle: "Peser un animal",
+      },
       gone: {
         title: "Pesée introuvable",
         text: "Elle a peut-être été supprimée sur un autre téléphone.",
