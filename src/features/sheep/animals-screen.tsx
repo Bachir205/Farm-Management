@@ -1,7 +1,7 @@
 import { useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FlatList, KeyboardAvoidingView, RefreshControl, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, RefreshControl, ScrollView, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
 import { RefusedChanges } from "@/features/farm/refused-changes";
@@ -12,17 +12,41 @@ import { dayOf } from "@/lib/calendar-date";
 import { formatNumber } from "@/lib/i18n/format";
 import { useCloseAboveWhenChanged, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { AppText, Button, Chip, EmptyState, FilterChips, Icon, IconButton, Row, Screen, ScreenHeader, TextField, Thumb } from "@/lib/ui";
+import {
+  ActionBar,
+  AppText,
+  Button,
+  Chip,
+  EmptyState,
+  FilterChips,
+  Icon,
+  IconButton,
+  Row,
+  Screen,
+  ScreenHeader,
+  Tabs,
+  TextField,
+  Thumb,
+  type ChipProps,
+} from "@/lib/ui";
 
+import type { Mating } from "./breeding-records";
 import type { HealthFlag } from "./health-records";
 import { RefusedAnimal, RemoveQuestion } from "./refused-animal";
+import { BreedingSection } from "./sheep-breeding";
 import { useHealthChips } from "./sheep-health";
 import { useHealthFlags } from "./use-health";
 import { countFlock, searchFlock, type FlockAnimal, type FlockFilter } from "./sheep-records";
 import { useLeftWords, useStageWords } from "./sheep-words";
+import { useMatings, usePregnantEwes } from "./use-breeding";
 import { useFlock } from "./use-flock";
 
-const filters: readonly FlockFilter[] = ["all", "ewes", "rams", "lambs", "gone"];
+const filters: readonly FlockFilter[] = ["all", "ewes", "rams", "lambs", "pregnant", "gone"];
+
+// The sections of the tab, under the species switcher. The weighing is a
+// session of its own, one animal after the other: its tab opens it above the
+// list, which is found again on the way back.
+type Section = "list" | "breeding" | "weighing";
 
 // The space between two animals of the list.
 function BetweenRows() {
@@ -31,8 +55,9 @@ function BetweenRows() {
 
 // The Animals tab: the flock of the farm, read from the phone's own database.
 // An animal is found by its tag number or its name, or within its group, and a
-// press on it opens its profile. The sections for the whole flock (breeding,
-// weighing) join it when they are built.
+// press on it opens its profile. Beside the list, the breeding of the herd:
+// the ewes that carry, the lambings to come, and the way to record a mating
+// or a birth.
 export function AnimalsScreen() {
   const { t } = useTranslation("sheep");
   const { t: tTabs } = useTranslation("tabs");
@@ -40,6 +65,7 @@ export function AnimalsScreen() {
   const { syncNow } = useSync();
   const { animals, giveUp } = useFlock();
 
+  const [section, setSection] = useState<Section>("list");
   const [filter, setFilter] = useState<FlockFilter>("all");
   const [typed, setTyped] = useState("");
   const [pulled, setPulled] = useState(false);
@@ -49,6 +75,11 @@ export function AnimalsScreen() {
   const [today, setToday] = useState(() => dayOf(new Date()));
   // What the health of each animal has to say, read beside the flock.
   const healthFlags = useHealthFlags(today);
+  // The ewes that carry, for their group and their chip, and the matings of the herd for its breeding.
+  const pregnant = usePregnantEwes();
+  const breeding = useMatings();
+  // The rows are drawn again when what the health or the breeding says changes, not only when the animals do.
+  const rowsSay = useMemo(() => ({ healthFlags, pregnant }), [healthFlags, pregnant]);
 
   // The app can be opened on another farm of the same person. The tab then
   // starts again on the list of that farm: what was searched, the group that
@@ -57,6 +88,7 @@ export function AnimalsScreen() {
   const [listedFarm, setListedFarm] = useState(farmId);
   if (listedFarm !== farmId) {
     setListedFarm(farmId);
+    setSection("list");
     setFilter("all");
     setTyped("");
     setAsking(null);
@@ -79,10 +111,21 @@ export function AnimalsScreen() {
   // What the server refused waits for someone: it stays in view whatever is searched.
   const refused = flock.filter((animal) => animal.refused);
   const others = flock.filter((animal) => !animal.refused);
-  const found = searchFlock(others, filter, typed, today);
-  const counts = countFlock(flock, today);
+  const found = searchFlock(others, filter, typed, today, pregnant);
+  const counts = countFlock(flock, today, pregnant);
   // A search of the flock that finds nothing says so when the animal is among those that are gone.
-  const foundAmongGone = filter !== "gone" && typed.trim() !== "" && found.length === 0 ? searchFlock(others, "gone", typed, today).length : 0;
+  const foundAmongGone = filter !== "gone" && typed.trim() !== "" && found.length === 0 ? searchFlock(others, "gone", typed, today, pregnant).length : 0;
+
+  const chooseSection = (chosen: Section) => {
+    if (chosen === "weighing") {
+      router.push("/animals/sheep/weighing");
+    } else {
+      setSection(chosen);
+    }
+  };
+  const openProfile = (sheepId: string, tab?: "breeding") =>
+    router.push({ pathname: "/animals/sheep/profile", params: tab ? { id: sheepId, tab } : { id: sheepId } });
+  const recordBirth = (mating: Mating) => router.push({ pathname: "/animals/sheep/birth", params: { ewe: mating.ewe.id, mating: mating.id } });
 
   const showAll = () => {
     setTyped("");
@@ -103,6 +146,46 @@ export function AnimalsScreen() {
   // The flock is the animals that are alive: those that were sold or died have their own group.
   // A line is kept for the count while the phone's database is read, so the title does not move.
   const eyebrow = animals === undefined ? "\u00a0" : flock.length === 0 ? t("none") : t("count", { count: counts.all });
+  const sections = (
+    <Tabs<Section>
+      accessibilityLabel={t("sections.label")}
+      value={section}
+      onChange={chooseSection}
+      tabs={[
+        { value: "list", label: t("sections.list") },
+        { value: "breeding", label: t("sections.breeding") },
+        { value: "weighing", label: t("sections.weighing") },
+      ]}
+    />
+  );
+
+  if (section === "breeding") {
+    return (
+      <Screen>
+        <ScreenHeader eyebrow={eyebrow} title={tTabs("animals")} />
+        <SyncBanner />
+        <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+          <RefusedChanges inAnimals />
+          <SpeciesSwitcher includeAll={false} />
+          {sections}
+          {breeding.matings ? (
+            <BreedingSection
+              matings={breeding.matings}
+              today={today}
+              onOpenEwe={(eweId) => openProfile(eweId, "breeding")}
+              onBirth={recordBirth}
+              onHistory={() => router.push("/animals/breeding")}
+              onGiveUp={(matingId) => void breeding.giveUp(matingId)}
+            />
+          ) : null}
+        </ScrollView>
+        <ActionBar>
+          <Button className="flex-1" icon="plus" label={t("breeding.mating")} onPress={() => router.push("/animals/sheep/mating")} />
+          <Button className="flex-1" variant="soft" icon="plus" label={t("breeding.birth")} onPress={() => router.push("/animals/sheep/birth")} />
+        </ActionBar>
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
@@ -113,8 +196,7 @@ export function AnimalsScreen() {
         <FlatList
           ref={list}
           data={[...refused, ...found]}
-          // The rows are drawn again when what the health says changes, not only when the animals do.
-          extraData={healthFlags}
+          extraData={rowsSay}
           keyExtractor={(animal) => animal.id}
           // The animals in red are the first rows, which the list always has drawn.
           onScrollToIndexFailed={() => undefined}
@@ -128,6 +210,7 @@ export function AnimalsScreen() {
             <View className="gap-3 pb-3">
               <RefusedChanges inAnimals />
               <SpeciesSwitcher includeAll={false} />
+              {sections}
               {flock.length > 0 ? (
                 <>
                   <TextField
@@ -166,7 +249,8 @@ export function AnimalsScreen() {
                 animal={animal}
                 today={today}
                 health={healthFlags?.[animal.id] ?? null}
-                onOpen={() => router.push({ pathname: "/animals/sheep/profile", params: { id: animal.id } })}
+                pregnant={pregnant?.[animal.id] === true}
+                onOpen={() => openProfile(animal.id)}
               />
             ) : asking === animal.id ? (
               <RemoveQuestion animal={animal} onShown={() => showQuestion(index)} onKeep={() => setAsking(null)} onRemove={() => giveUp(animal.id)} />
@@ -210,17 +294,32 @@ export function AnimalsScreen() {
   );
 }
 
+type AnimalProps = {
+  animal: FlockAnimal;
+  today: string;
+  health: HealthFlag | null;
+  pregnant: boolean;
+  onOpen: () => void;
+};
+
 // One animal of the flock: what it is called at its age, how old it is, its
-// last weight, and what its health has to say (it must not be sold yet, a
-// vaccination is due). A press opens its profile.
-function Animal({ animal, today, health, onOpen }: { animal: FlockAnimal; today: string; health: HealthFlag | null; onOpen: () => void }) {
+// last weight, and what its health and its breeding have to say (it must not
+// be sold yet, a vaccination is due, she carries). A press opens its profile.
+function Animal({ animal, today, health, pregnant, onOpen }: AnimalProps) {
   const { t, i18n } = useTranslation("sheep");
   const stageWords = useStageWords();
   const leftWords = useLeftWords();
   const { flagChip } = useHealthChips();
   // An animal that was sold or died says so, with the day, in place of its age and its weight.
   const left = leftWords(animal);
-  const chip = left === null && health ? flagChip(health) : null;
+  const chips: ChipProps[] = [];
+  if (left === null && health) {
+    chips.push(flagChip(health));
+  }
+  // That she carries comes after what the health says, and not at all while she must not be sold.
+  if (left === null && pregnant && health?.kind !== "withdrawal") {
+    chips.push({ tone: "ok", icon: "heart", label: t("breeding.pregnant") });
+  }
 
   return (
     <Row
@@ -231,12 +330,14 @@ function Animal({ animal, today, health, onOpen }: { animal: FlockAnimal; today:
       shortenTitleAtStart
       description={left ?? stageWords(animal, today)}
       trailing={
-        (left !== null || animal.lastWeightKg === null) && chip === null ? undefined : (
+        (left !== null || animal.lastWeightKg === null) && chips.length === 0 ? undefined : (
           <View className="items-end gap-1">
             {left !== null || animal.lastWeightKg === null ? null : (
               <AppText variant="strong">{t("weight", { weight: formatNumber(animal.lastWeightKg, i18n.language) })}</AppText>
             )}
-            {chip ? <Chip {...chip} /> : null}
+            {chips.map((chip) => (
+              <Chip key={chip.label} {...chip} />
+            ))}
           </View>
         )
       }

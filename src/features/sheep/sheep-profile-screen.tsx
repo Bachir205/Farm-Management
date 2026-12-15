@@ -11,14 +11,17 @@ import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { ActionBar, AppText, BackHeader, Badge, Button, Chip, EmptyState, Icon, IconButton, Row, Screen, Tabs, Thumb, type ChipProps } from "@/lib/ui";
 
+import { carryingOf, type Mating } from "./breeding-records";
 import type { Family } from "./family-records";
 import { RefusedAnimal, RemoveQuestion } from "./refused-animal";
+import { BreedingRow, SheepBreeding } from "./sheep-breeding";
 import { SheepDetailsCard } from "./sheep-details-card";
 import { FamilyTree, MatingCard, Offspring, useTieChip } from "./sheep-family";
 import { HealthRow, SheepHealth, WithdrawalBanner } from "./sheep-health";
 import { SheepPicker } from "./sheep-picker";
 import type { SheepProfile, SheepStatus } from "./sheep-records";
 import { titleOf, useLeftWords, useStageWords } from "./sheep-words";
+import { useMatingsOf } from "./use-breeding";
 import { useFamily, useMatingChoices } from "./use-family";
 import { useSheepProfile } from "./use-flock";
 import { useSheepHealth } from "./use-health";
@@ -31,19 +34,19 @@ const statusChips: Record<SheepStatus, Pick<ChipProps, "tone" | "icon">> = {
   dead: { tone: "neutral", icon: "minus-circle" },
 };
 
-// The sections of a profile. The overview, the health and the family are
-// built: breeding is named from the start, dimmed, and can be chosen once its
-// feature exists.
+// The sections of a profile: the overview, the health, the breeding and the family.
 type Section = "overview" | "health" | "breeding" | "family";
-const builtSections: readonly Section[] = ["overview", "health", "family"];
+const builtSections: readonly Section[] = ["overview", "health", "breeding", "family"];
 
 // One animal: who it is and what the phone knows of it, read from the phone's
 // own database. The pencil opens the form that corrects it, where an animal
 // entered by mistake is deleted. Under the head, the tabs of its sections. The
 // overview: its weight and the curve of its weights, with the way to note one
-// and to see them all, a row that leads to its family, what the closed parts
-// of its form say of it, and a row that records that it was sold or died. The
-// family: its tree, its offspring, and whom it can be mated with.
+// and to see them all, rows that lead to its health, its breeding and its
+// family, what the closed parts of its form say of it, and a row that records
+// that it was sold or died. The breeding: for a ewe the gestation under way and
+// her matings and lambings, for a ram the matings he sired. The family: its
+// tree, its offspring, and whom it can be mated with.
 export function SheepProfileScreen() {
   const { t } = useTranslation("sheep");
   const { t: tCommon } = useTranslation("common");
@@ -57,6 +60,7 @@ export function SheepProfileScreen() {
   const { profile, giveUp } = useSheepProfile(sheepId);
   const family = useFamily(sheepId);
   const health = useSheepHealth(sheepId);
+  const breeding = useMatingsOf(sheepId);
   // Only an animal of the flock is mated, and the check is only read where it shows.
   const mating = useMatingChoices(sheepId, section === "family" && profile?.status === "alive");
   // The list of all the animals it could be mated with takes the place of the profile while one is picked.
@@ -100,12 +104,25 @@ export function SheepProfileScreen() {
   const openHealth = () => router.setParams({ tab: "health" });
   // An event is recorded for an animal of the flock: one that is gone keeps its events, to read and to correct.
   const canRecordHealth = profile != null && profile.status === "alive" && !profile.refused?.removal;
+  const openBreeding = () => router.setParams({ tab: "breeding" });
+  const recordMating = () => {
+    if (sheepId && profile) {
+      router.push({ pathname: "/animals/sheep/mating", params: profile.sex === "female" ? { ewe: sheepId } : { ram: sheepId } });
+    }
+  };
+  const openMating = (matingId: string) => router.push({ pathname: "/animals/sheep/mating", params: { id: matingId } });
+  const recordBirth = (mating: Mating | null) => {
+    if (sheepId) {
+      router.push({ pathname: "/animals/sheep/birth", params: mating ? { ewe: sheepId, mating: mating.id } : { ewe: sheepId } });
+    }
+  };
+  // A ewe that carries says so under her name, on every section.
+  const carrying = profile?.sex === "female" && sheepId && breeding.matings ? carryingOf(breeding.matings, sheepId) : null;
   // A relative opens as a profile of its own, on its family: the back arrow returns to this one.
   const openFamilyOf = (relativeId: string) => router.push({ pathname: "/animals/sheep/profile", params: { id: relativeId, tab: "family" } });
   // Ages and the days of this year count from today. The clock is read when the screen comes into view, not each time it is drawn.
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
-  const soon = t("profile.tabs.soon");
   const checkOf = new Map(mating?.choices.map((choice) => [choice.mate.id, choice.check]));
 
   return (
@@ -127,7 +144,7 @@ export function SheepProfileScreen() {
         ) : (
           <ScrollView contentContainerClassName="gap-4 px-5 pb-6 pt-1.5">
             <Refusal profile={profile} onCorrect={edit} onGiveUp={giveUp} onGone={goBack} />
-            <Identity profile={profile} today={today} />
+            <Identity profile={profile} today={today} carrying={carrying !== null} />
             {health.records ? <WithdrawalBanner records={health.records} today={today} onOpen={openHealth} /> : null}
             <Tabs<Section>
               accessibilityLabel={t("profile.tabs.label")}
@@ -136,8 +153,7 @@ export function SheepProfileScreen() {
               tabs={[
                 { value: "overview", label: t("profile.tabs.overview") },
                 { value: "health", label: t("profile.tabs.health") },
-                // Breeding cannot be chosen yet.
-                { value: "breeding", label: t("profile.tabs.breeding"), soon },
+                { value: "breeding", label: t("profile.tabs.breeding") },
                 { value: "family", label: t("profile.tabs.family") },
               ]}
             />
@@ -150,6 +166,20 @@ export function SheepProfileScreen() {
                   onOpen={openHealthEvent}
                   onRecord={recordHealth}
                   onGiveUp={(recordId) => void health.giveUp(recordId)}
+                />
+              ) : null
+            ) : section === "breeding" ? (
+              breeding.matings && sheepId ? (
+                <SheepBreeding
+                  sheepId={sheepId}
+                  sex={profile.sex}
+                  matings={breeding.matings}
+                  today={today}
+                  canRecord={canRecordHealth}
+                  onOpen={openMating}
+                  onRecordMating={recordMating}
+                  onBirth={recordBirth}
+                  onGiveUp={(matingId) => void breeding.giveUp(matingId)}
                 />
               ) : null
             ) : section === "family" ? (
@@ -166,6 +196,7 @@ export function SheepProfileScreen() {
               <>
                 <WeightCard profile={profile} today={today} onAdd={addWeight} onOpenAll={openWeights} />
                 <HealthRow records={health.records} today={today} onOpen={openHealth} />
+                <BreedingRow matings={breeding.matings} sex={profile.sex} today={today} onOpen={openBreeding} />
                 <FamilyRow family={family} onOpen={() => router.setParams({ tab: "family" })} />
                 <SheepDetailsCard profile={profile} isOwner={farm?.role === "owner"} />
                 {/* What the server refused is put right first: its card is the way out. */}
@@ -177,6 +208,13 @@ export function SheepProfileScreen() {
         {section === "health" && canRecordHealth && health.records && health.records.length > 0 ? (
           <ActionBar>
             <Button className="flex-1" icon="plus" label={t("health.record")} onPress={recordHealth} />
+          </ActionBar>
+        ) : section === "breeding" && canRecordHealth && breeding.matings && breeding.matings.length > 0 ? (
+          <ActionBar>
+            <Button className="flex-1" icon="plus" label={t("breeding.mating")} onPress={recordMating} />
+            {profile?.sex === "female" && carrying === null ? (
+              <Button className="flex-1" variant="soft" icon="plus" label={t("breeding.birth")} onPress={() => recordBirth(null)} />
+            ) : null}
           </ActionBar>
         ) : null}
       </View>
@@ -229,8 +267,8 @@ function FamilyRow({ family, onOpen }: { family: Family | null | undefined; onOp
 }
 
 // Who the animal is: its tag number and its name, its breed, what it is called
-// at its age, the day it was born, and what became of it.
-function Identity({ profile, today }: { profile: SheepProfile; today: string }) {
+// at its age, the day it was born, what became of it, and that she carries.
+function Identity({ profile, today, carrying }: { profile: SheepProfile; today: string; carrying: boolean }) {
   const { t, i18n } = useTranslation("sheep");
   const stageWords = useStageWords();
 
@@ -252,6 +290,7 @@ function Identity({ profile, today }: { profile: SheepProfile; today: string }) 
         ) : null}
         <View className="flex-row flex-wrap gap-1.5 pt-1.5">
           <Chip tone={chip.tone} icon={chip.icon} label={t(`profile.status.${profile.sex}.${profile.status}`)} />
+          {carrying ? <Chip tone="ok" icon="heart" label={t("breeding.pregnant")} /> : null}
         </View>
       </View>
     </View>

@@ -21,8 +21,8 @@ export const speciesActions: Record<Species, QuickAction[]> = {
     // A vaccination or a treatment: the animal is picked first.
     { key: "health", icon: "syringe", href: "/animals/sheep/care" },
     { key: "newSheep", icon: "tag", href: "/animals/sheep/new" },
-    { key: "mating", icon: "heart" },
-    { key: "birth", icon: "sheep" },
+    { key: "mating", icon: "heart", href: "/animals/sheep/mating" },
+    { key: "birth", icon: "sheep", href: "/animals/sheep/birth" },
     // A weighing session: one animal after the other.
     { key: "weighSeveral", icon: "tasks", href: "/animals/sheep/weighing" },
   ],
