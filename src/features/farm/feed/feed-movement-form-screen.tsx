@@ -78,10 +78,19 @@ export function FeedMovementFormScreen() {
   const router = useRouter();
   const goBack = useGoBack("/farm/feed");
   const { farm } = useFarm();
-  const { id, kind, item } = useLocalSearchParams<{ id?: string | string[]; kind?: string | string[]; item?: string | string[] }>();
+  const { id, kind, item, then } = useLocalSearchParams<{
+    id?: string | string[];
+    kind?: string | string[];
+    item?: string | string[];
+    then?: string | string[];
+  }>();
   const movementId = typeof id === "string" && id !== "" ? id : null;
   const askedKind: MovementKind = kind === "purchase" ? "purchase" : "usage";
   const presetItemId = typeof item === "string" && item !== "" ? item : null;
+  // Where a saved movement leads: back to the screen it was opened from, or to
+  // the Feed screen (`then=feed`) when it was opened from the quick add sheet,
+  // which has no screen of the feed under it.
+  const onDone = then === "feed" ? () => router.replace("/farm/feed") : goBack;
   const items = useFeedItems();
   const entry = useFeedMovementEntry(movementId);
   // The movement is being removed from this screen: it leaves the phone a
@@ -117,7 +126,7 @@ export function FeedMovementFormScreen() {
           editing={entry ?? undefined}
           presetItemId={presetItemId}
           onRemoving={setRemoving}
-          onDone={goBack}
+          onDone={onDone}
         />
       )}
     </Screen>

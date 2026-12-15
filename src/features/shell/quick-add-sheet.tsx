@@ -40,7 +40,8 @@ function ActionGrid({ actions, onDone }: { actions: QuickAction[]; onDone: () =>
                 onPress={() => {
                   if (href) {
                     onDone();
-                    router.push(href);
+                    // The screen is in the pile of another tab: that tab's own screen goes under it (see setup-checklist.tsx).
+                    router.push(href, { withAnchor: true });
                   }
                 }}
                 className={`min-h-[92px] flex-1 items-center justify-center gap-2 rounded-2xl border border-line bg-card px-1.5 py-2.5 active:opacity-80 ${

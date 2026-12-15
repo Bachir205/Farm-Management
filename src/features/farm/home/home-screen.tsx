@@ -27,8 +27,9 @@ export function HomeScreen() {
       <ScreenHeader
         eyebrow={t(greeting)}
         title={farm?.name ?? t("myFarm")}
-        // The farms of this person are a screen of the Farm tab.
-        onTitlePress={() => router.push("/farm/farms")}
+        // The farms of this person are a screen of the Farm tab: opened from here,
+        // the Farm screen is put under it (see "withAnchor" in setup-checklist.tsx).
+        onTitlePress={() => router.push("/farm/farms", { withAnchor: true })}
         titleAction={tFarm("farms.change")}
         trailing={<UpToDateChip />}
       />

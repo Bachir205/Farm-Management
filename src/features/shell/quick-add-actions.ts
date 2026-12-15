@@ -30,9 +30,11 @@ export const speciesActions: Record<Species, QuickAction[]> = {
 
 // What it offers for the farm, whatever the species. "Feeding" records what
 // was given today, once the farm has a kind of feed: before that it opens the
-// Feed screen, which asks for one (see QuickAddPanel).
+// Feed screen, which asks for one (see QuickAddPanel). Saved, the feeding
+// leads to the Feed screen (`then=feed`), where it counts, and not back to the
+// screen under the form (the Farm screen, which the pile puts under it).
 export const farmActions: QuickAction[] = [
-  { key: "feeding", icon: "sack", href: "/farm/feed/movement?kind=usage" },
+  { key: "feeding", icon: "sack", href: "/farm/feed/movement?kind=usage&then=feed" },
   { key: "expense", icon: "minus-circle" },
   { key: "income", icon: "plus-circle" },
 ];

@@ -44,7 +44,8 @@ export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = 
         icon="alert"
         title={title}
         text={inMembers ? t("reviewBelow") : t("reviewMembers")}
-        onPress={inMembers ? undefined : () => router.push("/farm/members")}
+        // From another tab, the Farm screen goes under the screen opened (see setup-checklist.tsx).
+        onPress={inMembers ? undefined : () => router.push("/farm/members", { withAnchor: true })}
       />
     );
   }
@@ -55,7 +56,7 @@ export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = 
         icon="alert"
         title={title}
         text={inAnimals ? t("reviewAnimalsBelow") : t("reviewAnimals")}
-        onPress={inAnimals ? undefined : () => router.push("/animals")}
+        onPress={inAnimals ? undefined : () => router.push("/animals", { withAnchor: true })}
       />
     );
   }
@@ -66,7 +67,7 @@ export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = 
         icon="alert"
         title={title}
         text={inFeed ? t("reviewFeedBelow") : t("reviewFeed")}
-        onPress={inFeed ? undefined : () => router.push("/farm/feed")}
+        onPress={inFeed ? undefined : () => router.push("/farm/feed", { withAnchor: true })}
       />
     );
   }

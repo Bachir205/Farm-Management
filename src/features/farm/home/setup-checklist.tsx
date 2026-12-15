@@ -52,7 +52,11 @@ export function SetupChecklist() {
               description={step.key === "farm" && farm ? farm.name : t(`setup.steps.${step.key}.text`)}
               // A step whose screen exists opens it, and says so with an arrow.
               trailing={href ? <Icon name="chevron-right" size={20} color={colors["ink-2"]} /> : undefined}
-              onPress={href ? () => router.push(href) : undefined}
+              // A screen of another tab's pile, opened from here: `withAnchor` puts that
+              // tab's own screen under it (the `anchor` of its layout), so that back and a
+              // second press on the tab lead there. Without it the pile would hold the
+              // screen alone, back would leave the tab, and the tab would have nothing to go back to.
+              onPress={href ? () => router.push(href, { withAnchor: true }) : undefined}
             />
           );
         })}
