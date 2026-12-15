@@ -11,10 +11,14 @@ import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { AppText, BackHeader, Badge, Button, Chip, EmptyState, Icon, IconButton, Row, Screen, Tabs, Thumb, type ChipProps } from "@/lib/ui";
 
+import type { Family } from "./family-records";
 import { RefusedAnimal, RemoveQuestion } from "./refused-animal";
 import { SheepDetailsCard } from "./sheep-details-card";
+import { FamilyTree, MatingCard, Offspring, useTieChip } from "./sheep-family";
+import { SheepPicker } from "./sheep-picker";
 import type { SheepProfile, SheepStatus } from "./sheep-records";
 import { titleOf, useLeftWords, useStageWords } from "./sheep-words";
+import { useFamily, useMatingChoices } from "./use-family";
 import { useSheepProfile } from "./use-flock";
 import { WeightCard } from "./weight-card";
 
@@ -25,25 +29,36 @@ const statusChips: Record<SheepStatus, Pick<ChipProps, "tone" | "icon">> = {
   dead: { tone: "neutral", icon: "minus-circle" },
 };
 
-// The sections of a profile. The overview is built: the others are named from
-// the start, dimmed, and can be chosen once their feature exists.
+// The sections of a profile. The overview and the family are built: the two
+// others are named from the start, dimmed, and can be chosen once their
+// feature exists.
 type Section = "overview" | "health" | "breeding" | "family";
 
 // One animal: who it is and what the phone knows of it, read from the phone's
 // own database. The pencil opens the form that corrects it, where an animal
-// entered by mistake is deleted. Under the head, the tabs of its sections, and
-// the overview: its weight and the curve of its weights, with the way to note
-// one and to see them all, what the closed parts of its form say of it, and a
-// row that records that it was sold or died.
+// entered by mistake is deleted. Under the head, the tabs of its sections. The
+// overview: its weight and the curve of its weights, with the way to note one
+// and to see them all, a row that leads to its family, what the closed parts
+// of its form say of it, and a row that records that it was sold or died. The
+// family: its tree, its offspring, and whom it can be mated with.
 export function SheepProfileScreen() {
   const { t } = useTranslation("sheep");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();
   const { farm } = useFarm();
   const goBack = useGoBack("/animals");
-  const { id } = useLocalSearchParams<{ id?: string | string[] }>();
+  const { id, tab } = useLocalSearchParams<{ id?: string | string[]; tab?: string | string[] }>();
   const sheepId = typeof id === "string" && id !== "" ? id : null;
+  // The section is in the address: the profile of an ancestor opens on its family, and the tree is found again after a reload.
+  const section: Section = tab === "family" ? "family" : "overview";
   const { profile, giveUp } = useSheepProfile(sheepId);
+  const family = useFamily(sheepId);
+  // Only an animal of the flock is mated, and the check is only read where it shows.
+  const mating = useMatingChoices(sheepId, section === "family" && profile?.status === "alive");
+  // The list of all the animals it could be mated with takes the place of the profile while one is picked.
+  const [pickingMate, setPickingMate] = useState(false);
+  const [chosenMate, setChosenMate] = useState<string | null>(null);
+  const tieChip = useTieChip();
 
   const edit = () => {
     if (sheepId) {
@@ -68,48 +83,113 @@ export function SheepProfileScreen() {
       router.push({ pathname: "/animals/sheep/weights", params: { id: sheepId } });
     }
   };
+  // A relative opens as a profile of its own, on its family: the back arrow returns to this one.
+  const openFamilyOf = (relativeId: string) => router.push({ pathname: "/animals/sheep/profile", params: { id: relativeId, tab: "family" } });
   // Ages and the days of this year count from today. The clock is read when the screen comes into view, not each time it is drawn.
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
   const soon = t("profile.tabs.soon");
+  const checkOf = new Map(mating?.choices.map((choice) => [choice.mate.id, choice.check]));
 
   return (
     <Screen>
-      <BackHeader
-        title={t("profile.title")}
-        subtitle={farm?.name}
-        backLabel={tCommon("back")}
-        onBack={goBack}
-        trailing={canEdit ? <IconButton icon="edit" accessibilityLabel={t("profile.edit")} onPress={edit} /> : undefined}
-      />
-      <SyncBanner />
-      {profile === undefined ? null : profile === null ? (
-        <EmptyState icon="sheep" title={t("gone.title")} text={t("gone.text")}>
-          <Button variant="soft" label={t("gone.back")} onPress={() => router.replace("/animals")} />
-        </EmptyState>
-      ) : (
-        <ScrollView contentContainerClassName="gap-4 px-5 pb-6 pt-1.5">
-          <Refusal profile={profile} onCorrect={edit} onGiveUp={giveUp} onGone={goBack} />
-          <Identity profile={profile} today={today} />
-          <Tabs<Section>
-            accessibilityLabel={t("profile.tabs.label")}
-            value="overview"
-            // The other sections cannot be chosen yet.
-            onChange={() => undefined}
-            tabs={[
-              { value: "overview", label: t("profile.tabs.overview") },
-              { value: "health", label: t("profile.tabs.health"), soon },
-              { value: "breeding", label: t("profile.tabs.breeding"), soon },
-              { value: "family", label: t("profile.tabs.family"), soon },
-            ]}
-          />
-          <WeightCard profile={profile} today={today} onAdd={addWeight} onOpenAll={openWeights} />
-          <SheepDetailsCard profile={profile} isOwner={farm?.role === "owner"} />
-          {/* What the server refused is put right first: its card is the way out. */}
-          {profile.refused ? null : <Leaving profile={profile} isOwner={farm?.role === "owner"} onOpen={openStatus} />}
-        </ScrollView>
-      )}
+      {/* Hidden, not removed, while a mate is picked: the profile is found again scrolled where it was. */}
+      <View className={pickingMate ? "hidden" : "flex-1"}>
+        <BackHeader
+          title={t("profile.title")}
+          subtitle={farm?.name}
+          backLabel={tCommon("back")}
+          onBack={goBack}
+          trailing={canEdit ? <IconButton icon="edit" accessibilityLabel={t("profile.edit")} onPress={edit} /> : undefined}
+        />
+        <SyncBanner />
+        {profile === undefined ? null : profile === null ? (
+          <EmptyState icon="sheep" title={t("gone.title")} text={t("gone.text")}>
+            <Button variant="soft" label={t("gone.back")} onPress={() => router.replace("/animals")} />
+          </EmptyState>
+        ) : (
+          <ScrollView contentContainerClassName="gap-4 px-5 pb-6 pt-1.5">
+            <Refusal profile={profile} onCorrect={edit} onGiveUp={giveUp} onGone={goBack} />
+            <Identity profile={profile} today={today} />
+            <Tabs<Section>
+              accessibilityLabel={t("profile.tabs.label")}
+              value={section}
+              onChange={(chosen) => router.setParams({ tab: chosen })}
+              tabs={[
+                { value: "overview", label: t("profile.tabs.overview") },
+                // These two cannot be chosen yet.
+                { value: "health", label: t("profile.tabs.health"), soon },
+                { value: "breeding", label: t("profile.tabs.breeding"), soon },
+                { value: "family", label: t("profile.tabs.family") },
+              ]}
+            />
+            {section === "family" ? (
+              family ? (
+                <>
+                  <FamilyTree animal={profile} family={family} today={today} onOpen={openFamilyOf} />
+                  <Offspring offspring={family.offspring} today={today} onOpen={openFamilyOf} />
+                  {profile.status === "alive" ? (
+                    <MatingCard animal={profile} mating={mating} today={today} chosen={chosenMate} onSeeAll={() => setPickingMate(true)} />
+                  ) : null}
+                </>
+              ) : null
+            ) : (
+              <>
+                <WeightCard profile={profile} today={today} onAdd={addWeight} onOpenAll={openWeights} />
+                <FamilyRow family={family} onOpen={() => router.setParams({ tab: "family" })} />
+                <SheepDetailsCard profile={profile} isOwner={farm?.role === "owner"} />
+                {/* What the server refused is put right first: its card is the way out. */}
+                {profile.refused ? null : <Leaving profile={profile} isOwner={farm?.role === "owner"} onOpen={openStatus} />}
+              </>
+            )}
+          </ScrollView>
+        )}
+      </View>
+      {pickingMate && profile && mating ? (
+        <SheepPicker
+          title={t(profile.sex === "female" ? "family.mating.pickRam" : "family.mating.pickEwe")}
+          subtitle={t("family.mating.pickFor", { animal: titleOf(profile) })}
+          animals={mating.choices.map((choice) => choice.mate)}
+          today={today}
+          trailingOf={(mate) => {
+            const check = checkOf.get(mate.id);
+            return check ? <Chip {...tieChip(check, mate.sex)} /> : undefined;
+          }}
+          emptyTitle={t("noMatch.title")}
+          onPick={(mate) => {
+            setChosenMate(mate.id);
+            setPickingMate(false);
+          }}
+          onClose={() => setPickingMate(false)}
+        />
+      ) : null}
     </Screen>
+  );
+}
+
+// The row of the overview that leads to the family, with what is recorded of
+// it: the tag numbers of the parents and how many offspring.
+function FamilyRow({ family, onOpen }: { family: Family | null | undefined; onOpen: () => void }) {
+  const { t } = useTranslation("sheep");
+
+  let description: string | undefined;
+  if (family) {
+    const { S: sire, D: dam } = family.ancestors;
+    const known = [
+      sire ? t("form.sireIs", { animal: `#${sire.tag}` }) : null,
+      dam ? t("form.damIs", { animal: `#${dam.tag}` }) : null,
+      family.offspring.length > 0 ? t("family.offspringCount", { count: family.offspring.length }) : null,
+    ].filter((part) => part !== null);
+    description = known.length > 0 ? known.join(" · ") : t("family.entryNone");
+  }
+  return (
+    <Row
+      leading={<Badge tone="neutral" icon="tree" />}
+      title={t("family.entry")}
+      description={description}
+      trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+      onPress={onOpen}
+    />
   );
 }
 

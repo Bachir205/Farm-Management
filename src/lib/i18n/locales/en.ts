@@ -366,7 +366,6 @@ export const en = {
     // What the closed parts of the form say of an animal, on its profile.
     details: {
       title: "Details",
-      parents: "Parents",
       colors: "Colours",
       traits: "Traits",
       height: "Height",
@@ -376,6 +375,64 @@ export const en = {
       // What it cost, on the owner's phone only.
       purchasePrice: "Purchase price",
       notes: "Notes",
+    },
+    // The family of an animal, on its profile: its tree, its offspring, and whom it can be mated with.
+    family: {
+      // The row of the overview that leads to it, and what it says with the words of the form for a parent: "Sire #0108 · Dam #0094 · 2 offspring".
+      entry: "Family",
+      entryNone: "No parent and no offspring recorded",
+      offspringCount_one: "{{count}} offspring",
+      offspringCount_other: "{{count}} offspring",
+      // The tree, in three columns.
+      tree: "Family tree",
+      columns: { animal: "Animal", parents: "Parents", grandparents: "Grandparents" },
+      // A place of the tree nobody is recorded for: "Unknown", over "Sire" or "Dam".
+      unknownSire: "Unknown",
+      unknownDam: "Unknown",
+      sire: "Sire",
+      dam: "Dam",
+      // What a screen reader is told of each place: "Sire's dam: #0017", "Dam's sire: unknown".
+      places: { S: "Sire", D: "Dam", SS: "Sire's sire", SD: "Sire's dam", DS: "Dam's sire", DD: "Dam's dam" },
+      placeIs: "{{place}}: {{animal}}",
+      placeUnknown: "{{place}}: unknown",
+      noParents: "Its sire and its dam are not recorded. The pencil at the top opens the form: they are under Parents.",
+      offspring: {
+        title: "Offspring ({{count}})",
+        none: "No offspring recorded",
+        showAll: "Show all ({{count}})",
+      },
+      // Whom the animal can be mated with. The chip of each answer never stands alone: related animals are named under it.
+      mating: {
+        titleForEwe: "Which ram can she mate with?",
+        titleForRam: "Which ewe can he mate with?",
+        text: "Checked over 3 generations, up to great-grandparents",
+        noRam: "The flock has no ram yet.",
+        noEwe: "The flock has no ewe yet.",
+        allRams: "See all rams ({{count}})",
+        allEwes: "See all ewes ({{count}})",
+        // The list of all of them, to pick one from.
+        pickRam: "Choose a ram",
+        pickEwe: "Choose an ewe",
+        pickFor: "To mate with {{animal}}",
+        safe: "Safe",
+        // What a ram is to the ewe whose profile this is.
+        ram: { sire: "Her sire", grandsire: "Her grandsire", greatGrandsire: "Her great-grandsire", son: "Her son", grandson: "Her grandson", greatGrandson: "Her great-grandson" },
+        // What an ewe is to the ram whose profile this is.
+        ewe: { dam: "His dam", granddam: "His granddam", greatGranddam: "His great-granddam", daughter: "His daughter", granddaughter: "His granddaughter", greatGranddaughter: "His great-granddaughter" },
+        sameParents: "Same sire and dam",
+        sameSire: "Same sire",
+        sameDam: "Same dam",
+        sharedAncestor: "Shared ancestor",
+        // Who the two share: "#0042 is the grandsire of both.", "#0042 is the grandsire of #0231 and the sire of #0120."
+        ofBoth: "{{ancestor}} is {{relation}} of both.",
+        ofEach: "{{ancestor}} is {{first}} of {{one}} and {{second}} of {{other}}.",
+        relations: {
+          male: { parent: "the sire", grandparent: "the grandsire", greatGrandparent: "the great-grandsire" },
+          female: { parent: "the dam", grandparent: "the granddam", greatGrandparent: "the great-granddam" },
+        },
+        more_one: "And {{count}} other shared ancestor.",
+        more_other: "And {{count}} other shared ancestors.",
+      },
     },
     // The weights of an animal: the card of its profile, the list of them, and the form of one.
     weights: {
