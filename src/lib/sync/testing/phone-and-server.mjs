@@ -108,6 +108,17 @@ export const addWeight = (server, userId, farmId, sheepId, values) =>
 export const setPrices = (server, ownerId, farmId, sheepId, values) =>
   addRowElsewhere(server, ownerId, "sheep_prices", { ...values, farm_id: farmId, sheep_id: sheepId }, "sheep_id");
 
+// A kind of feed of the farm, entered by one of its people.
+export const addFeedItem = (server, userId, farmId, values) => addRowElsewhere(server, userId, "feed_items", { unit: "kg", ...values, farm_id: farmId });
+
+// A purchase of it, or what was given to the animals on a day.
+export const addFeedMovement = (server, userId, farmId, feedItemId, values) =>
+  addRowElsewhere(server, userId, "feed_movements", { kind: "usage", ...values, farm_id: farmId, feed_item_id: feedItemId });
+
+// What a purchase cost, which only the owner of the farm may write.
+export const setFeedCost = (server, ownerId, farmId, movementId, totalCost) =>
+  addRowElsewhere(server, ownerId, "feed_purchase_costs", { total_cost: totalCost, farm_id: farmId, movement_id: movementId }, "movement_id");
+
 // Answers a page the way the API does: as the signed-in user, with what the
 // rules of the server let that user read, in the order asked for, and with
 // every moment written by Postgres itself.

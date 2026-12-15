@@ -48,7 +48,16 @@
 export const localColumns = ["local_state", "local_error", "local_revision", "local_changes"] as const;
 
 // Tables that hold the rows of the server's table of the same name.
-export const mirroredTables = ["farms", "farm_members", "sheep", "sheep_weight_records", "sheep_prices"] as const;
+export const mirroredTables = [
+  "farms",
+  "farm_members",
+  "sheep",
+  "sheep_weight_records",
+  "sheep_prices",
+  "feed_items",
+  "feed_movements",
+  "feed_purchase_costs",
+] as const;
 
 export const localSchema: readonly string[] = [
   // Version 1: the farm and its people, and a place for what the phone has to
@@ -182,5 +191,68 @@ export const localSchema: readonly string[] = [
     local_changes text
   ) strict;
   create index sheep_prices_waiting_idx on sheep_prices (local_state) where local_state <> 'synced';
+  `,
+
+  // Version 5: the feed. What the farm feeds its animals with, what goes in
+  // and out of its stock (a purchase, the feed given on a day), and what a
+  // purchase cost. The costs are a table of their own because only the owner
+  // of the farm may have them, like the prices of an animal: a worker's phone
+  // never holds a row of it. A kind and a species are the server's words
+  // ('purchase', 'usage'; 'sheep', 'poultry', or nothing for the whole farm),
+  // a day is written as the server writes it ('2026-12-15').
+  `
+  create table feed_items (
+    id text primary key not null,
+    farm_id text not null,
+    name text not null,
+    unit text not null,
+    species text,
+    low_stock_days integer not null,
+    notes text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index feed_items_farm_idx on feed_items (farm_id, name);
+  create index feed_items_waiting_idx on feed_items (local_state) where local_state <> 'synced';
+
+  create table feed_movements (
+    id text primary key not null,
+    farm_id text not null,
+    feed_item_id text not null,
+    kind text not null,
+    quantity real not null,
+    recorded_on text not null,
+    species text,
+    notes text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index feed_movements_item_idx on feed_movements (feed_item_id, recorded_on);
+  create index feed_movements_farm_day_idx on feed_movements (farm_id, recorded_on);
+  create index feed_movements_waiting_idx on feed_movements (local_state) where local_state <> 'synced';
+
+  create table feed_purchase_costs (
+    movement_id text primary key not null,
+    farm_id text not null,
+    total_cost real not null,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index feed_purchase_costs_waiting_idx on feed_purchase_costs (local_state) where local_state <> 'synced';
   `,
 ];

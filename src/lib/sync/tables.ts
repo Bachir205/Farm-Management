@@ -130,6 +130,28 @@ export const syncedTables = {
     creatable: ["sheep_id", "farm_id", "purchase_price", "sale_price", "deleted_at"],
     changeable: ["purchase_price", "sale_price", "deleted_at"],
   },
+  feed_items: {
+    columns: ["id", "farm_id", "name", "unit", "species", "low_stock_days", "notes", "created_at", "updated_at", "deleted_at"],
+    key: ["id"],
+    // A kind of feed is entered on the phone of whoever keeps the stock, owner or worker.
+    creatable: ["id", "farm_id", "name", "unit", "species", "low_stock_days", "notes", "deleted_at"],
+    // Everything said of it can be corrected. It never changes farm.
+    changeable: ["name", "unit", "species", "low_stock_days", "notes", "deleted_at"],
+  },
+  feed_movements: {
+    columns: ["id", "farm_id", "feed_item_id", "kind", "quantity", "recorded_on", "species", "notes", "created_at", "updated_at", "deleted_at"],
+    key: ["id"],
+    creatable: ["id", "farm_id", "feed_item_id", "kind", "quantity", "recorded_on", "species", "notes", "deleted_at"],
+    // A movement noted by mistake is corrected or removed. It stays with its item and keeps its kind.
+    changeable: ["quantity", "recorded_on", "species", "notes", "deleted_at"],
+  },
+  feed_purchase_costs: {
+    columns: ["movement_id", "farm_id", "total_cost", "created_at", "updated_at", "deleted_at"],
+    // One row per purchase, under the purchase's own id: a cost set twice is one row.
+    key: ["movement_id"],
+    creatable: ["movement_id", "farm_id", "total_cost", "deleted_at"],
+    changeable: ["total_cost", "deleted_at"],
+  },
 } as const satisfies Record<string, SyncedTable>;
 
 export type SyncedTableName = keyof typeof syncedTables;
@@ -138,7 +160,16 @@ export type SyncedTableName = keyof typeof syncedTables;
 // its rows point to. A new table goes here too (the tests look for it). Within
 // a table the rows go in the order the phone got them: a lamb after the
 // parents it names.
-export const pushedTables: readonly SyncedTableName[] = ["farms", "farm_members", "sheep", "sheep_weight_records", "sheep_prices"];
+export const pushedTables: readonly SyncedTableName[] = [
+  "farms",
+  "farm_members",
+  "sheep",
+  "sheep_weight_records",
+  "sheep_prices",
+  "feed_items",
+  "feed_movements",
+  "feed_purchase_costs",
+];
 
 // One question to the server: the rows of a table that have this value in this
 // column, in the order of their last change. The phone remembers how far it
@@ -164,8 +195,9 @@ export const membershipsOf = (userId: string): Feed => ({
 // farm goes here. `ownRows` names the column that holds a person when the
 // table has rows of the person's own that outlive the farm on their phone:
 // their membership, which says that it has ended. `ownerOnly` is for what
-// only the owner of the farm may have: money. A worker's phone never asks for
-// those rows and never holds one (the server would not give them either).
+// only the owner of the farm may have: money (the prices of the animals, what
+// the feed cost). A worker's phone never asks for those rows and never holds
+// one (the server would not give them either).
 export type FarmFeed = { table: SyncedTableName; scopeColumn: string; orderedBy: string; ownRows?: string; ownerOnly?: true };
 
 export const farmFeeds: readonly FarmFeed[] = [
@@ -174,6 +206,9 @@ export const farmFeeds: readonly FarmFeed[] = [
   { table: "sheep", scopeColumn: "farm_id", orderedBy: "id" },
   { table: "sheep_weight_records", scopeColumn: "farm_id", orderedBy: "id" },
   { table: "sheep_prices", scopeColumn: "farm_id", orderedBy: "sheep_id", ownerOnly: true },
+  { table: "feed_items", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "feed_movements", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "feed_purchase_costs", scopeColumn: "farm_id", orderedBy: "movement_id", ownerOnly: true },
 ];
 
 // The feeds of a farm for someone who is its owner, or a worker in it. Whoever

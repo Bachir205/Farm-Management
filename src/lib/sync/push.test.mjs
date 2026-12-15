@@ -623,8 +623,8 @@ describe("one whole run of the sync", () => {
 
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
 
-    // The sending, then the person's memberships and the five tables of the farm.
-    assert.deepEqual(order, ["send", ...Array(6).fill("read")]);
+    // The sending, then the person's memberships and the eight tables of the farm.
+    assert.deepEqual(order, ["send", ...Array(9).fill("read")]);
     assert.equal((await onServer(server, userB)).name, "Changed on this phone", "the last change to reach the server wins");
     assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
     assert.equal((await phoneRows(database, "farm_members")).length, 4);
@@ -932,6 +932,9 @@ describe("a row made on this phone", () => {
       "read sheep by farm_id",
       "read sheep_weight_records by farm_id",
       "read sheep_prices by farm_id",
+      "read feed_items by farm_id",
+      "read feed_movements by farm_id",
+      "read feed_purchase_costs by farm_id",
     ]);
 
     const farms = await serverRows(server, "farms");
@@ -1014,7 +1017,17 @@ describe("a row made on this phone", () => {
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: false, error: "unknown" });
     assert.deepEqual(
       pages.requests.map((request) => `${request.feed.table} by ${request.feed.scope.column}`),
-      ["farm_members by user_id", "farms by id", "farm_members by farm_id", "sheep by farm_id", "sheep_weight_records by farm_id", "sheep_prices by farm_id"],
+      [
+        "farm_members by user_id",
+        "farms by id",
+        "farm_members by farm_id",
+        "sheep by farm_id",
+        "sheep_weight_records by farm_id",
+        "sheep_prices by farm_id",
+        "feed_items by farm_id",
+        "feed_movements by farm_id",
+        "feed_purchase_costs by farm_id",
+      ],
       "the phone asks for the farm it made, which the server does not know",
     );
     assert.deepEqual([await farmOnPhone(database), await membershipOnPhone(database)], waiting, "and keeps it as it is");
@@ -1551,7 +1564,7 @@ describe("an animal entered on this phone", () => {
     assert.deepEqual(await syncAccount(listened, { fetchPage: pagesFor(server, userA), sendChange: changesFor(server, userA) }, userA), { ok: true });
     await forgetUnlessChangesWait(listened);
 
-    for (const table of ["sheep", "sheep_weight_records", "sheep_prices"]) {
+    for (const table of ["sheep", "sheep_weight_records", "sheep_prices", "feed_items", "feed_movements", "feed_purchase_costs"]) {
       const aboutItsState = [...new Set(asked.filter((sql) => new RegExp(`from ${table}\\b`).test(sql) && /\blocal_state\s*(=|<>)/.test(sql)))];
       assert.ok(aboutItsState.length >= 3, `${table}: the push, the pull and the count each ask (${aboutItsState.length})`);
       for (const sql of aboutItsState) {
@@ -1560,6 +1573,110 @@ describe("an animal entered on this phone", () => {
         assert.match(how, new RegExp(`USING (COVERING )?INDEX ${table}_waiting_idx`), `${table}: ${sql.replace(/\s+/g, " ").slice(0, 90)}`);
       }
     }
+    await server.close();
+  });
+});
+
+describe("the feed entered on this phone", () => {
+  const madeAt = "2026-12-15T07:00:00.000Z";
+  const hay = "feed0000-0000-4000-8000-000000000001";
+  const concentrate = "feed0000-0000-4000-8000-000000000002";
+  const bought = "feed0000-0000-4000-8000-0000000000a1";
+  const fed = "feed0000-0000-4000-8000-0000000000a2";
+
+  // What the forms write: the whole rows, as the phone knows them.
+  const item = (farmId, id, values) => ({
+    id,
+    farm_id: farmId,
+    name: "Hay",
+    unit: "kg",
+    species: null,
+    low_stock_days: 14,
+    notes: null,
+    created_at: madeAt,
+    deleted_at: null,
+    ...values,
+  });
+  const movement = (farmId, id, feedItemId, values) => ({
+    id,
+    farm_id: farmId,
+    feed_item_id: feedItemId,
+    kind: "usage",
+    quantity: 23,
+    recorded_on: "2026-12-15",
+    species: null,
+    notes: null,
+    created_at: madeAt,
+    deleted_at: null,
+    ...values,
+  });
+  const sent = (requests) => requests.map((request) => `${request.action} ${request.table}`);
+
+  test("an item, its purchase and what it cost go in that order from the owner's phone, and the phone takes the server's rows", async () => {
+    const { server, database, farmId } = await farmWithWorkers();
+    const changes = watched(changesFor(server, userA));
+    await addRow(database, "feed_items", item(farmId, hay, {}));
+    await addRow(database, "feed_items", item(farmId, concentrate, { name: "Concentrate", species: "sheep", low_stock_days: 7, notes: "Bags of 50 kg" }));
+    await addRow(database, "feed_movements", movement(farmId, bought, hay, { kind: "purchase", quantity: 500.5, recorded_on: "2026-12-01" }));
+    await addRow(database, "feed_movements", movement(farmId, fed, hay, { species: "sheep" }));
+    await addRow(database, "feed_purchase_costs", { movement_id: bought, farm_id: farmId, total_cost: 96000, created_at: madeAt, deleted_at: null });
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 5, refused: 0 });
+
+    assert.deepEqual(await syncAccount(database, { fetchPage: pagesFor(server, userA), sendChange: changes.call }, userA), { ok: true });
+
+    assert.deepEqual(sent(changes.requests), ["add feed_items", "add feed_items", "add feed_movements", "add feed_movements", "add feed_purchase_costs"]);
+    for (const table of ["feed_items", "feed_movements", "feed_purchase_costs"]) {
+      const onServer = await serverRows(server, table);
+      assert.ok(onServer.length > 0, table);
+      assert.deepEqual(await phoneRows(database, table), onServer, `${table}: the phone has the server's rows`);
+    }
+    const [theConcentrate] = await serverRows(server, "feed_items", `id = '${concentrate}'`);
+    assert.deepEqual([theConcentrate.species, theConcentrate.low_stock_days, theConcentrate.notes], ["sheep", 7, "Bags of 50 kg"]);
+    const [thePurchase] = await serverRows(server, "feed_movements", `id = '${bought}'`);
+    assert.deepEqual([thePurchase.kind, thePurchase.quantity, thePurchase.recorded_on], ["purchase", 500.5, "2026-12-01"]);
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("a worker's item and feeding go through, and a cost that no screen lets a worker write is refused", async () => {
+    const { server, database, farmId } = await farmWithWorkers(userB);
+    const { call: sendChange } = watched(changesFor(server, userB));
+    await addRow(database, "feed_items", item(farmId, hay, {}));
+    await addRow(database, "feed_movements", movement(farmId, bought, hay, { kind: "purchase", quantity: 100, recorded_on: "2026-12-10" }));
+    await addRow(database, "feed_purchase_costs", { movement_id: bought, farm_id: farmId, total_cost: 1, created_at: madeAt, deleted_at: null });
+
+    assert.deepEqual(await pushChanges(database, sendChange, userB), { ok: true });
+
+    assert.equal((await serverRows(server, "feed_items")).length, 1);
+    assert.equal((await serverRows(server, "feed_movements")).length, 1);
+    const cost = await database.first("select local_state, local_error from feed_purchase_costs where movement_id = ?", [bought]);
+    assert.equal(cost.local_state, "refused");
+    assert.equal(JSON.parse(cost.local_error).code, "42501", "money is the owner's to write");
+    assert.deepEqual(await serverRows(server, "feed_purchase_costs"), []);
+    await server.close();
+  });
+
+  test("a movement of an item the server does not have is refused, and goes once the item has", async () => {
+    const { server, database, farmId } = await farmWithWorkers();
+    const changes = watched(changesFor(server, userA));
+    // The movement names an item this phone made up.
+    await addRow(database, "feed_movements", movement(farmId, fed, hay, {}));
+
+    assert.deepEqual(await pushChanges(database, changes.call, userA), { ok: true });
+
+    const onPhone = await database.first("select local_state, local_error from feed_movements where id = ?", [fed]);
+    assert.equal(onPhone.local_state, "refused");
+    assert.equal(JSON.parse(onPhone.local_error).code, "23503", "no such item");
+
+    // Corrected: the item is entered, and the movement is sent again.
+    await addRow(database, "feed_items", item(farmId, hay, {}));
+    await changeRow(database, "feed_movements", { id: fed }, { quantity: 24 });
+    assert.deepEqual(await pushChanges(database, changes.call, userA), { ok: true });
+    assert.deepEqual(sent(changes.requests), ["add feed_movements", "add feed_items", "add feed_movements"]);
+    assert.deepEqual(
+      (await serverRows(server, "feed_movements")).map((row) => [row.id, row.quantity]),
+      [[fed, 24]],
+    );
     await server.close();
   });
 });
