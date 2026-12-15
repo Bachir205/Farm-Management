@@ -56,10 +56,10 @@ const serverWithNothing = async () => ({ ok: true, rows: [] });
 describe("the farm the app opens on", () => {
   test("nothing on the phone is not \"no farm\" until the server has been asked", async () => {
     const database = await openPhone();
-    assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: false, removed: false });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: null, farms: [], asked: false, removed: false });
 
     await pullAccount(database, serverWithNothing, awa);
-    assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: true, removed: false });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: null, farms: [], asked: true, removed: false });
   });
 
   test("the farm of the person's membership, with what they are there", async () => {
@@ -99,6 +99,35 @@ describe("the farm the app opens on", () => {
     // A choice that no longer holds falls back on the first farm.
     await chooseFarm(database, "33333333-0000-4000-8000-00000000000c");
     assert.equal((await readMyFarms(database, awa)).farm.name, "Baobab Farm");
+  });
+
+  test("the farms to choose from are all those the person is in, the first one joined first, each with what they are there", async () => {
+    const database = await openPhone();
+    const thies = "33333333-0000-4000-8000-00000000000c";
+    const kaolack = "44444444-0000-4000-8000-00000000000d";
+    await addFarm(database, { id: niayes, name: "Ferme des Niayes" });
+    await addFarm(database, { id: baobab, name: "Baobab Farm" });
+    await addFarm(database, { id: thies, name: "Thiès", deletedAt: day(9) });
+    await addFarm(database, { id: kaolack, name: "Kaolack" });
+    await addMember(database, { farmId: niayes, userId: awa, role: "worker", name: "Awa", joined: 5 });
+    await addMember(database, { farmId: baobab, userId: awa, role: "owner", joined: 2 });
+    // Not hers to choose: a farm that was deleted, one she was taken out of, and the membership of somebody else.
+    await addMember(database, { farmId: thies, userId: awa, role: "owner", joined: 3 });
+    await addMember(database, { farmId: kaolack, userId: awa, role: "worker", name: "Awa", joined: 4, deletedAt: day(8) });
+    await addMember(database, { farmId: kaolack, userId: moussa, role: "worker", name: "Moussa", joined: 1 });
+
+    const expected = [
+      { id: baobab, name: "Baobab Farm", role: "owner" },
+      { id: niayes, name: "Ferme des Niayes", role: "worker" },
+    ];
+    assert.deepEqual((await readMyFarms(database, awa)).farms, expected);
+
+    // Choosing one changes the farm the app is on, never the list.
+    await chooseFarm(database, niayes);
+    const afterChoice = await readMyFarms(database, awa);
+    assert.deepEqual([afterChoice.farm, afterChoice.farms], [expected[1], expected]);
+    // Moussa's own list on his own phone would have Kaolack: here it is Awa's phone, and he is told nothing.
+    assert.deepEqual((await readMyFarms(database, moussa)).farms, []);
   });
 
   test("a membership that has ended and a farm that was deleted do not count", async () => {
@@ -150,13 +179,13 @@ describe("the farm the app opens on", () => {
     assert.equal((await database.first("select count(*) as count from farm_members")).count, 1, "the membership arrived");
     assert.deepEqual(
       await readMyFarms(database, awa),
-      { farm: null, asked: false, removed: false },
+      { farm: null, farms: [], asked: false, removed: false },
       "the phone knows of a farm it does not have: it must not offer to create one",
     );
 
     // The connection is back: the farm arrives.
     assert.deepEqual(await pullAccount(database, serverWith(onServer), awa), { ok: true });
-    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "owner" }, asked: true, removed: false });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "owner" }, farms: [{ id: baobab, name: "Baobab Farm", role: "owner" }], asked: true, removed: false });
   });
 
   test("with two farms, the one that arrived opens while the other is still on its way", async () => {
@@ -169,7 +198,7 @@ describe("the farm the app opens on", () => {
     // The connection drops after the first farm.
     const untilTheSecondFarm = (feed) => feed.scope.value !== niayes;
     assert.deepEqual(await pullAccount(database, serverWith(onServer, untilTheSecondFarm), awa), { ok: false, error: "offline" });
-    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "owner" }, asked: false, removed: false });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "owner" }, farms: [{ id: baobab, name: "Baobab Farm", role: "owner" }], asked: false, removed: false });
   });
 
   test("a farm that was asked for and is gone, or left, is \"no farm\"", async () => {
@@ -177,13 +206,13 @@ describe("the farm the app opens on", () => {
     const deleted = await openPhone();
     const gone = { memberships: [membershipOf(baobab)], farms: [farmCalled(baobab, "Baobab Farm", { deletedAt: day(9) })] };
     assert.deepEqual(await pullAccount(deleted, serverWith(gone), awa), { ok: true });
-    assert.deepEqual(await readMyFarms(deleted, awa), { farm: null, asked: true, removed: false });
+    assert.deepEqual(await readMyFarms(deleted, awa), { farm: null, farms: [], asked: true, removed: false });
 
     // The membership has ended: the phone does not even ask for that farm.
     const left = await openPhone();
     const ended = { memberships: [membershipOf(baobab, { deletedAt: day(8) })], farms: [farmCalled(baobab, "Baobab Farm")] };
     assert.deepEqual(await pullAccount(left, serverWith(ended), awa), { ok: true });
-    assert.deepEqual(await readMyFarms(left, awa), { farm: null, asked: true, removed: true }, "and it knows why there is none");
+    assert.deepEqual(await readMyFarms(left, awa), { farm: null, farms: [], asked: true, removed: true }, "and it knows why there is none");
   });
 
   test("someone who was taken out of their farm is told apart from someone who never had one", async () => {
@@ -197,24 +226,24 @@ describe("the farm the app opens on", () => {
     const worker = { ...membershipOf(baobab), role: "worker", name: "Awa", created_at: day(3) };
     const onServer = { memberships: [worker], farms: [farmCalled(baobab, "Baobab Farm")] };
     assert.deepEqual(await pullAccount(database, serverWith(onServer), awa), { ok: true });
-    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "worker" }, asked: true, removed: false });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "worker" }, farms: [{ id: baobab, name: "Baobab Farm", role: "worker" }], asked: true, removed: false });
 
     // The owner takes her out: at the next reading the farm leaves the phone, and her ended membership stays to say why.
     onServer.memberships = [{ ...worker, updated_at: day(8), deleted_at: day(8) }];
     assert.deepEqual(await pullAccount(database, serverWith(onServer), awa), { ok: true });
-    assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: true, removed: true });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: null, farms: [], asked: true, removed: true });
     assert.equal((await database.first("select count(*) as count from farms")).count, 0, "nothing of the farm is kept");
     assert.deepEqual(await database.all("select farm_id, user_id from farm_members"), [{ farm_id: baobab, user_id: awa }]);
 
     // Without a connection it is still known: the phone has it.
     const offline = async () => ({ ok: false, error: "offline" });
     assert.deepEqual(await pullAccount(database, offline, awa), { ok: false, error: "offline" });
-    assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: true, removed: true });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: null, farms: [], asked: true, removed: true });
 
     // She is let in again with a new code: the same membership holds again, and the farm is back.
     onServer.memberships = [{ ...worker, updated_at: day(9), deleted_at: null }];
     assert.deepEqual(await pullAccount(database, serverWith(onServer), awa), { ok: true });
-    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "worker" }, asked: true, removed: false });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "worker" }, farms: [{ id: baobab, name: "Baobab Farm", role: "worker" }], asked: true, removed: false });
   });
 
   test("only the last farm that was joined says whether someone was taken out", async () => {
@@ -241,7 +270,7 @@ describe("the farm the app opens on", () => {
     const other = await openPhone();
     await pullAccount(other, serverWithNothing, awa);
     await addMember(other, { farmId: baobab, userId: moussa, role: "worker", name: "Moussa", joined: 7, deletedAt: day(8) });
-    assert.deepEqual(await readMyFarms(other, awa), { farm: null, asked: true, removed: false });
+    assert.deepEqual(await readMyFarms(other, awa), { farm: null, farms: [], asked: true, removed: false });
   });
 
   test("what another account left on the phone is not shown, and a reading takes nothing over", async () => {
@@ -252,13 +281,13 @@ describe("the farm the app opens on", () => {
     await pullAccount(database, serverWithNothing, awa);
 
     // Moussa signs in on the same phone. He is in that farm too: the phone must ask the server all the same.
-    assert.deepEqual(await readMyFarms(database, moussa), { farm: null, asked: false, removed: false });
+    assert.deepEqual(await readMyFarms(database, moussa), { farm: null, farms: [], asked: false, removed: false });
     assert.equal(await belongsTo(database, awa), true, "the reading left the database as it was");
     assert.equal((await database.first("select count(*) as count from farm_members")).count, 2);
 
     // His first run of the sync makes the database his: what was Awa's goes, and the server's answer comes.
     await pullAccount(database, serverWithNothing, moussa);
-    assert.deepEqual(await readMyFarms(database, moussa), { farm: null, asked: true, removed: false });
+    assert.deepEqual(await readMyFarms(database, moussa), { farm: null, farms: [], asked: true, removed: false });
     assert.equal((await database.first("select count(*) as count from farm_members")).count, 0);
   });
 
@@ -274,7 +303,7 @@ describe("the farm the app opens on", () => {
 
     await forgetAccount(database);
 
-    assert.deepEqual(await Promise.all(readings), [{ farm: null, asked: false, removed: false }]);
+    assert.deepEqual(await Promise.all(readings), [{ farm: null, farms: [], asked: false, removed: false }]);
     assert.equal(await belongsTo(database, awa), false);
     assert.equal((await database.first("select count(*) as count from local_meta")).count, 0, "nothing says whose the phone was");
   });
@@ -286,7 +315,7 @@ describe("a farm created on this phone", () => {
   async function openWithoutFarm() {
     const database = await openPhone();
     await pullAccount(database, serverWithNothing, awa);
-    assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: true, removed: false });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: null, farms: [], asked: true, removed: false });
     return database;
   }
 
@@ -315,7 +344,7 @@ describe("a farm created on this phone", () => {
     });
     assert.equal(await discardRefusedFarm(database, baobab, awa), true);
     assert.equal(told, 1, "nothing appears half removed");
-    assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: true, removed: false }, "the account's own feed stays");
+    assert.deepEqual(await readMyFarms(database, awa), { farm: null, farms: [], asked: true, removed: false }, "the account's own feed stays");
     assert.deepEqual(await readMembers(database, baobab), []);
     assert.deepEqual(await farmPlaces(), []);
     assert.deepEqual(await database.all("select key from local_meta where value = ?", [baobab]), []);
@@ -393,7 +422,7 @@ describe("a farm created on this phone", () => {
 
     assert.deepEqual(await rowsOf(database), { sheep: 0, sheep_weight_records: 0, sheep_prices: 0 }, "none of it could ever have been sent");
     assert.deepEqual(heard, { sheep: 1, sheep_weight_records: 1, sheep_prices: 1 }, "the screens that showed it are told");
-    assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: true, removed: false });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: null, farms: [], asked: true, removed: false });
     assert.deepEqual(await countWaiting(database, awa), { waiting: 0, refused: 0 });
 
     // An animal the server has given a moment to: then the server knows this farm, whatever the phone believes.
@@ -492,7 +521,7 @@ describe("a farm created on this phone", () => {
     const database = await openPhone();
     const calls = { fetchPage: pagesFor(server, awa), sendChange: changesFor(server, awa) };
     assert.deepEqual(await syncAccount(database, calls, awa), { ok: true });
-    assert.deepEqual(await readMyFarms(database, awa), { farm: null, asked: true, removed: false });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: null, farms: [], asked: true, removed: false });
 
     await createFarm(database, { id: baobab, name: "Baobab Farm", ownerId: awa });
     const before = await readMyFarms(database, awa);
@@ -507,7 +536,7 @@ describe("a farm created on this phone", () => {
     assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
     assert.deepEqual(await countWaiting(database, awa), { waiting: 0, refused: 0 });
     assert.deepEqual((await readMyFarms(database, awa)).farm, before.farm, "nothing changes for the screens");
-    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "owner" }, asked: true, removed: false });
+    assert.deepEqual(await readMyFarms(database, awa), { farm: { id: baobab, name: "Baobab Farm", role: "owner" }, farms: [{ id: baobab, name: "Baobab Farm", role: "owner" }], asked: true, removed: false });
     assert.deepEqual(await readMembers(database, baobab), [{ userId: awa, role: "owner", name: null, refused: false }]);
     await server.close();
   });

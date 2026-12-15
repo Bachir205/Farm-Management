@@ -46,8 +46,10 @@ export async function loadMyFarms(userId: string, { retry }: { retry: boolean })
 // there, and the sync sends it (see createFarm in farm-records.ts). Joining a
 // farm is the server's to decide, so it is asked.
 
-// Joins the farm an invitation code belongs to. A code works once.
-export async function joinFarm(userId: string, code: string): Promise<FarmAnswer> {
+// Joins the farm an invitation code belongs to. A code works once. `alreadyIn`
+// names the farms this person was in before, as the phone knows them: someone
+// who has a farm can join another.
+export async function joinFarm(userId: string, code: string, alreadyIn: readonly string[] = []): Promise<FarmAnswer> {
   const limit = withPatience();
   const { data: farmId, error, status } = await supabase
     .rpc("accept_farm_invite", { p_code: code })
@@ -66,8 +68,9 @@ export async function joinFarm(userId: string, code: string): Promise<FarmAnswer
     return mine;
   }
   if (error) {
-    // Joining is only offered to someone without a farm, so a farm found now is the one that try joined.
-    const joinedEarlier = mine.farms.at(0);
+    // A farm they were not in before is the one that earlier try joined. The
+    // farms they had already say nothing about this code.
+    const joinedEarlier = mine.farms.find((farm) => !alreadyIn.includes(farm.id));
     return joinedEarlier ? { ok: true, farm: joinedEarlier } : { ok: false, error: "invalidCode" };
   }
   const joined = mine.farms.find((farm) => farm.id === farmId);

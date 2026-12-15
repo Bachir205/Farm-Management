@@ -40,6 +40,12 @@ type FarmContextValue = {
   status: FarmStatus;
   // null until the user has created or joined a farm.
   farm: Farm | null;
+  // Every farm the user is in, the one they joined first at the start. The
+  // app is on one of them at a time: `farm`.
+  farms: Farm[];
+  // Opens the app on another of them. Every screen then reads that farm, and
+  // what the user is there: its owner, or a worker.
+  openFarm: (farmId: string) => Promise<void>;
   // True when the user has no farm because the owner of the one they worked
   // on took them out of it: the screen that offers to create or join one says so.
   wasRemoved: boolean;
@@ -58,7 +64,7 @@ type FarmContextValue = {
 
 const FarmContext = createContext<FarmContextValue | null>(null);
 
-const nobody: MyFarms = { farm: null, asked: false, removed: false };
+const nobody: MyFarms = { farm: null, farms: [], asked: false, removed: false };
 
 // The farm comes from the phone's own database, so someone who has one opens
 // on it at once, with or without a connection. The server is asked at every
@@ -141,8 +147,25 @@ export function FarmProvider({ children }: { children: ReactNode }) {
     return creating.current;
   };
 
+  // The farms this phone knows the user is in say which one a code has just added.
   const joinFarm = async (code: string): Promise<FarmResult> =>
-    userId ? openOn(await joinFarmOnServer(userId, code)) : { ok: false, error: "unknown" };
+    userId
+      ? openOn(
+          await joinFarmOnServer(
+            userId,
+            code,
+            (mine.data?.farms ?? []).map((known) => known.id),
+          ),
+        )
+      : { ok: false, error: "unknown" };
+
+  const openFarm = async (farmId: string): Promise<void> => {
+    // Only a farm the user is in: the choice of any other one would not hold.
+    if (mine.data?.farms.some((known) => known.id === farmId)) {
+      await chooseFarm(database, farmId);
+      await mine.reload();
+    }
+  };
 
   const discardRefusedFarm = async (): Promise<boolean> => {
     const farm = mine.data?.farm;
@@ -163,6 +186,8 @@ export function FarmProvider({ children }: { children: ReactNode }) {
       value={{
         status,
         farm: mine.data?.farm ?? null,
+        farms: mine.data?.farms ?? [],
+        openFarm,
         wasRemoved: mine.data?.removed ?? false,
         createFarm,
         joinFarm,

@@ -26,6 +26,9 @@ export type MyFarms = {
   // The farm the app is on: the one chosen on this phone if the person still
   // belongs to it, else their first one. null when they have none.
   farm: Farm | null;
+  // Every farm this person is in, the one they joined first at the start: the
+  // farm the app is on is one of them, and another one can be chosen.
+  farms: Farm[];
   // True once the server has said which farms this person has, and has been
   // asked for each of them. Before that, "none on this phone" only means that
   // it is not known yet.
@@ -74,7 +77,7 @@ export async function readMyFarms(database: LocalDatabase, userId: string): Prom
     // the reading that follows a sign-out would mark the phone as still
     // belonging to the person who left.
     if (!(await belongsTo(transaction, userId))) {
-      return { farm: null, asked: false, removed: false };
+      return { farm: null, farms: [], asked: false, removed: false };
     }
     // The oldest membership first. A farm its owner has deleted is still on
     // the phone, marked as deleted: it no longer counts.
@@ -85,21 +88,21 @@ export async function readMyFarms(database: LocalDatabase, userId: string): Prom
        order by farm_members.created_at, farms.id`,
       [userId],
     );
+    const mine = farms.map((row): Farm => {
+      const one: Farm = { id: row.id, name: row.name, role: row.role === "owner" ? "owner" : "worker" };
+      if (one.role === "owner" && row.local_state === "refused" && isMadeHere(syncedTables.farms, row)) {
+        one.creationRefused = true;
+      }
+      return one;
+    });
     const chosen = await transaction.first<{ value: string }>("select value from local_meta where key = ?", [currentFarmKey]);
-    const current = farms.find((farm) => farm.id === chosen?.value) ?? farms.at(0);
-
-    const farm: Farm | null = current
-      ? { id: current.id, name: current.name, role: current.role === "owner" ? "owner" : "worker" }
-      : null;
-    if (farm?.role === "owner" && current?.local_state === "refused" && isMadeHere(syncedTables.farms, current)) {
-      farm.creationRefused = true;
-    }
+    const farm = mine.find((one) => one.id === chosen?.value) ?? mine.at(0) ?? null;
     // The membership of the last farm they joined, whatever became of it.
     const last = await transaction.first<{ deleted_at: string | null }>(
       "select deleted_at from farm_members where user_id = ? order by created_at desc, farm_id desc limit 1",
       [userId],
     );
-    return { farm, asked: await serverHasSaid(transaction, userId), removed: farm === null && last != null && last.deleted_at !== null };
+    return { farm, farms: mine, asked: await serverHasSaid(transaction, userId), removed: farm === null && last != null && last.deleted_at !== null };
   });
 }
 
