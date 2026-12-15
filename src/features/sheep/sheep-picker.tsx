@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { BackHandler, FlatList, KeyboardAvoidingView, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, View } from "react-native";
 
+import { usePhoneBackButton } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { BackHeader, EmptyState, Icon, IconButton, Row, TextField, Thumb } from "@/lib/ui";
 
@@ -13,39 +14,55 @@ function BetweenRows() {
   return <View className="h-2" />;
 }
 
-export type SheepPickerProps = {
+// What the list needs to know of an animal. What became of it is only said of
+// an animal that may be gone: a list of the flock has the living alone.
+export type PickedAnimal = Pick<FlockAnimal, "id" | "tag" | "name" | "sex" | "birthDay"> & Partial<Pick<FlockAnimal, "status" | "leftOn">>;
+
+export type SheepPickerProps<Animal extends PickedAnimal> = {
   title: string;
   // Under the title: what the animal is picked for.
   subtitle?: string;
+  // Under the header, outside the scrolling: a warning that must stay in view.
+  banner?: ReactNode;
   // The animals to pick from, in the order they are shown. Undefined for the moment their reading takes.
-  animals: readonly FlockAnimal[] | undefined;
+  animals: readonly Animal[] | undefined;
   // Ages count from this day, in the server's words.
   today: string;
+  // What shows at the end of the row of an animal, if anything.
+  trailingOf?: (animal: Animal) => ReactNode;
+  // The cursor is in the search when the list opens, with the keyboard: for a
+  // list from which one animal after another is picked by typing its tag number.
+  autoFocus?: boolean;
   // What is said when there is nobody to pick from.
   emptyTitle: string;
   emptyText?: string;
-  onPick: (animal: FlockAnimal) => void;
+  onPick: (animal: Animal) => void;
   onClose: () => void;
 };
 
 // A list to pick one animal from, found by its tag number or its name. It
 // takes the whole screen of whoever asks, in its place: the arrow of its
 // header and the phone's own back button close it without a choice.
-export function SheepPicker({ title, subtitle, animals, today, emptyTitle, emptyText, onPick, onClose }: SheepPickerProps) {
+export function SheepPicker<Animal extends PickedAnimal>({
+  title,
+  subtitle,
+  banner,
+  animals,
+  today,
+  trailingOf,
+  autoFocus = false,
+  emptyTitle,
+  emptyText,
+  onPick,
+  onClose,
+}: SheepPickerProps<Animal>) {
   const { t } = useTranslation("sheep");
   const { t: tCommon } = useTranslation("common");
   const stageWords = useStageWords();
   const leftWords = useLeftWords();
   const [typed, setTyped] = useState("");
 
-  useEffect(() => {
-    const listening = BackHandler.addEventListener("hardwareBackPress", () => {
-      onClose();
-      // The press is used up: the screen under the list stays.
-      return true;
-    });
-    return () => listening.remove();
-  }, [onClose]);
+  usePhoneBackButton(onClose);
 
   const choices = animals ?? [];
   const found = findAnimals(choices, typed);
@@ -53,6 +70,7 @@ export function SheepPicker({ title, subtitle, animals, today, emptyTitle, empty
   return (
     <View className="flex-1" testID="sheep-picker">
       <BackHeader title={title} subtitle={subtitle} backLabel={tCommon("back")} onBack={onClose} />
+      {banner}
       {/* The list ends where the keyboard of the search starts, so its last animal can be reached. */}
       <KeyboardAvoidingView className="flex-1" behavior="padding">
         <FlatList
@@ -72,6 +90,7 @@ export function SheepPicker({ title, subtitle, animals, today, emptyTitle, empty
                   placeholder={t("search.label")}
                   value={typed}
                   onChangeText={setTyped}
+                  autoFocus={autoFocus}
                   autoCapitalize="none"
                   autoCorrect={false}
                   autoComplete="off"
@@ -96,7 +115,8 @@ export function SheepPicker({ title, subtitle, animals, today, emptyTitle, empty
               titleEnd={animal.name ? `· ${animal.name}` : undefined}
               shortenTitleAtStart
               // An animal that was sold or died says so, with the day, in place of its age.
-              description={leftWords(animal) ?? stageWords(animal, today)}
+              description={(animal.status ? leftWords({ sex: animal.sex, status: animal.status, leftOn: animal.leftOn ?? null }) : null) ?? stageWords(animal, today)}
+              trailing={trailingOf?.(animal)}
               onPress={() => onPick(animal)}
             />
           )}
