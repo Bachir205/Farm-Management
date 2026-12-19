@@ -9,7 +9,7 @@
 import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayAfter, dayFromParts, daysBetween, partsOfDay } from "../../../lib/calendar-date.ts";
-import { belongsTo } from "../../../lib/db/account.ts";
+import { belongsTo, ownsFarm } from "../../../lib/db/account.ts";
 import { addRow, changeRow, changeRowIn, dropChanges } from "../../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../../lib/sync/rows.ts";
 import { syncedTables } from "../../../lib/sync/tables.ts";
@@ -375,6 +375,7 @@ async function stillTheirs(transaction: DatabaseCalls, farmId: string, userId: s
 // when it has one, in a new row otherwise. No cost takes the row away, marked
 // as deleted, and nothing is made to hold none.
 async function writeCost(transaction: DatabaseCalls, farmId: string, movementId: string, cost: number | null, at: string): Promise<void> {
+  if (!(await ownsFarm(transaction, farmId))) return;
   if ((await transaction.first("select 1 as found from feed_purchase_costs where movement_id = ?", [movementId])) !== null) {
     await changeRowIn(
       transaction,

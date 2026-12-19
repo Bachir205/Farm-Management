@@ -13,6 +13,18 @@ export async function belongsTo(calls: DatabaseCalls, userId: string): Promise<b
   return account?.value === userId;
 }
 
+// Check the account on this connection, not the role captured when a form
+// opened. A person can own one farm and work on the next.
+export async function ownsFarm(calls: DatabaseCalls, farmId: string) {
+  return (
+    (await calls.first(
+      `select 1 from farm_members where farm_id=? and role='owner' and deleted_at is null
+    and user_id=(select value from local_meta where key=?)`,
+      [farmId, accountKey],
+    )) !== null
+  );
+}
+
 // Removes every row of every table: a new table is covered without being
 // named here. The screens that show a table that had rows are told.
 export async function emptyEveryTable(transaction: DatabaseCalls) {

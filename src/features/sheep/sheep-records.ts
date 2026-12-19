@@ -6,7 +6,7 @@ import type { PhotoChange } from "./sheep-photos";
 import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { ageOn, dayFromParts, partsOfDay, type Age } from "../../lib/calendar-date.ts";
-import { belongsTo } from "../../lib/db/account.ts";
+import { belongsTo, ownsFarm } from "../../lib/db/account.ts";
 import { addRow, changeRow, changeRowIn, dropChangesIn } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
@@ -1021,6 +1021,7 @@ async function writePrices(
   prices: { purchase_price?: number | null; sale_price?: number | null },
   at: string,
 ): Promise<void> {
+  if (!(await ownsFarm(transaction, farmId))) return;
   const previous = await transaction.first<{ deleted_at: string | null }>("select deleted_at from sheep_prices where sheep_id = ?", [sheepId]);
   if (previous) {
     const archived = previous.deleted_at !== null ? { sale_price: null, purchase_price: null } : {};

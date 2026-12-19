@@ -839,3 +839,91 @@ test("02 an explicitly cleared first price is not resurrected by an old insert r
   assert.equal((await rows("sheep_prices"))[0].purchase_price, null);
   assert.equal((await a.waiting()).waiting, 0);
 });
+
+test("02 workers cannot enqueue prices or costs even from a stale owner form", async () => {
+  const { addFeedItem } = await import("./testing/phone-and-server.mjs");
+  const { recordMovement } = await import("../../features/farm/feed/feed-records.ts");
+  const { a, b, farm, ewe, rows } = await fixture();
+  const item = await addFeedItem(server, userA, farm, { name: "Hay" });
+  await b.connect();
+  await b.add(uuid(), "11", { purchasePrice: 35000 });
+  await correctSheep(b.db, farm, ewe, { tag: "01", sex: "female", purchasePrice: 36000 });
+  await recordLeaving(b.db, farm, ewe, { kind: "sold", day, salePrice: 65000 });
+  const purchase = await recordMovement(b.db, { itemId: item, farmId: farm, id: uuid(), userId: b.user, kind: "purchase", quantity: 5, day, cost: 9000 });
+  assert.ok(purchase.ok);
+  assert.deepEqual(await b.local("sheep_prices"), []);
+  assert.deepEqual(await b.local("feed_purchase_costs"), []);
+  const sent = [];
+  await b.sync((request) => {
+    sent.push(request.table);
+    return b.send(request);
+  });
+  assert.ok(!sent.includes("sheep_prices") && !sent.includes("feed_purchase_costs"));
+  assert.deepEqual(await rows("sheep_prices"), []);
+  assert.deepEqual(await rows("feed_purchase_costs"), []);
+  await a.connect();
+  assert.equal((await a.local("sheep")).find((s) => s.id === ewe).status, "sold");
+  assert.deepEqual(await b.waiting(), clear);
+});
+
+test("12 dependents entered after the sheep pass wait for their new parent, not a permanent refusal", async () => {
+  const { a, farm, ewe, converge, rows } = await fixture();
+  const id = uuid();
+  await a.weigh(31, ewe);
+  let inserted = false;
+  await a.sync(async (request) => {
+    if (!inserted && request.table === "sheep_weight_records") {
+      inserted = true;
+      await a.add(id, "L1", { purchasePrice: 34000 });
+      await a.weigh(22, id);
+      await recordHealth(a.db, {
+        farmId: farm,
+        sheepId: id,
+        userId: userA,
+        id: uuid(),
+        kind: "vaccination",
+        title: "PPR",
+        day,
+        nextDueOn: null,
+        withdrawalUntil: null,
+        notes: null,
+      });
+    }
+    return a.send(request);
+  });
+  assert.ok(inserted);
+  assert.deepEqual(await a.waiting(), { waiting: 4, refused: 0 });
+  await converge("sheep", "sheep_prices", "sheep_weight_records", "sheep_health_records");
+  assert.equal((await rows("sheep_health_records"))[0].sheep_id, id);
+});
+
+test("12 feed movement and cost added during sync wait for their item", async () => {
+  const { a, farm, rows, converge } = await fixture({ bothOwners: true });
+  const { createFeedItem, recordMovement } = await import("../../features/farm/feed/feed-records.ts");
+  const { addFeedItem } = await import("./testing/phone-and-server.mjs");
+  const item = await addFeedItem(server, userA, farm, { name: "Hay" });
+  await a.connect();
+  await recordMovement(a.db, { itemId: item, farmId: farm, id: uuid(), userId: userA, kind: "usage", quantity: 2, day, species: null });
+  let made = false;
+  await a.sync(async (request) => {
+    if (!made && request.table === "feed_movements") {
+      made = true;
+      await createFeedItem(a.db, {
+        userId: userA,
+        farmId: farm,
+        id: uuid(),
+        name: "Corn",
+        unit: "kg",
+        lowStockDays: 14,
+        species: null,
+        notes: null,
+        openingStock: { movementId: uuid(), quantity: 10, day, cost: 3000 },
+      });
+    }
+    return a.send(request);
+  });
+  assert.ok(made);
+  assert.deepEqual(await a.waiting(), { waiting: 3, refused: 0 });
+  await converge("feed_items", "feed_movements", "feed_purchase_costs");
+  assert.equal((await rows("feed_purchase_costs"))[0].total_cost, 3000);
+});

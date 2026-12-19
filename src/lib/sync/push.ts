@@ -13,7 +13,7 @@ import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-databas
 import { checkFor, settleCheck, type TaskCheck } from "./task-checks.ts";
 
 import { attempted, remember, acknowledge, type Attempt } from "./attempts.ts";
-import { belongsTo } from "../db/account.ts";
+import { belongsTo, ownsFarm } from "../db/account.ts";
 import { coupledColumns, isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
 import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
@@ -215,6 +215,31 @@ async function sendChangedColumns(
   return "noRow" in answer ? { error: "unknown" } : answer;
 }
 
+// A user may add records while a request is away. If this run has already
+// passed the table of a new dependency, leave the child pending for the next
+// run. Missing or refused parents are not a reason to spin indefinitely.
+async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: WaitingRow, orderedSheep?: Set<number>) {
+  const dependencies: [SyncedTableName, SqlValue][] = [];
+  if (row.farm_id && table !== "farm_members") dependencies.push(["farms", row.farm_id]);
+  if (row.sheep_id) dependencies.push(["sheep", row.sheep_id]);
+  if (row.ewe_id) dependencies.push(["sheep", row.ewe_id]);
+  if (row.ram_id) dependencies.push(["sheep", row.ram_id]);
+  if (row.feed_item_id) dependencies.push(["feed_items", row.feed_item_id]);
+  if (row.movement_id) dependencies.push(["feed_movements", row.movement_id]);
+  if (row.task_id) dependencies.push(["farm_tasks", row.task_id]);
+  for (const [parent, id] of dependencies) {
+    if (await tx.first(`select 1 from ${parent} where id=? and updated_at is null and local_state='pending'`, [id])) return true;
+  }
+  if (orderedSheep && (row.sire_id || row.dam_id)) {
+    const added = await tx.all<{ place: number }>("select rowid as place from sheep where id in (?,?) and local_state='pending' and updated_at is null", [
+      row.sire_id,
+      row.dam_id,
+    ]);
+    return added.some((parent) => !orderedSheep.has(parent.place));
+  }
+  return false;
+}
+
 // Within the sheep table a corrected lamb can be older than a new parent.
 // A bounded topological walk also handles a chain of offline births. Leave
 // genuinely circular proposals for the database to refuse, never spin.
@@ -267,6 +292,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
     // SQLite numbers the rows of a table as they arrive: the number of the last row dealt with.
     const animals = tableName === "sheep" ? (await whileMine(parentOrder))?.result : undefined;
     if (tableName === "sheep" && !animals) return stopped;
+    const orderedSheep = animals ? new Set(animals) : undefined;
     let lastPlace = 0;
     for (let position = 0; !animals || position < animals.length; position++) {
       // "<> 'synced'" says nothing more than "= 'pending'": those are the
@@ -281,6 +307,8 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           [animals?.[position] ?? lastPlace],
         );
         if (!row) return null;
+        if (await waitingForParent(transaction, tableName, row, orderedSheep)) return { defer: row.place };
+        const forbidden = (tableName === "sheep_prices" || tableName === "feed_purchase_costs") && !(await ownsFarm(transaction, String(row.farm_id)));
         const key = keyOf(table, row);
         const previous = await attempted(transaction, tableName, key);
         const changed = coupledColumns(tableName, Object.keys(readChanges(row.local_changes, table)));
@@ -301,12 +329,16 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
            and (json_type(local_changes,'$.status') is not null or json_type(local_changes,'$.sale_date') is not null)`,
             [row.sheep_id, row.farm_id],
           ));
-        return { row, previous, changed, blockedSale, check: tableName === "farm_task_animals" ? await checkFor(transaction, row) : null };
+        return { row, previous, changed, forbidden, blockedSale, check: tableName === "farm_task_animals" ? await checkFor(transaction, row) : null };
       });
       if (!next) return stopped;
       if (!next.result) {
         if (animals) continue;
         break;
+      }
+      if (next.result.defer !== undefined) {
+        lastPlace = next.result.defer;
+        continue;
       }
       const { row, previous, changed, check } = next.result;
       lastPlace = row.place;
@@ -319,7 +351,9 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
 
       let outcome: Outcome;
       let checkAnswer: unknown;
-      if (next.result.blockedSale) {
+      if (next.result.forbidden) {
+        outcome = { refusal: { code: "42501", message: "Only the farm owner can send an amount." } };
+      } else if (next.result.blockedSale) {
         outcome = { refusal: { code: "conflict", message: "Resolve the animal's sale before setting its price." } };
       } else if (check) {
         const values = pick(row, table.changeable);
