@@ -7,7 +7,7 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { ageOn, dayFromParts, partsOfDay, type Age } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
-import { addRow, changeRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
+import { addRow, changeRow, changeRowIn, dropChangesIn } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 
@@ -25,7 +25,7 @@ const leftOnOf = (row: { status: string; sale_date: string | null; death_date: s
 // another animal of the farm already has its tag number, entered on another
 // phone in the meantime. "hasOffspring": it was deleted here, and the server
 // knows a lamb of it.
-export type SheepRefusal = "tagTaken" | "hasOffspring" | "other";
+export type SheepRefusal = "tagTaken" | "hasOffspring" | "cycle" | "conflict" | "other";
 
 // What the server refused about an animal, which then waits for the person to
 // correct it or to give it up. `isNew`: the animal was entered on this phone
@@ -105,6 +105,8 @@ function reasonOf(error: string | null): SheepRefusal {
     if (reason?.code === "23505" && message.includes("sheep_tag_key")) {
       return "tagTaken";
     }
+    if (reason?.code === "23514" && message.includes("ancestry cycle")) return "cycle";
+    if (reason?.code === "conflict") return "conflict";
     // Its rule about lineages: no animal of a family tree is ever a deleted one.
     if (reason?.code === "23514" && message.includes("offspring cannot be deleted")) {
       return "hasOffspring";
@@ -149,7 +151,7 @@ export async function readFlock(database: LocalDatabase, farmId: string): Promis
     `select s.id, s.tag_number, s.photo_path, s.name, s.sex, s.birth_date, s.status, s.sale_date, s.death_date,
        s.local_state, s.local_error, s.updated_at, s.deleted_at,
        (select w.weight_kg from sheep_weight_records w
-        where w.sheep_id = s.id and w.deleted_at is null
+        where w.sheep_id = s.id and w.deleted_at is null and w.local_state <> 'refused'
         order by w.measured_on desc, w.created_at desc, w.id desc limit 1) as last_weight_kg
      from sheep s
      where s.farm_id = ? and (s.deleted_at is null or s.local_state = 'refused')`,
@@ -473,12 +475,17 @@ const descendsFrom = async (calls: Pick<DatabaseCalls, "first">, sheepId: string
 // True when another animal of the farm has this tag number, whatever its
 // capitals. The server keeps a tag number to one animal among those that were
 // not entered by mistake, sold and dead ones included.
-const tagIsTaken = async (calls: Pick<LocalDatabase, "first">, farmId: string, tag: string, exceptId: string | null) =>
-  (await calls.first("select 1 as taken from sheep where farm_id = ? and deleted_at is null and lower(tag_number) = lower(?) and id <> ? limit 1", [
+// SQLite lower() is ASCII-only. Compare simple lowercase code points like
+// Postgres pg_c_utf8, irrespective of the language of the phone.
+export const tagKey = (tag: string) => Array.from(tag.trim(), (letter) => (letter === "İ" ? "i" : letter.toLowerCase())).join("");
+const tagIsTaken = async (calls: Pick<LocalDatabase, "all">, farmId: string, tag: string, exceptId: string | null) => {
+  const tags = await calls.all<{ tag_number: string }>("select tag_number from sheep where farm_id=? and deleted_at is null and id <> ?", [
     farmId,
-    tag,
     exceptId ?? "",
-  ])) !== null;
+  ]);
+  const wanted = tagKey(tag);
+  return tags.some((row) => tagKey(row.tag_number) === wanted);
+};
 
 // Enters an animal, on the phone: it is in the list at once, with or without a
 // connection, and the sync sends it when it can.
@@ -745,7 +752,7 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
   // Its weights, in the order of the list of weights turned round (see weight-records.ts): the last one is last.
   const weights = await database.all<{ weight_kg: number; measured_on: string }>(
     `select weight_kg, measured_on from sheep_weight_records
-     where sheep_id = ? and deleted_at is null
+     where sheep_id = ? and deleted_at is null and local_state <> 'refused'
      order by measured_on, created_at, id`,
     [sheepId],
   );
@@ -957,8 +964,10 @@ async function writePrices(
   prices: { purchase_price?: number | null; sale_price?: number | null },
   at: string,
 ): Promise<void> {
-  if ((await transaction.first("select 1 as found from sheep_prices where sheep_id = ?", [sheepId])) !== null) {
-    await changeRowIn(transaction, "sheep_prices", { sheep_id: sheepId }, { ...prices, deleted_at: null });
+  const previous = await transaction.first<{ deleted_at: string | null }>("select deleted_at from sheep_prices where sheep_id = ?", [sheepId]);
+  if (previous) {
+    const archived = previous.deleted_at !== null ? { sale_price: null, purchase_price: null } : {};
+    await changeRowIn(transaction, "sheep_prices", { sheep_id: sheepId }, { ...archived, ...prices, deleted_at: null });
   } else if (Object.values(prices).some((price) => price != null)) {
     await addRow(transaction, "sheep_prices", {
       sheep_id: sheepId,
@@ -1003,13 +1012,28 @@ export async function removeSheep(
 // and the price noted for it, which go with it. False when the phone has no
 // such animal.
 export async function undoSheepChange(database: LocalDatabase, sheepId: string): Promise<boolean> {
-  const animal = await database.first<{ updated_at: string | null; local_state: string }>("select updated_at, local_state from sheep where id = ?", [sheepId]);
-  if (animal && isMadeHere(syncedTables.sheep, animal)) {
-    for (const table of rowsOfAnAnimal) {
-      if ((await database.run(`delete from ${table} where sheep_id = ? and updated_at is null`, [sheepId])) > 0) {
-        database.changed([table]);
+  return database.inOneTransaction(async (transaction) => {
+    const animal = await transaction.first<{ updated_at: string | null; local_state: string; local_changes: string | null }>(
+      "select updated_at,local_state,local_changes from sheep where id=?",
+      [sheepId],
+    );
+    if (!animal) return false;
+    if (isMadeHere(syncedTables.sheep, animal)) {
+      for (const table of rowsOfAnAnimal) {
+        if ((await transaction.run(`delete from ${table} where sheep_id = ? and updated_at is null`, [sheepId])) > 0) transaction.changed([table]);
       }
+    } else if (animal.local_changes && JSON.parse(animal.local_changes).status) {
+      // Only the refused sale belongs to the proposed exit, not a purchase.
+      const price = await transaction.first<{
+        updated_at: string | null;
+        purchase_price: number | null;
+        local_changes: string | null;
+        sale_price: number | null;
+      }>("select * from sheep_prices where sheep_id=? and local_state='refused'", [sheepId]);
+      if (price && price.updated_at === null && price.purchase_price === null) await dropChangesIn(transaction, "sheep_prices", { sheep_id: sheepId });
+      else if (price)
+        await changeRowIn(transaction, "sheep_prices", { sheep_id: sheepId }, { sale_price: JSON.parse(price.local_changes ?? "{}").sale_price ?? null });
     }
-  }
-  return dropChanges(database, "sheep", { id: sheepId });
+    return dropChangesIn(transaction, "sheep", { id: sheepId });
+  });
 }

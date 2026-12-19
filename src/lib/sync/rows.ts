@@ -8,6 +8,11 @@ import { serverTimeInMilliseconds } from "./server-time.ts";
 import type { SyncedTable } from "./tables.ts";
 
 // A row with the columns of the server.
+// The outcome and both dates are one decision, never independent patches.
+export function coupledColumns(table: string, fields: string[]) {
+  const exit = ["status", "sale_date", "death_date"];
+  return table === "sheep" && fields.some((field) => exit.includes(field)) ? [...new Set([...fields, ...exit])] : fields;
+}
 export type ServerRow = Record<string, SqlValue>;
 
 // The columns of a row that the phone has changed, each with the value the
@@ -163,7 +168,7 @@ export async function takeServerRow(
   await acknowledge(transaction, tableName, key);
   const stillChanged: LocalChanges = {};
   if (!sent || phoneRow.local_revision !== sent.revision) {
-    const columns = first ? table.changeable : new Set([...Object.keys(before), ...Object.keys(sent?.values ?? {})]);
+    const columns = first ? table.changeable : new Set(coupledColumns(tableName, [...Object.keys(before), ...Object.keys(sent?.values ?? {})]));
     for (const column of columns) {
       if (phoneRow[column] === serverRow[column]) continue;
       // The companion row has a shared key, not a random id of its own.

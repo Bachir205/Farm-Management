@@ -470,7 +470,10 @@ export const fr: Translations = {
       showAll: "Afficher tous les animaux",
       amongGone: "{{found}} parmi les vendus ou morts",
     },
+
     refused: {
+      cycle: "Ce parent créerait une boucle dans l’arbre familial. Choisissez un autre parent ou annulez la modification.",
+      conflict: "Un autre téléphone a modifié cet animal. Annulez pour reprendre la version de la ferme, puis saisissez la correction.",
       tagTaken: "Ce numéro de boucle est déjà utilisé par un autre animal de la ferme.",
       hasOffspring: "Il a des descendants : il ne peut pas être supprimé.",
       notSaved: "Le serveur n'a pas accepté cet animal.",

@@ -707,7 +707,7 @@ describe("the animals of a farm", () => {
     const { server, farmId, ewe } = await farmWithAnimals();
     // userB also has a farm of their own, with an animal and its price.
     const ownFarm = await createFarm(server, userB, "Ferme des Niayes");
-    const ownEwe = await addSheep(server, userB, ownFarm, { tag_number: "0001" });
+    const ownEwe = await addSheep(server, userB, ownFarm, { tag_number: "0001", status: "sold", sale_date: "2026-01-10" });
     await setPrices(server, userB, ownFarm, ownEwe, { purchase_price: 90000, sale_price: 120000 });
     const database = await openPhone();
     const { call: fetchPage, requests } = watched(pagesFor(server, userB));

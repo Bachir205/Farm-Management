@@ -13,7 +13,7 @@ import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-databas
 
 import { attempted, remember, acknowledge, type Attempt } from "./attempts.ts";
 import { belongsTo } from "../db/account.ts";
-import { isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
+import { coupledColumns, isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
 import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
 export type ChangeRequest = {
@@ -165,7 +165,7 @@ async function sendChangedColumns(
   previous: Attempt | null,
 ): Promise<Outcome> {
   const values = pick(row, changed);
-  const original = readChanges(row.local_changes, table);
+  const original = { ...values, ...readChanges(row.local_changes, table) };
   const request = { table: tableName, key: keyFor(table, row), columns: table.columns };
   const key = keyOf(table, row);
   const sent = { values, revision: row.local_revision };
@@ -196,7 +196,12 @@ async function sendChangedColumns(
         !same(name, original[name]) &&
         !(previous && previous.revision !== row.local_revision && same(name, previous.values[name])),
     );
-    if (conflicts || (tableName === "farm_members" && changed.includes("deleted_at") && !current.deleted_at)) {
+    const competingExit =
+      tableName === "sheep" &&
+      changed.includes("status") &&
+      ["status", "sale_date", "death_date"].some((name) => !same(name, original[name])) &&
+      !(previous && previous.revision !== row.local_revision && ["status", "sale_date", "death_date"].every((name) => same(name, previous.values[name])));
+    if (conflicts || competingExit || (tableName === "farm_members" && changed.includes("deleted_at") && !current.deleted_at)) {
       return { refusal: { code: "conflict", message: "Another device changed this value." }, current };
     }
     // Rebase disjoint changes once. A second collision waits for the next run.
@@ -248,7 +253,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         if (!row) return null;
         const key = keyOf(table, row);
         const previous = await attempted(transaction, tableName, key);
-        const changed = Object.keys(readChanges(row.local_changes, table));
+        const changed = coupledColumns(tableName, Object.keys(readChanges(row.local_changes, table)));
         const fields = isMadeHere(table, row) ? table.creatable : changed;
         if (!previous && fields.length && (row.updated_at !== null || table.creatable.length)) {
           await remember(transaction, tableName, key, String(row.farm_id ?? row.id), {

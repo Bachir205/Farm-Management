@@ -34,14 +34,17 @@ export type Ancestor = {
 async function treesOf(database: LocalDatabase, seed: { where: string; values: string[] }, maxDepth: number): Promise<(Ancestor & { root: string })[]> {
   const rows = await database.all<{ root: string; id: string; child_id: string | null; generation: number; relation: string; path: string }>(
     `with recursive anc(root, id, child_id, generation, relation, path, sire_id, dam_id) as (
-       select s.id, s.id, null, 0, 'self', '', s.sire_id, s.dam_id
+       select s.id, s.id, null, 0, 'self', '',
+              case when s.local_state='refused' then null else s.sire_id end,
+              case when s.local_state='refused' then null else s.dam_id end
        from sheep s
        where ${seed.where}
        union all
        select anc.root, p.id, anc.id, anc.generation + 1,
               case when p.id = anc.sire_id then 'sire' else 'dam' end,
               anc.path || case when p.id = anc.sire_id then 'S' else 'D' end,
-              p.sire_id, p.dam_id
+              case when p.local_state='refused' then null else p.sire_id end,
+              case when p.local_state='refused' then null else p.dam_id end
        from anc
        join sheep p on p.id in (anc.sire_id, anc.dam_id) and p.deleted_at is null
        where anc.generation < ?

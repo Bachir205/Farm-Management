@@ -43,6 +43,8 @@ const ownSchemas = [apiSchema, privateSchema];
 // Level Security then decides on which rows. A role that is not listed has no
 // access, and a table that is not listed fails: every new table states its access.
 const expectedTableAccess = {
+  "private.pedigree_revisions": {},
+  "private.withdrawn_sales": {},
   "public.push_tokens": { authenticated: ["delete", "insert", "select", "update"] },
   "public.farms": { authenticated: ["insert", "select", "update"] },
   "public.farm_members": { authenticated: ["select"] },
@@ -62,6 +64,9 @@ const expectedTableAccess = {
 const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
 // Roles that may call each function. Nobody calls a trigger function directly.
 const expectedFunctionCallers = {
+  "private.check_pedigree()": [],
+  "private.require_sale()": [],
+  "private.withdraw_sale()": [],
   "public.daily_reminders()": ["service_role"],
   "public.retire_push_token(uuid, text)": ["service_role"],
   "public.set_updated_at()": [],
@@ -228,6 +233,7 @@ for (const projectKind of ["older", "bare"]) {
   const oldSheep = (tag, purchasePrice, salePrice, deletedAt) =>
     asUser(earlier, userA, async () => (await earlier.query(oldSheepSql, [oldFarm.result?.id, tag, purchasePrice, salePrice, deletedAt])).rows[0]);
   const soldSheep = await oldSheep("P-1", 150000, 210000.5, null);
+  await earlier.query("update public.sheep set status='sold',sale_date=current_date where id=$1", [soldSheep.result.id]);
   const sheepWithoutPrice = await oldSheep("P-2", null, null, null);
   const deletedSheep = await oldSheep("P-3", 90000, null, new Date().toISOString());
   const rowsBefore = [oldFarm, usedCode, joinedBefore, waitingCode, soldSheep, sheepWithoutPrice, deletedSheep];
@@ -698,6 +704,7 @@ check(
 );
 expectError("an animal has one row of prices, not two", await asUser(db, userA, () => db.query(priceSql, [ewe.id, farm.id, 1, 1])), "sheep_prices_pkey");
 await new Promise((resolve) => setTimeout(resolve, 20));
+await db.query("update public.sheep set status='sold', sale_date=current_date where id=$1", [ewe.id]);
 const sold = expectOk(
   "owner adds the sale price by pushing the row again",
   await asUser(db, userA, async () => (await db.query(pushPriceSql, [ewe.id, farm.id, 150000, 210000.5])).rows[0]),
@@ -760,6 +767,8 @@ check(
   "the prices are as the owner left them",
   pricesAfterTheWorker.rows[0]?.purchase_price === 150000 && pricesAfterTheWorker.rows[0]?.sale_price === 210000.5,
 );
+
+await db.query("update public.sheep set status='alive', sale_date=null where id=$1", [ewe.id]);
 
 // Feed: items and movements for every member, what a purchase cost for the owner only.
 const feedItemSql = "insert into public.feed_items (farm_id, name, unit, species, low_stock_days) values ($1, $2, $3, $4, $5) returning *";
@@ -1642,6 +1651,61 @@ const farmRemoval = expectOk(
 );
 check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
 
+// A legacy conflict stops the upgrade, leaving both records available for review.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0012_"));
+  const old = await createDatabase(migrationFiles.slice(0, step), projectDefaults.current);
+  const id = (await asUser(old, userA, async () => (await old.query("insert into public.farms(name) values ('Before') returning id")).rows[0].id)).result;
+  await old.query("insert into public.sheep(farm_id,tag_number,sex) values ($1,'OLD','male'),($1,'old','female')", [id]);
+  let stopped = false;
+  try {
+    await old.exec(readFileSync(migrationFiles[step], "utf8"));
+  } catch (error) {
+    stopped = error.code === "23505";
+  }
+  check(
+    "conflicting identities abort the upgrade without changing either animal",
+    stopped && (await old.query("select * from public.sheep")).rows.length === 2,
+  );
+  await old.close();
+}
+// A second populated database for rules that must hold even for older clients
+// writing directly through the API, without any phone-side validation.
+{
+  const safety = await createDatabase(migrationFiles, projectDefaults.current);
+  const runAsOwner = (sql, values = []) => asUser(safety, userA, () => safety.query(sql, values));
+  const insert = async (tag, other = {}) => asUser(safety, userA, () => insertSheep(safety, { farm_id: herd, tag_number: tag, sex: "male", ...other }));
+  const herd = (await runAsOwner("insert into public.farms(name) values ('Herd') returning id")).result.rows[0].id;
+  const first = expectOk("retain identity when sold", await insert("É-01", { status: "sold", sale_date: "2026-01-01" }));
+  expectError("trim and compare tag case across active sold identities", await insert(" \té-01\r"), "sheep_tag_key");
+  expectError("empty tag is not an identity", await insert(" \t"), "sheep_tag_present");
+  const weight = "insert into public.sheep_weight_records (sheep_id,farm_id,measured_on,weight_kg) values ($1,$2,'2026-01-01',$3)";
+  expectOk("first weight for one day", await runAsOwner(weight, [first.id, herd, 42]));
+  expectError("concurrent new weight cannot displace accepted weight", await runAsOwner(weight, [first.id, herd, 43]), "weight_day");
+  await runAsOwner("update public.sheep_weight_records set deleted_at=now() where sheep_id=$1", [first.id]);
+  expectOk("a withdrawn weight releases the day", await runAsOwner(weight, [first.id, herd, 43]));
+  const last = (await insert("End")).result;
+  let prev = last.id;
+  for (let i = 0; i < 6; i++) prev = (await insert(`Ram-${i}`, { sire_id: prev })).result.id;
+  expectError("no loop beyond the displayed pedigree", await runAsOwner("update public.sheep set sire_id=$1 where id=$2", [prev, last.id]), "ancestry cycle");
+  expectError(
+    "a multi-row batch cannot close a cycle",
+    await runAsOwner("update public.sheep set sire_id=case id when $1 then $2::uuid else $1::uuid end where id in ($1,$2)", [first.id, last.id]),
+    "ancestry cycle",
+  );
+  expectError(
+    "an animal cannot have both exit dates",
+    await runAsOwner("update public.sheep set status='dead',death_date=current_date where id=$1", [first.id]),
+    "sheep_exit",
+  );
+  expectError("an exit requires a day", await runAsOwner("update public.sheep set status='sold' where id=$1", [last.id]), "sheep_exit");
+  expectError("a sale price requires a sale", await runAsOwner(priceSql, [last.id, herd, 300, 500]), "sale requires");
+  expectOk("purchase and sale for a sold animal", await runAsOwner(priceSql, [first.id, herd, 35000, 60000]));
+  expectOk("return a sold animal to the flock", await runAsOwner("update public.sheep set sale_date=null,status='alive' where id=$1", [first.id]));
+  const amounts = (await runAsOwner("select * from public.sheep_prices where deleted_at is null and sheep_id=$1", [first.id])).result.rows[0];
+  check("purchase remains after the sale is withdrawn", Number(amounts?.purchase_price) === 35000 && amounts?.sale_price === null);
+  await safety.close();
+}
 await db.close();
 console.log(`\n${failures === 0 ? "ALL CHECKS PASSED" : `${failures} CHECK(S) FAILED`}`);
 process.exit(failures === 0 ? 0 : 1);

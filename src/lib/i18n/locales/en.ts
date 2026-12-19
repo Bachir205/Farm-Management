@@ -489,7 +489,10 @@ export const en = {
       // The search found nothing in the flock, and this many among the animals that were sold or died.
       amongGone: "{{found}} among sold or dead",
     },
+
     refused: {
+      cycle: "This parent would create a loop in the family tree. Choose another parent or undo the change.",
+      conflict: "Another phone changed this animal. Undo to use the farm’s version, then re-enter any correction.",
       tagTaken: "This tag number is already used by another animal of the farm.",
       hasOffspring: "It has offspring, so it cannot be deleted.",
       notSaved: "The server did not accept this animal.",

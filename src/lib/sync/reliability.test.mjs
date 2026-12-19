@@ -118,7 +118,89 @@ for (const reverse of [false, true]) {
     await converge("sheep_prices");
     assert.deepEqual(await amounts(), [[null, 60000]]);
   });
+
+  test(`06 incompatible exits preserve a reviewable conflict, death first: ${reverse}`, async () => {
+    const { a, b, farm, ewe, rows } = await fixture();
+    await recordLeaving(a.db, farm, ewe, { kind: "sold", day, salePrice: 60000 });
+    await recordLeaving(b.db, farm, ewe, { kind: "dead", day });
+    const winner = reverse ? b : a;
+    const later = reverse ? a : b;
+    await winner.connect();
+    await later.connect();
+    await winner.connect();
+    const outcome = (row) => [row.status, row.sale_date, row.death_date];
+    const sold = ["sold", day, null];
+    const dead = ["dead", null, day];
+    const animal = async () => (await rows("sheep")).find((row) => row.id === ewe);
+    assert.deepEqual(outcome(await animal()), reverse ? dead : sold);
+    assert.deepEqual(outcome((await later.local("sheep")).find((row) => row.id === ewe)), reverse ? sold : dead);
+    assert.ok((await later.waiting()).refused > 0);
+    assert.deepEqual(await b.local("sheep_prices"), []);
+    if (reverse) assert.equal((await rows("sheep_prices")).filter((p) => !p.deleted_at && p.sale_price !== null).length, 0);
+    await undoSheepChange(later.db, ewe);
+    await later.connect();
+    assert.deepEqual(await later.waiting(), clear);
+    await putBackInFlock(winner.db, farm, ewe, { clearSalePrice: winner.user === userA });
+    await winner.connect();
+    assert.deepEqual(outcome(await animal()), ["alive", null, null]);
+    assert.equal((await rows("sheep_prices")).filter((p) => !p.deleted_at && p.sale_price !== null).length, 0);
+  });
 }
+
+test("03 active tags share a trimmed case-insensitive farm identity", async () => {
+  const { a, b, rows, farm, converge } = await fixture();
+  const id = uuid();
+  await a.add(uuid(), " SN-55 ");
+  await b.add(id, "sn-55");
+  await a.connect();
+  await b.connect();
+  assert.equal((await rows("sheep")).filter((r) => r.tag_number.toLowerCase() === "sn-55").length, 1);
+  assert.equal((await readFlock(b.db, farm)).find((r) => r.id === id).refused?.reason, "tagTaken");
+  assert.ok((await correctSheep(b.db, farm, id, { tag: "SN-56", sex: "female" })).ok);
+  await converge("sheep");
+});
+
+test("04 first accepted weight wins, competing value stays reviewable but not on the curve", async () => {
+  const { a, b, ewe, farm, rows, converge } = await fixture();
+  await a.weigh(42);
+  await b.weigh(43);
+  await a.connect();
+  await b.connect();
+  await b.connect();
+  const active = async () => (await rows("sheep_weight_records")).filter((r) => !r.deleted_at);
+  assert.deepEqual(
+    (await active()).map((w) => w.weight_kg),
+    [42],
+  );
+  const competing = (await readWeights(b.db, farm, ewe)).find((w) => w.refused);
+  assert.equal(competing?.kilograms, 43);
+  assert.deepEqual((await readSheepProfile(b.db, farm, ewe)).weights, [{ day, kilograms: 42 }]);
+  assert.equal((await readWeighing(b.db, farm, day)).find((s) => s.id === ewe).weighed.kilograms, 42);
+  await undoWeightChange(b.db, competing.id);
+  await converge("sheep_weight_records");
+  const id = (await active())[0].id;
+  await correctWeight(a.db, farm, id, { day, kilograms: 44 });
+  await converge("sheep_weight_records");
+  assert.equal((await active())[0].weight_kg, 44);
+  await removeWeight(b.db, farm, id);
+  await converge("sheep_weight_records");
+  assert.deepEqual(await active(), []);
+});
+
+test("05 two locally valid sire edits cannot make a cycle", async () => {
+  const { a, b, farm, ram, rows } = await fixture();
+  const other = await addSheep(server, userA, farm, { tag_number: "04", sex: "male" });
+  await a.connect();
+  await b.connect();
+  assert.ok((await correctSheep(a.db, farm, ram, { tag: "03", sex: "male", sireId: other })).ok);
+  assert.ok((await correctSheep(b.db, farm, other, { tag: "04", sex: "male", sireId: ram })).ok);
+  await a.connect();
+  await b.connect();
+  assert.equal((await rows("sheep")).filter((s) => s.sire_id !== null).length, 1);
+  assert.equal((await b.waiting()).refused, 1);
+  assert.equal((await readFlock(b.db, farm)).find((s) => s.id === other).refused?.reason, "cycle");
+});
+
 test("07 an accepted edit reverted to its starting value still needs acknowledgement", async () => {
   const { a, farm, converge, rows } = await fixture({ bothOwners: true });
   const name = (value) => changeRow(a.db, "farm_members", { farm_id: farm, user_id: userB }, { name: value });

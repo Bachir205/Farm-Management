@@ -102,7 +102,9 @@ export async function readWeights(database: LocalDatabase, farmId: string, sheep
     [sheepId, farmId],
   );
   return rows.map((row, place) => {
-    const before = rows[place + 1];
+    let older = place + 1;
+    while (rows[older]?.local_state === "refused") older++;
+    const before = rows[older];
     return {
       id: row.id,
       day: row.measured_on,
@@ -134,8 +136,10 @@ export type WeighingAnimal = {
 // has for that day and its last weight before it. An animal the server has
 // refused waits to be put right first: its weight would be refused with it.
 export async function readWeighing(database: LocalDatabase, farmId: string, day: string): Promise<WeighingAnimal[]> {
-  const thatDay = "w.sheep_id = s.id and w.deleted_at is null and w.measured_on = ? order by w.created_at desc, w.id desc limit 1";
-  const before = "w.sheep_id = s.id and w.deleted_at is null and w.measured_on < ? order by w.measured_on desc, w.created_at desc, w.id desc limit 1";
+  const thatDay =
+    "w.sheep_id = s.id and w.deleted_at is null and w.local_state <> 'refused' and w.measured_on = ? order by w.created_at desc, w.id desc limit 1";
+  const before =
+    "w.sheep_id = s.id and w.deleted_at is null and w.local_state <> 'refused' and w.measured_on < ? order by w.measured_on desc, w.created_at desc, w.id desc limit 1";
   const rows = await database.all<{
     id: string;
     tag_number: string;
@@ -256,7 +260,7 @@ export async function noteWeight(database: LocalDatabase, weight: NewWeight): Pr
       return { ok: false, error: "dayBeforeBirth" };
     }
     const sameDay = await transaction.first<{ id: string }>(
-      "select id from sheep_weight_records where sheep_id = ? and measured_on = ? and deleted_at is null order by created_at desc, id desc limit 1",
+      "select id from sheep_weight_records where sheep_id = ? and measured_on = ? and deleted_at is null and local_state <> 'refused' order by created_at desc, id desc limit 1",
       [weight.sheepId, weight.day],
     );
     if (sameDay) {

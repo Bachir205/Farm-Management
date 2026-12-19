@@ -22,7 +22,7 @@ type RefusedAnimalProps = {
 // animal's row in the list, and comes first on its profile.
 export function RefusedAnimal({ animal, refused, onCorrect, onRemove, onUndo }: RefusedAnimalProps) {
   const { t } = useTranslation("sheep");
-  const reason = refused.reason === "tagTaken" ? "tagTaken" : refused.reason === "hasOffspring" ? "hasOffspring" : refused.isNew ? "notSaved" : "changeRefused";
+  const reason = refused.reason !== "other" ? refused.reason : refused.isNew ? "notSaved" : "changeRefused";
 
   return (
     <Card className="gap-3">
