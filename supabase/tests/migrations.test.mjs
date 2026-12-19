@@ -1798,6 +1798,49 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
     "only one new event and parent reconciled",
     (await runAsOwner("select id from public.sheep_health_records where sheep_id=$1", [first.id])).result.rows.length === 1 && (await completion()) !== null,
   );
+
+  // Run only the database calculation, never a delivery. Exercise the
+  // calendar limits in the server's own time zone, including the tie breaker.
+  const registration = await runAsOwner(
+    `insert into public.push_tokens(user_id,farm_id,device_id,token,platform)
+     values($1,$2,'fixture','sample','android') returning id`,
+    [userA, herd],
+  );
+  const recipient = registration.result.rows[0].id;
+  const daily = async () => {
+    const result = await asRole(safety, "service_role", null, () =>
+      safety.query("select care,births from public.daily_reminders() where registration=$1", [recipient]),
+    );
+    if (!result.ok) throw new Error(result.error);
+    return result.result.rows.map((row) => [Number(row.care), Number(row.births)]);
+  };
+  for (const [index, offset] of [7, 8, -1].entries()) {
+    const ewe = (await insert(`Due-${index}`, { sex: "female" })).result;
+    const saved = await runAsOwner(
+      `insert into public.sheep_matings(farm_id,ewe_id,mated_on,expected_lambing_on)
+       values($1,$2,current_date - 150,current_date + $3::int)`,
+      [herd, ewe.id, offset],
+    );
+    if (!saved.ok) throw new Error(saved.error);
+  }
+  const carePlan = await runAsOwner(
+    `insert into public.sheep_health_records(farm_id,sheep_id,kind,title,recorded_on,next_due_on,created_at) values
+       ($1,$2,'vaccination','Épreuve',current_date-2,current_date+3,now()-interval '1 minute'),
+       ($1,$2,'vaccination','Later',current_date-2,current_date+4,now()),
+       ($1,$2,'deworming','Épreuve',current_date-2,current_date-1,now())`,
+    [herd, first.id],
+  );
+  if (!carePlan.ok) throw new Error(carePlan.error);
+  check("daily job includes overdue and the third care or seventh lambing day, not the day after", JSON.stringify(await daily()) === "[[2,2]]");
+  const newerDose = await runAsOwner(
+    `insert into public.sheep_health_records(farm_id,sheep_id,kind,title,recorded_on,next_due_on,created_at)
+     values($1,$2,'vaccination',$3,current_date-2,null,now()) returning id`,
+    [herd, first.id, "\téPREUVE\u00a0"],
+  );
+  check("same-day normalized vaccine with no next date supersedes the vaccine but not deworming", JSON.stringify(await daily()) === "[[1,2]]");
+  const undo = await runAsOwner("update public.sheep_health_records set deleted_at=now() where id=$1", [newerDose.result.rows[0].id]);
+  if (!undo.ok) throw new Error(undo.error);
+  check("a soft-deleted latest event no longer resolves an active reminder", JSON.stringify(await daily()) === "[[2,2]]");
   await safety.close();
 }
 await db.close();
