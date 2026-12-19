@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FlatList, Pressable, View } from "react-native";
 
@@ -8,7 +8,7 @@ import { useStageWords } from "@/features/sheep/sheep-words";
 import { dayOf, daysBetween } from "@/lib/calendar-date";
 import { formatTime } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
-import { ActionBar, AppText, BackHeader, Button, Card, Checkbox, Chip, EmptyState, IconButton, ProgressBar, Screen } from "@/lib/ui";
+import { ActionBar, AppText, BackHeader, Banner, Button, Card, Checkbox, Chip, EmptyState, IconButton, ProgressBar, Screen } from "@/lib/ui";
 
 import { bucketOf, type TaskAnimal, type TaskEntry } from "./task-records";
 import { useDayChip } from "./tasks-screen";
@@ -41,23 +41,39 @@ export function TaskBatchScreen() {
       router.push({ pathname: "/tasks/edit", params: { id: taskId } });
     }
   };
-  const toggle = (animal: TaskAnimal) => {
-    if (!task) {
-      return;
+  const [confirmation, setConfirmation] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const writing = useRef(false);
+  const pending = task?.list.filter((animal) => !animal.doneAt).map((animal) => animal.id) ?? [];
+  const left = pending.length;
+  const selection = JSON.stringify([taskId, task?.health, pending]);
+  const confirming = confirmation === selection;
+  const perform = async (work: () => Promise<{ ok: boolean }>) => {
+    if (writing.current) return;
+    writing.current = true;
+    setBusy(true);
+    setFailed(false);
+    setConfirmation(null);
+    try {
+      const result = await work();
+      setFailed(!result.ok);
+    } finally {
+      writing.current = false;
+      setBusy(false);
     }
-    void (animal.doneAt === null ? tick(task.id, [animal.id], today) : untick(animal.id));
+  };
+  const toggle = (animal: TaskAnimal) => {
+    if (task) void perform(() => (animal.doneAt === null ? tick(task.id, [animal.id], dayOf(new Date())) : untick(animal.id)));
   };
   const tickOthers = () => {
-    if (task) {
-      void tick(
-        task.id,
-        task.list.filter((animal) => animal.doneAt === null).map((animal) => animal.id),
-        today,
-      );
+    if (!task || !left) return;
+    if (task.health && left > 1 && !confirming) {
+      setConfirmation(selection);
+      return;
     }
+    void perform(() => tick(task.id, pending, dayOf(new Date())));
   };
-
-  const left = task ? task.list.filter((animal) => animal.doneAt === null).length : 0;
 
   return (
     <Screen>
@@ -69,6 +85,7 @@ export function TaskBatchScreen() {
         trailing={task ? <IconButton icon="edit" accessibilityLabel={t("batch.edit")} onPress={edit} /> : undefined}
       />
       <SyncBanner />
+      {failed ? <Banner tone="danger" icon="alert" text={t("batch.failed")} /> : null}
       {task === undefined ? null : task === null ? (
         <EmptyState icon="tasks" title={t("gone.title")} text={t("gone.text")}>
           <Button variant="soft" label={tCommon("back")} onPress={goBack} />
@@ -87,6 +104,7 @@ export function TaskBatchScreen() {
               accessibilityRole="checkbox"
               aria-checked={animal.doneAt !== null}
               accessibilityLabel={t(animal.doneAt === null ? "batch.tick" : "batch.untick", { tag: animal.tag })}
+              disabled={busy}
               onPress={() => toggle(animal)}
               className="min-h-14 flex-row items-center gap-3 rounded-2xl border border-line bg-card px-3 py-[7px] active:opacity-80"
               testID="task-animal">
@@ -111,7 +129,19 @@ export function TaskBatchScreen() {
       )}
       {task && left > 0 ? (
         <ActionBar>
-          <Button className="flex-1" icon="check" label={t("batch.markOthers", { count: left })} onPress={tickOthers} />
+          <View className="flex-1 gap-2">
+            {confirming ? <AppText variant="strong">{t("batch.confirm", { count: left, product: task.health?.title })}</AppText> : null}
+            <View className="flex-row flex-wrap gap-2">
+              {confirming ? <Button className="grow" variant="soft" label={tCommon("back")} onPress={() => setConfirmation(null)} /> : null}
+              <Button
+                className="grow"
+                icon="check"
+                loading={busy}
+                label={confirming ? t("batch.record") : t("batch.markOthers", { count: left })}
+                onPress={tickOthers}
+              />
+            </View>
+          </View>
         </ActionBar>
       ) : null}
     </Screen>
@@ -124,12 +154,12 @@ function Progress({ task, today }: { task: TaskEntry; today: string }) {
   const dayChip = useDayChip();
   const total = task.list.length;
   const done = task.list.filter((animal) => animal.doneAt !== null).length;
-  const allDone = total > 0 && done === total;
+  const allDone = task.noEligibleAnimals || (total > 0 && done === total);
   const daysLeft = daysBetween(today, task.dueOn) ?? 0;
   const chip = allDone
     ? { tone: "ok" as const, icon: "check-circle" as const, label: t("done") }
     : dayChip({ day: task.dueOn, daysLeft, bucket: bucketOf(task.dueOn, today) }, today);
-  const progress = t("progress", { done, total });
+  const progress = task.noEligibleAnimals ? t("batch.noneLeft") : t("progress", { done, total });
 
   return (
     <View className="pb-3">

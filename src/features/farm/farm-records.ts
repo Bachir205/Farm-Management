@@ -207,6 +207,7 @@ export async function discardRefusedFarm(database: LocalDatabase, farmId: string
     }
     await transaction.run("delete from farm_members where farm_id = ? and user_id = ?", [farmId, ownerId]);
     await transaction.run("delete from sync_attempts where farm_id = ?", [farmId]);
+    await transaction.run("delete from task_checks where farm_id=?", [farmId]);
     await transaction.run("delete from pending_photo_uploads where farm_id = ?", [farmId]);
     transaction.changed(["pending_photo_uploads"]);
     await transaction.run("delete from farms where id = ?", [farmId]);

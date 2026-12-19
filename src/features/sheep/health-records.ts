@@ -128,7 +128,8 @@ export function withdrawalOf(records: readonly HealthRecord[], today: string): W
 
 // Events of the same vaccine or product are one line of care: the latest of
 // them says when the next is due. "Sheep pox" and "sheep pox " are the same.
-const careKey = (record: Pick<HealthRecord, "kind" | "title">) => `${record.kind}\n${record.title.trim().toLowerCase()}`;
+export const careKey = (record: Pick<HealthRecord, "kind" | "title">) =>
+  `${record.kind}\n${Array.from(record.title.trim(), (letter) => (letter === "İ" ? "i" : letter.toLowerCase())).join("")}`;
 
 // The latest event of each vaccine or product, the latest first. Only the
 // kinds that come again have a next due day that matters.
@@ -206,9 +207,9 @@ export function healthFlagOf(records: readonly HealthRecord[], today: string): H
 export async function readHealthFlags(database: LocalDatabase, farmId: string, today: string): Promise<Record<string, HealthFlag>> {
   const rows = await database.all<HealthRow>(
     `select ${healthColumns} from sheep_health_records
-     where farm_id = ? and deleted_at is null and (next_due_on is not null or withdrawal_until >= ?)
-     order by sheep_id, recorded_on desc`,
-    [farmId, today],
+     where farm_id = ? and deleted_at is null
+     order by sheep_id, recorded_on desc, created_at desc, id desc`,
+    [farmId],
   );
   const bySheep = new Map<string, HealthRecord[]>();
   for (const row of rows) {

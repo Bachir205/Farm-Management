@@ -795,7 +795,66 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
 
 // The tables whose rows belong to one animal, under its id: the server takes
 // none of them for an animal it does not have.
-const rowsOfAnAnimal = ["sheep_weight_records", "sheep_prices"] as const;
+const rowsOfAnAnimal = ["sheep_weight_records", "sheep_prices", "sheep_health_records", "farm_task_animals"] as const;
+
+// Only the rows refused for a missing prerequisite get another try. A
+// duplicate tag or a competing amount is a separate decision for the farmer.
+async function retryFamily(tx: DatabaseCalls, rootId: string) {
+  const queue = new Set([rootId]);
+  for (const sheepId of queue) {
+    const retry = async (table: string, filter: string, values: string[]) => {
+      const count = await tx.run(
+        `update ${table} set local_state='pending',local_error=null,local_revision=local_revision+1
+        where (${filter}) and local_state='refused' and json_valid(local_error) and json_extract(local_error,'$.code')='23503'`,
+        values,
+      );
+      if (count) tx.changed([table]);
+    };
+    for (const table of rowsOfAnAnimal) await retry(table, "sheep_id=?", [sheepId]);
+    await retry("sheep_matings", "ewe_id=? or ram_id=?", [sheepId, sheepId]);
+    const children = await tx.all<{ id: string }>(
+      `select id from sheep where (sire_id=? or dam_id=?) and local_state='refused'
+      and json_valid(local_error) and json_extract(local_error,'$.code')='23503'`,
+      [sheepId, sheepId],
+    );
+    for (const child of children) {
+      await retry("sheep", "id=?", [child.id]);
+      queue.add(child.id);
+    }
+  }
+}
+
+// This is only called for an animal never accepted by the server. Preserve
+// existing children (including unrelated edits) and any established history.
+async function discardNewFamily(tx: DatabaseCalls, id: string) {
+  const children = await tx.all<{ id: string; sire_id: string | null; dam_id: string | null; local_changes: string | null }>(
+    "select id,sire_id,dam_id,local_changes from sheep where sire_id=? or dam_id=?",
+    [id, id],
+  );
+  for (const child of children) {
+    const column = child.sire_id === id ? "sire_id" : "dam_id";
+    const original = JSON.parse(child.local_changes ?? "{}");
+    await changeRowIn(tx, "sheep", { id: child.id }, { [column]: original[column] ?? null });
+    await retryFamily(tx, child.id);
+  }
+  const matings = await tx.all<{ id: string; ram_id: string | null; updated_at: string | null; local_changes: string | null }>(
+    "select id,ram_id,updated_at,local_changes from sheep_matings where ewe_id=? or ram_id=?",
+    [id, id],
+  );
+  for (const mating of matings) {
+    if (mating.ram_id === id) {
+      await changeRowIn(tx, "sheep_matings", { id: mating.id }, { ram_id: JSON.parse(mating.local_changes ?? "{}").ram_id ?? null });
+    } else if (!mating.updated_at) await dropChangesIn(tx, "sheep_matings", { id: mating.id });
+  }
+  await tx.run("delete from task_checks where item_id in (select id from farm_task_animals where sheep_id=? and updated_at is null)", [id]);
+  for (const table of rowsOfAnAnimal) {
+    const key = table === "sheep_prices" ? "sheep_id" : "id";
+    const unsent = await tx.all<{ row_key: string }>(`select ${key} as row_key from ${table} where sheep_id=? and updated_at is null`, [id]);
+    for (const item of unsent) await dropChangesIn(tx, table, { [key]: item.row_key });
+  }
+  await tx.run("delete from pending_photo_uploads where photo_path=(select photo_path from sheep where id=?)", [id]);
+  tx.changed(["pending_photo_uploads"]);
+}
 
 // Corrects what was entered of an animal. The change is written on the phone
 // and sent by the sync: an animal the server refused gets another try with
@@ -846,17 +905,7 @@ export async function correctSheep(
       await writePrices(transaction, farmId, sheepId, { purchase_price: purchasePrice }, at);
     }
     await photo?.(transaction);
-    // What the server refused because it would not take the animal gets another try with it: its weights, its price.
-    for (const table of rowsOfAnAnimal) {
-      if (
-        (await transaction.run(
-          `update ${table} set local_state = 'pending', local_error = null, local_revision = local_revision + 1 where sheep_id = ? and local_state = 'refused'`,
-          [sheepId],
-        )) > 0
-      ) {
-        transaction.changed([table]);
-      }
-    }
+    await retryFamily(transaction, sheepId);
     return { ok: true };
   });
 }
@@ -1019,9 +1068,7 @@ export async function undoSheepChange(database: LocalDatabase, sheepId: string):
     );
     if (!animal) return false;
     if (isMadeHere(syncedTables.sheep, animal)) {
-      for (const table of rowsOfAnAnimal) {
-        if ((await transaction.run(`delete from ${table} where sheep_id = ? and updated_at is null`, [sheepId])) > 0) transaction.changed([table]);
-      }
+      await discardNewFamily(transaction, sheepId);
     } else if (animal.local_changes && JSON.parse(animal.local_changes).status) {
       // Only the refused sale belongs to the proposed exit, not a purchase.
       const price = await transaction.first<{

@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase/client";
 import { requestFailure, withPatience } from "@/lib/supabase/request-tools";
 
 import { afterRow, type FetchPage } from "./pull";
+import { checkPayload } from "./task-checks";
 import { answerOfFailure, type SendChange } from "./push";
 
 // The table and its columns are only known when the app runs, which the
@@ -44,8 +45,16 @@ export const fetchPageFromServer: FetchPage = async ({ feed, columns, start, lim
 //   read    the row itself
 // None is sent a second time by the library: the push does that, at its next
 // run, if the answer was lost. (The library would repeat a reading by itself.)
-export const sendChangeToServer: SendChange = async ({ action, table, key, values, columns, version }) => {
+export const sendChangeToServer: SendChange = async ({ action, table, key, values, columns, version, check }) => {
   const patience = withPatience();
+  if (check) {
+    try {
+      const { data, error, status } = await supabase.rpc("apply_task_check", { p_check: checkPayload(check) }).abortSignal(patience.signal);
+      return error ? answerOfFailure(status, error) : { ok: true, rows: [data] };
+    } finally {
+      patience.done();
+    }
+  }
   const rows = server.from(table);
   const asked = columns.join(", ");
   const request =

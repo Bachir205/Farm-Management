@@ -4,6 +4,7 @@
 // project with rows, the sync push/pull path, the family tree query, and the
 // feed with its costs that only the owner sees, the health events and the matings.
 // Run with: node supabase/tests/migrations.test.mjs
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -64,6 +65,8 @@ const expectedTableAccess = {
 const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
 // Roles that may call each function. Nobody calls a trigger function directly.
 const expectedFunctionCallers = {
+  "private.reconcile_checklist()": [],
+  "public.apply_task_check(jsonb)": ["authenticated"],
   "private.check_pedigree()": [],
   "private.require_sale()": [],
   "private.withdraw_sale()": [],
@@ -1704,6 +1707,48 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   expectOk("return a sold animal to the flock", await runAsOwner("update public.sheep set sale_date=null,status='alive' where id=$1", [first.id]));
   const amounts = (await runAsOwner("select * from public.sheep_prices where deleted_at is null and sheep_id=$1", [first.id])).result.rows[0];
   check("purchase remains after the sale is withdrawn", Number(amounts?.purchase_price) === 35000 && amounts?.sale_price === null);
+
+  const plan = (
+    await runAsOwner(
+      `insert into public.farm_tasks(farm_id,title,kind,due_on,health_kind,health_title)
+    values ($1,'Both','health',current_date,'vaccination','PPR') returning id`,
+      [herd],
+    )
+  ).result.rows[0].id;
+  const item = (await runAsOwner("insert into public.farm_task_animals(task_id,sheep_id,farm_id) values($1,$2,$3) returning *", [plan, first.id, herd])).result
+    .rows[0];
+  const event = (
+    await runAsOwner("insert into public.sheep_health_records(sheep_id,farm_id,kind,title) values ($1,$2,'vaccination','PPR') returning id", [last.id, herd])
+  ).result.rows[0].id;
+  expectError(
+    "care must belong to the animal on the task",
+    await runAsOwner("update public.farm_task_animals set done_at=now(), health_record_id=$1 where id=$2", [event, item.id]),
+    "farm_task_animals_health",
+  );
+  const completion = async () => (await runAsOwner("select completed_at from public.farm_tasks where id=$1", [plan])).result.rows[0].completed_at;
+  await runAsOwner("update public.sheep set status='dead',death_date=current_date where id=$1", [first.id]);
+  check("no remaining eligible animals is not an open task", (await completion()) !== null);
+  expectError(
+    "a departed animal cannot receive a new tick",
+    await runAsOwner("update public.farm_task_animals set done_at=now() where id=$1", [item.id]),
+    "not in the flock",
+  );
+  await runAsOwner("update public.sheep set status='alive',death_date=null where id=$1", [first.id]);
+  check("an unfinished item is actionable again when returned to the flock", (await completion()) === null);
+  const request = {
+    ...item,
+    done_at: new Date().toISOString(),
+    health_record_id: randomUUID(),
+    event: { title: "PPR", kind: "vaccination", recorded_on: "2026-12-09" },
+  };
+  const apply = "select public.apply_task_check($1::jsonb) as result";
+  expectError("checklist RPC does not bypass membership", await asUser(safety, userC, () => safety.query(apply, [request])), "not available");
+  expectOk("tick and log care in a single transaction", await runAsOwner(apply, [request]));
+  expectOk("a different request for the same tick is idempotent", await runAsOwner(apply, [{ ...request, health_record_id: randomUUID() }]));
+  check(
+    "only one new event and parent reconciled",
+    (await runAsOwner("select id from public.sheep_health_records where sheep_id=$1", [first.id])).result.rows.length === 1 && (await completion()) !== null,
+  );
   await safety.close();
 }
 await db.close();

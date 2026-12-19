@@ -16,7 +16,7 @@ import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 import { readFeedOverview, type FeedSpecies } from "../farm/feed/feed-records.ts";
 import { gestationOf, lambingSoonDays } from "../sheep/breeding-records.ts";
-import { latestOfEachCare, type HealthKind, type HealthRecord } from "../sheep/health-records.ts";
+import { careKey, latestOfEachCare, type HealthKind, type HealthRecord } from "../sheep/health-records.ts";
 import { compareTags, type SheepSex } from "../sheep/sheep-records.ts";
 
 // The tables the tasks depend on: read them again when one changes. The
@@ -71,6 +71,7 @@ export type Task = {
   notes: string | null;
   // The animals of a task for several animals: how many, and how many are ticked.
   animals: { total: number; done: number };
+  noEligibleAnimals?: boolean;
   refused: RefusedTask | null;
 };
 
@@ -90,12 +91,18 @@ type TaskRow = {
   deleted_at: string | null;
   local_state: string;
   animals_total: number;
+  assigned: number;
+  last_tick: string | null;
+  created_at: string;
   animals_done: number;
 };
 
-const taskSelect = `select t.id, t.title, t.kind, t.species, t.due_on, t.completed_at, t.health_kind, t.health_title, t.health_next_due_on,
+const eligible = "(a.done_at is not null or (s.status='alive' and s.deleted_at is null))";
+const taskSelect = `select t.id,t.created_at, t.title, t.kind, t.species, t.due_on, t.completed_at, t.health_kind, t.health_title, t.health_next_due_on,
     t.health_withdrawal_until, t.notes, t.updated_at, t.deleted_at, t.local_state,
-    (select count(*) from farm_task_animals a where a.task_id = t.id and a.deleted_at is null) as animals_total,
+    (select count(*) from farm_task_animals a where a.task_id=t.id and a.deleted_at is null) as assigned,
+    (select max(a.done_at) from farm_task_animals a where a.task_id=t.id and a.deleted_at is null) as last_tick,
+    (select count(*) from farm_task_animals a join sheep s on s.id=a.sheep_id and s.farm_id=t.farm_id where a.task_id=t.id and a.deleted_at is null and ${eligible}) as animals_total,
     (select count(*) from farm_task_animals a where a.task_id = t.id and a.deleted_at is null and a.done_at is not null) as animals_done
   from farm_tasks t`;
 
@@ -105,7 +112,8 @@ const taskOf = (row: TaskRow): Task => ({
   kind: taskKinds.includes(row.kind as TaskKind) ? (row.kind as TaskKind) : "general",
   species: row.species === "sheep" || row.species === "poultry" ? row.species : null,
   dueOn: row.due_on,
-  completedAt: row.completed_at,
+  completedAt: !row.assigned ? row.completed_at : row.animals_done === row.animals_total ? (row.last_tick ?? row.completed_at ?? row.created_at) : null,
+  ...(row.assigned && row.animals_total === 0 ? { noEligibleAnimals: true } : {}),
   health:
     row.health_kind !== null && row.health_title !== null
       ? { kind: row.health_kind as HealthKind, title: row.health_title, nextDueOn: row.health_next_due_on, withdrawalUntil: row.health_withdrawal_until }
@@ -160,7 +168,7 @@ export async function readTaskEntry(database: LocalDatabase, farmId: string, tas
   const animals = await database.all<TaskAnimalRow>(
     `select a.id, a.sheep_id, s.tag_number, s.name, s.sex, s.birth_date, a.done_at, a.health_record_id
      from farm_task_animals a join sheep s on s.id = a.sheep_id
-     where a.task_id = ? and a.deleted_at is null and s.deleted_at is null`,
+     where a.task_id = ? and a.deleted_at is null and s.farm_id=a.farm_id and ${eligible}`,
     [taskId],
   );
   return {
@@ -238,7 +246,7 @@ async function readHealthReminders(database: LocalDatabase, farmId: string): Pro
      where h.farm_id = ? and h.deleted_at is null and s.deleted_at is null and s.status = 'alive'
        and h.kind in ('vaccination', 'deworming')
        and s.id in (select sheep_id from sheep_health_records where farm_id = ? and deleted_at is null and next_due_on is not null)
-     order by s.tag_number`,
+     order by s.tag_number,h.recorded_on desc,h.created_at desc,h.id desc`,
     [farmId, farmId],
   );
   const bySheep = new Map<string, { tag: string; name: string | null; records: HealthRecord[] }>();
@@ -263,7 +271,7 @@ async function readHealthReminders(database: LocalDatabase, farmId: string): Pro
       if (record.nextDueOn === null) {
         continue;
       }
-      const key = `${record.kind}\n${record.title.trim().toLowerCase()}\n${record.nextDueOn}`;
+      const key = `${careKey(record)}\n${record.nextDueOn}`;
       const group = groups.get(key) ?? { source: "health", care: record.kind, title: record.title.trim(), day: record.nextDueOn, animals: [] };
       group.animals.push({ id: sheepId, tag: animal.tag, name: animal.name });
       groups.set(key, group);
@@ -570,17 +578,19 @@ export async function tickAnimals(database: LocalDatabase, tick: Tick): Promise<
     if (!task) {
       return { ok: false, error: "notHere" };
     }
-    for (const rowId of tick.rowIds) {
+    // Returning an error does not roll a transaction back. Check the entire
+    // selection before writing even the first dose, including bulk actions.
+    const selected = new Map<string, string>();
+    for (const rowId of new Set(tick.rowIds)) {
       const row = await transaction.first<{ sheep_id: string; done_at: string | null }>(
-        "select sheep_id, done_at from farm_task_animals where id = ? and task_id = ? and farm_id = ? and deleted_at is null",
+        `select a.sheep_id,a.done_at from farm_task_animals a join sheep s on s.id=a.sheep_id and s.farm_id=a.farm_id
+         where a.id=? and a.task_id=? and a.farm_id=? and a.deleted_at is null and ${eligible}`,
         [rowId, tick.taskId, tick.farmId],
       );
-      if (!row) {
-        return { ok: false, error: "notHere" };
-      }
-      if (row.done_at !== null) {
-        continue;
-      }
+      if (!row) return { ok: false, error: "notHere" };
+      if (!row.done_at) selected.set(rowId, row.sheep_id);
+    }
+    for (const [rowId, sheepId] of selected) {
       let healthRecordId: string | null = null;
       if (task.health_kind !== null && task.health_title !== null) {
         healthRecordId = tick.newId();
@@ -590,7 +600,7 @@ export async function tickAnimals(database: LocalDatabase, tick: Tick): Promise<
         await addRow(transaction, "sheep_health_records", {
           id: healthRecordId,
           farm_id: tick.farmId,
-          sheep_id: row.sheep_id,
+          sheep_id: sheepId,
           kind: task.health_kind,
           title: task.health_title,
           recorded_on: tick.today,
@@ -602,13 +612,11 @@ export async function tickAnimals(database: LocalDatabase, tick: Tick): Promise<
         });
       }
       await changeRowIn(transaction, "farm_task_animals", { id: rowId }, { done_at: at, health_record_id: healthRecordId });
-    }
-    const left = await transaction.first<{ count: number }>(
-      "select count(*) as count from farm_task_animals where task_id = ? and deleted_at is null and done_at is null",
-      [tick.taskId],
-    );
-    if (left && left.count === 0) {
-      await changeRowIn(transaction, "farm_tasks", { id: tick.taskId }, { completed_at: at });
+      await transaction.run(
+        `insert into task_checks(item_id,farm_id,health_id) values(?,?,?)
+        on conflict(item_id) do update set health_id=excluded.health_id`,
+        [rowId, tick.farmId, healthRecordId],
+      );
     }
     return { ok: true };
   });
@@ -633,7 +641,17 @@ export async function untickAnimal(database: LocalDatabase, farmId: string, rowI
       await changeRowIn(transaction, "sheep_health_records", { id: row.health_record_id }, { deleted_at: at });
     }
     await changeRowIn(transaction, "farm_task_animals", { id: rowId }, { done_at: null, health_record_id: null });
-    await changeRowIn(transaction, "farm_tasks", { id: row.task_id }, { completed_at: null });
+    const changed = await transaction.first<{ local_state: string }>("select local_state from farm_task_animals where id=?", [rowId]);
+    if (changed?.local_state === "synced") {
+      // A tick withdrawn before its first request never leaves the phone.
+      await transaction.run("delete from task_checks where item_id=?", [rowId]);
+    } else {
+      await transaction.run(
+        `insert into task_checks(item_id,farm_id,removed_id) values(?,?,?)
+        on conflict(item_id) do update set health_id=null,removed_id=coalesce(task_checks.removed_id,excluded.removed_id)`,
+        [rowId, farmId, row.health_record_id],
+      );
+    }
     return { ok: true };
   });
 }

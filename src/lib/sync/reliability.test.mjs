@@ -119,6 +119,24 @@ for (const reverse of [false, true]) {
     assert.deepEqual(await amounts(), [[null, 60000]]);
   });
 
+  test(`01 duplicate tick, undo and redo keep independent care, worker first: ${reverse}`, async () => {
+    const { a, b, farm, ewe, items, rows, converge } = await fixture({ checklist: true });
+    const manual = await addHealthRecord(server, userA, farm, ewe, { title: "PPR", recorded_on: day });
+    for (const phone of [a, b]) assert.ok((await phone.tick([items[0]])).ok);
+    await (reverse ? b : a).connect();
+    await (reverse ? a : b).connect();
+    const active = async () => (await rows("sheep_health_records")).filter((r) => !r.deleted_at).map((r) => r.id);
+    const together = () => converge("farm_task_animals", "farm_tasks", "sheep_health_records");
+    await together();
+    assert.deepEqual((await active()).sort(), [manual, (await a.entry()).list[0].healthRecordId].sort());
+    await untickAnimal(b.db, farm, items[0]);
+    await together();
+    assert.deepEqual(await active(), [manual]);
+    await a.tick([items[0], items[0]]);
+    await together();
+    assert.equal((await active()).length, 2);
+  });
+
   test(`06 incompatible exits preserve a reviewable conflict, death first: ${reverse}`, async () => {
     const { a, b, farm, ewe, rows } = await fixture();
     await recordLeaving(a.db, farm, ewe, { kind: "sold", day, salePrice: 60000 });
@@ -242,6 +260,86 @@ test("07 removing a photo after a lost reply is not a no-op", async () => {
   assert.equal((await rows("sheep")).find((r) => r.id === ewe).photo_path, null);
 });
 
+test("09 completing different animals reconciles the checklist and board on both phones", async () => {
+  const { a, b, farm, items, rows, converge } = await fixture({ checklist: true });
+  await a.tick([items[0]]);
+  await b.tick([items[1]]);
+  await converge("farm_tasks", "farm_task_animals", "sheep_health_records");
+  assert.ok((await rows("farm_tasks"))[0].completed_at);
+  for (const phone of [a, b]) {
+    assert.deepEqual((await phone.entry()).animals, { total: 2, done: 2 });
+    assert.equal(countToDo(await phone.board()), 0);
+    assert.equal((await phone.board()).done.length, 1);
+  }
+  await untickAnimal(b.db, farm, items[0]);
+  await converge("farm_tasks", "farm_task_animals", "sheep_health_records");
+  assert.equal(countToDo(await a.board()), 1);
+});
+
+test("10 bulk action validates every animal before writing; history survives a departure", async () => {
+  const { a, b, farm, ewe, lamb, items, converge } = await fixture({ checklist: true });
+  await recordLeaving(a.db, farm, lamb, { kind: "sold", day });
+  assert.equal((await a.tick(items)).ok, false);
+  assert.equal((await a.local("sheep_health_records")).length, 0);
+  assert.deepEqual((await a.entry()).animals, { total: 1, done: 0 });
+  await a.tick([items[0]]);
+  await a.connect();
+  await recordLeaving(a.db, farm, ewe, { kind: "dead", day });
+  await converge("farm_tasks", "farm_task_animals", "sheep_health_records");
+  assert.deepEqual((await b.entry()).animals, { total: 1, done: 1 });
+  assert.equal((await b.entry()).list.length, 1);
+  assert.equal((await b.local("sheep_health_records")).length, 1);
+});
+
+for (const discard of [false, true]) {
+  test(`11 rejected sheep and its dependents, discard: ${discard}`, async () => {
+    const { a, b, farm, rows, converge } = await fixture();
+    const id = uuid();
+    await a.add(id, "99", { purchasePrice: 10000 });
+    await a.weigh(42, id);
+    await recordHealth(a.db, {
+      id: uuid(),
+      userId: userA,
+      farmId: farm,
+      sheepId: id,
+      day,
+      title: "PPR",
+      kind: "vaccination",
+      notes: null,
+      nextDueOn: null,
+      withdrawalUntil: null,
+    });
+    await b.add(uuid(), "99");
+    await b.connect();
+    await a.connect();
+    assert.ok((await a.waiting()).refused > 0);
+    if (discard) assert.ok(await undoSheepChange(a.db, id));
+    else assert.ok((await correctSheep(a.db, farm, id, { tag: "100", sex: "female" })).ok);
+    await converge("sheep", "sheep_health_records", "sheep_weight_records", "sheep_prices");
+    assert.equal((await rows("sheep_health_records")).length, discard ? 0 : 1);
+  });
+}
+
+test("12 new sire precedes an existing lamb's change", async () => {
+  const { a, farm, lamb, converge, rows } = await fixture();
+  const sire = uuid();
+  await a.add(sire, "04", { sex: "male" });
+  assert.ok((await correctSheep(a.db, farm, lamb, { tag: "02", sex: "female", sireId: sire })).ok);
+  await a.connect();
+  assert.equal((await rows("sheep")).find((r) => r.id === lamb).sire_id, sire);
+  await converge("sheep");
+});
+
+test("13 a newer dose with no next due day ends the reminder on every surface", async () => {
+  const { a, farm, ewe } = await fixture();
+  await addHealthRecord(server, userA, farm, ewe, { recorded_on: "2026-10-01", next_due_on: "2026-11-01" });
+  await addHealthRecord(server, userA, farm, ewe, { recorded_on: day, title: " ppr " });
+  await a.connect();
+  assert.equal(nextDueOf(await readHealth(a.db, farm, ewe), day), null);
+  assert.equal(countToDo(await a.board()), 0);
+  assert.deepEqual(await readHealthFlags(a.db, farm, day), {});
+});
+
 test("08 an unknown count cannot authorize a sign-out or a change of account", async () => {
   const { checkBeforeSignOut, canOpenAccount } = await import("./local-changes.ts");
   const { a, farm, ewe } = await fixture();
@@ -332,4 +430,168 @@ test("07/08 v9 pending work survives the upgrade and a restart after server acce
     phone.connection.close();
     rmSync(path, { force: true });
   }
+});
+
+test("10 a stale offline tick after a departure is rejected without writing care", async () => {
+  const { a, b, farm, ewe, items, rows } = await fixture({ checklist: true });
+  await b.tick([items[0]]);
+  await recordLeaving(a.db, farm, ewe, { kind: "dead", day });
+  await a.connect();
+  await b.connect();
+  assert.equal((await rows("sheep_health_records")).length, 0);
+  assert.ok((await b.waiting()).refused > 0);
+});
+
+test("01 losing the reply to a tick, then undoing it, cannot orphan an injection", async () => {
+  const { a, items, farm, rows, converge } = await fixture({ checklist: true });
+  await a.tick([items[0]]);
+  await loseReply(a, "farm_task_animals");
+  await untickAnimal(a.db, farm, items[0]);
+  await converge("farm_task_animals", "sheep_health_records");
+  assert.equal((await rows("sheep_health_records")).filter((h) => !h.deleted_at).length, 0);
+});
+
+test("13 same-day care uses the latest entry even without a due date; withdrawal still wins", async () => {
+  const { a, farm, ewe } = await fixture();
+  await addHealthRecord(server, userA, farm, ewe, { title: "PPR", recorded_on: day, next_due_on: day, withdrawal_until: day });
+  await addHealthRecord(server, userA, farm, ewe, { title: " ppr ", recorded_on: day });
+  await a.connect();
+  assert.equal(nextDueOf(await readHealth(a.db, farm, ewe), day), null);
+  assert.equal(countToDo(await a.board()), 0);
+  assert.equal((await readHealthFlags(a.db, farm, day))[ewe].kind, "withdrawal");
+});
+
+for (const discard of [false, true]) {
+  test(`11 rejected new parent: preserve lamb, reconcile pending checks and photo (discard ${discard})`, async () => {
+    const { recordMating } = await import("../../features/sheep/breeding-records.ts");
+    const { createTask } = await import("../../features/tasks/task-records.ts");
+    const { a, b, farm, ram, lamb, rows, converge } = await fixture();
+    const id = uuid();
+    const item = uuid();
+    const taskId = uuid();
+    await a.add(id, "86");
+    await a.db.inOneTransaction((tx) => saveSheepPhotoLocally(tx, farm, id, async () => "uri"));
+    assert.ok(
+      (
+        await recordMating(a.db, {
+          userId: userA,
+          id: uuid(),
+          farmId: farm,
+          eweId: id,
+          ramId: ram,
+          matedOn: day,
+          expectedOn: "2027-05-01",
+          status: "mated",
+          notes: null,
+        })
+      ).ok,
+    );
+    assert.ok(
+      (
+        await createTask(a.db, {
+          userId: userA,
+          id: taskId,
+          farmId: farm,
+          title: "Vaccinate",
+          dueOn: day,
+          kind: "health",
+          species: "sheep",
+          health: { kind: "vaccination", title: "PPR", nextDueOn: null, withdrawalUntil: null },
+          notes: null,
+          animals: [
+            { id: item, sheepId: id },
+            { id: uuid(), sheepId: lamb },
+          ],
+        })
+      ).ok,
+    );
+    await tickAnimals(a.db, { userId: userA, farmId: farm, taskId, rowIds: [item], today: day, newId: uuid });
+    await correctSheep(a.db, farm, lamb, { tag: "02", sex: "female", damId: id });
+    await b.add(uuid(), "86");
+    await b.connect();
+    await a.connect();
+    assert.ok((await a.waiting()).refused > 0);
+    if (discard) await undoSheepChange(a.db, id);
+    else {
+      await correctSheep(a.db, farm, id, { tag: "87", sex: "female" });
+      await a.connect();
+      const { uploadWaitingPhotos } = await import("../../features/sheep/sheep-photos.ts");
+      await uploadWaitingPhotos(
+        a.db,
+        userA,
+        () => true,
+        async () => {},
+      );
+    }
+    await converge("sheep", "farm_tasks", "farm_task_animals", "sheep_matings", "sheep_health_records");
+    assert.deepEqual(await a.db.all("select * from pending_photo_uploads"), []);
+    assert.deepEqual(await a.db.all("select * from task_checks"), []);
+    assert.equal((await rows("sheep")).find((s) => s.id === lamb).dam_id, discard ? null : id);
+    assert.equal((await rows("sheep_matings")).length, discard ? 0 : 1);
+  });
+}
+
+test("14 missing ancestry is inconclusive and never conceals a known relative", async () => {
+  const { readMatingChoices, pedigreeResult } = await import("../../features/sheep/family-records.ts");
+  const { a, farm, ewe, ram } = await fixture();
+  const result = async () => (await readMatingChoices(a.db, farm, ewe)).choices.find((c) => c.mate.id === ram).check;
+  assert.equal((await result()).finding, "insufficient");
+  await correctSheep(a.db, farm, ewe, { tag: "01", sex: "female", sireId: ram });
+  assert.equal((await result()).finding, "relative");
+  const tree = (prefix) =>
+    ["", "S", "D", "SS", "SD", "DS", "DD", "SSS", "SSD", "SDS", "SDD", "DSS", "DSD", "DDS", "DDD"].map((path) => ({ path, sheepId: prefix + path }));
+  const first = tree("1");
+  const second = tree("2");
+  assert.equal(pedigreeResult(first, second).finding, "noKnown");
+  second.pop();
+  assert.equal(pedigreeResult(first, second).finding, "insufficient");
+  second[7].sheepId = first[9].sheepId;
+  assert.equal(pedigreeResult(first, second).finding, "shared");
+});
+
+test("10 reviewing refused care releases only the generated dose and its check", async () => {
+  const { a, b, farm, ewe, items, rows, converge } = await fixture({ checklist: true });
+  const manual = await addHealthRecord(server, userA, farm, ewe, { title: "PPR", recorded_on: day });
+  await b.tick([items[0]]);
+  await recordLeaving(a.db, farm, ewe, { kind: "dead", day });
+  await a.connect();
+  await b.connect();
+  const { reviewConflict, restoreConflict } = await import("./conflicts.ts");
+  const conflict = await reviewConflict(b.db, farm, false);
+  assert.equal(conflict.type, "check");
+  assert.equal(await restoreConflict(b.db, farm, conflict), true);
+  await converge("farm_task_animals", "sheep_health_records");
+  assert.deepEqual(
+    (await rows("sheep_health_records")).map((r) => r.id),
+    [manual],
+  );
+});
+
+test("02 two owner devices proposing different costs require review, never a worker decision", async () => {
+  const { a, b, farm, converge, rows } = await fixture({ bothOwners: true });
+  const { addFeedItem, addFeedMovement } = await import("./testing/phone-and-server.mjs");
+  const { addRow } = await import("./local-changes.ts");
+  const item = await addFeedItem(server, userA, farm, { name: "Hay" });
+  const movement = await addFeedMovement(server, userA, farm, item, { kind: "purchase", quantity: 10, recorded_on: day });
+  await a.connect();
+  await b.connect();
+  for (const device of [a, b]) {
+    await addRow(device.db, "feed_purchase_costs", {
+      movement_id: movement,
+      farm_id: farm,
+      total_cost: device === a ? 8000 : 7000,
+      created_at: day,
+      deleted_at: null,
+    });
+    await device.connect();
+  }
+  assert.equal((await rows("feed_purchase_costs"))[0].total_cost, 8000);
+  assert.equal((await b.waiting()).refused, 1);
+  const { reviewConflict, restoreConflict } = await import("./conflicts.ts");
+  assert.equal(await reviewConflict(b.db, farm, false), null);
+  const conflict = await reviewConflict(b.db, farm, true);
+  assert.equal(conflict.type, "feed");
+  assert.equal(conflict.amount, 7000);
+  assert.ok(await restoreConflict(b.db, farm, conflict));
+  await converge("feed_purchase_costs");
 });

@@ -78,7 +78,11 @@ export function TasksScreen() {
   const eyebrow = shown === undefined ? "\u00a0" : t("toDoToday", { count: shown.late.length + shown.today.length });
 
   const openTask = (task: Task) =>
-    router.push(task.animals.total > 0 ? { pathname: "/tasks/batch", params: { id: task.id } } : { pathname: "/tasks/edit", params: { id: task.id } });
+    router.push(
+      task.noEligibleAnimals || task.animals.total > 0
+        ? { pathname: "/tasks/batch", params: { id: task.id } }
+        : { pathname: "/tasks/edit", params: { id: task.id } },
+    );
   // A reminder leads to what it is about, in another tab: that tab opens on it, its own screen behind.
   const openElsewhere = (href: Href) => router.push(href, { withAnchor: true });
   const openReminder = (item: BoardItem) => {
@@ -350,9 +354,9 @@ function DoneRow({ task, today, onOpen, onToDoAgain }: { task: Task; today: stri
         done
         leading={<Badge tone="ok" icon="check" />}
         title={task.title}
-        description={t("doneOn", { date: formatNearDay(doneDay, i18n.language, today) })}
+        description={task.noEligibleAnimals ? t("batch.noneLeft") : t("doneOn", { date: formatNearDay(doneDay, i18n.language, today) })}
         trailing={
-          task.animals.total > 0 ? (
+          task.noEligibleAnimals || task.animals.total > 0 ? (
             <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
           ) : (
             <Button variant="ghost" size="small" label={t("toDoAgain")} onPress={onToDoAgain} />

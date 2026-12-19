@@ -173,7 +173,7 @@ export type SharedAncestor = { sheepId: string; inFirst: string[]; inSecond: str
 //   safe            they share nobody
 export type MatingTie = "sire" | "dam" | "ancestor" | "offspring" | "descendant" | "sameParents" | "sameSire" | "sameDam" | "sharedAncestor" | "safe";
 
-export type MatingCheck = { tie: MatingTie; shared: SharedAncestor[] };
+export type MatingCheck = { tie: MatingTie; shared: SharedAncestor[]; finding?: "insufficient" | "noKnown" | "relative" | "shared" };
 
 type Place = Pick<Ancestor, "sheepId" | "path">;
 
@@ -243,6 +243,16 @@ export function checkMating(first: readonly Place[], second: readonly Place[]): 
   return { tie, shared };
 }
 
+// The old tie code only means that the intersection is empty. It cannot
+// establish compatibility when either pedigree has unexplored branches.
+export function pedigreeResult(first: readonly Place[], second: readonly Place[]): MatingCheck {
+  const check = checkMating(first, second);
+  const complete = (tree: readonly Place[]) => new Set(tree.map((item) => item.path)).size === 2 ** (generationsChecked + 1) - 1;
+  const finding =
+    check.tie === "sharedAncestor" ? "shared" : check.tie !== "safe" ? "relative" : complete(first) && complete(second) ? "noKnown" : "insufficient";
+  return { ...check, finding };
+}
+
 // How many generations lie between two animals through the closest animal
 // they share: 1 for a parent and its lamb, 2 for a grandparent, or for two
 // lambs of one sire, 4 for two cousins. Infinity for two that share nobody.
@@ -283,7 +293,7 @@ export async function readMatingChoices(
   for (const place of trees) {
     byMate.set(place.root, [...(byMate.get(place.root) ?? []), place]);
   }
-  const checks = [...byMate.entries()].map(([mateId, tree]) => ({ mateId, check: checkMating(own, tree) }));
+  const checks = [...byMate.entries()].map(([mateId, tree]) => ({ mateId, check: pedigreeResult(own, tree) }));
   const animals = await animalsById(database, [...byMate.keys(), ...checks.flatMap(({ check }) => check.shared.map((tie) => tie.sheepId))]);
 
   const choices = checks

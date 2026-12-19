@@ -255,8 +255,7 @@ export type SyncedTableName = keyof typeof syncedTables;
 
 // The order the phone's changes are sent in: a table comes after the tables
 // its rows point to. A new table goes here too (the tests look for it). Within
-// a table the rows go in the order the phone got them: a lamb after the
-// parents it names.
+// the flock a dependency walk puts new parents before edits of older lambs.
 export const pushedTables: readonly SyncedTableName[] = [
   "farms",
   "farm_members",

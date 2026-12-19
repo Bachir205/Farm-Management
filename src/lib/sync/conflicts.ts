@@ -1,0 +1,77 @@
+// Resolve a refusal in the farm where it happened. Money is never even
+// queried in the worker branch. Compare revisions again on confirmation.
+import type { DatabaseCalls, LocalDatabase } from "../db/local-database";
+import { dropChangesIn } from "./local-changes.ts";
+
+export type Conflict = {
+  type: "check" | "price" | "feed" | "weight" | "health" | "mating" | "task";
+  id: string;
+  label: string;
+  revision: number;
+  amount?: number | null;
+  serverAmount?: number | null;
+  sheep?: string;
+};
+
+export const conflictTables = [
+  "farm_task_animals",
+  "farm_tasks",
+  "sheep_health_records",
+  "sheep_prices",
+  "sheep_weight_records",
+  "sheep_matings",
+  "feed_purchase_costs",
+  "sheep",
+];
+
+export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boolean): Promise<Conflict | null> {
+  const first = (query: string) => db.first<Conflict>(query + " order by 2 limit 1", [farm]);
+  const check = await first(`select 'check' as type,a.id,t.title||' · #'||s.tag_number as label,a.local_revision as revision from farm_task_animals a
+    join farm_tasks t on t.id=a.task_id join sheep s on s.id=a.sheep_id where a.farm_id=? and a.local_state='refused'`);
+  if (check) return check;
+  if (owner) {
+    const price = await first(`select 'price' as type,p.sheep_id as id,'#'||s.tag_number as label,p.local_revision as revision,
+      case when json_type(p.local_changes,'$.sale_price') is not null then p.sale_price else p.purchase_price end as amount,
+      coalesce(json_extract(p.local_changes,'$.sale_price'),json_extract(p.local_changes,'$.purchase_price')) as serverAmount
+      from sheep_prices p join sheep s on s.id=p.sheep_id where p.farm_id=? and p.local_state='refused'`);
+    if (price) return price;
+    const cost =
+      await first(`select 'feed' as type,c.movement_id as id,i.name||' · '||m.recorded_on as label,c.local_revision as revision,c.total_cost as amount,
+      json_extract(c.local_changes,'$.total_cost') as serverAmount from feed_purchase_costs c join feed_movements m on m.id=c.movement_id
+      join feed_items i on i.id=m.feed_item_id where c.farm_id=? and c.local_state='refused'`);
+    if (cost) return cost;
+  }
+  return (
+    (await first(`select 'weight' as type,w.id,'#'||s.tag_number||' · '||w.measured_on as label,w.local_revision as revision,w.sheep_id as sheep
+    from sheep_weight_records w join sheep s on s.id=w.sheep_id where w.farm_id=? and w.local_state='refused'`)) ??
+    (await first(`select 'health' as type,h.id,'#'||s.tag_number||' · '||h.title as label,h.local_revision as revision,h.sheep_id as sheep
+      from sheep_health_records h join sheep s on s.id=h.sheep_id where h.farm_id=? and h.local_state='refused'`)) ??
+    (await first(`select 'mating' as type,m.id,'#'||s.tag_number||' · '||m.mated_on as label,m.local_revision as revision,m.ewe_id as sheep
+      from sheep_matings m join sheep s on s.id=m.ewe_id where m.farm_id=? and m.local_state='refused'`)) ??
+    (await first(`select 'task' as type,id,title as label,local_revision as revision from farm_tasks where farm_id=? and local_state='refused'`))
+  );
+}
+
+export async function restoreConflict(db: LocalDatabase, farm: string, conflict: Conflict) {
+  return db.inOneTransaction(async (tx) => {
+    const owner = await tx.first(
+      `select 1 from farm_members where farm_id=? and role='owner' and deleted_at is null
+      and user_id=(select value from local_meta where key='account')`,
+      [farm],
+    );
+    const current = await reviewConflict(tx, farm, !!owner);
+    if (!current || JSON.stringify(current) !== JSON.stringify(conflict)) return false;
+    const { id, type } = conflict;
+    if (type === "price") return dropChangesIn(tx, "sheep_prices", { sheep_id: id });
+    if (type === "feed") return dropChangesIn(tx, "feed_purchase_costs", { movement_id: id });
+    if (type !== "check") return false;
+    const link = await tx.first<{ health_id: string | null; removed_id: string | null }>("select * from task_checks where item_id=?", [id]);
+    if (link) {
+      for (const event of [link.health_id, link.removed_id]) {
+        if (event) await dropChangesIn(tx, "sheep_health_records", { id: event });
+      }
+      await tx.run("delete from task_checks where item_id=?", [id]);
+    }
+    return dropChangesIn(tx, "farm_task_animals", { id });
+  });
+}

@@ -119,6 +119,11 @@ export const en = {
     reviewAnimals: "Open Animals to review the animals marked in red.",
     reviewAnimalsBelow: "Review the animals marked in red below.",
     reviewFeed: "Open Feed to review the entries marked in red.",
+    reviewEntry: "Review {{entry}}. Tap to correct or undo.",
+    checkConflict: "Checklist not accepted: {{entry}}. Tap to review.",
+    amountConflict: "{{entry}} · This phone: {{phone}}. Farm: {{farm}}. Tap to review.",
+    confirmRestore: "Discard this refused change on this phone? Keep a note of it if you want to re-enter it.",
+    restore: "Use farm version",
     reviewFeedBelow: "Review the entries marked in red below.",
     notAccepted: "Only this phone has the changes marked in red.",
     farm: {
@@ -632,7 +637,7 @@ export const en = {
       mating: {
         titleForEwe: "Which ram can she mate with?",
         titleForRam: "Which ewe can he mate with?",
-        text: "Checked over 3 generations, up to great-grandparents",
+        text: "We look for shared ancestors over 3 generations. Missing parents limit this check.",
         noRam: "The flock has no ram yet.",
         noEwe: "The flock has no ewe yet.",
         allRams: "See all rams ({{count}})",
@@ -641,7 +646,8 @@ export const en = {
         pickRam: "Choose a ram",
         pickEwe: "Choose a ewe",
         pickFor: "To mate with {{animal}}",
-        safe: "Safe",
+        safe: "No known shared ancestor",
+        incomplete: "Incomplete pedigree",
         // What a ram is to the ewe whose profile this is.
         ram: {
           sire: "Her sire",
@@ -1090,6 +1096,11 @@ export const en = {
     },
     // The checklist of a task for several animals.
     batch: {
+      confirm_one: "Record {{product}} on one health card?",
+      confirm_other: "Record {{product}} on {{count}} health cards?",
+      record: "Confirm care",
+      noneLeft: "No animal left to treat",
+      failed: "Nothing saved. Check the animals and try again.",
       savedOnCards: "Saved on each health card",
       doneAt: "Done at {{time}}",
       markOthers_one: "Mark the other one done",

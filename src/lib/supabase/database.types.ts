@@ -142,6 +142,13 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
+            foreignKeyName: "farm_task_animals_health_fkey"
+            columns: ["health_record_id", "sheep_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "sheep_health_records"
+            referencedColumns: ["id", "sheep_id", "farm_id"]
+          },
+          {
             foreignKeyName: "farm_task_animals_sheep_fkey"
             columns: ["sheep_id", "farm_id"]
             isOneToOne: false
@@ -779,6 +786,7 @@ export type Database = {
     }
     Functions: {
       accept_farm_invite: { Args: { p_code: string }; Returns: string }
+      apply_task_check: { Args: { p_check: Json }; Returns: Json }
       daily_reminders: {
         Args: Record<PropertyKey, never>
         Returns: {

@@ -10,6 +10,7 @@
 // handed a function that sends one request about one row. The app gives it
 // Supabase (server-requests.ts), the tests a Postgres in memory.
 import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-database";
+import { checkFor, settleCheck, type TaskCheck } from "./task-checks.ts";
 
 import { attempted, remember, acknowledge, type Attempt } from "./attempts.ts";
 import { belongsTo } from "../db/account.ts";
@@ -24,6 +25,7 @@ export type ChangeRequest = {
   //           phone sent it before and never had the answer
   //   read    change nothing and give the row, after an "add" that found it there
   action: "change" | "add" | "read";
+  check?: TaskCheck;
   // Compare in Postgres, with the original microsecond precision, not the phone's clock.
   version?: string;
   table: SyncedTableName;
@@ -211,6 +213,28 @@ async function sendChangedColumns(
   return "noRow" in answer ? { error: "unknown" } : answer;
 }
 
+// Within the sheep table a corrected lamb can be older than a new parent.
+// A bounded topological walk also handles a chain of offline births. Leave
+// genuinely circular proposals for the database to refuse, never spin.
+async function parentOrder(calls: DatabaseCalls) {
+  const pending = await calls.all<{ place: number; id: string; sire_id: string | null; dam_id: string | null }>(
+    `select rowid as place,id,sire_id,dam_id from sheep where local_state <> 'synced' and local_state='pending' order by rowid`,
+  );
+  const incoming = new Map(pending.map((animal) => [animal.id, animal]));
+  const order: number[] = [];
+  const visit = (id: string | null) => {
+    if (!id) return;
+    const row = incoming.get(id);
+    if (!row) return;
+    incoming.delete(id);
+    visit(row.sire_id);
+    visit(row.dam_id);
+    order.push(row.place);
+  };
+  for (const row of pending) visit(row.id);
+  return order;
+}
+
 // Sends every row that waits, table by table (see pushedTables) and, within a
 // table, in the order the phone got its rows.
 //
@@ -239,16 +263,20 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       })) !== null;
 
     // SQLite numbers the rows of a table as they arrive: the number of the last row dealt with.
+    const animals = tableName === "sheep" ? (await whileMine(parentOrder))?.result : undefined;
+    if (tableName === "sheep" && !animals) return stopped;
     let lastPlace = 0;
-    for (;;) {
+    for (let position = 0; !animals || position < animals.length; position++) {
       // "<> 'synced'" says nothing more than "= 'pending'": those are the
       // words of the index on the rows that wait, which SQLite then uses
       // instead of reading a whole table of animals or weights.
       const next = await whileMine(async (transaction) => {
         const row = await transaction.first<WaitingRow>(
           `select rowid as place, ${table.columns.join(", ")}, local_state, local_revision, local_changes
-           from ${tableName} where local_state <> 'synced' and local_state = 'pending' and rowid > ? order by rowid limit 1`,
-          [lastPlace],
+           from ${tableName} ${animals ? "indexed by sheep_waiting_idx" : ""} where local_state <> 'synced' and local_state = 'pending' and rowid ${animals ? "=" : ">"} ?
+           ${tableName === "sheep_health_records" ? "and not exists (select 1 from task_checks c where c.health_id=sheep_health_records.id or c.removed_id=sheep_health_records.id)" : ""}
+           order by rowid limit 1`,
+          [animals?.[position] ?? lastPlace],
         );
         if (!row) return null;
         const key = keyOf(table, row);
@@ -262,11 +290,14 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
             values: pick(row, fields),
           });
         }
-        return { row, previous, changed };
+        return { row, previous, changed, check: tableName === "farm_task_animals" ? await checkFor(transaction, row) : null };
       });
       if (!next) return stopped;
-      if (!next.result) break;
-      const { row, previous, changed } = next.result;
+      if (!next.result) {
+        if (animals) continue;
+        break;
+      }
+      const { row, previous, changed, check } = next.result;
       lastPlace = row.place;
 
       const key = keyOf(table, row);
@@ -276,7 +307,22 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       const ifUnchanged = `where ${whereKey(table)} and local_state = 'pending' and local_revision = ?`;
 
       let outcome: Outcome;
-      if (isMadeHere(table, row)) {
+      let checkAnswer: unknown;
+      if (check) {
+        const values = pick(row, table.changeable);
+        const answer = await sendChange({
+          table: tableName,
+          key: keyFor(table, row),
+          columns: table.columns,
+          action: row.updated_at === null ? "add" : "change",
+          values,
+          check,
+        });
+        const accepted = settle(answer, table, key);
+        if ("noRow" in accepted) return { ok: false, error: "unknown" };
+        if (answer.ok && Array.isArray(answer.rows)) checkAnswer = answer.rows[0];
+        outcome = "serverRow" in accepted ? { ...accepted, sent: { revision, values } } : accepted;
+      } else if (isMadeHere(table, row)) {
         outcome = await sendNewRow(sendChange, tableName, table, row);
       } else {
         if (changed.length === 0) {
@@ -304,9 +350,18 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       const settled = outcome;
       const noted = await write(async (transaction) => {
         if ("serverRow" in settled) {
+          if (check && checkAnswer) await settleCheck(transaction, check, checkAnswer, revision);
           return takeServerRow(transaction, tableName, table, settled.serverRow, settled.sent);
         }
         if (settled.current) await takeServerRow(transaction, tableName, table, settled.current);
+        if (check?.event) {
+          await transaction.run("update sheep_health_records set local_state='refused',local_error=? where id=? and local_revision=?", [
+            JSON.stringify(settled.refusal),
+            check.event.id,
+            check.event.local_revision,
+          ]);
+          transaction.changed(["sheep_health_records"]);
+        }
         await acknowledge(transaction, tableName, key);
         const marked = await transaction.run(`update ${tableName} set local_state = 'refused', local_error = ? ${ifUnchanged}`, [
           JSON.stringify(settled.refusal),

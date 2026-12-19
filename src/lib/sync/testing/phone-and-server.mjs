@@ -9,6 +9,7 @@ import { migrate } from "../../db/migrate.ts";
 import { localSchema } from "../../db/schema.ts";
 import { openNodeDatabase } from "../../db/testing/node-sqlite.mjs";
 import { answerOfFailure } from "../push.ts";
+import { checkPayload } from "../task-checks.ts";
 import { syncedTables } from "../tables.ts";
 
 // --- The phone -----------------------------------------------------------------------
@@ -191,7 +192,13 @@ function statusOfDatabaseError(code = "") {
 //           a row with this key is already there
 //   read    the row with this key, if this user may read it
 export function changesFor(server, userId) {
-  return async ({ action, table, key, values, columns, version }) => {
+  return async ({ action, table, key, values, columns, version, check }) => {
+    if (check) {
+      const answer = await asUser(server, userId, () => server.query("select public.apply_task_check($1::jsonb) as item", [checkPayload(check)]));
+      return answer.ok
+        ? { ok: true, rows: [answer.result.rows[0].item] }
+        : answerOfFailure(statusOfDatabaseError(answer.code), { code: answer.code, message: answer.error });
+    }
     const sent = Object.keys(values);
     const keyColumns = Object.keys(key);
     const numbered = (names, first = 1) => names.map((_, index) => `$${first + index}`);

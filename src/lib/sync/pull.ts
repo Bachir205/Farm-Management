@@ -219,6 +219,7 @@ async function keepMyFarmsOnly(database: LocalDatabase, userId: string): Promise
         ...kept,
       ]);
     }
+    await transaction.run("delete from task_checks where not exists(select 1 from farm_task_animals a where a.id=task_checks.item_id)");
     if (emptied.length > 0) {
       transaction.changed(emptied);
     }

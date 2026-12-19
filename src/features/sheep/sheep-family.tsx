@@ -235,7 +235,7 @@ export function Offspring({ offspring, today, onOpen }: OffspringProps) {
 }
 
 // How the answer of a check shows at the end of a row: never by its colour
-// alone. Green for two animals that share nobody, red for close relatives,
+// alone. Neutral for no known shared ancestor, red for close relatives,
 // orange for an ancestor further up that both have. `mateSex` is the sex of
 // the animal the row is of: the word for what it is to the other follows it.
 export function useTieChip() {
@@ -246,7 +246,9 @@ export function useTieChip() {
     const close = (label: string): ChipProps => ({ tone: "danger", icon: "alert", label });
     switch (check.tie) {
       case "safe":
-        return { tone: "ok", icon: "check-circle", label: t("family.mating.safe") };
+        return check.finding === "noKnown"
+          ? { tone: "neutral", icon: "tree", label: t("family.mating.safe") }
+          : { tone: "warn", icon: "alert", label: t("family.mating.incomplete") };
       case "sire":
         return close(t("family.mating.ram.sire"));
       case "dam":

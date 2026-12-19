@@ -120,6 +120,11 @@ export const fr: Translations = {
     reviewAnimals: "Ouvrez Animaux pour voir les animaux en rouge.",
     reviewAnimalsBelow: "Vérifiez les animaux en rouge ci-dessous.",
     reviewFeed: "Ouvrez Aliments pour voir les saisies en rouge.",
+    reviewEntry: "Vérifiez {{entry}}. Touchez pour corriger ou annuler.",
+    checkConflict: "Pointage refusé : {{entry}}. Touchez pour vérifier.",
+    amountConflict: "{{entry}} · Téléphone : {{phone}}. Ferme : {{farm}}. Touchez pour vérifier.",
+    confirmRestore: "Abandonner cette modification refusée sur ce téléphone ? Notez-la avant si vous voulez la ressaisir.",
+    restore: "Version de la ferme",
     reviewFeedBelow: "Vérifiez les saisies en rouge ci-dessous.",
     notAccepted: "Les modifications en rouge ne sont enregistrées que sur ce téléphone.",
     farm: {
@@ -596,7 +601,7 @@ export const fr: Translations = {
       mating: {
         titleForEwe: "Avec quel bélier l'accoupler ?",
         titleForRam: "Avec quelle brebis l'accoupler ?",
-        text: "Vérifié sur 3 générations, jusqu'aux arrière-grands-parents",
+        text: "Recherche d’ancêtres communs sur 3 générations. Les parents inconnus limitent la vérification.",
         noRam: "Le troupeau n'a pas encore de bélier.",
         noEwe: "Le troupeau n'a pas encore de brebis.",
         allRams: "Voir tous les béliers ({{count}})",
@@ -604,7 +609,8 @@ export const fr: Translations = {
         pickRam: "Choisir un bélier",
         pickEwe: "Choisir une brebis",
         pickFor: "À accoupler avec {{animal}}",
-        safe: "Compatible",
+        safe: "Aucun ancêtre commun connu",
+        incomplete: "Origines incomplètes",
         ram: {
           sire: "Son père",
           grandsire: "Son grand-père",
@@ -1010,6 +1016,11 @@ export const fr: Translations = {
       remove: "Retirer de ce téléphone",
     },
     batch: {
+      confirm_one: "Inscrire {{product}} sur une fiche de santé ?",
+      confirm_other: "Inscrire {{product}} sur {{count}} fiches de santé ?",
+      record: "Confirmer les soins",
+      noneLeft: "Aucun animal restant pour cette tâche",
+      failed: "Rien n’a été enregistré. Vérifiez les animaux et réessayez.",
       savedOnCards: "Noté au carnet de santé",
       doneAt: "Fait à {{time}}",
       markOthers_one: "Marquer l'autre fait",

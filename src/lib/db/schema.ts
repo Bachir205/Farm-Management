@@ -387,4 +387,20 @@ export const localSchema: readonly string[] = [
     primary key (table_name, row_key)
   ) strict;
   `,
+  // Version 11: the health event a checklist decision delivers with its item.
+  `
+  create table task_checks (
+    item_id text primary key not null,
+    farm_id text not null,
+    health_id text,
+    removed_id text
+  ) strict;
+  create index task_checks_health on task_checks (health_id);
+  create index task_checks_removed on task_checks (removed_id);
+  -- Carry forward a generated but unsent dose from an older phone.
+  insert into task_checks (item_id,farm_id,health_id)
+    select a.id,a.farm_id,h.id from farm_task_animals a join sheep_health_records h
+      on a.health_record_id=h.id and a.sheep_id=h.sheep_id and a.farm_id=h.farm_id
+    where a.local_state='pending' and h.local_state='pending' and h.updated_at is null and a.done_at is not null;
+  `,
 ];
