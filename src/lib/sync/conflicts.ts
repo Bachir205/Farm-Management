@@ -31,8 +31,10 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
   if (check) return check;
   if (owner) {
     const price = await first(`select 'price' as type,p.sheep_id as id,'#'||s.tag_number as label,p.local_revision as revision,
-      case when json_type(p.local_changes,'$.sale_price') is not null then p.sale_price else p.purchase_price end as amount,
-      coalesce(json_extract(p.local_changes,'$.sale_price'),json_extract(p.local_changes,'$.purchase_price')) as serverAmount
+      case when json_type(p.local_changes,'$.sale_price') is not null or (p.updated_at is null and p.sale_price is not null)
+        then p.sale_price else p.purchase_price end as amount,
+      case when json_type(p.local_changes,'$.sale_price') is not null then json_extract(p.local_changes,'$.sale_price')
+        else json_extract(p.local_changes,'$.purchase_price') end as serverAmount
       from sheep_prices p join sheep s on s.id=p.sheep_id where p.farm_id=? and p.local_state='refused'`);
     if (price) return price;
     const cost =

@@ -787,3 +787,55 @@ test("01 a pending checklist on an older phone may already have sent its exact d
   assert.equal((await rows("sheep_health_records")).length, 1);
   assert.equal((await rows("farm_task_animals")).find((r) => r.id === items[0]).health_record_id, care.id);
 });
+
+for (const result of ["offline", "unknown"]) {
+  test(`07 an accepted rename then a return to the original text survives an ${result} response`, async () => {
+    const { a, b, farm, rows } = await fixture({ bothOwners: true });
+    const key = { farm_id: farm, user_id: userB };
+    await changeRow(a.db, "farm_members", key, { name: "Old" });
+    const stopped = await a.sync(async (request) => {
+      assert.ok((await a.send(request)).ok);
+      await b.connect();
+      await changeRow(b.db, "farm_members", key, { name: "Awa" });
+      await b.connect();
+      return { ok: false, error: result };
+    });
+    assert.deepEqual(stopped, { ok: false, error: result });
+    await a.connect();
+    await b.connect();
+    assert.equal((await rows("farm_members")).find((row) => row.user_id === userB).name, "Awa");
+    assert.equal((await a.waiting()).waiting, 0);
+    assert.deepEqual(await b.local("farm_members"), await rows("farm_members"));
+  });
+}
+
+test("07 accepted photo removed elsewhere stays removed even when the sender missed the response", async () => {
+  const { a, b, farm, ewe, rows } = await fixture();
+  await a.db.inOneTransaction((tx) => saveSheepPhotoLocally(tx, farm, ewe, async () => "local"));
+  await loseReply(a, "sheep");
+  await b.connect();
+  await changeRow(b.db, "sheep", { id: ewe }, { photo_path: null });
+  await b.connect();
+  await a.connect();
+  await b.connect();
+  assert.equal((await rows("sheep")).find((s) => s.id === ewe).photo_path, null);
+  assert.equal((await a.waiting()).refused, 1);
+  assert.equal((await a.waiting()).waiting, 1);
+  await undoSheepChange(a.db, ewe);
+  assert.deepEqual(await a.waiting(), clear);
+  assert.deepEqual(await a.local("sheep"), await rows("sheep"));
+});
+
+test("02 an explicitly cleared first price is not resurrected by an old insert replay", async () => {
+  const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+  const price = (device, purchasePrice) => correctSheep(device.db, farm, ewe, { tag: "01", sex: "female", purchasePrice });
+  await price(a, 35000);
+  await loseReply(a, "sheep_prices");
+  await b.connect();
+  await price(b, null);
+  await b.connect();
+  await a.connect();
+  await a.connect();
+  assert.equal((await rows("sheep_prices"))[0].purchase_price, null);
+  assert.equal((await a.waiting()).waiting, 0);
+});

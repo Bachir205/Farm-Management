@@ -192,12 +192,14 @@ async function sendChangedColumns(
     if (tableName === "farm_members" && changed.includes("deleted_at") && previous && previous.revision === row.local_revision) {
       return { serverRow: current, sent };
     }
-    const conflicts = changed.some(
-      (name) =>
-        !same(name, values[name]) &&
-        !same(name, original[name]) &&
-        !(previous && previous.revision !== row.local_revision && same(name, previous.values[name])),
-    );
+    const conflicts =
+      previous?.revision === row.local_revision ||
+      changed.some(
+        (name) =>
+          !same(name, values[name]) &&
+          !same(name, original[name]) &&
+          !(previous && previous.revision !== row.local_revision && same(name, previous.values[name])),
+      );
     const competingExit =
       tableName === "sheep" &&
       changed.includes("status") &&

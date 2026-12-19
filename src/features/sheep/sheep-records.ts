@@ -1089,6 +1089,12 @@ export async function undoSheepChange(database: LocalDatabase, sheepId: string):
       else if (price)
         await changeRowIn(transaction, "sheep_prices", { sheep_id: sheepId }, { sale_price: JSON.parse(price.local_changes ?? "{}").sale_price ?? null });
     }
+    // On an explicit undo, discard only the capture attached to the
+    // disputed path. A pending replacement of an unchanged path stays.
+    if (animal.local_changes && Object.hasOwn(JSON.parse(animal.local_changes), "photo_path")) {
+      const removed = await transaction.run("delete from pending_photo_uploads where photo_path=(select photo_path from sheep where id=?)", [sheepId]);
+      if (removed) transaction.changed(["pending_photo_uploads"]);
+    }
     return dropChangesIn(transaction, "sheep", { id: sheepId });
   });
 }

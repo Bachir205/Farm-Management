@@ -191,7 +191,12 @@ export async function takeServerRow(
     for (const column of columns) {
       if (phoneRow[column] === serverRow[column]) continue;
       if (newMembership && column === "deleted_at" && phoneRow[column] === flight.values[column]) continue;
-      if (uncertain && has(flight.values, column) && serverRow[column] !== flight.values[column] && serverRow[column] !== before[column]) {
+      if (
+        uncertain &&
+        has(flight.values, column) &&
+        serverRow[column] !== flight.values[column] &&
+        (flight.revision === phoneRow.local_revision || serverRow[column] !== before[column])
+      ) {
         overwritten = true;
       }
       // The companion row has a shared key, not a random id of its own.
@@ -219,7 +224,10 @@ export async function takeServerRow(
       (column) =>
         (tableName === "feed_purchase_costs" || tableName === "sheep_prices") &&
         column !== "deleted_at" &&
-        serverRow[column] !== null &&
+        // A companion inserted elsewhere can still have an unspecified
+        // amount. But after a lost reply a later clear is indistinguishable
+        // from an untouched null on an edited row. Require an owner decision.
+        (serverRow[column] !== null || (source !== "collision" && flight && serverRow.created_at !== serverRow.updated_at)) &&
         serverRow[column] !== flight?.values[column],
     );
   const refused = waits && !sent && (phoneRow.local_state === "refused" || amountConflict || overwritten);
