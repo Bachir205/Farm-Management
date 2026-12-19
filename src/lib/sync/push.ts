@@ -290,7 +290,16 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
             values: pick(row, fields),
           });
         }
-        return { row, previous, changed, check: tableName === "farm_task_animals" ? await checkFor(transaction, row) : null };
+        const blockedSale =
+          tableName === "sheep_prices" &&
+          fields.includes("sale_price") &&
+          row.sale_price !== null &&
+          (await transaction.first(
+            `select 1 from sheep where id=? and farm_id=? and local_state='refused'
+           and (json_type(local_changes,'$.status') is not null or json_type(local_changes,'$.sale_date') is not null)`,
+            [row.sheep_id, row.farm_id],
+          ));
+        return { row, previous, changed, blockedSale, check: tableName === "farm_task_animals" ? await checkFor(transaction, row) : null };
       });
       if (!next) return stopped;
       if (!next.result) {
@@ -308,7 +317,9 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
 
       let outcome: Outcome;
       let checkAnswer: unknown;
-      if (check) {
+      if (next.result.blockedSale) {
+        outcome = { refusal: { code: "conflict", message: "Resolve the animal's sale before setting its price." } };
+      } else if (check) {
         const values = pick(row, table.changeable);
         const answer = await sendChange({
           table: tableName,
@@ -351,9 +362,11 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       const noted = await write(async (transaction) => {
         if ("serverRow" in settled) {
           if (check && checkAnswer) await settleCheck(transaction, check, checkAnswer, revision);
-          return takeServerRow(transaction, tableName, table, settled.serverRow, settled.sent);
+          // An immediate insert collision is not a replay after a lost reply.
+          const source = !settled.sent && !previous ? "collision" : "reply";
+          return takeServerRow(transaction, tableName, table, settled.serverRow, settled.sent, source);
         }
-        if (settled.current) await takeServerRow(transaction, tableName, table, settled.current);
+        if (settled.current) await takeServerRow(transaction, tableName, table, settled.current, undefined, "reply");
         if (check?.event) {
           await transaction.run("update sheep_health_records set local_state='refused',local_error=? where id=? and local_revision=?", [
             JSON.stringify(settled.refusal),

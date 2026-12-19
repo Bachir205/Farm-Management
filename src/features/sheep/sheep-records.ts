@@ -52,6 +52,14 @@ export type FlockAnimal = {
 };
 
 // The tables the flock depends on: read it again when one of them changes.
+// A refused new daily reading is only a proposal. A refused correction
+// still has an accepted reading, preserved in the local change set. Project
+// that reading in charts, flock rows and weighing counts until review.
+const acceptedField = (field: string) => `case when local_state='refused' and json_type(local_changes,'$.${field}') is not null
+  then json_extract(local_changes,'$.${field}') else ${field} end as ${field}`;
+export const acceptedWeights = `(select id,sheep_id,farm_id,created_at,${acceptedField("weight_kg")},${acceptedField("measured_on")},${acceptedField("deleted_at")}
+  from sheep_weight_records where local_state <> 'refused' or updated_at is not null)`;
+
 export const flockTables = ["sheep", "sheep_weight_records"] as const;
 // The same for the profile of an animal, which also shows what it was sold for.
 export const profileTables = ["sheep", "sheep_weight_records", "sheep_prices"] as const;
@@ -150,8 +158,8 @@ export async function readFlock(database: LocalDatabase, farmId: string): Promis
   >(
     `select s.id, s.tag_number, s.photo_path, s.name, s.sex, s.birth_date, s.status, s.sale_date, s.death_date,
        s.local_state, s.local_error, s.updated_at, s.deleted_at,
-       (select w.weight_kg from sheep_weight_records w
-        where w.sheep_id = s.id and w.deleted_at is null and w.local_state <> 'refused'
+       (select w.weight_kg from ${acceptedWeights} w
+        where w.sheep_id = s.id and w.deleted_at is null
         order by w.measured_on desc, w.created_at desc, w.id desc limit 1) as last_weight_kg
      from sheep s
      where s.farm_id = ? and (s.deleted_at is null or s.local_state = 'refused')`,
@@ -751,8 +759,8 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
   );
   // Its weights, in the order of the list of weights turned round (see weight-records.ts): the last one is last.
   const weights = await database.all<{ weight_kg: number; measured_on: string }>(
-    `select weight_kg, measured_on from sheep_weight_records
-     where sheep_id = ? and deleted_at is null and local_state <> 'refused'
+    `select weight_kg, measured_on from ${acceptedWeights}
+     where sheep_id = ? and deleted_at is null
      order by measured_on, created_at, id`,
     [sheepId],
   );
@@ -1069,7 +1077,7 @@ export async function undoSheepChange(database: LocalDatabase, sheepId: string):
     if (!animal) return false;
     if (isMadeHere(syncedTables.sheep, animal)) {
       await discardNewFamily(transaction, sheepId);
-    } else if (animal.local_changes && JSON.parse(animal.local_changes).status) {
+    } else if (animal.local_changes && ["status", "sale_date"].some((field) => Object.hasOwn(JSON.parse(animal.local_changes ?? "{}"), field))) {
       // Only the refused sale belongs to the proposed exit, not a purchase.
       const price = await transaction.first<{
         updated_at: string | null;

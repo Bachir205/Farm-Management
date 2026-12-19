@@ -10,7 +10,7 @@ import { belongsTo } from "../../lib/db/account.ts";
 import { addRow, changeRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
-import { compareTags } from "./sheep-records.ts";
+import { acceptedWeights, compareTags } from "./sheep-records.ts";
 
 // The tables the weights of an animal depend on: read them again when one changes.
 export const weightTables = ["sheep", "sheep_weight_records"] as const;
@@ -136,10 +136,8 @@ export type WeighingAnimal = {
 // has for that day and its last weight before it. An animal the server has
 // refused waits to be put right first: its weight would be refused with it.
 export async function readWeighing(database: LocalDatabase, farmId: string, day: string): Promise<WeighingAnimal[]> {
-  const thatDay =
-    "w.sheep_id = s.id and w.deleted_at is null and w.local_state <> 'refused' and w.measured_on = ? order by w.created_at desc, w.id desc limit 1";
-  const before =
-    "w.sheep_id = s.id and w.deleted_at is null and w.local_state <> 'refused' and w.measured_on < ? order by w.measured_on desc, w.created_at desc, w.id desc limit 1";
+  const thatDay = "w.sheep_id = s.id and w.deleted_at is null and w.measured_on = ? order by w.created_at desc, w.id desc limit 1";
+  const before = "w.sheep_id = s.id and w.deleted_at is null and w.measured_on < ? order by w.measured_on desc, w.created_at desc, w.id desc limit 1";
   const rows = await database.all<{
     id: string;
     tag_number: string;
@@ -152,10 +150,10 @@ export async function readWeighing(database: LocalDatabase, farmId: string, day:
     before_day: string | null;
   }>(
     `select s.id, s.tag_number, s.name, s.sex, s.birth_date,
-            (select w.weight_kg from sheep_weight_records w where ${thatDay}) as weighed_kg,
-            (select w.created_at from sheep_weight_records w where ${thatDay}) as weighed_at,
-            (select w.weight_kg from sheep_weight_records w where ${before}) as before_kg,
-            (select w.measured_on from sheep_weight_records w where ${before}) as before_day
+            (select w.weight_kg from ${acceptedWeights} w where ${thatDay}) as weighed_kg,
+            (select w.created_at from ${acceptedWeights} w where ${thatDay}) as weighed_at,
+            (select w.weight_kg from ${acceptedWeights} w where ${before}) as before_kg,
+            (select w.measured_on from ${acceptedWeights} w where ${before}) as before_day
      from sheep s
      where s.farm_id = ? and s.deleted_at is null and s.status = 'alive' and s.local_state <> 'refused'`,
     [day, day, day, day, farmId],

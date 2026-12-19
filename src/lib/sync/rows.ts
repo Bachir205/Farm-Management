@@ -139,6 +139,7 @@ export async function takeServerRow(
   table: SyncedTable,
   serverRow: ServerRow,
   sent?: { values: Record<string, SqlValue>; revision: number },
+  source: "pull" | "collision" | "reply" = "pull",
 ): Promise<boolean> {
   const key = keyOf(table, serverRow);
   const phoneRow = await transaction.first<PhoneRow>(
@@ -167,16 +168,34 @@ export async function takeServerRow(
   const flight = await attempted(transaction, tableName, key);
   await acknowledge(transaction, tableName, key);
   const stillChanged: LocalChanges = {};
+  // A pull can succeed immediately after an ambiguous write failure. Do not
+  // silently rebase a removal onto a new membership or an old edit onto a
+  // confirmed correction made on a different device.
+  const uncertain = source === "pull" && !first && !sent && flight && flight.version !== serverRow.updated_at;
+  const newMembership = uncertain && tableName === "farm_members" && has(flight.values, "deleted_at") && !serverRow.deleted_at;
+  let overwritten = false;
   if (!sent || phoneRow.local_revision !== sent.revision) {
     const columns = first ? table.changeable : new Set(coupledColumns(tableName, [...Object.keys(before), ...Object.keys(sent?.values ?? {})]));
     for (const column of columns) {
       if (phoneRow[column] === serverRow[column]) continue;
+      if (newMembership && column === "deleted_at" && phoneRow[column] === flight.values[column]) continue;
+      if (uncertain && has(flight.values, column) && serverRow[column] !== flight.values[column] && serverRow[column] !== before[column]) {
+        overwritten = true;
+      }
       // The companion row has a shared key, not a random id of its own.
       // Null defaults are not instructions to erase the other phone's price.
       if (first && tableName === "sheep_prices" && phoneRow[column] === null && !has(before, column)) continue;
       // For a newly created record, only edits since the outstanding add
       // are local changes. Never replay all original values over newer ones.
-      if (first && flight && tableName !== "sheep_prices" && tableName !== "feed_purchase_costs" && phoneRow[column] === flight.values[column]) continue;
+      if (
+        first &&
+        source !== "collision" &&
+        flight &&
+        tableName !== "sheep_prices" &&
+        tableName !== "feed_purchase_costs" &&
+        phoneRow[column] === flight.values[column]
+      )
+        continue;
       stillChanged[column] = serverRow[column];
     }
   }
@@ -191,7 +210,7 @@ export async function takeServerRow(
         serverRow[column] !== null &&
         serverRow[column] !== flight?.values[column],
     );
-  const refused = waits && !sent && (phoneRow.local_state === "refused" || amountConflict);
+  const refused = waits && !sent && (phoneRow.local_state === "refused" || amountConflict || overwritten);
   const others = table.columns.filter((column) => !table.key.includes(column));
 
   await transaction.run(
@@ -200,10 +219,23 @@ export async function takeServerRow(
     [
       ...others.map((column) => (has(stillChanged, column) ? phoneRow[column] : serverRow[column])),
       !waits ? "synced" : refused ? "refused" : "pending",
-      amountConflict ? JSON.stringify({ code: "conflict", message: "Another amount was recorded." }) : refused ? phoneRow.local_error : null,
+      amountConflict || overwritten
+        ? JSON.stringify({ code: "conflict", message: "Another device changed this value." })
+        : refused
+          ? phoneRow.local_error
+          : null,
       waits ? JSON.stringify(stillChanged) : null,
       ...key,
     ],
   );
+  // Only retire a queued file after our deletion was accepted, never on a
+  // refusal or while the outcome is uncertain. A remote deletion alone is
+  // not approval to discard a capture on this phone.
+  if (tableName === "sheep" && serverRow.deleted_at && phoneRow.deleted_at && (sent?.values.deleted_at || flight?.values.deleted_at)) {
+    const path = `${serverRow.farm_id}/${serverRow.id}.jpg`;
+    if (await transaction.run("delete from pending_photo_uploads where photo_path=? and farm_id=?", [path, serverRow.farm_id])) {
+      transaction.changed(["pending_photo_uploads"]);
+    }
+  }
   return true;
 }

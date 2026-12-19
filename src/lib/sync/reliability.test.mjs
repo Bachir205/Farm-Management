@@ -650,3 +650,93 @@ test("16 a dashboard depends on local farm data or dismissal, not on who works t
   });
   assert.equal(await dashboardReady(a.db, empty, false), true);
 });
+
+for (const operation of ["reinvite", "rename"]) {
+  test(`07 ambiguous response then successful pull preserves a later ${operation}`, async () => {
+    const { a, b, farm, rows } = await fixture({ bothOwners: true });
+    const key = { farm_id: farm, user_id: userB };
+    await changeRow(a.db, "farm_members", key, operation === "reinvite" ? { deleted_at: new Date().toISOString() } : { name: "Old" });
+    let accepted = false;
+    const result = await a.sync(async (request) => {
+      const response = await a.send(request);
+      assert.ok(response.ok && response.rows.length === 1);
+      accepted = true;
+      if (operation === "reinvite") await join(server, userA, farm, userB, "Confirmed");
+      else {
+        await b.connect();
+        await changeRow(b.db, "farm_members", key, { name: "Confirmed" });
+        await b.connect();
+      }
+      return { ok: false, error: "unknown" };
+    });
+    assert.ok(accepted);
+    assert.deepEqual(result, { ok: false, error: "unknown" });
+    await a.connect();
+    await b.connect();
+    const worker = (await rows("farm_members")).find((r) => r.user_id === userB);
+    assert.equal(worker.deleted_at, null);
+    assert.equal(worker.name, "Confirmed");
+    assert.equal((await a.waiting()).waiting, 0);
+    assert.deepEqual(await b.local("farm_members"), await rows("farm_members"));
+  });
+}
+
+test("04 interleaved corrections keep the accepted daily value visible beside the proposal", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture();
+  await a.weigh(41);
+  await converge("sheep_weight_records");
+  const [{ id }] = await rows("sheep_weight_records");
+  await correctWeight(a.db, farm, id, { day, kilograms: 42 });
+  await correctWeight(b.db, farm, id, { day, kilograms: 43 });
+  await b.sync(async (request) => {
+    if (request.action === "change") await a.connect();
+    return b.send(request);
+  });
+  assert.equal((await rows("sheep_weight_records"))[0].weight_kg, 42);
+  assert.equal((await b.waiting()).refused, 1);
+  assert.equal((await readWeights(b.db, farm, ewe)).find((w) => w.refused)?.kilograms, 43);
+  assert.deepEqual((await readSheepProfile(b.db, farm, ewe)).weights, [{ day, kilograms: 42 }]);
+  assert.equal((await readWeighing(b.db, farm, day)).find((s) => s.id === ewe).weighed.kilograms, 42);
+  assert.equal((await readFlock(b.db, farm)).find((s) => s.id === ewe).lastWeightKg, 42);
+  await undoWeightChange(b.db, id);
+  await converge("sheep_weight_records");
+});
+
+test("06 a refused sale date cannot set the price on someone else's sale", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture({ bothOwners: true });
+  await recordLeaving(a.db, farm, ewe, { kind: "sold", day });
+  await recordLeaving(b.db, farm, ewe, { kind: "sold", day: "2026-12-14", salePrice: 61000 });
+  await a.connect();
+  await b.connect();
+  assert.equal((await rows("sheep")).find((s) => s.id === ewe).sale_date, day);
+  assert.deepEqual(await rows("sheep_prices"), []);
+  assert.equal((await b.waiting()).refused, 2);
+  assert.equal((await b.local("sheep_prices"))[0].sale_price, 61000);
+  await undoSheepChange(b.db, ewe);
+  await converge("sheep", "sheep_prices");
+});
+
+test("15 accepted sheep removal retires its upload, a refused change does not", async () => {
+  const { removeSheep } = await import("../../features/sheep/sheep-records.ts");
+  const { uploadWaitingPhotos } = await import("../../features/sheep/sheep-photos.ts");
+  const { a, farm, ewe, rows, converge } = await fixture();
+  await a.db.inOneTransaction((tx) => saveSheepPhotoLocally(tx, farm, ewe, async () => "file:one.jpg"));
+  assert.ok((await removeSheep(a.db, farm, ewe)).ok);
+  await a.sync(async () => ({ ok: false, refused: { code: "23514", message: "check" } }));
+  assert.equal((await a.waiting()).waiting, 1);
+  await undoSheepChange(a.db, ewe);
+  assert.ok((await removeSheep(a.db, farm, ewe)).ok);
+  await a.connect();
+  assert.ok((await rows("sheep")).find((s) => s.id === ewe).deleted_at);
+  let uploads = 0;
+  await uploadWaitingPhotos(
+    a.db,
+    a.user,
+    () => true,
+    async () => {
+      uploads++;
+    },
+  );
+  assert.equal(uploads, 0);
+  await converge("sheep");
+});
