@@ -24,3 +24,102 @@ test("each batch matches invalid tokens to the right registration and keeps tran
   assert.deepEqual(retired, [0, 100]);
   assert.deepEqual(result, { sent: 98, failed: 4 });
 });
+
+test("notification opt-in follows the active farm and language; other accounts and phones are untouched", async () => {
+  const { registerDevice, clearDevice } = await import("./registration-flow.ts");
+  const stored = new Map();
+  const data = [];
+  const adapter = {
+    preference: (user) => stored.get(user),
+    save: (user, next) => (next === null ? stored.delete(user) : stored.set(user, next)),
+    upsert: async (row) => {
+      const previous = data.find((r) => r.device_id === row.device_id && r.farm_id === row.farm_id && r.user_id === row.user_id);
+      if (previous) Object.assign(previous, row);
+      else data.push({ ...row });
+    },
+    refreshOthers: async (row) => {
+      for (const other of data)
+        if (other.device_id === row.device_id && other.user_id === row.user_id && other.farm_id !== row.farm_id)
+          Object.assign(other, { token: row.token, language: row.language });
+    },
+    remove: async (user, device) => {
+      for (let i = data.length - 1; i >= 0; i--) if (data[i].user_id === user && data[i].device_id === device) data.splice(i, 1);
+    },
+  };
+  const row = { user_id: "one", farm_id: "North", language: "en", device_id: "phone", token: "mock-1", platform: "android" };
+  await registerDevice(adapter, row, () => true);
+  assert.deepEqual(data, []);
+  stored.set("one", "on");
+  stored.set("two", "on");
+  await registerDevice(adapter, row, () => false);
+  assert.deepEqual(data, []);
+  await registerDevice(adapter, row, () => true);
+  await registerDevice(adapter, { ...row, user_id: "two" }, () => true);
+  await registerDevice(adapter, { ...row, device_id: "tablet" }, () => true);
+  await registerDevice(adapter, { ...row, farm_id: "West", language: "fr", token: "mock-2" }, () => true);
+  assert.deepEqual(
+    data.map((r) => [r.farm_id, r.language, r.token]),
+    [
+      ["North", "fr", "mock-2"],
+      ["North", "en", "mock-1"],
+      ["North", "en", "mock-1"],
+      ["West", "fr", "mock-2"],
+    ],
+  );
+  await assert.rejects(
+    clearDevice(
+      {
+        ...adapter,
+        remove: async () => {
+          throw new Error("offline");
+        },
+      },
+      "one",
+      "phone",
+    ),
+    /offline/,
+  );
+  assert.equal(stored.get("one"), "removing");
+  await registerDevice(adapter, row, () => true);
+  assert.equal(data[0].language, "fr");
+  await clearDevice(adapter, "one", "phone");
+  assert.deepEqual(
+    data.map((r) => [r.user_id, r.device_id]),
+    [
+      ["two", "phone"],
+      ["one", "tablet"],
+    ],
+  );
+  assert.equal(stored.has("one"), false);
+  assert.equal(stored.get("two"), "on");
+});
+
+test("notification opt-out invalidates queued work, even while a registration is in flight", async () => {
+  const { registerDevice, clearDevice } = await import("./registration-flow.ts");
+  let saved = "on";
+  const calls = [];
+  const row = { user_id: "one", farm_id: "farm", language: "en", device_id: "phone", token: "fixture", platform: "ios" };
+  const start = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const adapter = {
+    preference: () => saved,
+    save: (_, value) => {
+      saved = value;
+    },
+    upsert: async () => {
+      calls.push("register");
+      start.resolve();
+      await finish.promise;
+    },
+    refreshOthers: async () => calls.push("refresh"),
+    remove: async () => calls.push("remove"),
+  };
+  const first = registerDevice(adapter, row, () => true);
+  await start.promise;
+  const second = registerDevice(adapter, row, () => true);
+  const remove = clearDevice(adapter, "one", "phone");
+  finish.resolve();
+  await Promise.all([first, second, remove]);
+  assert.deepEqual(calls, ["register", "remove"]);
+  assert.equal(saved, null);
+});

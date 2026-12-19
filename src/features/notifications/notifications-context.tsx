@@ -1,6 +1,6 @@
 import Constants from "expo-constants";
 import * as Device from "expo-device";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AppState, Linking, Platform } from "react-native";
 
@@ -8,7 +8,8 @@ import { useAuth } from "@/features/auth/auth-context";
 import { useFarm } from "@/features/farm/farm-context";
 import { useSync } from "@/features/sync/sync-context";
 import { supabase } from "@/lib/supabase/client";
-import { deviceId, preference, serialize, unregister } from "./registration";
+import { deviceId, preference, registrations, unregister } from "./registration";
+import { registerDevice } from "./registration-flow";
 
 const supported = (Platform.OS === "android" || Platform.OS === "ios") && Device.isDevice;
 type Status = "unsupported" | "undetermined" | "granted" | "denied";
@@ -41,6 +42,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     sent: false,
   });
   const [attempt, setAttempt] = useState(0);
+  const performing = useRef(false);
   useEffect(() => {
     if (!supported || !id || !farmId) return;
     let current = true;
@@ -83,20 +85,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       const { data: token } = await push.getExpoPushTokenAsync({ projectId });
       if (!current) return;
       rotation = push.addPushTokenListener(refresh);
-      await serialize(async () => {
-        if (!current || localStorage.getItem(preference(userId)) !== "on") return;
-        const row = { user_id: userId, farm_id: farmId, device_id: deviceId(), token, platform: Platform.OS, language };
-        const { error } = await supabase.from("push_tokens").upsert(row, { onConflict: "user_id,farm_id,device_id" });
-        if (error) throw error;
-        // Other farms already registered on this phone follow its language and token too.
-        const change = await supabase
-          .from("push_tokens")
-          .update({ language, token })
-          .eq("user_id", userId)
-          .eq("device_id", row.device_id)
-          .neq("farm_id", farmId);
-        if (change.error) throw change.error;
-      });
+      const row = { user_id: userId, farm_id: farmId, device_id: deviceId(), token, platform: Platform.OS, language };
+      await registerDevice(registrations, row, () => current);
       if (current) setState((s) => ({ ...s, busy: false }));
     }
     register(id, farmId).catch(() => {
@@ -110,7 +100,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   }, [attempt, id, farmId, language, online, t]);
 
   async function perform(action: "enable" | "disable" | "test") {
-    if (!supported || !id || !farmId || state.busy) return;
+    if (!supported || !id || !farmId || state.busy || performing.current) return;
+    performing.current = true;
     setState((s) => ({ ...s, busy: true, error: false, sent: false }));
     try {
       if (action === "test") {
@@ -118,6 +109,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         if (error || !data?.sent) throw new Error("Not sent");
         setState((s) => ({ ...s, sent: true }));
       } else if (action === "disable") {
+        setState((s) => ({ ...s, enabled: false }));
         await unregister(id);
         setAttempt((n) => n + 1);
       } else if (state.status === "denied") {
@@ -131,6 +123,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     } catch {
       setState((s) => ({ ...s, error: true }));
     } finally {
+      performing.current = false;
       setState((s) => ({ ...s, busy: false }));
     }
   }
