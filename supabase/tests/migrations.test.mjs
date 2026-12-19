@@ -1660,6 +1660,11 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   const old = await createDatabase(migrationFiles.slice(0, step), projectDefaults.current);
   const id = (await asUser(old, userA, async () => (await old.query("insert into public.farms(name) values ('Before') returning id")).rows[0].id)).result;
   await old.query("insert into public.sheep(farm_id,tag_number,sex) values ($1,'OLD','male'),($1,'old','female')", [id]);
+  const auditSql = readFileSync(path.join(migrationsFolder, "..", "tests", "stabilization-preflight.sql"), "utf8");
+  const conflicts = async () => (await old.query(auditSql)).rows;
+  const [animal, other] = (await old.query("select id from public.sheep order by (sex='male') desc")).rows;
+  const beforeCheck = await conflicts();
+  check("read-only preflight lists both tag identities", beforeCheck.length === 2 && beforeCheck.every((r) => r.issue === "duplicate_tag"));
   let stopped = false;
   try {
     await old.exec(readFileSync(migrationFiles[step], "utf8"));
@@ -1669,6 +1674,50 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   check(
     "conflicting identities abort the upgrade without changing either animal",
     stopped && (await old.query("select * from public.sheep")).rows.length === 2,
+  );
+  // Simulate a reviewed correction on a populated pre-upgrade fixture.
+  await old.query("update public.sheep set tag_number='reviewed' where id=$1", [other.id]);
+  const [scale, extraWeight] = (
+    await old.query(
+      `insert into public.sheep_weight_records(sheep_id,farm_id,measured_on,weight_kg)
+    values($1,$2,'2026-12-15',42),($1,$2,'2026-12-15',43) returning id`,
+      [animal.id, id],
+    )
+  ).rows;
+  await old.query("update public.sheep set sire_id=$1 where id=$2", [animal.id, other.id]);
+  await old.query("update public.sheep set dam_id=$1 where id=$2", [other.id, animal.id]);
+  await old.query("update public.sheep set sale_date=current_date where id=$1", [animal.id]);
+  await old.query("insert into public.sheep_prices(sheep_id,farm_id,purchase_price,sale_price) values($1,$2,30000,80000)", [other.id, id]);
+  const issues = (await conflicts()).map((r) => r.issue);
+  check(
+    "preflight finds both conflicting weights and every cycle member",
+    issues.filter((s) => s === "duplicate_weight").length === 2 && issues.filter((s) => s === "ancestry_cycle").length === 2,
+  );
+  check("preflight flags exit and price without exposing amounts", issues.includes("exit_dates") && issues.includes("active_sale"));
+  await old.query("update public.sheep set dam_id=null,sale_date=null where id=$1", [animal.id]);
+  await old.query("update public.sheep set status='sold',sale_date=current_date where id=$1", [other.id]);
+  await old.query("update public.sheep_weight_records set deleted_at=now() where id=$1", [extraWeight.id]);
+  const todo = (await old.query("insert into public.farm_tasks(farm_id,title,kind,due_on) values($1,'Before','general',current_date) returning id", [id]))
+    .rows[0];
+  await old.query("insert into public.farm_task_animals(task_id,farm_id,sheep_id,done_at) values($1,$2,$3,now())", [todo.id, id, animal.id]);
+  check("reviewed legacy fixture has no conflicts before upgrade", (await conflicts()).length === 0);
+  for (const migration of migrationFiles.slice(step)) await old.exec(readFileSync(migration, "utf8"));
+  const kept = await old.query(
+    `select count(*) filter(where id=$1 and weight_kg=42 and deleted_at is null)::integer as active,
+    count(*) filter(where id=$2 and weight_kg=43 and deleted_at is not null)::integer as history from public.sheep_weight_records`,
+    [scale.id, extraWeight.id],
+  );
+  check("upgrade preserves accepted weight and retired history", kept.rows[0].active === 1 && kept.rows[0].history === 1);
+  check(
+    "upgrade retains parent, purchase and sale and repairs a stale completed task",
+    (
+      await old.query(
+        `select 1 from public.sheep s
+    join public.sheep_prices p on p.sheep_id=s.id join public.farm_tasks t on t.farm_id=s.farm_id where s.sire_id=$1
+    and p.purchase_price=30000 and p.sale_price=80000 and t.completed_at is not null`,
+        [animal.id],
+      )
+    ).rows.length === 1,
   );
   await old.close();
 }
