@@ -43,6 +43,8 @@ export const en = {
     },
     myFarm: "My farm",
     setup: {
+      show: "Show setup suggestions",
+      hide: "Hide suggestions and use dashboard",
       title: "Get your farm ready",
       progress_one: "{{count}} of {{total}} done",
       progress_other: "{{count}} of {{total}} done",
@@ -52,7 +54,7 @@ export const en = {
         farm: { title: "Create your farm", text: "Give it a name, you become its owner" },
         sheep: { title: "Add your first sheep", text: "Tag number, sex and birth date" },
         feed: { title: "Add your feed stock", text: "To know how many days are left" },
-        worker: { title: "Invite a worker", text: "Share a code, they join in one step" },
+        worker: { title: "Invite a worker (optional)", text: "Share a code, they join in one step" },
       },
     },
     dashboard: {

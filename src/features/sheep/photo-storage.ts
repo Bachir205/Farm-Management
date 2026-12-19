@@ -3,7 +3,7 @@ import { Platform } from "react-native";
 import { newId } from "@/lib/db/new-id";
 import { supabase } from "@/lib/supabase/client";
 import type { LocalDatabase } from "@/lib/db/local-database";
-import { cacheDownloadedPhoto, saveSheepPhotoLocally, type PhotoChange, type uploadWaitingPhotos } from "./sheep-photos";
+import { cacheDownloadedPhoto, saveSheepPhotoLocally, webPhoto, type PhotoChange, type uploadWaitingPhotos } from "./sheep-photos";
 
 const bucket = "sheep-photos";
 export type Capture = { uri: string; width: number };
@@ -47,7 +47,9 @@ export async function preparePhoto(farmId: string, id: string, capture: Capture 
     if (capture.width > 1080) context.resize({ width: 1080 });
     const image = await context.renderAsync();
     try {
-      jpeg = (await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.75 })).uri;
+      const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.75, base64: Platform.OS === "web" });
+      jpeg = Platform.OS === "web" ? webPhoto(saved.base64) : saved.uri;
+      if (!jpeg) throw new Error("Could not save photo");
     } finally {
       image.release();
       context.release();
@@ -58,14 +60,9 @@ export async function preparePhoto(farmId: string, id: string, capture: Capture 
       signed.clear();
       versions.delete(path);
       if (Platform.OS === "web") {
-        if (jpeg) {
-          const response = await fetch(jpeg);
-          const bytes = await response.arrayBuffer();
-          const { error } = await supabase.storage.from(bucket).upload(path, bytes, { upsert: true, contentType: "image/jpeg", cacheControl: "0" });
-          if (error) throw error;
-          listeners.forEach((update) => update(path));
-        }
-        return null;
+        // No Storage request under the SQLite write lock, even when online.
+        listeners.forEach((update) => update(path));
+        return jpeg;
       }
       const { File } = await import("expo-file-system");
       const destination = await localFile(path);
@@ -81,15 +78,31 @@ export async function preparePhoto(farmId: string, id: string, capture: Capture 
 
 // iOS can relocate the application container. Resolve the saved path against
 // today's document directory rather than relying on an old absolute URI.
-export const uploadPhoto: Parameters<typeof uploadWaitingPhotos>[3] = async ({ photo_path: path }) => {
-  const file = await localFile(path);
-  const bytes = await file.bytes();
-  const { error } = await supabase.storage.from(bucket).upload(path, bytes.buffer, { upsert: true, contentType: "image/jpeg", cacheControl: "0" });
+export const uploadPhoto: Parameters<typeof uploadWaitingPhotos>[3] = async ({ photo_path: path, local_uri: local }) => {
+  let bytes: ArrayBuffer;
+  if (Platform.OS === "web") {
+    if (!local.startsWith("data:image/jpeg;base64,")) throw new Error("Missing JPEG");
+    bytes = await (await fetch(local)).arrayBuffer();
+  } else {
+    const file = await localFile(path);
+    bytes = await file.arrayBuffer();
+  }
+  const { error } = await supabase.storage.from(bucket).upload(path, bytes, { upsert: true, contentType: "image/jpeg", cacheControl: "0" });
   if (error) throw error;
+  signed.clear();
+  versions.delete(path);
 };
 
 export async function pictureUri(database: LocalDatabase, path: string, online: boolean, user: string, showCached: (uri: string) => void) {
   const start = generation;
+  if (Platform.OS === "web") {
+    const pending = await database.first<{ local_uri: string }>(
+      `select local_uri from pending_photo_uploads where photo_path=?
+      and exists(select 1 from local_meta where key='account' and value=?)`,
+      [path, user],
+    );
+    if (pending?.local_uri.startsWith("data:image/jpeg;base64,")) return pending.local_uri;
+  }
   const file = Platform.OS === "web" ? null : await localFile(path);
   const version = file?.modificationTime;
   const uri = () => (file?.exists ? `${file.uri}?v=${file.modificationTime}` : null);
@@ -105,13 +118,21 @@ export async function pictureUri(database: LocalDatabase, path: string, online: 
   }
   const key = `${user}:${path}`;
   const cached = signed.get(key);
-  if (cached && cached.expires > Date.now()) return cached.uri;
+  if (cached && cached.expires > Date.now()) {
+    if (!online) return cached.uri;
+    const info = await supabase.storage.from(bucket).info(path);
+    if (start !== generation) return null;
+    if (info.error || !info.data.updatedAt || versions.get(path) === info.data.updatedAt) return cached.uri;
+    versions.set(path, info.data.updatedAt);
+    signed.delete(key);
+  }
   if (!online) return null;
   const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 3600);
   if (error || start !== generation) return uri();
   if (!file) {
-    signed.set(key, { uri: data.signedUrl, expires: Date.now() + 3500000 });
-    return data.signedUrl;
+    const versioned = `${data.signedUrl}&v=${encodeURIComponent(versions.get(path) ?? String(Date.now()))}`;
+    signed.set(key, { uri: versioned, expires: Date.now() + 3500000 });
+    return versioned;
   }
   const { File, Paths } = await import("expo-file-system");
   const temporary = new File(Paths.cache, `${newId()}.jpg`);

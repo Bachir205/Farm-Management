@@ -595,3 +595,58 @@ test("02 two owner devices proposing different costs require review, never a wor
   assert.ok(await restoreConflict(b.db, farm, conflict));
   await converge("feed_purchase_costs");
 });
+
+test("15 first picture, replacement, lost response and removal converge on two devices", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture();
+  const { webPhoto, uploadWaitingPhotos } = await import("../../features/sheep/sheep-photos.ts");
+  const images = new Map();
+  const path = `${farm}/${ewe}.jpg`;
+  const save = (value) => a.db.inOneTransaction((tx) => saveSheepPhotoLocally(tx, farm, ewe, async () => value && webPhoto(value)));
+  const deliver = async (lost = false) =>
+    uploadWaitingPhotos(
+      a.db,
+      userA,
+      () => true,
+      async (row) => {
+        images.set(row.photo_path, row.local_uri);
+        if (lost) throw new Error("accepted, reply lost");
+      },
+    );
+  await save("YWJj");
+  await a.connect();
+  await deliver(true);
+  assert.equal((await a.waiting()).waiting, 1);
+  await save("ZGVm");
+  await deliver();
+  await converge("sheep");
+  assert.equal(images.get(path), "data:image/jpeg;base64,ZGVm");
+  assert.equal((await b.local("sheep")).find((s) => s.id === ewe).photo_path, path);
+  await save(null);
+  await converge("sheep");
+  assert.equal((await rows("sheep")).find((s) => s.id === ewe).photo_path, null);
+});
+
+test("16 a dashboard depends on local farm data or dismissal, not on who works there", async () => {
+  const { dashboardReady } = await import("../../features/farm/farm-records.ts");
+  const { a, b, farm } = await fixture();
+  const empty = await createFarm(server, userA, "Solo");
+  await a.connect();
+  assert.equal(await dashboardReady(a.db, empty, false), false);
+  assert.equal(await dashboardReady(a.db, empty, true), true);
+  assert.equal(await dashboardReady(a.db, farm, false), true);
+  assert.equal(await dashboardReady(b.db, farm, false), true);
+  const { createTask } = await import("../../features/tasks/task-records.ts");
+  await createTask(a.db, {
+    userId: userA,
+    farmId: empty,
+    id: uuid(),
+    title: "Clean",
+    kind: "general",
+    dueOn: day,
+    species: null,
+    health: null,
+    notes: null,
+    animals: [],
+  });
+  assert.equal(await dashboardReady(a.db, empty, false), true);
+});

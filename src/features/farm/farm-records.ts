@@ -219,3 +219,15 @@ export async function discardRefusedFarm(database: LocalDatabase, farmId: string
     return true;
   });
 }
+
+// Onboarding suggestions do not gate the day's work. A task alone also
+// counts, even for a farmer who has no animals or feed in the app yet.
+export async function dashboardReady(db: DatabaseCalls, farmId: string, dismissed: boolean) {
+  if (dismissed) return true;
+  return !!(await db.first(
+    `select 1 where exists(select 1 from sheep where farm_id=? and deleted_at is null)
+     or exists(select 1 from feed_items where farm_id=? and deleted_at is null)
+     or exists(select 1 from farm_tasks where farm_id=? and deleted_at is null)`,
+    [farmId, farmId, farmId],
+  ));
+}

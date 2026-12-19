@@ -44,6 +44,8 @@ export const fr: Translations = {
     },
     myFarm: "Ma ferme",
     setup: {
+      show: "Voir les conseils de démarrage",
+      hide: "Passer au tableau de bord",
       title: "Préparez votre ferme",
       progress_one: "{{count}} sur {{total}} faite",
       progress_other: "{{count}} sur {{total}} faites",
@@ -53,7 +55,7 @@ export const fr: Translations = {
         farm: { title: "Créez votre ferme", text: "Donnez-lui un nom, vous en devenez propriétaire" },
         sheep: { title: "Ajoutez votre premier mouton", text: "Numéro de boucle, sexe et date de naissance" },
         feed: { title: "Ajoutez votre stock d'aliments", text: "Pour connaître les jours restants" },
-        worker: { title: "Invitez un employé", text: "Partagez un code, il rejoint en une étape" },
+        worker: { title: "Invitez un employé (facultatif)", text: "Partagez un code, il rejoint en une étape" },
       },
     },
     dashboard: {

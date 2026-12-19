@@ -8,8 +8,11 @@ import { useSync } from "@/features/sync/sync-context";
 import { dayOf } from "@/lib/calendar-date";
 import { useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { Screen, ScreenHeader } from "@/lib/ui";
+import { Button, Screen, ScreenHeader } from "@/lib/ui";
 
+import { useAuth } from "@/features/auth/auth-context";
+import { useLocalQuery } from "@/lib/db/use-local-query";
+import { dashboardReady } from "../farm-records";
 import { useFarm } from "../farm-context";
 import { RefusedChanges } from "../refused-changes";
 import { useSetupProgress } from "../setup-progress";
@@ -18,8 +21,7 @@ import { greetingKey } from "./greeting";
 import { HomeDashboard } from "./home-dashboard";
 import { SetupChecklist } from "./setup-checklist";
 
-// Home of the farm: the first-day checklist until every step is done, then the
-// key flock numbers and today's tasks and reminders (money joins with Finance).
+// Keep setup suggestions below real work. Dismissal belongs to one account and farm.
 export function HomeScreen() {
   const { t } = useTranslation("home");
   const { t: tFarm } = useTranslation("farm");
@@ -27,6 +29,20 @@ export function HomeScreen() {
   const { farm } = useFarm();
   const { syncNow } = useSync();
   const { ready, allDone } = useSetupProgress();
+  const { user } = useAuth();
+  const preference = `farm.setup.${user?.id}.${farm?.id}`;
+  const [preferenceChange, updatePreference] = useState<{ key: string; hidden: boolean }>();
+  const hidden = preferenceChange?.key === preference ? preferenceChange.hidden : localStorage.getItem(preference) === "hidden";
+  const dashboard = useLocalQuery(
+    ["sheep", "feed_items", "farm_tasks"],
+    (db) => (farm ? dashboardReady(db, farm.id, false) : Promise.resolve(false)),
+    preference,
+  );
+  const toggle = () => {
+    if (hidden) localStorage.removeItem(preference);
+    else localStorage.setItem(preference, "hidden");
+    updatePreference({ key: preference, hidden: !hidden });
+  };
   // Read the clock when the screen opens or regains focus, not on every render.
   const [greeting, setGreeting] = useState(() => greetingKey(new Date()));
   const [today, setToday] = useState(() => dayOf(new Date()));
@@ -62,7 +78,13 @@ export function HomeScreen() {
         refreshControl={<RefreshControl refreshing={pulled} onRefresh={readAgain} colors={[colors.primary]} tintColor={colors.primary} />}>
         <RefusedChanges />
         <SpeciesSwitcher includeAll />
-        {!ready ? null : allDone ? <HomeDashboard today={today} /> : <SetupChecklist />}
+        {hidden || dashboard.data ? <HomeDashboard key={preference} today={today} /> : null}
+        {ready && !allDone ? (
+          <>
+            {!hidden ? <SetupChecklist /> : null}
+            <Button variant="ghost" label={t(hidden ? "setup.show" : "setup.hide")} onPress={toggle} />
+          </>
+        ) : null}
       </ScrollView>
     </Screen>
   );

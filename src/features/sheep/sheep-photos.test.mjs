@@ -114,3 +114,72 @@ test("a download cannot overwrite a new capture, undo a removal or cross a sign-
   await download();
   assert.equal(installations, 1);
 });
+
+test("15 web saves compressed bytes for delivery, not a null removal, and a failed replacement leaves them intact", async () => {
+  const db = await phone();
+  const { webPhoto } = await import("./sheep-photos.ts");
+  const path = `${farm}/${first}.jpg`;
+  const reference = async () => (await db.first("select photo_path from sheep where id=?", [first])).photo_path;
+  await save(db, first, webPhoto("YWJj"));
+  assert.equal(await reference(), path);
+  await uploadWaitingPhotos(
+    db,
+    user,
+    () => true,
+    async () => {
+      throw new Error("unavailable");
+    },
+  );
+  assert.equal((await queue(db))[0].local_uri, "data:image/jpeg;base64,YWJj");
+  await uploadWaitingPhotos(
+    db,
+    user,
+    () => true,
+    async () => {},
+  );
+  assert.equal(await reference(), path);
+  assert.equal((await queue(db)).length, 0);
+  await assert.rejects(db.inOneTransaction((tx) => saveSheepPhotoLocally(tx, farm, first, async () => webPhoto(undefined))));
+  assert.equal(await reference(), path);
+  await save(db, first, null);
+  assert.equal(await reference(), null);
+});
+
+test("15 replacement made in the same millisecond as an outstanding upload survives its receipt", async (t) => {
+  const db = await phone();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-18T12:00:00Z") });
+  await save(db, first, "same-file");
+  await uploadWaitingPhotos(
+    db,
+    user,
+    () => true,
+    async () => {
+      await save(db, first, "same-file");
+    },
+  );
+  assert.equal((await queue(db)).length, 1);
+  await uploadWaitingPhotos(
+    db,
+    user,
+    () => true,
+    async () => {},
+  );
+  assert.equal((await queue(db)).length, 0);
+});
+
+test("15 a refused animal keeps its picture without sending it to storage", async () => {
+  const db = await phone();
+  await save(db, first, "local");
+  await db.run("update sheep set local_state='refused' where id=?", [first]);
+  let calls = 0;
+  await uploadWaitingPhotos(
+    db,
+    user,
+    () => true,
+    async () => {
+      calls++;
+    },
+  );
+  assert.equal(calls, 0);
+  assert.equal((await queue(db)).length, 1);
+});
