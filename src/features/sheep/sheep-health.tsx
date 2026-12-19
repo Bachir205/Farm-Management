@@ -7,6 +7,7 @@ import { AppText, Badge, Banner, Button, Card, Chip, EmptyState, Icon, Row, type
 
 import {
   dueStatusOf,
+  disputedWithdrawal,
   groupHealth,
   nextDueOf,
   withdrawalOf,
@@ -39,7 +40,7 @@ export function useHealthChips() {
   });
   // The chip of a row of the flock, when the animal's health has something to say.
   const flagChip = (flag: HealthFlag): ChipProps =>
-    flag.kind === "withdrawal"
+    flag.kind === "withdrawal" || flag.kind === "review"
       ? { tone: "danger", icon: "alert", label: t("health.doNotSell") }
       : { tone: "warn", icon: "syringe", label: t(flag.care === "deworming" ? "health.dewormingDue" : "health.vaccineDue") };
 
@@ -51,6 +52,17 @@ export function useHealthChips() {
 export function WithdrawalBanner({ records, today, onOpen }: { records: readonly HealthRecord[]; today: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation("sheep");
   const withdrawal = withdrawalOf(records, today);
+  if (records.some(disputedWithdrawal)) {
+    return (
+      <Banner
+        tone="danger"
+        icon="alert"
+        title={withdrawal ? t("health.doNotSellBefore", { date: formatNearDay(withdrawal.until, i18n.language, today) }) : t("health.doNotSell")}
+        text={t("health.reviewHold")}
+        onPress={onOpen}
+      />
+    );
+  }
   if (!withdrawal) {
     return null;
   }
@@ -75,7 +87,9 @@ export function HealthRow({ records, today, onOpen }: { records: readonly Health
   let chip: ChipProps | undefined;
   if (records) {
     const due = nextDueOf(records, today);
-    if (due) {
+    if (records.some((record) => record.review)) {
+      description = t("health.reviewTitle");
+    } else if (due) {
       description = t("health.entryDue", { title: due.record.title, date: formatNearDay(due.day, i18n.language, today) });
       chip = dueChip(due);
     } else {
@@ -168,17 +182,28 @@ function HealthEvent({ record, records, today, onOpen }: { record: HealthRecord;
   }
 
   return (
-    <Row
-      title={record.title}
-      description={parts.join(" · ")}
-      trailing={
-        <View className="flex-row items-center gap-2">
-          {chip ? <Chip {...chip} /> : null}
-          <Icon name="edit" size={20} color={colors["ink-2"]} />
-        </View>
-      }
-      onPress={onOpen}
-    />
+    <View className="gap-1">
+      {record.review ? (
+        <Banner
+          tone={disputedWithdrawal(record) ? "danger" : "warn"}
+          icon="alert"
+          title={t("health.reviewTitle")}
+          text={t("health.reviewEntry")}
+          onPress={onOpen}
+        />
+      ) : null}
+      <Row
+        title={record.title}
+        description={parts.join(" · ")}
+        trailing={
+          <View className="flex-row items-center gap-2">
+            {chip ? <Chip {...chip} /> : null}
+            <Icon name="edit" size={20} color={colors["ink-2"]} />
+          </View>
+        }
+        onPress={onOpen}
+      />
+    </View>
   );
 }
 

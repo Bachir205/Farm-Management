@@ -5,6 +5,7 @@ import { Keyboard, View } from "react-native";
 
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, emptyDate, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
+import { formatCalendarDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import {
   AboveKeyboard,
@@ -46,7 +47,7 @@ type Problems = {
   day?: "dayRequired" | "dayInvalid" | "dayInFuture" | "dayBeforeBirth";
   nextDueOn?: "nextInvalid" | "nextBeforeDay";
   withdrawalUntil?: "withdrawalInvalid" | "withdrawalBeforeDay";
-  form?: "unknown";
+  form?: "unknown" | "review";
 };
 
 // A health event of an animal: a new one, with the animal's id in the address,
@@ -106,7 +107,12 @@ type HealthFormProps = {
 };
 
 function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
-  const { t } = useTranslation("sheep");
+  const { t, i18n } = useTranslation("sheep");
+  const router = useRouter();
+  const checklistId = editing?.checklistId;
+  const [openedReview] = useState(editing?.review);
+  const review = editing?.review;
+  const date = (day: string | null) => (day ? formatCalendarDay(day, i18n.language) : t("health.notSet"));
   const { record, correct, remove } = useHealthWriter();
 
   const [typed, setTyped] = useState<Typed>(() => ({
@@ -187,12 +193,16 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
       setProblems(found);
       return;
     }
+    if (JSON.stringify(review) !== JSON.stringify(openedReview)) {
+      setProblems({ form: "review" });
+      return;
+    }
     setProblems({});
 
     inFlight.current = true;
     setSaving(andAnother ? "another" : "one");
     const values = { kind: typed.kind, title, day, nextDueOn, withdrawalUntil, notes: typed.notes.trim() === "" ? null : typed.notes.trim() };
-    const result = editing ? await correct(editing.id, values) : await record(profile.id, values);
+    const result = editing ? await correct(editing.id, { ...values, confirmReview: openedReview }) : await record(profile.id, values);
     inFlight.current = false;
     setSaving(null);
 
@@ -201,7 +211,7 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
         Keyboard.dismiss();
         setProblems({ day: result.error });
       } else {
-        setProblems({ form: "unknown" });
+        setProblems({ form: result.error === "review" ? "review" : "unknown" });
       }
       return;
     }
@@ -224,6 +234,18 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
       )}
       <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
         <AboveKeyboard className="gap-3">
+          {review ? (
+            <Banner
+              tone={review.wasUntil !== review.nowUntil ? "danger" : "warn"}
+              icon="alert"
+              title={t("health.reviewDates")}
+              text={[
+                `${t("health.withdrawalUntil")}: ${date(review.wasUntil)} → ${date(review.nowUntil)}`,
+                `${t("health.nextDueOn")}: ${date(review.wasDue)} → ${date(review.nowDue)}`,
+                t("health.reviewHelp"),
+              ].join("\n")}
+            />
+          ) : null}
           {/* The fields that can be wrong: a message that appears under one of them is scrolled into view with them. */}
           <BroughtIntoView className="gap-3">
             <FieldGroup label={t("health.kind")}>
@@ -277,9 +299,14 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
             multiline
             autoCapitalize="sentences"
           />
-          {problems.form ? <Banner tone="danger" icon="alert" text={t(`health.errors.${problems.form}`)} /> : null}
+          {problems.form ? <Banner tone="danger" icon="alert" text={t(problems.form === "review" ? "health.reviewChanged" : "health.errors.unknown")} /> : null}
           <View className="gap-1 pt-1">
-            <Button label={t("health.save")} loading={saving === "one"} disabled={saving === "another"} onPress={() => void save(false)} />
+            <Button
+              label={t(review ? "health.confirmDates" : "health.save")}
+              loading={saving === "one"}
+              disabled={saving === "another"}
+              onPress={() => void save(false)}
+            />
             {editing ? null : (
               <Button
                 variant="ghost"
@@ -291,7 +318,17 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
             )}
           </View>
         </AboveKeyboard>
-        {editing ? (
+        {checklistId ? (
+          <View className="pt-4 gap-2">
+            <Banner tone="neutral" icon="tasks" text={t("health.linkedCare")} />
+            <Button
+              variant="soft"
+              label={t("health.openChecklist")}
+              disabled={saving !== null}
+              onPress={() => router.push({ pathname: "/tasks/batch", params: { id: checklistId } }, { withAnchor: true })}
+            />
+          </View>
+        ) : editing ? (
           <QuestionAtEnd
             action={t("health.remove.action")}
             hint={t("health.remove.hint")}

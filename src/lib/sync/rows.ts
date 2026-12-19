@@ -195,6 +195,10 @@ export async function takeServerRow(
     const columns = first ? table.changeable : new Set(coupledColumns(tableName, [...Object.keys(before), ...Object.keys(sent?.values ?? {})]));
     for (const column of columns) {
       if (phoneRow[column] === serverRow[column]) continue;
+      // The checklist transaction can lengthen the withdrawal period and
+      // add a review. A newer local revision (e.g. a note typed during the
+      // request) does not mean the user changed every field of this event.
+      if (sent && tableName === "sheep_health_records" && has(sent.values, column) && phoneRow[column] === sent.values[column]) continue;
       if (newMembership && column === "deleted_at" && phoneRow[column] === flight.values[column]) continue;
       if (protectProposal && (!has(before, column) || before[column] !== serverRow[column])) overwritten = true;
       if (

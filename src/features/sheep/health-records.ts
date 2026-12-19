@@ -9,12 +9,12 @@ import type { LocalDatabase } from "@/lib/db/local-database";
 
 import { dayFromParts, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
-import { addRow, changeRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
+import { addRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 
 // The tables the health of an animal depends on: read them again when one changes.
-export const healthTables = ["sheep", "sheep_health_records"] as const;
+export const healthTables = ["sheep", "sheep_health_records", "farm_tasks", "farm_task_animals"] as const;
 
 export type HealthKind = "vaccination" | "treatment" | "deworming" | "vet_visit";
 export const healthKinds: readonly HealthKind[] = ["vaccination", "treatment", "deworming", "vet_visit"];
@@ -34,7 +34,17 @@ export type RefusedHealth = {
   otherDose?: boolean;
 };
 
+// The dates recorded at the tick and those found on the task at delivery.
+export type PlanReview = {
+  wasDue: string | null;
+  nowDue: string | null;
+  wasUntil: string | null;
+  nowUntil: string | null;
+};
+
 export type HealthRecord = {
+  checklistId?: string;
+  review?: PlanReview;
   id: string;
   sheepId: string;
   kind: HealthKind;
@@ -51,6 +61,8 @@ export type HealthRecord = {
 };
 
 type HealthRow = {
+  checklist_id?: string | null;
+  plan_review: string | null;
   id: string;
   sheep_id: string;
   kind: string;
@@ -66,9 +78,11 @@ type HealthRow = {
 };
 
 const healthColumns =
-  "id, sheep_id, kind, title, recorded_on, next_due_on, withdrawal_until, notes, updated_at, deleted_at, local_state, case when json_valid(local_error) then json_extract(local_error,'$.code')='otherDose' else 0 end as other_dose";
+  "id, sheep_id, kind, title, recorded_on, next_due_on, withdrawal_until, plan_review, notes, updated_at, deleted_at, local_state, case when json_valid(local_error) then json_extract(local_error,'$.code')='otherDose' else 0 end as other_dose";
 
 const recordOf = (row: HealthRow): HealthRecord => ({
+  ...(row.checklist_id ? { checklistId: row.checklist_id } : {}),
+  ...(row.plan_review ? { review: JSON.parse(row.plan_review) as PlanReview } : {}),
   id: row.id,
   sheepId: row.sheep_id,
   kind: row.kind as HealthKind,
@@ -97,12 +111,19 @@ export async function readHealth(database: LocalDatabase, farmId: string, sheepI
   return rows.map(recordOf);
 }
 
+// Only an active checklist can be opened for undo. Use the exact link,
+// not the product, date or current task plan.
+const activeChecklist = `select a.task_id from farm_task_animals a join farm_tasks t on a.task_id=t.id and a.farm_id=t.farm_id
+  where a.farm_id=sheep_health_records.farm_id and a.sheep_id=sheep_health_records.sheep_id
+    and a.health_record_id=sheep_health_records.id and a.done_at is not null
+    and a.deleted_at is null and t.deleted_at is null limit 1`;
+
 // One event, for the form that corrects it. Null when the farm has no such event.
 export async function readHealthEntry(database: LocalDatabase, farmId: string, recordId: string): Promise<HealthRecord | null> {
-  const row = await database.first<HealthRow>(`select ${healthColumns} from sheep_health_records where id = ? and farm_id = ? and deleted_at is null`, [
-    recordId,
-    farmId,
-  ]);
+  const row = await database.first<HealthRow>(
+    `select ${healthColumns}, (${activeChecklist}) as checklist_id from sheep_health_records where id = ? and farm_id = ? and deleted_at is null`,
+    [recordId, farmId],
+  );
   return row ? recordOf(row) : null;
 }
 
@@ -196,13 +217,17 @@ export function nextDueOf(records: readonly HealthRecord[], today: string): Due 
 // What the list of the flock says of an animal's health, when there is
 // something to say: a withdrawal period, which comes first, or a vaccination
 // or a deworming due within a week or overdue.
-export type HealthFlag = { kind: "withdrawal"; until: string } | { kind: "due"; care: HealthKind; day: string; daysLeft: number };
+// If the dates disagree, even the later date expiring is not a review.
+export const disputedWithdrawal = (record: HealthRecord) => !!record.review && record.review.wasUntil !== record.review.nowUntil;
+
+export type HealthFlag = { kind: "review" } | { kind: "withdrawal"; until: string } | { kind: "due"; care: HealthKind; day: string; daysLeft: number };
 
 export function healthFlagOf(records: readonly HealthRecord[], today: string): HealthFlag | null {
   const withdrawal = withdrawalOf(records, today);
   if (withdrawal) {
     return { kind: "withdrawal", until: withdrawal.until };
   }
+  if (standing(records).some(disputedWithdrawal)) return { kind: "review" };
   const due = nextDueOf(records, today);
   return due && due.status !== "upToDate" ? { kind: "due", care: due.record.kind, day: due.day, daysLeft: due.daysLeft } : null;
 }
@@ -251,9 +276,10 @@ export function groupHealth(records: readonly HealthRecord[]): Record<HealthGrou
 // dayBeforeBirth  the day of the event is before the birth of the animal
 // notHere         the phone's database is no longer this person's, they are no
 //                 longer in this farm, or the phone has no such animal or event
-export type HealthResult = { ok: true } | { ok: false; error: "dayBeforeBirth" | "notHere" };
+export type HealthResult = { ok: true } | { ok: false; error: "dayBeforeBirth" | "notHere" | "checklist" | "review" };
 
 export type HealthEntry = {
+  confirmReview?: PlanReview;
   kind: HealthKind;
   title: string;
   // In the server's words ("2026-12-14"), see dayFromParts.
@@ -352,8 +378,8 @@ export async function correctHealth(database: LocalDatabase, farmId: string, rec
   checked(entry);
 
   return database.inOneTransaction(async (transaction): Promise<HealthResult> => {
-    const found = await transaction.first<{ birth_date: string | null }>(
-      `select s.birth_date from sheep_health_records h join sheep s on s.id = h.sheep_id
+    const found = await transaction.first<{ birth_date: string | null; plan_review: string | null }>(
+      `select s.birth_date,h.plan_review from sheep_health_records h join sheep s on s.id = h.sheep_id
        where h.id = ? and h.farm_id = ? and h.deleted_at is null
          and case when json_valid(h.local_error) then json_extract(h.local_error,'$.code') is not 'otherDose' else 1 end`,
       [recordId, farmId],
@@ -364,7 +390,16 @@ export async function correctHealth(database: LocalDatabase, farmId: string, rec
     if (found.birth_date !== null && entry.day < found.birth_date) {
       return { ok: false, error: "dayBeforeBirth" };
     }
-    return (await changeRowIn(transaction, "sheep_health_records", { id: recordId }, valuesOf(entry))) ? { ok: true } : { ok: false, error: "notHere" };
+    // An ordinary save (including one from a form opened before sync) is
+    // not consent to shorten a disputed restriction.
+    const review: PlanReview | undefined = found.plan_review ? JSON.parse(found.plan_review) : undefined;
+    if (review || entry.confirmReview) {
+      const fields = (plan: PlanReview) => [plan.wasDue, plan.nowDue, plan.wasUntil, plan.nowUntil];
+      if (!review || !entry.confirmReview || JSON.stringify(fields(review)) !== JSON.stringify(fields(entry.confirmReview)))
+        return { ok: false, error: "review" };
+    }
+    const values = { ...valuesOf(entry), ...(review ? { plan_review: null } : {}) };
+    return (await changeRowIn(transaction, "sheep_health_records", { id: recordId }, values)) ? { ok: true } : { ok: false, error: "notHere" };
   });
 }
 
@@ -378,10 +413,15 @@ export async function removeHealth(
   // The moment by the phone's clock.
   at: string = new Date().toISOString(),
 ): Promise<HealthResult> {
-  if ((await database.first("select 1 as found from sheep_health_records where id = ? and farm_id = ? and deleted_at is null", [recordId, farmId])) === null) {
-    return { ok: false, error: "notHere" };
-  }
-  return (await changeRow(database, "sheep_health_records", { id: recordId }, { deleted_at: at })) ? { ok: true } : { ok: false, error: "notHere" };
+  return database.inOneTransaction(async (tx): Promise<HealthResult> => {
+    const row = await tx.first<{ checklist_id: string | null }>(
+      `select (${activeChecklist}) as checklist_id from sheep_health_records where id=? and farm_id=? and deleted_at is null`,
+      [recordId, farmId],
+    );
+    if (!row) return { ok: false, error: "notHere" };
+    if (row.checklist_id) return { ok: false, error: "checklist" };
+    return (await changeRowIn(tx, "sheep_health_records", { id: recordId }, { deleted_at: at })) ? { ok: true } : { ok: false, error: "notHere" };
+  });
 }
 
 // Gives up what the server has not accepted about an event: it is again as

@@ -26,6 +26,7 @@ function BetweenRows() {
 export function TaskBatchScreen() {
   const { t, i18n } = useTranslation("tasks");
   const { t: tCommon } = useTranslation("common");
+  const { t: tSheep } = useTranslation("sheep");
   const router = useRouter();
   const goBack = useGoBack("/tasks");
   const { id } = useLocalSearchParams<{ id?: string | string[] }>();
@@ -100,29 +101,41 @@ export function TaskBatchScreen() {
           ItemSeparatorComponent={BetweenRows}
           ListHeaderComponent={<Progress task={task} today={today} />}
           renderItem={({ item: animal }) => (
-            <Pressable
-              accessibilityRole="checkbox"
-              aria-checked={animal.doneAt !== null}
-              accessibilityLabel={t(animal.doneAt === null ? "batch.tick" : "batch.untick", { tag: animal.tag })}
-              disabled={busy}
-              onPress={() => toggle(animal)}
-              className="min-h-14 flex-row items-center gap-3 rounded-2xl border border-line bg-card px-3 py-[7px] active:opacity-80"
-              testID="task-animal">
-              <Checkbox checked={animal.doneAt !== null} />
-              <View className="flex-1">
-                <AppText variant="strong" numberOfLines={1}>
-                  {animal.name ? `#${animal.tag} · ${animal.name}` : `#${animal.tag}`}
-                </AppText>
-                <AppText variant="description" color="muted" numberOfLines={1}>
-                  {stageWords(animal, today)}
-                </AppText>
-              </View>
-              {animal.doneAt ? (
-                <AppText variant="description" color="muted">
-                  {t("batch.doneAt", { time: formatTime(animal.doneAt, i18n.language) })}
-                </AppText>
+            <View className="gap-1">
+              <Pressable
+                accessibilityRole="checkbox"
+                aria-checked={animal.doneAt !== null}
+                accessibilityLabel={t(animal.doneAt === null ? "batch.tick" : "batch.untick", { tag: animal.tag })}
+                disabled={busy}
+                onPress={() => toggle(animal)}
+                className="min-h-14 flex-row items-center gap-3 rounded-2xl border border-line bg-card px-3 py-[7px] active:opacity-80"
+                testID="task-animal">
+                <Checkbox checked={animal.doneAt !== null} />
+                <View className="flex-1">
+                  <AppText variant="strong" numberOfLines={1}>
+                    {animal.name ? `#${animal.tag} · ${animal.name}` : `#${animal.tag}`}
+                  </AppText>
+                  <AppText variant="description" color="muted" numberOfLines={1}>
+                    {stageWords(animal, today)}
+                  </AppText>
+                </View>
+                {animal.doneAt ? (
+                  <AppText variant="description" color="muted">
+                    {t("batch.doneAt", { time: formatTime(animal.doneAt, i18n.language) })}
+                  </AppText>
+                ) : null}
+              </Pressable>
+              {animal.reviewDates && animal.healthRecordId ? (
+                <Banner
+                  tone="warn"
+                  icon="alert"
+                  text={tSheep("health.reviewTitle")}
+                  onPress={() =>
+                    router.push({ pathname: "/animals/sheep/health", params: { id: animal.sheepId, record: animal.healthRecordId! } }, { withAnchor: true })
+                  }
+                />
               ) : null}
-            </Pressable>
+            </View>
           )}
           ListEmptyComponent={<EmptyState icon="sheep" title={t("batch.noAnimals.title")} text={t("batch.noAnimals.text")} />}
         />

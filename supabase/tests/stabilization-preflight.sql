@@ -1,4 +1,4 @@
--- Read-only review before 0012/0013. Run on a private copy with all farms
+-- Read-only review before 0012–0015. Run on a private copy with all farms
 -- visible. Requires PG 17+, UTF8 and pg_catalog.pg_c_utf8. Output is sensitive:
 -- internal farm and record IDs only. No names, prices, notes or contact details.
 -- A possible_duplicate_dose is a review prompt, never proof of a duplicate.
@@ -38,6 +38,11 @@ with recursive active as (
   select 'invalid_check_link',c.farm_id,c.id from checks c left join public.sheep_health_records h
     on h.id=c.health_record_id and h.sheep_id=c.sheep_id and h.farm_id=c.farm_id
     where h.id is null or c.links>1
+  union all
+  select 'deleted_check_event',c.farm_id,c.id from checks c
+    join public.farm_tasks t on t.id=c.task_id and t.farm_id=c.farm_id
+    join public.sheep_health_records h on h.id=c.health_record_id and h.farm_id=c.farm_id and h.sheep_id=c.sheep_id
+    where t.deleted_at is null and c.deleted_at is null and c.done_at is not null and h.deleted_at is not null
   union all
   select distinct 'possible_duplicate_dose',d.farm_id,d.id from public.sheep_health_records d
     join public.sheep_health_records known on known.farm_id=d.farm_id and known.sheep_id=d.sheep_id

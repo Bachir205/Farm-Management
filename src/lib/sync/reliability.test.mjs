@@ -6,9 +6,18 @@ import { before, after, test } from "node:test";
 
 import { userA, userB } from "../../../supabase/tests/server-database.mjs";
 import { createSheep, correctSheep, readFlock, readSheepProfile, recordLeaving, putBackInFlock, undoSheepChange } from "../../features/sheep/sheep-records.ts";
-import { readHealthFlags, readHealth, recordHealth, nextDueOf } from "../../features/sheep/health-records.ts";
+import {
+  readHealthFlags,
+  readHealth,
+  recordHealth,
+  nextDueOf,
+  removeHealth,
+  readHealthEntry,
+  withdrawalOf,
+  correctHealth,
+} from "../../features/sheep/health-records.ts";
 import { noteWeight, readWeighing, readWeights, undoWeightChange, correctWeight, removeWeight } from "../../features/sheep/weight-records.ts";
-import { tickAnimals, untickAnimal, readTaskEntry, readBoard, countToDo } from "../../features/tasks/task-records.ts";
+import { tickAnimals, untickAnimal, readTaskEntry, readBoard, countToDo, correctTask } from "../../features/tasks/task-records.ts";
 import { saveSheepPhotoLocally } from "../../features/sheep/sheep-photos.ts";
 import { changeRow, countWaiting } from "./local-changes.ts";
 import { syncAccount } from "./sync.ts";
@@ -1001,4 +1010,136 @@ test("04 a competing correction pulled before the first send keeps both values f
   assert.equal((await readWeights(b.db, farm, ewe)).find((row) => row.refused).kilograms, 43);
   await undoWeightChange(b.db, id);
   await converge("sheep_weight_records");
+});
+
+for (const synced of [false, true]) {
+  test(`Health removal directs to the checklist before changing anything, synced: ${synced}`, async () => {
+    const { a, b, farm, ewe, task, items, rows, converge } = await fixture({ checklist: true });
+    const manual = await addHealthRecord(server, userA, farm, ewe, { title: "PPR", recorded_on: day });
+    await a.connect();
+    assert.ok((await a.tick(items)).ok);
+    if (synced) await converge("farm_tasks", "farm_task_animals", "sheep_health_records");
+    const event = (await a.entry()).list[0].healthRecordId;
+    const before = await a.waiting();
+    const result = await removeHealth(a.db, farm, event);
+    assert.deepEqual(result, { ok: false, error: "checklist" });
+    assert.equal((await readHealthEntry(a.db, farm, event)).checklistId, task);
+    assert.deepEqual(await a.waiting(), before);
+    assert.ok((await a.entry()).completedAt);
+    await converge("farm_tasks", "farm_task_animals", "sheep_health_records");
+    const active = async () =>
+      (await rows("sheep_health_records"))
+        .filter((r) => r.sheep_id === ewe && !r.deleted_at)
+        .map((r) => r.id)
+        .sort();
+    assert.deepEqual(await active(), [manual, event].sort());
+    assert.ok((await untickAnimal(b.db, farm, items[0])).ok);
+    await converge("farm_tasks", "farm_task_animals", "sheep_health_records");
+    assert.deepEqual(await active(), [manual]);
+    for (const p of [a, b]) {
+      assert.equal((await p.entry()).completedAt, null);
+      assert.equal((await p.entry()).list[0].healthRecordId, null);
+    }
+    assert.ok((await removeHealth(a.db, farm, manual)).ok);
+    await converge("sheep_health_records");
+    assert.deepEqual(await active(), []);
+  });
+}
+
+const treatment = (withdrawalUntil, nextDueOn) => ({
+  title: "Care",
+  dueOn: day,
+  species: "sheep",
+  notes: null,
+  kind: "health",
+  health: { kind: "treatment", title: "Care", withdrawalUntil, nextDueOn },
+});
+const short = "2026-12-22";
+const long = "2027-01-05";
+for (const [label, oldLimit, newLimit, oldDue, newDue] of [
+  ["extended", short, long, null, null],
+  ["withdrawal added", null, long, null, null],
+  ["withdrawal cleared", long, null, null, null],
+  ["next due added", null, null, null, long],
+  ["next due removed", null, null, short, null],
+  ["next due changed", short, short, short, long],
+]) {
+  test(`stale care plan: ${label}`, async () => {
+    const { a, b, farm, ewe, task, items, rows, converge } = await fixture({ checklist: true });
+    assert.ok((await correctTask(a.db, farm, task, treatment(oldLimit, oldDue))).ok);
+    await converge("farm_tasks");
+    assert.ok((await correctTask(a.db, farm, task, treatment(newLimit, newDue))).ok);
+    await a.connect();
+    assert.equal((await b.entry()).health.withdrawalUntil, oldLimit);
+    assert.ok((await b.tick([items[0]])).ok);
+    const id = (await b.entry()).list[0].healthRecordId;
+    if (label === "extended") await loseReply(b, "farm_task_animals");
+    if (label === "withdrawal added") {
+      const missing = await b.sync(async (request) => {
+        const response = await b.send(request);
+        return request.check ? { ok: false, error: "unknown" } : response;
+      });
+      assert.deepEqual(missing, { ok: false, error: "unknown" });
+    }
+    await converge("sheep_health_records", "farm_tasks", "farm_task_animals");
+    const events = await rows("sheep_health_records");
+    assert.equal(events.length, 1);
+    const [care] = events;
+    assert.equal(care.id, id);
+    assert.equal(care.recorded_on, day);
+    assert.equal(care.deleted_at, null);
+    assert.equal(care.withdrawal_until, [oldLimit, newLimit].filter(Boolean).sort().at(-1) ?? null);
+    assert.equal(care.next_due_on, [oldDue, newDue].filter(Boolean).sort()[0] ?? null);
+    assert.ok(care.plan_review);
+    for (const p of [a, b]) {
+      assert.equal((await p.entry()).list[0].healthRecordId, id);
+      const history = await readHealth(p.db, farm, ewe);
+      assert.equal(history.length, 1);
+      if (newLimit === long || oldLimit === long) {
+        assert.equal(withdrawalOf(history, "2026-12-24")?.until, long);
+        assert.deepEqual((await readHealthFlags(p.db, farm, "2026-12-24"))[ewe], { kind: "withdrawal", until: long });
+      }
+      const event = await readHealthEntry(p.db, farm, id);
+      assert.equal((await p.entry()).list[0].reviewDates, true);
+      if (oldLimit !== newLimit) assert.equal((await readHealthFlags(p.db, farm, "2027-03-01"))[ewe].kind, "review");
+      assert.deepEqual(event.review, { wasDue: oldDue, nowDue: newDue, wasUntil: oldLimit, nowUntil: newLimit });
+    }
+    const event = await readHealthEntry(a.db, farm, id);
+    assert.deepEqual(await correctHealth(a.db, farm, id, { ...event, withdrawalUntil: oldLimit }), { ok: false, error: "review" });
+    assert.ok((await correctHealth(a.db, farm, id, { ...event, confirmReview: event.review, nextDueOn: newDue, withdrawalUntil: newLimit })).ok);
+    await converge("sheep_health_records");
+    const [resolved] = await rows("sheep_health_records");
+    assert.equal(resolved.plan_review, null);
+    assert.equal(resolved.next_due_on, newDue);
+    assert.equal(resolved.withdrawal_until, newLimit);
+  });
+}
+
+test("a note while the care receipt is in flight cannot clear the safety review", async () => {
+  const { a, b, ewe, farm, task, items, converge, rows } = await fixture({ checklist: true });
+  await correctTask(a.db, farm, task, treatment(short, null));
+  await converge("farm_tasks");
+  await b.tick([items[0]]);
+  await correctTask(a.db, farm, task, treatment(long, null));
+  await a.connect();
+  const event = await readHealthEntry(b.db, farm, (await b.entry()).list[0].healthRecordId);
+  let edited = false;
+  assert.deepEqual(
+    await b.sync(async (request) => {
+      const response = await b.send(request);
+      if (request.check) {
+        assert.ok((await correctHealth(b.db, farm, event.id, { ...event, notes: "Batch 4" })).ok);
+        edited = true;
+      }
+      return response;
+    }),
+    { ok: true },
+  );
+  assert.ok(edited);
+  assert.equal((await readHealthEntry(b.db, farm, event.id)).withdrawalUntil, long);
+  await converge("sheep_health_records", "farm_task_animals");
+  const [saved] = await rows("sheep_health_records");
+  assert.equal(saved.notes, "Batch 4");
+  assert.equal(saved.withdrawal_until, long);
+  assert.ok(saved.plan_review);
 });

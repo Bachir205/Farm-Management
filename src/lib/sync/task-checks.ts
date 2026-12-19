@@ -1,20 +1,23 @@
 // A group decision owns its new dose until Postgres accepts both. Ordinary
 // independent health entries never go through this path.
 import type { DatabaseCalls } from "../db/local-database";
-import { takeServerRow, toRow, type ServerRow } from "./rows.ts";
+import { readChanges, takeServerRow, toRow, type ServerRow } from "./rows.ts";
 import { syncedTables } from "./tables.ts";
 
 export type TaskCheck = {
   item: ServerRow;
   event: ServerRow | null;
+  generatedId: string | null;
+  observedPlan: { due: string | null; until: string | null } | null;
   removed: string | null;
   removedRevision: number | null;
 };
 
 export async function checkFor(tx: DatabaseCalls, row: ServerRow): Promise<TaskCheck | null> {
-  const link = await tx.first<{ health_id: string | null; removed_id: string | null }>("select health_id,removed_id from task_checks where item_id=?", [
-    row.id,
-  ]);
+  const link = await tx.first<{ health_id: string | null; removed_id: string | null; observed_plan: string | null }>(
+    "select health_id,removed_id,observed_plan from task_checks where item_id=? and farm_id=?",
+    [row.id, row.farm_id],
+  );
   if (!link) return null;
   const event = link.health_id ? await tx.first<ServerRow>("select * from sheep_health_records where id=?", [link.health_id]) : null;
   const item: ServerRow = {};
@@ -22,7 +25,30 @@ export async function checkFor(tx: DatabaseCalls, row: ServerRow): Promise<TaskC
   const prior = link.removed_id
     ? await tx.first<{ local_revision: number }>("select local_revision from sheep_health_records where id=?", [link.removed_id])
     : null;
-  return { item, event, removed: link.removed_id, removedRevision: prior?.local_revision ?? null };
+  // v9's last pending change records exactly which UUID the tick introduced.
+  // Only attest a locally created, unedited provisional event. After a receipt
+  // the original phone time has been replaced by the server's insert time.
+  const history = readChanges(typeof row.local_changes === "string" ? row.local_changes : null, syncedTables.farm_task_animals);
+  const generatedId =
+    event &&
+    typeof event.id === "string" &&
+    row.health_record_id === event.id &&
+    event.farm_id === row.farm_id &&
+    event.sheep_id === row.sheep_id &&
+    (row.updated_at === null || (history.done_at === null && history.health_record_id === null)) &&
+    event.local_revision === 1 &&
+    event.deleted_at === null &&
+    (event.updated_at === null ? event.created_at === row.done_at : event.updated_at === event.created_at)
+      ? event.id
+      : null;
+  return {
+    item,
+    event,
+    generatedId,
+    observedPlan: link.observed_plan ? JSON.parse(link.observed_plan) : null,
+    removed: link.removed_id,
+    removedRevision: prior?.local_revision ?? null,
+  };
 }
 
 export function checkPayload(check: TaskCheck) {
@@ -30,6 +56,8 @@ export function checkPayload(check: TaskCheck) {
   return {
     ...item,
     removed_id: removed,
+    generated_id: check.generatedId,
+    observed_plan: check.observedPlan,
     event: event ? Object.fromEntries(syncedTables.sheep_health_records.creatable.map((name) => [name, event[name]])) : null,
   };
 }

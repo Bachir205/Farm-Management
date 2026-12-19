@@ -559,6 +559,7 @@ export type Database = {
           kind: string
           next_due_on: string | null
           notes: string | null
+          plan_review: string | null
           recorded_on: string
           sheep_id: string
           title: string
@@ -574,6 +575,7 @@ export type Database = {
           kind: string
           next_due_on?: string | null
           notes?: string | null
+          plan_review?: string | null
           recorded_on?: string
           sheep_id: string
           title: string
@@ -588,6 +590,7 @@ export type Database = {
           kind?: string
           next_due_on?: string | null
           notes?: string | null
+          plan_review?: string | null
           recorded_on?: string
           sheep_id?: string
           title?: string

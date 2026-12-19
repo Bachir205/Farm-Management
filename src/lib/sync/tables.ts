@@ -162,15 +162,16 @@ export const syncedTables = {
       "recorded_on",
       "next_due_on",
       "withdrawal_until",
+      "plan_review",
       "notes",
       "created_at",
       "updated_at",
       "deleted_at",
     ],
     key: ["id"],
-    creatable: ["id", "farm_id", "sheep_id", "kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "notes", "deleted_at"],
+    creatable: ["id", "farm_id", "sheep_id", "kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "plan_review", "notes", "deleted_at"],
     // An event noted by mistake is corrected or removed. It stays with its animal.
-    changeable: ["kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "notes", "deleted_at"],
+    changeable: ["kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "plan_review", "notes", "deleted_at"],
   },
   sheep_matings: {
     columns: [

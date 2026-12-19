@@ -65,6 +65,8 @@ const expectedTableAccess = {
 const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
 // Roles that may call each function. Nobody calls a trigger function directly.
 const expectedFunctionCallers = {
+  "private.keep_checked_care()": [],
+  "private.keep_review_dates()": [],
   "private.reconcile_checklist()": [],
   "public.apply_task_check(jsonb)": ["authenticated"],
   "private.check_pedigree()": [],
@@ -1797,6 +1799,30 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   check(
     "only one new event and parent reconciled",
     (await runAsOwner("select id from public.sheep_health_records where sheep_id=$1", [first.id])).result.rows.length === 1 && (await completion()) !== null,
+  );
+
+  expectError(
+    "a health removal cannot strand a completed checklist",
+    await runAsOwner("update public.sheep_health_records set deleted_at=now() where id=$1", [request.health_record_id]),
+    "undo the checklist",
+  );
+  check(
+    "refused direct removal preserves both halves of the completion",
+    (
+      await runAsOwner(
+        `select 1 from public.farm_task_animals a join public.sheep_health_records h on a.health_record_id=h.id
+      where a.id=$1 and a.done_at is not null and h.deleted_at is null`,
+        [item.id],
+      )
+    ).result.rows.length === 1,
+  );
+  await runAsOwner("update public.sheep_health_records set deleted_at=now() where id=$1", [event]);
+  const archived = (await runAsOwner("insert into public.farm_task_animals(task_id,sheep_id,farm_id) values($1,$2,$3) returning id", [plan, last.id, herd]))
+    .result.rows[0].id;
+  expectError(
+    "a new completed link cannot point at retired care",
+    await runAsOwner("update public.farm_task_animals set done_at=now(),health_record_id=$1 where id=$2", [event, archived]),
+    "undo the checklist",
   );
 
   // Run only the database calculation, never a delivery. Exercise the

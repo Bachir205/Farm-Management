@@ -319,7 +319,7 @@ function Animal({ animal, today, health, pregnant, onOpen }: AnimalProps) {
     chips.push(flagChip(health));
   }
   // That she carries comes after what the health says, and not at all while she must not be sold.
-  if (left === null && pregnant && health?.kind !== "withdrawal") {
+  if (left === null && pregnant && health?.kind !== "withdrawal" && health?.kind !== "review") {
     chips.push({ tone: "ok", icon: "heart", label: t("breeding.pregnant") });
   }
 

@@ -165,6 +165,7 @@ async function sendChangedColumns(
   row: WaitingRow,
   changed: string[],
   previous: Attempt | null,
+  derivedCompletion: boolean,
 ): Promise<Outcome> {
   const values = pick(row, changed);
   const original = { ...values, ...readChanges(row.local_changes, table) };
@@ -186,7 +187,9 @@ async function sendChangedColumns(
     const current = read.serverRow;
     const same = (name: string, value: SqlValue) =>
       current[name] === value || (name.endsWith("_at") && typeof value === "string" && Date.parse(String(current[name])) === Date.parse(value));
-    if (changed.every((name) => same(name, values[name]))) return { serverRow: current, sent };
+    // v9 sent the summary too. Once another phone has checked the item,
+    // its server timestamp is authoritative, not a competing manual edit.
+    if (changed.every((name) => (derivedCompletion && name === "completed_at") || same(name, values[name]))) return { serverRow: current, sent };
     // A membership key can be used again. A previous removal, even if the
     // name is unchanged, never authorizes removal of a newer membership.
     if (tableName === "farm_members" && changed.includes("deleted_at") && previous && previous.revision === row.local_revision) {
@@ -196,6 +199,7 @@ async function sendChangedColumns(
       previous?.revision === row.local_revision ||
       changed.some(
         (name) =>
+          !(derivedCompletion && name === "completed_at") &&
           !same(name, values[name]) &&
           !same(name, original[name]) &&
           !(previous && previous.revision !== row.local_revision && same(name, previous.values[name])),
@@ -329,7 +333,19 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
            and (json_type(local_changes,'$.status') is not null or json_type(local_changes,'$.sale_date') is not null)`,
             [row.sheep_id, row.farm_id],
           ));
-        return { row, previous, changed, forbidden, blockedSale, check: tableName === "farm_task_animals" ? await checkFor(transaction, row) : null };
+        const derivedCompletion =
+          tableName === "farm_tasks" &&
+          changed.includes("completed_at") &&
+          !!(await transaction.first("select 1 from farm_task_animals where task_id=? and farm_id=? and deleted_at is null", [row.id, row.farm_id]));
+        return {
+          row,
+          previous,
+          changed,
+          forbidden,
+          blockedSale,
+          derivedCompletion,
+          check: tableName === "farm_task_animals" ? await checkFor(transaction, row) : null,
+        };
       });
       if (!next) return stopped;
       if (!next.result) {
@@ -388,7 +404,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           // waits for the server's row, which a reading brings.
           continue;
         }
-        outcome = await sendChangedColumns(sendChange, tableName, table, row, changed, previous);
+        outcome = await sendChangedColumns(sendChange, tableName, table, row, changed, previous, next.result.derivedCompletion);
       }
       if ("error" in outcome) {
         return { ok: false, error: outcome.error };

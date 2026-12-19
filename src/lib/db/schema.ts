@@ -403,4 +403,17 @@ export const localSchema: readonly string[] = [
       on a.health_record_id=h.id and a.sheep_id=h.sheep_id and a.farm_id=h.farm_id
     where a.local_state='pending' and h.local_state='pending' and h.updated_at is null and a.done_at is not null;
   `,
+  // Version 12: carry interrupted checks forward and retain both plans for review.
+  `
+  alter table sheep_health_records add column plan_review text;
+  alter table task_checks add column observed_plan text;
+
+  -- Before atomic delivery, a tick could still be pending after the phone
+  -- received a receipt for the event. Keep the exact link in either case.
+  insert or ignore into task_checks (item_id,farm_id,health_id)
+    select a.id,a.farm_id,a.health_record_id from farm_task_animals a
+    where a.local_state='pending' and a.done_at is not null and a.health_record_id is not null
+      and (a.updated_at is null or case when json_valid(a.local_changes)
+        then json_type(a.local_changes,'$.health_record_id') is not null end);
+  `,
 ];
