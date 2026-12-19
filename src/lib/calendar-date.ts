@@ -118,3 +118,7 @@ export function monthGrid(year: number, month: number): (string | null)[] {
   }
   return cells;
 }
+
+// The next change of local calendar day. A daylight-saving transition can
+// make the interval shorter or longer than a fixed number of hours.
+export const untilMidnight = (now: Date) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime();

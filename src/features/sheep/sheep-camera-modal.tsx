@@ -2,7 +2,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Device from "expo-device";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Image, Linking, Modal, Platform, Pressable, View } from "react-native";
+import { Image, Linking, Modal, Platform, Pressable, useWindowDimensions, View } from "react-native";
 
 import { AppText, Banner, Button, IconButton, Screen, Thumb, useNavigationBarInset } from "@/lib/ui";
 
@@ -51,6 +51,8 @@ export function SheepPhoto({ path, id, draft, onDraft }: PhotoProps) {
   const { t } = useTranslation("sheep", { keyPrefix: "photo" });
   const [open, setOpen] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = !id && width / fontScale < 380;
   const saved = useSheepPhotoUri(path);
   const { picture } = useSheepWriter();
   const displayUri = draft === undefined ? saved : draft?.uri;
@@ -68,7 +70,7 @@ export function SheepPhoto({ path, id, draft, onDraft }: PhotoProps) {
   }
 
   return (
-    <View className="flex-row items-center gap-3">
+    <View className={stacked ? "items-center gap-3" : "flex-row items-center gap-3"}>
       <View>
         {displayUri ? (
           <Pressable
@@ -89,7 +91,7 @@ export function SheepPhoto({ path, id, draft, onDraft }: PhotoProps) {
         ) : null}
       </View>
       {!id ? (
-        <View className="flex-1">
+        <View className={stacked ? "self-stretch" : "flex-1"}>
           <Button icon="camera" variant="soft" label={label} onPress={() => setOpen(true)} />
         </View>
       ) : null}
@@ -116,22 +118,30 @@ export function SheepCameraModal({ hasPhoto, save, close }: CameraProps) {
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [preview, setPreview] = useState<Capture | null>(null);
+  const saving = useRef(false);
+  const choosing = useRef(false);
 
   async function commit(value: Capture | null) {
+    if (saving.current || choosing.current) return;
+    saving.current = true;
     setBusy(true);
     setErrorMessage(null);
     try {
       await save(value);
     } catch {
+      saving.current = false;
       setErrorMessage(t("error"));
       setBusy(false);
     }
   }
 
   async function pickFromLibrary() {
-    if (busy) return;
+    if (saving.current || choosing.current) return;
+    choosing.current = true;
     setErrorMessage(null);
-    const picked = await pickImageFromLibrary();
+    const picked = await pickImageFromLibrary().finally(() => {
+      choosing.current = false;
+    });
     if (!picked.ok) {
       setErrorMessage(t(picked.reason === "denied" ? "libraryDenied" : picked.reason === "needsBuild" ? "libraryNeedsBuild" : "error"));
       return;
@@ -195,6 +205,7 @@ function Camera({ capture, failed }: { capture: (value: Capture) => void; failed
   const { t } = useTranslation("sheep", { keyPrefix: "photo" });
   const [permission, request] = useCameraPermissions();
   const camera = useRef<CameraView>(null);
+  const capturing = useRef(false);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   if (!permission) return null;
@@ -214,12 +225,14 @@ function Camera({ capture, failed }: { capture: (value: Capture) => void; failed
     );
   }
   async function shoot() {
-    if (!ready || !camera.current || busy) return;
+    if (!ready || !camera.current || capturing.current) return;
+    capturing.current = true;
     setBusy(true);
     try {
       const picture = await camera.current.takePictureAsync();
       capture(picture);
     } catch {
+      capturing.current = false;
       failed();
       setBusy(false);
     }

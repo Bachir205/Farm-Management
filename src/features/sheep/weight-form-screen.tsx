@@ -6,7 +6,7 @@ import { Keyboard, View } from "react-native";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { formatNearDay, formatNumber, formatSigned } from "@/lib/i18n/format";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import {
   AboveKeyboard,
   AppText,
@@ -128,7 +128,8 @@ function WeightForm({ profile, weights, editing, onRemoving, onDone }: WeightFor
   // The question about a weight that is far from the nearest one. It is asked once.
   const [asking, setAsking] = useState(false);
   // The day the screen was opened, to write the days of this year without their year.
-  const [today] = useState(() => dayOf(new Date()));
+  const [today, setToday] = useState(() => dayOf(new Date()));
+  useOnScreenFocus(() => setToday(dayOf(new Date())));
   // A second press that comes before the screen has drawn the first one must not save twice.
   const inFlight = useRef(false);
   const weightInput = useRef<TextFieldInput>(null);

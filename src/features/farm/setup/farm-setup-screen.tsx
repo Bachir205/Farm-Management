@@ -1,7 +1,7 @@
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActivityIndicator, View } from "react-native";
 
+import { SignOutButton } from "@/features/auth/account-card";
 import { useAuth } from "@/features/auth/auth-context";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import colors from "@/lib/theme/colors.json";
@@ -88,9 +88,7 @@ function SetupForms() {
 // email would otherwise be held on this screen.
 function Account() {
   const { t } = useTranslation("farmSetup");
-  const { t: tAuth } = useTranslation("auth");
-  const { user, signOut } = useAuth();
-  const [leaving, setLeaving] = useState(false);
+  const { user } = useAuth();
 
   if (!user) {
     return null;
@@ -105,17 +103,7 @@ function Account() {
       <AppText variant="field" className="text-center">
         {user.email}
       </AppText>
-      <Button
-        variant="ghost"
-        size="small"
-        label={tAuth("signOut")}
-        loading={leaving}
-        onPress={() => {
-          // The app goes back to the sign-in screen by itself once this is done.
-          setLeaving(true);
-          void signOut();
-        }}
-      />
+      <SignOutButton compact />
     </View>
   );
 }

@@ -176,3 +176,14 @@ describe("calendar month grid", () => {
     assert.equal(dec2026[31], "2026-12-31");
   });
 });
+
+test("17 the badge refresh delay reaches the next local day, including year end and clock changes", async () => {
+  const { untilMidnight } = await import("./calendar-date.ts");
+  assert.equal(untilMidnight(new Date(2026, 11, 31, 23, 59, 59, 950)), 50);
+  for (const now of [new Date(2026, 2, 8), new Date(2026, 10, 1), new Date(2028, 1, 29, 9)]) {
+    const next = new Date(now.getTime() + untilMidnight(now));
+    assert.equal(dayOf(next), dayAfter(dayOf(now), 1));
+    assert.equal(next.getHours(), 0);
+    assert.equal(next.getMinutes(), 0);
+  }
+});

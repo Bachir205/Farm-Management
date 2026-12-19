@@ -16,6 +16,19 @@ import { useAuth } from "./auth-context";
 // them, and asks before it throws away what could not be sent.
 export function AccountCard() {
   const { t } = useTranslation("auth");
+  const { user } = useAuth();
+  if (!user) return null;
+  return (
+    <View className="gap-2">
+      <Row leading={<Badge tone="neutral" icon="users" />} title={user.email} description={t("account")} />
+      <SignOutButton />
+    </View>
+  );
+}
+
+// The setup screen is also reachable with work saved on this phone.
+export function SignOutButton({ compact = false }: { compact?: boolean }) {
+  const { t } = useTranslation("auth");
   const database = useDatabase();
   const { user, signOut } = useAuth();
   const { syncAfterChange } = useSync();
@@ -46,10 +59,15 @@ export function AccountCard() {
   };
 
   return (
-    <View className="gap-2">
-      <Row leading={<Badge tone="neutral" icon="users" />} title={user.email} description={t("account")} />
+    <View className="self-stretch">
       {unsent === null ? (
-        <Button variant="soft" label={t("signOut")} loading={leaving} onPress={() => void leave(false)} />
+        <Button
+          variant={compact ? "ghost" : "soft"}
+          size={compact ? "small" : undefined}
+          label={t("signOut")}
+          loading={leaving}
+          onPress={() => void leave(false)}
+        />
       ) : (
         // The question takes the place of the button, at the end of the screen: it must be in view.
         <BroughtIntoView>

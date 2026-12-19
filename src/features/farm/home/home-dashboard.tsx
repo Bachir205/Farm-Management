@@ -1,6 +1,6 @@
 import { useRouter, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 
 import { countFlock } from "@/features/sheep/sheep-records";
 import { usePregnantEwes } from "@/features/sheep/use-breeding";
@@ -16,7 +16,7 @@ import { useFarm } from "../farm-context";
 // How many tasks and reminders Home shows before "See all" leads to the Tasks tab.
 const shownLimit = 5;
 
-// What an established farm sees on Home once the first-day steps are done:
+// The first thing a farmer sees once there is data or setup is dismissed:
 // key flock numbers and what needs attention today or this week.
 export function HomeDashboard({ today }: { today: string }) {
   const { t, i18n } = useTranslation("home");
@@ -25,6 +25,8 @@ export function HomeDashboard({ today }: { today: string }) {
   const { animals } = useFlock();
   const pregnant = usePregnantEwes();
   const { board } = useBoard(today);
+  const { width, fontScale } = useWindowDimensions();
+  const narrow = width / fontScale < 356;
   const { complete } = useTaskWriter();
 
   const counts = countFlock(animals ?? [], today, pregnant ?? {});
@@ -53,14 +55,20 @@ export function HomeDashboard({ today }: { today: string }) {
 
   return (
     <>
-      <View className="flex-row gap-2.5" testID="home-stats">
-        <StatCard value={formatNumber(counts.all, i18n.language)} label={t("dashboard.stats.sheep")} />
-        <StatCard value={formatNumber(counts.lambs, i18n.language)} label={t("dashboard.stats.lambs")} />
-        <StatCard value={formatNumber(counts.pregnant, i18n.language)} label={t("dashboard.stats.pregnant")} />
+      <View className={narrow ? "gap-2" : "flex-row gap-2.5"} testID="home-stats">
+        <View className={narrow ? "flex-row" : "flex-1"}>
+          <StatCard value={formatNumber(counts.all, i18n.language)} label={t("dashboard.stats.sheep")} />
+        </View>
+        <View className={narrow ? "flex-row" : "flex-1"}>
+          <StatCard value={formatNumber(counts.lambs, i18n.language)} label={t("dashboard.stats.lambs")} />
+        </View>
+        <View className={narrow ? "flex-row" : "flex-1"}>
+          <StatCard value={formatNumber(counts.pregnant, i18n.language)} label={t("dashboard.stats.pregnant")} />
+        </View>
       </View>
 
       <View className="gap-2" testID="home-today">
-        <View className="flex-row items-center justify-between gap-2 pt-1">
+        <View className="flex-row flex-wrap items-center justify-between gap-2 pt-1">
           <AppText variant="subtitle" accessibilityRole="header">
             {t("dashboard.today")}
           </AppText>
@@ -69,7 +77,7 @@ export function HomeDashboard({ today }: { today: string }) {
             size="small"
             className="-mr-3"
             label={toDo.length > 0 ? t("dashboard.seeAllCount", { count: toDo.length }) : t("dashboard.seeAll")}
-            onPress={() => router.push("/tasks")}
+            onPress={() => openElsewhere("/tasks")}
           />
         </View>
         {shown === undefined ? null : preview.length === 0 ? (

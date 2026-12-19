@@ -1,13 +1,39 @@
 import { useNavigation, useRouter, type Href } from "expo-router";
 import { useEffect, useEffectEvent, useRef } from "react";
-import { BackHandler } from "react-native";
+import { AppState, BackHandler } from "react-native";
+import { untilMidnight } from "./calendar-date";
 
-// Runs the work each time this screen comes into view: when it opens, and when
-// the user comes back to it from another screen or another tab. The work may
-// run twice in a row when the screen opens, so it must cost nothing the second time.
+// A tab can be open across midnight, or return after sleep in another time zone.
+// Recompute from the local clock; do not advance edited dates automatically.
+export function useCalendarRefresh(work: () => void) {
+  const update = useEffectEvent(work);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      timer = setTimeout(refresh, Math.max(1, untilMidnight(new Date())));
+    };
+    function refresh() {
+      clearTimeout(timer);
+      update();
+      schedule();
+    }
+    schedule();
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state === "active") refresh();
+    });
+    return () => {
+      clearTimeout(timer);
+      listener.remove();
+    };
+  }, []);
+}
+
 export function useOnScreenFocus(work: () => void) {
   const navigation = useNavigation();
   const onFocus = useEffectEvent(work);
+  useCalendarRefresh(() => {
+    if (navigation.isFocused()) work();
+  });
 
   useEffect(() => {
     if (navigation.isFocused()) {

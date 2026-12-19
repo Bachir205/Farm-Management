@@ -9,7 +9,7 @@ import { SyncBanner } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
 import { dayOf } from "@/lib/calendar-date";
 import { formatNearDay } from "@/lib/i18n/format";
-import { useOnScreenFocus } from "@/lib/navigation";
+import { useOnScreenFocus, useCloseAboveWhenChanged } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { AppText, Badge, Button, Card, Chip, EmptyState, Icon, IconButton, Row, Screen, ScreenHeader, Tabs, type ChipProps, type IconName } from "@/lib/ui";
 
@@ -52,7 +52,8 @@ export function TasksScreen() {
   const { t } = useTranslation("tasks");
   const { t: tTabs } = useTranslation("tabs");
   const router = useRouter();
-  const { species } = useFarm();
+  const { species, farm } = useFarm();
+  useCloseAboveWhenChanged(farm ? `${farm.id}:${farm.role}` : null);
   const { syncNow } = useSync();
   const [today, setToday] = useState(() => dayOf(new Date()));
   const { board, giveUp } = useBoard(today);

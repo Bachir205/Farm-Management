@@ -7,7 +7,7 @@ import { useFarm } from "@/features/farm/farm-context";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, emptyDate, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { formatCalendarDay, formatMoney, formatNumber } from "@/lib/i18n/format";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import {
   AboveKeyboard,
   AppText,
@@ -252,6 +252,7 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
   const [picking, setPicking] = useState<"sire" | "dam" | null>(null);
   // Ages in that list count from today, read when it opens.
   const [today, setToday] = useState(() => dayOf(new Date()));
+  useOnScreenFocus(() => setToday(dayOf(new Date())));
   const choices = useParentChoices(picking === null ? null : picking === "sire" ? "male" : "female", editing?.id ?? null);
   // Which button is at work. The animal is written on the phone, which takes a
   // moment: the fields stay as they are, and the other button waits.

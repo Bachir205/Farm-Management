@@ -742,7 +742,7 @@ test("15 accepted sheep removal retires its upload, a refused change does not", 
 });
 
 test("01 an edited provisional dose on the losing phone cannot be uploaded as independent care", async () => {
-  const { a, b, items, farm, rows, converge } = await fixture({ checklist: true });
+  const { a, b, items, rows, converge } = await fixture({ checklist: true });
   const { undoHealthChange } = await import("../../features/sheep/health-records.ts");
   await a.tick([items[0]]);
   await b.tick([items[0]]);
