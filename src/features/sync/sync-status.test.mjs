@@ -93,3 +93,18 @@ describe("when the phone last synced, in words", () => {
     assert.deepEqual(ageAt(clock(2026, 12, 14, 9, 0)), { said: "onDay" });
   });
 });
+
+test("17 opening a screen shares an in-flight run, but a saved edit still queues a follow-up", async () => {
+  const { requestRun } = await import("./sync-status.ts");
+  let starts = 0;
+  const start = () => {
+    starts++;
+    return Promise.resolve(ok);
+  };
+  const active = Promise.resolve(offline);
+  assert.equal(requestRun(active, false, start), active);
+  assert.equal(starts, 0);
+  assert.deepEqual(await requestRun(active, true, start), ok);
+  assert.deepEqual(await requestRun(null, false, start), ok);
+  assert.equal(starts, 2);
+});

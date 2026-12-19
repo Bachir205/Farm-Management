@@ -927,3 +927,78 @@ test("12 feed movement and cost added during sync wait for their item", async ()
   await converge("feed_items", "feed_movements", "feed_purchase_costs");
   assert.equal((await rows("feed_purchase_costs"))[0].total_cost, 3000);
 });
+
+test("08 an account claim checks late writes in the very transaction that would erase them", async () => {
+  const { a, farm, ewe, rows } = await fixture();
+  const { canOpenAccount } = await import("./local-changes.ts");
+  const { belongsTo } = await import("../db/account.ts");
+  assert.equal(await canOpenAccount(a.db, userB), true);
+  // A write that lands after the UI check but before sync claims the phone.
+  await a.weigh(38);
+  let requests = 0;
+  const serve = async () => {
+    requests++;
+    return { ok: false, error: "offline" };
+  };
+  const denied = await syncAccount(a.db, { sendChange: serve, fetchPage: serve }, userB, { protectUnsent: true });
+  assert.deepEqual(denied, { ok: false, error: "stopped" });
+  assert.equal(requests, 0);
+  assert.equal(await belongsTo(a.db, userA), true);
+  assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 });
+  assert.equal((await readWeights(a.db, farm, ewe))[0].kilograms, 38);
+  await a.connect();
+  const calls = { sendChange: changesFor(server, userB), fetchPage: pagesFor(server, userB) };
+  assert.deepEqual(await syncAccount(a.db, calls, userB, { protectUnsent: true }), { ok: true });
+  assert.equal(await belongsTo(a.db, userB), true);
+  assert.equal((await rows("sheep_weight_records"))[0].weight_kg, 38);
+  assert.deepEqual(await phoneRows(a.db, "sheep_prices"), []);
+});
+
+test("06 an exit entered after this run's push cannot silently override a competing exit on pull", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture();
+  const page = pagesFor(server, userB);
+  let entered = false;
+  await syncAccount(
+    b.db,
+    {
+      sendChange: b.send,
+      fetchPage: async (request) => {
+        if (!entered && request.feed.table === "sheep") {
+          entered = true;
+          await recordLeaving(b.db, farm, ewe, { kind: "dead", day });
+          await recordLeaving(a.db, farm, ewe, { kind: "sold", day, salePrice: 60000 });
+          await a.connect();
+        }
+        return page(request);
+      },
+    },
+    userB,
+  );
+  assert.ok(entered);
+  await b.connect();
+  const animal = (await rows("sheep")).find((row) => row.id === ewe);
+  assert.deepEqual([animal.status, animal.sale_date, animal.death_date], ["sold", day, null]);
+  assert.equal((await rows("sheep_prices"))[0].sale_price, 60000);
+  assert.deepEqual(await b.waiting(), { waiting: 0, refused: 1 });
+  assert.equal((await b.local("sheep")).find((row) => row.id === ewe).status, "dead");
+  await undoSheepChange(b.db, ewe);
+  await converge("sheep", "sheep_prices");
+});
+
+test("04 a competing correction pulled before the first send keeps both values for review", async () => {
+  const { pullAccount } = await import("./pull.ts");
+  const { a, b, farm, ewe, rows, converge } = await fixture();
+  await a.weigh(41);
+  await converge("sheep_weight_records");
+  const [{ id }] = await rows("sheep_weight_records");
+  await correctWeight(a.db, farm, id, { day, kilograms: 42 });
+  await correctWeight(b.db, farm, id, { day, kilograms: 43 });
+  await a.connect();
+  await pullAccount(b.db, pagesFor(server, userB), userB);
+  await b.connect();
+  assert.equal((await rows("sheep_weight_records"))[0].weight_kg, 42);
+  assert.equal((await b.waiting()).refused, 1);
+  assert.equal((await readWeights(b.db, farm, ewe)).find((row) => row.refused).kilograms, 43);
+  await undoWeightChange(b.db, id);
+  await converge("sheep_weight_records");
+});

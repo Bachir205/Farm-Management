@@ -11,7 +11,7 @@ import { canOpenAccount, countWaiting, waitingTables, type Waiting } from "@/lib
 import { fetchPageFromServer, sendChangeToServer } from "@/lib/sync/server-requests";
 import { syncAccount } from "@/lib/sync/sync";
 
-import { retryDelay, syncStatus, type SyncResult, type SyncStatus } from "./sync-status";
+import { requestRun, retryDelay, syncStatus, type SyncResult, type SyncStatus } from "./sync-status";
 
 export type { SyncResult } from "./sync-status";
 
@@ -106,7 +106,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     const run: Promise<SyncResult> = canOpenAccount(database, mine.forUser)
       .then((allowed) => {
         if (!allowed || signedInNow() !== mine.forUser) throw new Error("Account not ready");
-        return syncAccount(database, server, mine.forUser);
+        return syncAccount(database, server, mine.forUser, { protectUnsent: true });
       })
       .then(async (answer) => {
         // "stopped": the account signed out meanwhile. Nobody is waiting for that answer.
@@ -173,9 +173,10 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   };
 
   // Asks the server now: when a screen comes into view, or "Sync now".
-  const syncNow = startOrQueue;
+  const request = (afterChange: boolean) => requestRun(userId ? runsOf(userId).underWay : null, afterChange, startOrQueue);
+  const syncNow = () => request(false);
   // Sends what was just changed on this phone, and reads what followed.
-  const syncAfterChange = startOrQueue;
+  const syncAfterChange = () => request(true);
 
   const syncForNewAccount = useEffectEvent(() => {
     void syncNow();

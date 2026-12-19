@@ -10,6 +10,7 @@
 import type { LocalDatabase } from "../db/local-database";
 
 import { belongsTo, claimFor } from "../db/account.ts";
+import { allSent } from "./local-changes.ts";
 import { pullClaimed, type FetchPage, type PullOptions, type PullResult } from "./pull.ts";
 import { pushChanges, type PushResult, type SendChange } from "./push.ts";
 
@@ -25,12 +26,17 @@ const lastSyncKey = "last-sync";
 // The tables to listen to for a moment that stays right.
 export const lastSyncTables: readonly string[] = ["local_meta"];
 
-export async function syncAccount(database: LocalDatabase, server: SyncServer, userId: string, options: PullOptions = {}): Promise<SyncAccountResult> {
+export async function syncAccount(
+  database: LocalDatabase,
+  server: SyncServer,
+  userId: string,
+  options: PullOptions & { protectUnsent?: boolean } = {},
+): Promise<SyncAccountResult> {
   // Before anything of this account is sent or written: what another account
   // left is removed. The database is made this account's here and nowhere else
   // in the run: if the account signs out on the way, the run finds the
   // database no longer its own and stops, instead of taking it back.
-  await claimFor(database, userId);
+  if (!(await claimFor(database, userId, options.protectUnsent ? allSent : undefined))) return { ok: false, error: "stopped" };
 
   const pushed = await pushChanges(database, server.sendChange, userId);
   if (!pushed.ok && pushed.error !== "unknown") {

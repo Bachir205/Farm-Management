@@ -185,12 +185,18 @@ export async function takeServerRow(
   // confirmed correction made on a different device.
   const uncertain = source === "pull" && !first && !sent && flight && flight.version !== serverRow.updated_at;
   const newMembership = uncertain && tableName === "farm_members" && has(flight.values, "deleted_at") && !serverRow.deleted_at;
-  let overwritten = false;
+  // A change can arrive after its table was pushed but before the pull.
+  // Do not silently refresh the timestamp under a competing proposal: the
+  // next push would then match, although the user never saw this decision.
+  const beforeFirstSend = source === "pull" && !flight && !sent && !first && phoneRow.local_state === "pending";
+  const protectProposal = beforeFirstSend && ["sheep", "sheep_weight_records", "sheep_prices", "feed_purchase_costs"].includes(tableName);
+  let overwritten = !!(beforeFirstSend && tableName === "farm_members" && has(before, "deleted_at") && !serverRow.deleted_at);
   if (!sent || phoneRow.local_revision !== sent.revision) {
     const columns = first ? table.changeable : new Set(coupledColumns(tableName, [...Object.keys(before), ...Object.keys(sent?.values ?? {})]));
     for (const column of columns) {
       if (phoneRow[column] === serverRow[column]) continue;
       if (newMembership && column === "deleted_at" && phoneRow[column] === flight.values[column]) continue;
+      if (protectProposal && (!has(before, column) || before[column] !== serverRow[column])) overwritten = true;
       if (
         uncertain &&
         has(flight.values, column) &&

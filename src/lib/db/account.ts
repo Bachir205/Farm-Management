@@ -47,14 +47,16 @@ export async function emptyEveryTable(transaction: DatabaseCalls) {
 //
 // Only the sync calls it, at the start of a run for whoever is signed in. A
 // reading for a screen never does: it only asks `belongsTo`.
-export async function claimFor(database: LocalDatabase, userId: string): Promise<void> {
-  await database.inOneTransaction(async (transaction) => {
-    if (await belongsTo(transaction, userId)) {
-      return;
-    }
+export async function claimFor(database: LocalDatabase, userId: string, canReplace?: (tx: DatabaseCalls) => Promise<boolean>): Promise<boolean> {
+  return database.inOneTransaction(async (transaction) => {
+    if (await belongsTo(transaction, userId)) return true;
+    // The screen can check earlier, but another write may have reached the
+    // phone since then. Make the last decision under the same write lock.
+    if (canReplace && !(await canReplace(transaction))) return false;
     await emptyEveryTable(transaction);
     await transaction.run("insert into local_meta (key, value) values (?, ?)", [accountKey, userId]);
     transaction.changed(["local_meta"]);
+    return true;
   });
 }
 

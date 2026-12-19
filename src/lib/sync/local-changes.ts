@@ -222,6 +222,15 @@ export async function countWaiting(database: LocalDatabase, userId: string): Pro
   });
 }
 
+// Caller holds the write transaction. A read error aborts the whole decision.
+export async function allSent(transaction: DatabaseCalls): Promise<boolean> {
+  if (await transaction.first("select 1 from pending_photo_uploads limit 1")) return false;
+  for (const tableName of pushedTables) {
+    if (await transaction.first(`select 1 from ${tableName} where local_state <> 'synced' limit 1`)) return false;
+  }
+  return true;
+}
+
 // For the day the server ends a session by itself (the account was deleted,
 // the session revoked): nobody is signed in any more, and nobody was asked.
 // What the phone holds is removed, as at a sign-out, unless a change made on
@@ -232,13 +241,7 @@ export async function countWaiting(database: LocalDatabase, userId: string): Pro
 // True when the phone was emptied.
 export async function forgetUnlessChangesWait(database: LocalDatabase): Promise<boolean> {
   return database.inOneTransaction(async (transaction) => {
-    if (await transaction.first("select 1 from pending_photo_uploads limit 1")) return false;
-    for (const tableName of pushedTables) {
-      const waits = await transaction.first(`select 1 as waits from ${tableName} where local_state <> 'synced' limit 1`);
-      if (waits) {
-        return false;
-      }
-    }
+    if (!(await allSent(transaction))) return false;
     await emptyEveryTable(transaction);
     return true;
   });
