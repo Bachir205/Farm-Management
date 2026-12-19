@@ -31,6 +31,7 @@ export type RefusedHealth = {
   isNew: boolean;
   // The event is removed on this phone, and the server keeps it.
   removal: boolean;
+  otherDose?: boolean;
 };
 
 export type HealthRecord = {
@@ -61,9 +62,11 @@ type HealthRow = {
   updated_at: string | null;
   deleted_at: string | null;
   local_state: string;
+  other_dose: number;
 };
 
-const healthColumns = "id, sheep_id, kind, title, recorded_on, next_due_on, withdrawal_until, notes, updated_at, deleted_at, local_state";
+const healthColumns =
+  "id, sheep_id, kind, title, recorded_on, next_due_on, withdrawal_until, notes, updated_at, deleted_at, local_state, case when json_valid(local_error) then json_extract(local_error,'$.code')='otherDose' else 0 end as other_dose";
 
 const recordOf = (row: HealthRow): HealthRecord => ({
   id: row.id,
@@ -74,7 +77,10 @@ const recordOf = (row: HealthRow): HealthRecord => ({
   nextDueOn: row.next_due_on,
   withdrawalUntil: row.withdrawal_until,
   notes: row.notes,
-  refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.sheep_health_records, row), removal: row.deleted_at !== null } : null,
+  refused:
+    row.local_state === "refused"
+      ? { isNew: isMadeHere(syncedTables.sheep_health_records, row), removal: row.deleted_at !== null, ...(row.other_dose ? { otherDose: true } : {}) }
+      : null,
 });
 
 // The health events of an animal, the latest first. An event noted on this
@@ -103,7 +109,7 @@ export async function readHealthEntry(database: LocalDatabase, farmId: string, r
 // --- What the events say of the animal ---------------------------------------------------------
 
 // The events that count: not those the server refused as removed, which are shown to be dealt with.
-const standing = (records: readonly HealthRecord[]) => records.filter((record) => !record.refused?.removal);
+const standing = (records: readonly HealthRecord[]) => records.filter((record) => !record.refused?.removal && !record.refused?.otherDose);
 
 export type Withdrawal = {
   // Until when the animal must not be sold.
@@ -348,7 +354,8 @@ export async function correctHealth(database: LocalDatabase, farmId: string, rec
   return database.inOneTransaction(async (transaction): Promise<HealthResult> => {
     const found = await transaction.first<{ birth_date: string | null }>(
       `select s.birth_date from sheep_health_records h join sheep s on s.id = h.sheep_id
-       where h.id = ? and h.farm_id = ? and h.deleted_at is null`,
+       where h.id = ? and h.farm_id = ? and h.deleted_at is null
+         and case when json_valid(h.local_error) then json_extract(h.local_error,'$.code') is not 'otherDose' else 1 end`,
       [recordId, farmId],
     );
     if (!found) {

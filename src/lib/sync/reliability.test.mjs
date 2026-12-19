@@ -740,3 +740,50 @@ test("15 accepted sheep removal retires its upload, a refused change does not", 
   assert.equal(uploads, 0);
   await converge("sheep");
 });
+
+test("01 an edited provisional dose on the losing phone cannot be uploaded as independent care", async () => {
+  const { a, b, items, farm, rows, converge } = await fixture({ checklist: true });
+  const { undoHealthChange } = await import("../../features/sheep/health-records.ts");
+  await a.tick([items[0]]);
+  await b.tick([items[0]]);
+  const [draft] = await b.local("sheep_health_records");
+  await changeRow(b.db, "sheep_health_records", { id: draft.id }, { notes: "Lot 123" });
+  await a.connect();
+  await b.connect();
+  await b.connect();
+  assert.equal((await rows("sheep_health_records")).length, 1);
+  const record = await b.db.first("select local_state,notes from sheep_health_records where id=?", [draft.id]);
+  assert.deepEqual(record, { local_state: "refused", notes: "Lot 123" });
+  await undoHealthChange(b.db, draft.id);
+  await converge("farm_tasks", "farm_task_animals", "sheep_health_records");
+});
+
+test("01 a successful pull after a missing RPC response must release the delivery marker", async () => {
+  const { a, items, rows, converge } = await fixture({ checklist: true });
+  await a.tick([items[0]]);
+  await a.sync(async (request) => {
+    const answer = await a.send(request);
+    assert.ok(answer.ok);
+    return { ok: false, error: "unknown" };
+  });
+  await converge("farm_task_animals", "sheep_health_records");
+  const [care] = await rows("sheep_health_records");
+  await changeRow(a.db, "sheep_health_records", { id: care.id }, { notes: "corrected" });
+  await converge("farm_task_animals", "sheep_health_records");
+  assert.equal((await rows("sheep_health_records"))[0].notes, "corrected");
+  assert.deepEqual(await a.db.all("select * from task_checks"), []);
+});
+
+test("01 a pending checklist on an older phone may already have sent its exact dose", async () => {
+  const { a, items, rows, converge } = await fixture({ checklist: true });
+  await a.tick([items[0]]);
+  const [care] = await a.local("sheep_health_records");
+  const { syncedTables } = await import("./tables.ts");
+  const { creatable, columns } = syncedTables.sheep_health_records;
+  const values = Object.fromEntries(creatable.map((name) => [name, care[name]]));
+  const answer = await a.send({ action: "add", table: "sheep_health_records", values, columns, key: { id: care.id } });
+  assert.ok(answer.ok);
+  await converge("farm_task_animals", "sheep_health_records");
+  assert.equal((await rows("sheep_health_records")).length, 1);
+  assert.equal((await rows("farm_task_animals")).find((r) => r.id === items[0]).health_record_id, care.id);
+});

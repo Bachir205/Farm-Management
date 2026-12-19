@@ -245,6 +245,7 @@ async function readHealthReminders(database: LocalDatabase, farmId: string): Pro
      from sheep_health_records h join sheep s on s.id = h.sheep_id
      where h.farm_id = ? and h.deleted_at is null and s.deleted_at is null and s.status = 'alive'
        and h.kind in ('vaccination', 'deworming')
+       and case when json_valid(h.local_error) then json_extract(h.local_error,'$.code') is not 'otherDose' else 1 end
        and s.id in (select sheep_id from sheep_health_records where farm_id = ? and deleted_at is null and next_due_on is not null)
      order by s.tag_number,h.recorded_on desc,h.created_at desc,h.id desc`,
     [farmId, farmId],

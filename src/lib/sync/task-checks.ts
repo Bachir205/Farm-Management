@@ -63,6 +63,13 @@ export async function settleCheck(tx: DatabaseCalls, check: TaskCheck, answer: u
           and (deleted_at is not null or local_revision=1)`,
           [id, check.item.farm_id, check.item.sheep_id],
         );
+        // Notes entered on the provisional dose must not become a second
+        // injection. Leave them for the person to reconcile, not the sender.
+        await tx.run(
+          `update sheep_health_records set local_state='refused', local_error=?
+            where id=? and farm_id=? and sheep_id=? and updated_at is null and local_revision>1`,
+          [JSON.stringify({ code: "otherDose", message: "Already recorded by another device." }), id, check.item.farm_id, check.item.sheep_id],
+        );
       }
     }
     await tx.run("delete from task_checks where item_id=?", [check.item.id]);

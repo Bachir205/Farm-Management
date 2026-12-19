@@ -166,6 +166,18 @@ export async function takeServerRow(
   const first = isMadeHere(table, phoneRow);
   const before = readChanges(phoneRow.local_changes, table);
   const flight = await attempted(transaction, tableName, key);
+  // A reading is not the receipt for an atomic checklist request: the
+  // receipt carries the canonical health id and any retired dose as well.
+  // Retry the same RPC until that receipt arrives or the server refuses it.
+  if (
+    source === "pull" &&
+    !sent &&
+    flight &&
+    tableName === "farm_task_animals" &&
+    phoneRow.local_state === "pending" &&
+    (await transaction.first("select 1 from task_checks where item_id=?", key))
+  )
+    return false;
   await acknowledge(transaction, tableName, key);
   const stillChanged: LocalChanges = {};
   // A pull can succeed immediately after an ambiguous write failure. Do not

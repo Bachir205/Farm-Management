@@ -204,13 +204,16 @@ function RefusedHealthCard({
         <View className="flex-1">
           <AppText variant="strong">{`${record.title} · ${formatCalendarDay(record.day, i18n.language)}`}</AppText>
           <AppText variant="description" color="danger">
-            {t(refused.removal ? "health.refused.removal" : "health.refused.notSaved")}
+            {t(refused.otherDose ? "health.refused.otherDose" : refused.removal ? "health.refused.removal" : "health.refused.notSaved")}
           </AppText>
+          {refused.otherDose && record.notes ? <AppText selectable>{record.notes}</AppText> : null}
         </View>
       </View>
       {/* Side by side while both labels fit, one under the other when they do not. */}
       <View className="flex-row flex-wrap gap-2.5">
-        {refused.removal ? null : <Button className="grow" variant="soft" size="small" icon="edit" label={t("refused.correct")} onPress={onCorrect} />}
+        {refused.removal || refused.otherDose ? null : (
+          <Button className="grow" variant="soft" size="small" icon="edit" label={t("refused.correct")} onPress={onCorrect} />
+        )}
         <Button
           className="grow"
           variant={refused.removal ? "soft" : "ghost"}

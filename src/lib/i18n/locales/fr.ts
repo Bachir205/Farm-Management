@@ -766,6 +766,7 @@ export const fr: Translations = {
         failed: "Le soin n'a pas pu être retiré. Réessayez.",
       },
       refused: {
+        otherDose: "Déjà noté sur un autre téléphone. Copiez les notes utiles dans le soin enregistré avant de supprimer ce brouillon.",
         notSaved: "Le serveur n'a pas accepté ce soin.",
         removal: "Le serveur n'a pas accepté que ce soin soit retiré.",
       },

@@ -820,6 +820,7 @@ export const en = {
         failed: "The event could not be removed. Try again.",
       },
       refused: {
+        otherDose: "Already recorded on another phone. Copy any notes you need to the saved event before removing this draft.",
         notSaved: "The server did not accept this event.",
         removal: "The server did not accept that this event was removed.",
       },

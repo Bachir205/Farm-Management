@@ -105,7 +105,20 @@ begin
       end if;
       insert into public.sheep_health_records(id,farm_id,sheep_id,kind,title,recorded_on,next_due_on,withdrawal_until,notes)
         values(wanted.health_record_id,wanted.farm_id,wanted.sheep_id,plan.health_kind,plan.health_title,
-          (dose->>'recorded_on')::date,(dose->>'next_due_on')::date,(dose->>'withdrawal_until')::date,dose->>'notes');
+          (dose->>'recorded_on')::date,(dose->>'next_due_on')::date,(dose->>'withdrawal_until')::date,dose->>'notes')
+        on conflict (id) do nothing;
+      -- An upgraded phone may have already delivered the event before the
+      -- check. Reuse only that exact, still-active dose. Never infer identity
+      -- from an animal, product or day alone.
+      if not found and not exists (
+        select 1 from public.sheep_health_records h
+          where h.id=wanted.health_record_id and h.id=(dose->>'id')::uuid
+          and h.sheep_id=wanted.sheep_id and h.farm_id=wanted.farm_id and h.deleted_at is null
+          and h.kind=plan.health_kind and h.title=plan.health_title and h.recorded_on=(dose->>'recorded_on')::date
+          and h.next_due_on is not distinct from (dose->>'next_due_on')::date
+          and h.withdrawal_until is not distinct from (dose->>'withdrawal_until')::date
+          and h.notes is not distinct from (dose->>'notes')
+      ) then raise exception 'dose needs review' using errcode='23514'; end if;
     elsif plan.health_kind is not null and plan.health_title is not null then
       raise exception 'health event required' using errcode='23514';
     end if;
