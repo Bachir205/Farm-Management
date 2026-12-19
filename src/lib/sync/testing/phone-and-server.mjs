@@ -191,7 +191,7 @@ function statusOfDatabaseError(code = "") {
 //           a row with this key is already there
 //   read    the row with this key, if this user may read it
 export function changesFor(server, userId) {
-  return async ({ action, table, key, values, columns }) => {
+  return async ({ action, table, key, values, columns, version }) => {
     const sent = Object.keys(values);
     const keyColumns = Object.keys(key);
     const numbered = (names, first = 1) => names.map((_, index) => `$${first + index}`);
@@ -210,6 +210,10 @@ export function changesFor(server, userId) {
       statement = `update public.${table} set ${sent.map((column, index) => `${column} = $${index + 1}`).join(", ")}
                    where ${whereKey(sent.length + 1)} returning ${columns.join(", ")}`;
       given = [...sent.map((column) => values[column]), ...keyColumns.map((column) => key[column])];
+      if (version) {
+        given.push(version);
+        statement = statement.replace(" returning ", ` and updated_at = $${given.length}::timestamptz returning `);
+      }
     } else {
       throw new Error(`a request of the push that this server does not know: ${action}`);
     }

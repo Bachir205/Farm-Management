@@ -11,6 +11,7 @@
 // Supabase (server-requests.ts), the tests a Postgres in memory.
 import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-database";
 
+import { attempted, remember, acknowledge, type Attempt } from "./attempts.ts";
 import { belongsTo } from "../db/account.ts";
 import { isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
 import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
@@ -23,6 +24,8 @@ export type ChangeRequest = {
   //           phone sent it before and never had the answer
   //   read    change nothing and give the row, after an "add" that found it there
   action: "change" | "add" | "read";
+  // Compare in Postgres, with the original microsecond precision, not the phone's clock.
+  version?: string;
   table: SyncedTableName;
   // The row.
   key: Record<string, string>;
@@ -115,7 +118,8 @@ function settle(answer: ChangeAnswer, table: SyncedTable, key: SqlValue[]): Sett
 // How the sending of one row ended. `sent` is what the server's row answers:
 // without it the row is taken as a reading, and what the phone says otherwise
 // goes on waiting.
-type Outcome = { serverRow: ServerRow; sent?: { values: Record<string, SqlValue>; revision: number } } | { refusal: Refusal } | { error: PushError };
+type Outcome =
+  { serverRow: ServerRow; sent?: { values: Record<string, SqlValue>; revision: number } } | { refusal: Refusal; current?: ServerRow } | { error: PushError };
 
 const pick = (row: Record<string, SqlValue>, columns: readonly string[]): Record<string, SqlValue> =>
   Object.fromEntries(columns.map((column) => [column, row[column]]));
@@ -150,21 +154,56 @@ async function sendNewRow(sendChange: SendChange, tableName: SyncedTableName, ta
   return found;
 }
 
-// Sends the columns this phone changed in a row the server has.
+// A successful update changes updated_at. A retry of the same request can
+// therefore never apply twice, even if the first answer never arrived.
 async function sendChangedColumns(
   sendChange: SendChange,
   tableName: SyncedTableName,
   table: SyncedTable,
   row: WaitingRow,
   changed: string[],
+  previous: Attempt | null,
 ): Promise<Outcome> {
   const values = pick(row, changed);
-  const answer = await sendChange({ action: "change", table: tableName, key: keyFor(table, row), values, columns: table.columns });
-  const settled = settle(answer, table, keyOf(table, row));
-  if ("serverRow" in settled) {
-    return { serverRow: settled.serverRow, sent: { values, revision: row.local_revision } };
+  const original = readChanges(row.local_changes, table);
+  const request = { table: tableName, key: keyFor(table, row), columns: table.columns };
+  const key = keyOf(table, row);
+  const sent = { values, revision: row.local_revision };
+  const patch = async (version: string) => settle(await sendChange({ ...request, action: "change", values, version }), table, key);
+  const version = previous?.version ?? String(row.updated_at);
+  // An ordinary new rename is last-writer-wins; a replay is not.
+  const freshRename = tableName === "farm_members" && !previous && !changed.includes("deleted_at");
+  let answer = freshRename ? settle(await sendChange({ ...request, action: "change", values }), table, key) : await patch(version);
+  if (freshRename && "noRow" in answer) return { refusal: { code: noSuchRow, message: "The server changed no row." } };
+  if ("noRow" in answer) {
+    const read = settle(await sendChange({ ...request, action: "read", values: {} }), table, key);
+    if ("error" in read || "refusal" in read) return read;
+    if ("noRow" in read || read.serverRow.updated_at === version) {
+      return { refusal: { code: noSuchRow, message: "The server changed no row." } };
+    }
+    const current = read.serverRow;
+    const same = (name: string, value: SqlValue) =>
+      current[name] === value || (name.endsWith("_at") && typeof value === "string" && Date.parse(String(current[name])) === Date.parse(value));
+    if (changed.every((name) => same(name, values[name]))) return { serverRow: current, sent };
+    // A membership key can be used again. A previous removal, even if the
+    // name is unchanged, never authorizes removal of a newer membership.
+    if (tableName === "farm_members" && changed.includes("deleted_at") && previous && previous.revision === row.local_revision) {
+      return { serverRow: current, sent };
+    }
+    const conflicts = changed.some(
+      (name) =>
+        !same(name, values[name]) &&
+        !same(name, original[name]) &&
+        !(previous && previous.revision !== row.local_revision && same(name, previous.values[name])),
+    );
+    if (conflicts || (tableName === "farm_members" && changed.includes("deleted_at") && !current.deleted_at)) {
+      return { refusal: { code: "conflict", message: "Another device changed this value." }, current };
+    }
+    // Rebase disjoint changes once. A second collision waits for the next run.
+    answer = await patch(String(current.updated_at));
   }
-  return "noRow" in settled ? { refusal: { code: noSuchRow, message: "The server changed no row." } } : settled;
+  if ("serverRow" in answer) return { serverRow: answer.serverRow, sent };
+  return "noRow" in answer ? { error: "unknown" } : answer;
 }
 
 // Sends every row that waits, table by table (see pushedTables) and, within a
@@ -200,20 +239,29 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       // "<> 'synced'" says nothing more than "= 'pending'": those are the
       // words of the index on the rows that wait, which SQLite then uses
       // instead of reading a whole table of animals or weights.
-      const next = await whileMine((transaction) =>
-        transaction.first<WaitingRow>(
+      const next = await whileMine(async (transaction) => {
+        const row = await transaction.first<WaitingRow>(
           `select rowid as place, ${table.columns.join(", ")}, local_state, local_revision, local_changes
            from ${tableName} where local_state <> 'synced' and local_state = 'pending' and rowid > ? order by rowid limit 1`,
           [lastPlace],
-        ),
-      );
-      if (!next) {
-        return stopped;
-      }
-      const row = next.result;
-      if (!row) {
-        break;
-      }
+        );
+        if (!row) return null;
+        const key = keyOf(table, row);
+        const previous = await attempted(transaction, tableName, key);
+        const changed = Object.keys(readChanges(row.local_changes, table));
+        const fields = isMadeHere(table, row) ? table.creatable : changed;
+        if (!previous && fields.length && (row.updated_at !== null || table.creatable.length)) {
+          await remember(transaction, tableName, key, String(row.farm_id ?? row.id), {
+            revision: row.local_revision,
+            version: row.updated_at === null ? null : String(row.updated_at),
+            values: pick(row, fields),
+          });
+        }
+        return { row, previous, changed };
+      });
+      if (!next) return stopped;
+      if (!next.result) break;
+      const { row, previous, changed } = next.result;
       lastPlace = row.place;
 
       const key = keyOf(table, row);
@@ -226,7 +274,6 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       if (isMadeHere(table, row)) {
         outcome = await sendNewRow(sendChange, tableName, table, row);
       } else {
-        const changed = Object.keys(readChanges(row.local_changes, table));
         if (changed.length === 0) {
           // Marked as waiting with nothing to send.
           const noted = await write(
@@ -243,7 +290,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           // waits for the server's row, which a reading brings.
           continue;
         }
-        outcome = await sendChangedColumns(sendChange, tableName, table, row, changed);
+        outcome = await sendChangedColumns(sendChange, tableName, table, row, changed, previous);
       }
       if ("error" in outcome) {
         return { ok: false, error: outcome.error };
@@ -254,6 +301,8 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         if ("serverRow" in settled) {
           return takeServerRow(transaction, tableName, table, settled.serverRow, settled.sent);
         }
+        if (settled.current) await takeServerRow(transaction, tableName, table, settled.current);
+        await acknowledge(transaction, tableName, key);
         const marked = await transaction.run(`update ${tableName} set local_state = 'refused', local_error = ? ${ifUnchanged}`, [
           JSON.stringify(settled.refusal),
           ...key,

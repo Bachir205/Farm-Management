@@ -6,7 +6,7 @@ import { forgetPhotos } from "@/features/sheep/photo-storage";
 import { unregister } from "@/features/notifications/registration";
 import { forgetAccount } from "@/lib/db/account";
 import { useDatabase } from "@/lib/db/database-context";
-import { forgetUnlessChangesWait } from "@/lib/sync/local-changes";
+import { canOpenAccount, forgetUnlessChangesWait } from "@/lib/sync/local-changes";
 import { supabase } from "@/lib/supabase/client";
 
 import { toAuthErrorCode, type AuthErrorCode } from "./auth-errors";
@@ -28,7 +28,8 @@ type AuthContextValue = AuthState & {
   // the account. It works without a connection. (When the server ends the
   // session by itself, the phone is emptied too, unless changes made on it
   // were not sent: nobody could be asked.)
-  signOut: () => Promise<void>;
+  signOut: (discard?: boolean) => Promise<void>;
+  recoveryRequired: boolean;
   // The id of whoever is signed in at this very moment, or null, without
   // waiting for the screens to be drawn again. For work that goes on by itself,
   // like the sync, which must not start again for someone who has just signed out.
@@ -48,6 +49,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return user ? { status: "signedIn", user } : { status: "loading", user: null };
   });
   // True while signOut() is at work: it changes the screens itself, at its end.
+  const [recoveryRequired, setRecoveryRequired] = useState(false);
+  const generation = useRef(0);
   const leaving = useRef(false);
   // Who is signed in at this very moment (see signedInNow). It changes in the
   // same breath as the record kept on the phone, before the screens are drawn again.
@@ -56,7 +59,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let mounted = true;
 
-    const showSignedIn = (sessionUser: User) => {
+    const showSignedIn = async (sessionUser: User) => {
+      if (leaving.current) return;
+      const request = ++generation.current;
+      const allowed = await canOpenAccount(database, sessionUser.id);
+      if (!mounted || request !== generation.current || leaving.current) return;
+      if (!allowed) {
+        signedInId.current = null;
+        forgetUser();
+        setRecoveryRequired(true);
+        setState(signedOut);
+        return;
+      }
+      setRecoveryRequired(false);
       const user: AuthUser = { id: sessionUser.id, email: sessionUser.email ?? "" };
       signedInId.current = user.id;
       rememberUser(user);
@@ -64,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState((current) => (current.user?.id === user.id && current.user.email === user.email ? current : { status: "signedIn", user }));
     };
     const showSignedOut = () => {
+      generation.current++;
       signedInId.current = null;
       forgetUser();
       setState(signedOut);
@@ -154,8 +170,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { ok: true, confirmEmail: data.session === null };
   };
 
-  const signOut = async () => {
+  const signOut = async (discard = false) => {
+    if (leaving.current) return;
     leaving.current = true;
+    generation.current++;
     if (signedInId.current && Platform.OS !== "web") {
       await unregister(signedInId.current).catch(() => undefined);
     }
@@ -169,18 +187,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // From here on nobody is signed in (see signedInNow): the sync starts nothing new.
     signedInId.current = null;
     forgetUser();
-    // What the phone holds belongs to the account that leaves: none of it stays
-    // for the next person. It is removed before the sign-in screen shows. If
-    // that fails, it is removed when someone else signs in (see claimFor).
-    await forgetAccount(database).catch(() => undefined);
-    await forgetPhotos().catch(() => undefined);
+    // Check again in the transaction which would empty the phone. Changes
+    // made since Settings checked must stay unless explicitly discarded.
+    const cleared = await (discard ? forgetAccount(database).then(() => true) : forgetUnlessChangesWait(database)).catch(() => false);
+    if (cleared) await forgetPhotos().catch(() => undefined);
+    setRecoveryRequired(!cleared);
     leaving.current = false;
     setState(signedOut);
   };
 
   const signedInNow = () => signedInId.current;
 
-  return <AuthContext.Provider value={{ ...state, signIn, signUp, signOut, signedInNow }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ ...state, signIn, signUp, signOut, signedInNow, recoveryRequired }}>{children}</AuthContext.Provider>;
 }
 
 // Who is signed in on this phone, and how to sign in, create an account and sign out.

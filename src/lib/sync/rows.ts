@@ -3,6 +3,7 @@
 // row becomes when the server gives its own.
 import type { DatabaseCalls, SqlValue } from "../db/local-database";
 
+import { attempted, acknowledge } from "./attempts.ts";
 import { serverTimeInMilliseconds } from "./server-time.ts";
 import type { SyncedTable } from "./tables.ts";
 
@@ -156,20 +157,36 @@ export async function takeServerRow(
     return false;
   }
 
+  const first = isMadeHere(table, phoneRow);
+  const before = readChanges(phoneRow.local_changes, table);
+  const flight = await attempted(transaction, tableName, key);
+  await acknowledge(transaction, tableName, key);
   const stillChanged: LocalChanges = {};
   if (!sent || phoneRow.local_revision !== sent.revision) {
-    const columns = isMadeHere(table, phoneRow)
-      ? table.changeable
-      : new Set([...Object.keys(readChanges(phoneRow.local_changes, table)), ...Object.keys(sent?.values ?? {})]);
+    const columns = first ? table.changeable : new Set([...Object.keys(before), ...Object.keys(sent?.values ?? {})]);
     for (const column of columns) {
-      if (phoneRow[column] !== serverRow[column]) {
-        stillChanged[column] = serverRow[column];
-      }
+      if (phoneRow[column] === serverRow[column]) continue;
+      // The companion row has a shared key, not a random id of its own.
+      // Null defaults are not instructions to erase the other phone's price.
+      if (first && tableName === "sheep_prices" && phoneRow[column] === null && !has(before, column)) continue;
+      // For a newly created record, only edits since the outstanding add
+      // are local changes. Never replay all original values over newer ones.
+      if (first && flight && tableName !== "sheep_prices" && tableName !== "feed_purchase_costs" && phoneRow[column] === flight.values[column]) continue;
+      stillChanged[column] = serverRow[column];
     }
   }
   const waits = Object.keys(stillChanged).length > 0;
   // A change the server has refused stays refused until the user does something about it.
-  const refused = waits && !sent && phoneRow.local_state === "refused";
+  const amountConflict =
+    first &&
+    Object.keys(stillChanged).some(
+      (column) =>
+        (tableName === "feed_purchase_costs" || tableName === "sheep_prices") &&
+        column !== "deleted_at" &&
+        serverRow[column] !== null &&
+        serverRow[column] !== flight?.values[column],
+    );
+  const refused = waits && !sent && (phoneRow.local_state === "refused" || amountConflict);
   const others = table.columns.filter((column) => !table.key.includes(column));
 
   await transaction.run(
@@ -178,7 +195,7 @@ export async function takeServerRow(
     [
       ...others.map((column) => (has(stillChanged, column) ? phoneRow[column] : serverRow[column])),
       !waits ? "synced" : refused ? "refused" : "pending",
-      refused ? phoneRow.local_error : null,
+      amountConflict ? JSON.stringify({ code: "conflict", message: "Another amount was recorded." }) : refused ? phoneRow.local_error : null,
       waits ? JSON.stringify(stillChanged) : null,
       ...key,
     ],

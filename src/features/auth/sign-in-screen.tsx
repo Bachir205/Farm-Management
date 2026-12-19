@@ -27,7 +27,7 @@ const emailShape = /^\S+@\S+\.\S+$/;
 export function SignInScreen() {
   const { t } = useTranslation("auth");
   const { t: tCommon } = useTranslation("common");
-  const { signIn, signUp } = useAuth();
+  const { signIn, signUp, recoveryRequired } = useAuth();
   const passwordInput = useRef<TextFieldInput>(null);
 
   const [mode, setMode] = useState<Mode>("signIn");
@@ -93,6 +93,7 @@ export function SignInScreen() {
   return (
     <Screen>
       <FormScrollView contentContainerClassName="gap-3 px-5 pb-8 pt-1.5">
+        {recoveryRequired ? <Banner tone="warn" icon="alert" text={t("unsent.previousAccount")} /> : null}
         <View className="items-end">
           <LanguagePill />
         </View>

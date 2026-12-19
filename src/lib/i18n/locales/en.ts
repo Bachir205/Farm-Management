@@ -148,6 +148,9 @@ export const en = {
     account: "Your account",
     signOut: "Sign out",
     unsent: {
+      unknown: "Cannot verify unsent changes",
+      cannotCheck: "You’re still signed in. Check sync and try again before signing out.",
+      previousAccount: "This phone may still have unsent work. Sign in with the previous account and sync it first.",
       title_one: "{{count}} change has not been sent yet",
       title_other: "{{count}} changes have not been sent yet",
       text: "What has not been sent is only on this phone. Signing out removes it.",

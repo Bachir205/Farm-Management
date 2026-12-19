@@ -44,7 +44,7 @@ export const fetchPageFromServer: FetchPage = async ({ feed, columns, start, lim
 //   read    the row itself
 // None is sent a second time by the library: the push does that, at its next
 // run, if the answer was lost. (The library would repeat a reading by itself.)
-export const sendChangeToServer: SendChange = async ({ action, table, key, values, columns }) => {
+export const sendChangeToServer: SendChange = async ({ action, table, key, values, columns, version }) => {
   const patience = withPatience();
   const rows = server.from(table);
   const asked = columns.join(", ");
@@ -53,7 +53,10 @@ export const sendChangeToServer: SendChange = async ({ action, table, key, value
       ? rows.upsert(values, { onConflict: Object.keys(key).join(","), ignoreDuplicates: true }).select(asked)
       : action === "read"
         ? rows.select(asked).match(key).retry(false)
-        : rows.update(values).match(key).select(asked);
+        : rows
+            .update(values)
+            .match(version ? { ...key, updated_at: version } : key)
+            .select(asked);
   const { data, error, status } = await request.abortSignal(patience.signal);
   patience.done();
 

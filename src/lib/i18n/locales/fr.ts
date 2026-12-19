@@ -149,6 +149,9 @@ export const fr: Translations = {
     account: "Votre compte",
     signOut: "Se déconnecter",
     unsent: {
+      unknown: "Envois non vérifiés",
+      cannotCheck: "Vous êtes toujours connecté. Vérifiez la synchronisation avant de réessayer.",
+      previousAccount: "Ce téléphone peut contenir des modifications non envoyées. Reconnectez-vous au compte précédent et synchronisez-le d’abord.",
       title_one: "{{count}} modification n'a pas encore été envoyée",
       title_other: "{{count}} modifications n'ont pas encore été envoyées",
       text: "Ce qui n'a pas été envoyé n'existe que sur ce téléphone. Se déconnecter l'efface.",

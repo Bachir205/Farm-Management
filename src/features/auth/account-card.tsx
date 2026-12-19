@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
 import { useSync } from "@/features/sync/sync-context";
 import { useDatabase } from "@/lib/db/database-context";
-import { countWaiting } from "@/lib/sync/local-changes";
+import { checkBeforeSignOut } from "@/lib/sync/local-changes";
 import { AppText, Badge, BroughtIntoView, Button, Card, Row } from "@/lib/ui";
 
 import { useAuth } from "./auth-context";
@@ -21,44 +21,35 @@ export function AccountCard() {
   const { syncAfterChange } = useSync();
   const [leaving, setLeaving] = useState(false);
   // How many changes would be lost, once the card has to ask.
-  const [unsent, setUnsent] = useState<number | null>(null);
+  const [unsent, setUnsent] = useState<number | "unknown" | null>(null);
+  const checking = useRef(false);
 
   if (!user) {
     return null;
   }
 
-  // What waits on the phone. If the phone cannot say, nothing holds the way out.
-  const readWaiting = () => countWaiting(database, user.id).catch(() => ({ waiting: 0, refused: 0 }));
-
-  // The app goes back to the sign-in screen by itself once signOut is done.
-  const leave = async () => {
+  const leave = async (discard: boolean) => {
+    if (checking.current) return;
+    checking.current = true;
     setLeaving(true);
-    let left = await readWaiting();
-    if (left.waiting > 0) {
-      // One more try, in case the connection is back.
-      await syncAfterChange();
-      left = await readWaiting();
-    }
-    // A change the server has refused is lost too.
-    const count = left.waiting + left.refused;
-    if (count > 0) {
-      setUnsent(count);
+    try {
+      const count = await checkBeforeSignOut(database, user.id, discard ? async () => undefined : syncAfterChange);
+      if (count === "unknown" || (count > 0 && (!discard || count !== unsent))) {
+        setUnsent(count);
+        return;
+      }
+      await signOut(discard && count > 0);
+    } finally {
       setLeaving(false);
-      return;
+      checking.current = false;
     }
-    await signOut();
-  };
-
-  const leaveAnyway = () => {
-    setLeaving(true);
-    void signOut();
   };
 
   return (
     <View className="gap-2">
       <Row leading={<Badge tone="neutral" icon="users" />} title={user.email} description={t("account")} />
       {unsent === null ? (
-        <Button variant="soft" label={t("signOut")} loading={leaving} onPress={leave} />
+        <Button variant="soft" label={t("signOut")} loading={leaving} onPress={() => void leave(false)} />
       ) : (
         // The question takes the place of the button, at the end of the screen: it must be in view.
         <BroughtIntoView>
@@ -66,15 +57,17 @@ export function AccountCard() {
             <View className="flex-row items-center gap-3">
               <Badge tone="danger" icon="alert" />
               <View className="flex-1">
-                <AppText variant="strong">{t("unsent.title", { count: unsent })}</AppText>
+                <AppText variant="strong">{unsent === "unknown" ? t("unsent.unknown") : t("unsent.title", { count: unsent })}</AppText>
                 <AppText variant="description" color="muted">
-                  {t("unsent.text")}
+                  {t(unsent === "unknown" ? "unsent.cannotCheck" : "unsent.text")}
                 </AppText>
               </View>
             </View>
             <View className="flex-row flex-wrap gap-2.5">
               <Button className="grow" variant="soft" label={t("unsent.stay")} disabled={leaving} onPress={() => setUnsent(null)} />
-              <Button className="grow" variant="danger" label={t("unsent.leave")} loading={leaving} onPress={leaveAnyway} />
+              {unsent !== "unknown" ? (
+                <Button className="grow" variant="danger" label={t("unsent.leave")} loading={leaving} onPress={() => void leave(true)} />
+              ) : null}
             </View>
           </Card>
         </BroughtIntoView>

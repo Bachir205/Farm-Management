@@ -375,4 +375,16 @@ export const localSchema: readonly string[] = [
     created_at text not null
   ) strict;
   `,
+  // Version 10: the request whose answer the phone is still waiting for.
+  `
+  create table sync_attempts (
+    table_name text not null,
+    row_key text not null,
+    farm_id text not null,
+    revision integer not null,
+    version text,
+    sent text not null,
+    primary key (table_name, row_key)
+  ) strict;
+  `,
 ];

@@ -209,6 +209,7 @@ async function keepMyFarmsOnly(database: LocalDatabase, userId: string): Promise
         `delete from ${feed.table} where ${feed.scopeColumn} ${notKept}${feed.ownRows ? ` and ${feed.ownRows} <> ?` : ""}`,
         feed.ownRows ? [...kept, userId] : kept,
       );
+      await transaction.run(`delete from sync_attempts where table_name = ? and farm_id ${notKept}`, [feed.table, ...kept]);
       if (removed > 0) {
         emptied.push(feed.table);
       }

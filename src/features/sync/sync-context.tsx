@@ -7,7 +7,7 @@ import { useAuth } from "@/features/auth/auth-context";
 import { useDatabase } from "@/lib/db/database-context";
 import { useLocalQuery } from "@/lib/db/use-local-query";
 import type { RequestErrorCode } from "@/lib/supabase/request-tools";
-import { countWaiting, waitingTables, type Waiting } from "@/lib/sync/local-changes";
+import { canOpenAccount, countWaiting, waitingTables, type Waiting } from "@/lib/sync/local-changes";
 import { fetchPageFromServer, sendChangeToServer } from "@/lib/sync/server-requests";
 import { syncAccount } from "@/lib/sync/sync";
 
@@ -87,7 +87,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   }
   const runs = useRef<Runs | null>(null);
 
-  const counts = useLocalQuery(waitingTables, (local) => (userId ? countWaiting(local, userId) : Promise.resolve(nothingWaits)), userId ?? "nobody");
+  const counts = useLocalQuery(
+    waitingTables,
+    (local) => (userId ? countWaiting(local, userId).catch(() => null) : Promise.resolve(nothingWaits)),
+    userId ?? "nobody",
+  );
   const { waiting, refused } = counts.data ?? nothingWaits;
 
   const start = (mine: Runs): Promise<SyncResult> => {
@@ -99,7 +103,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     mine.lastStart = Date.now();
     setState((known) => (known.forUser === mine.forUser ? { ...known, syncing: true } : known));
 
-    const run: Promise<SyncResult> = syncAccount(database, server, mine.forUser)
+    const run: Promise<SyncResult> = canOpenAccount(database, mine.forUser)
+      .then((allowed) => {
+        if (!allowed || signedInNow() !== mine.forUser) throw new Error("Account not ready");
+        return syncAccount(database, server, mine.forUser);
+      })
       .then(async (answer) => {
         // "stopped": the account signed out meanwhile. Nobody is waiting for that answer.
         const result: SyncResult = answer.ok ? answer : { ok: false, error: toRequestError(answer.error) };
@@ -200,7 +208,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const syncing = known && state.syncing;
   const lastResult = known ? state.lastResult : null;
   const unfinishedRuns = known ? state.unfinishedRuns : 0;
-  const status = syncStatus(counts.data, syncing, lastResult);
+  const status = counts.data === null ? "error" : syncStatus(counts.data, syncing, lastResult);
 
   // The phone cannot tell when the connection is back, so it asks: again and
   // again, less and less often, for as long as something waits to be sent.

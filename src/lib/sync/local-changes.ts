@@ -8,6 +8,7 @@
 import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-database";
 
 import { belongsTo, emptyEveryTable } from "../db/account.ts";
+import { attempted, acknowledge } from "./attempts.ts";
 import { has, isMadeHere, keyOf, readChanges, whereKey, type ServerRow } from "./rows.ts";
 import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
@@ -106,22 +107,30 @@ export async function changeRowIn(
     return true;
   }
   if (isMadeHere(table, row)) {
-    // The server has nothing to compare with: the row waits whole, with its last values.
+    // On a shared companion key keep evidence of an explicit clear, even
+    // before the first insert has been acknowledged.
+    const clears = readChanges(row.local_changes, table);
+    if (tableName === "sheep_prices") {
+      for (const column of different) {
+        if (values[column] === null) clears[column] = row[column];
+      }
+    }
     await transaction.run(
       `update ${tableName} set ${different.map((column) => `${column} = ?`).join(", ")},
-         local_state = 'pending', local_error = null, local_revision = local_revision + 1
+         local_state = 'pending', local_error = null, local_revision = local_revision + 1,local_changes=?
        where ${whereKey(table)}`,
-      [...different.map((column) => values[column]), ...keyOf(table, key)],
+      [...different.map((column) => values[column]), Object.keys(clears).length ? JSON.stringify(clears) : null, ...keyOf(table, key)],
     );
     transaction.changed([tableName]);
     return true;
   }
   const changes = readChanges(row.local_changes, table);
+  const outstanding = await attempted(transaction, tableName, keyOf(table, key));
   for (const column of different) {
     if (!has(changes, column)) {
       // The first change of this column: what it holds is what the server has.
       changes[column] = row[column];
-    } else if (changes[column] === values[column]) {
+    } else if (changes[column] === values[column] && !has(outstanding?.values ?? {}, column)) {
       delete changes[column];
     }
   }
@@ -142,36 +151,38 @@ export async function changeRowIn(
 // that the user gives up. A row this phone made and the server never took was
 // never the server's: it leaves the phone. False when the phone has no such row.
 export async function dropChanges(database: LocalDatabase, tableName: SyncedTableName, key: Record<string, string>): Promise<boolean> {
-  const table: SyncedTable = syncedTables[tableName];
+  return database.inOneTransaction((transaction) => dropChangesIn(transaction, tableName, key));
+}
 
-  return database.inOneTransaction(async (transaction) => {
-    const row = await transaction.first<{ updated_at: string | null; local_state: string; local_changes: string | null }>(
-      `select updated_at, local_state, local_changes from ${tableName} where ${whereKey(table)}`,
-      keyOf(table, key),
-    );
-    if (!row) {
-      return false;
-    }
-    if (isMadeHere(table, row)) {
-      await transaction.run(`delete from ${tableName} where ${whereKey(table)}`, keyOf(table, key));
-      transaction.changed([tableName]);
-      return true;
-    }
-    const changes = readChanges(row.local_changes, table);
-    const columns = Object.keys(changes);
-    if (columns.length === 0 && row.local_state === "synced") {
-      return true;
-    }
-    // The revision goes up: an answer still on its way was for values the row no longer has.
-    await transaction.run(
-      `update ${tableName} set ${columns.map((column) => `${column} = ?, `).join("")}
-         local_state = 'synced', local_error = null, local_changes = null, local_revision = local_revision + 1
-       where ${whereKey(table)}`,
-      [...columns.map((column) => changes[column]), ...keyOf(table, key)],
-    );
+export async function dropChangesIn(transaction: DatabaseCalls, tableName: SyncedTableName, key: Record<string, string>): Promise<boolean> {
+  const table: SyncedTable = syncedTables[tableName];
+  const row = await transaction.first<{ updated_at: string | null; local_state: string; local_changes: string | null }>(
+    `select updated_at, local_state, local_changes from ${tableName} where ${whereKey(table)}`,
+    keyOf(table, key),
+  );
+  if (!row) {
+    return false;
+  }
+  await acknowledge(transaction, tableName, keyOf(table, key));
+  if (isMadeHere(table, row)) {
+    await transaction.run(`delete from ${tableName} where ${whereKey(table)}`, keyOf(table, key));
     transaction.changed([tableName]);
     return true;
-  });
+  }
+  const changes = readChanges(row.local_changes, table);
+  const columns = Object.keys(changes);
+  if (columns.length === 0 && row.local_state === "synced") {
+    return true;
+  }
+  // The revision goes up: an answer still on its way was for values the row no longer has.
+  await transaction.run(
+    `update ${tableName} set ${columns.map((column) => `${column} = ?, `).join("")}
+         local_state = 'synced', local_error = null, local_changes = null, local_revision = local_revision + 1
+       where ${whereKey(table)}`,
+    [...columns.map((column) => changes[column]), ...keyOf(table, key)],
+  );
+  transaction.changed([tableName]);
+  return true;
 }
 
 // The tables to listen to for a count that stays right.
@@ -205,7 +216,8 @@ export async function countWaiting(database: LocalDatabase, userId: string): Pro
       }
     }
     const photos = await transaction.first<{ total: number }>("select count(*) as total from pending_photo_uploads");
-    counts.waiting += photos?.total ?? 0;
+    if (!photos) throw new Error("Could not count pending uploads");
+    counts.waiting += photos.total;
     return counts;
   });
 }
@@ -214,8 +226,8 @@ export async function countWaiting(database: LocalDatabase, userId: string): Pro
 // the session revoked): nobody is signed in any more, and nobody was asked.
 // What the phone holds is removed, as at a sign-out, unless a change made on
 // it has not reached the server. That is someone's work, and they could not
-// be warned: it stays for the day they sign in again, and anyone else who
-// signs in finds an empty phone all the same (see claimFor).
+// be warned: it stays for the day they sign in again, and no other account can
+// claim the phone before the owner resolves it (see canOpenAccount).
 //
 // True when the phone was emptied.
 export async function forgetUnlessChangesWait(database: LocalDatabase): Promise<boolean> {
@@ -230,4 +242,31 @@ export async function forgetUnlessChangesWait(database: LocalDatabase): Promise<
     await emptyEveryTable(transaction);
     return true;
   });
+}
+
+// Unknown is not zero. Even a successful sync needs a fresh reading.
+export async function checkBeforeSignOut(database: LocalDatabase, userId: string, sync: () => Promise<unknown>): Promise<number | "unknown"> {
+  try {
+    let left = await countWaiting(database, userId);
+    if (left.waiting) {
+      await sync().catch(() => undefined);
+      left = await countWaiting(database, userId);
+    }
+    return left.waiting + left.refused;
+  } catch {
+    return "unknown";
+  }
+}
+
+// After session expiry only the same account may recover unsent data.
+// Check before exposing a new session to anything that could claim it.
+export async function canOpenAccount(database: LocalDatabase, userId: string) {
+  try {
+    const account = await database.first<{ value: string }>("select value from local_meta where key = 'account'");
+    if (!account || account.value === userId) return true;
+    const { waiting, refused } = await countWaiting(database, account.value);
+    return waiting === 0 && refused === 0;
+  } catch {
+    return false;
+  }
 }
