@@ -234,22 +234,29 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
       )}
       <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
         <AboveKeyboard className="gap-3">
-          {review ? (
-            <Banner
-              tone={review.wasUntil !== review.nowUntil ? "danger" : "warn"}
-              icon="alert"
-              title={t("health.reviewDates")}
-              text={[
-                `${t("health.withdrawalUntil")}: ${date(review.wasUntil)} → ${date(review.nowUntil)}`,
-                `${t("health.nextDueOn")}: ${date(review.wasDue)} → ${date(review.nowDue)}`,
-                t("health.reviewHelp"),
-              ].join("\n")}
-            />
-          ) : null}
-          {/* The fields that can be wrong: a message that appears under one of them is scrolled into view with them. */}
+          {/* Keep the safety notice in the same scroll block as the fields.
+              Scrolling straight to the fields would hide the dates on entry. */}
           <BroughtIntoView className="gap-3">
+            {review ? (
+              <Banner
+                tone={review.wasUntil !== review.nowUntil ? "danger" : "warn"}
+                icon="alert"
+                title={t("health.reviewDates")}
+                text={[
+                  `${t("health.withdrawalUntil")}: ${date(review.wasUntil)} → ${date(review.nowUntil)}`,
+                  `${t("health.nextDueOn")}: ${date(review.wasDue)} → ${date(review.nowDue)}`,
+                  t("health.reviewHelp"),
+                ].join("\n")}
+              />
+            ) : null}
             <FieldGroup label={t("health.kind")}>
-              <SegmentedControl accessibilityLabel={t("health.kind")} segments={kindSegments} value={typed.kind} onChange={(kind) => type({ kind }, [])} />
+              <SegmentedControl
+                twoColumns
+                accessibilityLabel={t("health.kind")}
+                segments={kindSegments}
+                value={typed.kind}
+                onChange={(kind) => type({ kind }, [])}
+              />
             </FieldGroup>
             <TextField
               ref={titleInput}
