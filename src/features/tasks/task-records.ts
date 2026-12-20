@@ -16,7 +16,7 @@ import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 import { readFeedOverview, type FeedSpecies } from "../farm/feed/feed-records.ts";
 import { gestationOf, lambingSoonDays } from "../sheep/breeding-records.ts";
-import { careKey, latestOfEachCare, type HealthKind, type HealthRecord } from "../sheep/health-records.ts";
+import { careKey, latestOfEachCare, reviewIn, type HealthKind, type HealthRecord } from "../sheep/health-records.ts";
 import { compareTags, type SheepSex } from "../sheep/sheep-records.ts";
 
 // The tables the tasks depend on: read them again when one changes. The
@@ -237,16 +237,18 @@ type DueRow = {
   next_due_on: string | null;
   withdrawal_until: string | null;
   notes: string | null;
+  plan_review: string | null;
   local_state: string;
   deleted_at: string | null;
 };
 
 // The vaccines and the dewormings due, grouped: one reminder per vaccine or
 // product and day, with the living animals it is due for. Only the latest
-// event of each animal's vaccine or product counts (see latestOfEachCare).
+// event of each animal's vaccine or product counts, and an event whose care is
+// still to be checked ends no reminder (see latestOfEachCare).
 async function readHealthReminders(database: LocalDatabase, farmId: string): Promise<Reminder[]> {
   const rows = await database.all<DueRow>(
-    `select h.id, h.sheep_id, s.tag_number, s.name, h.kind, h.title, h.recorded_on, h.next_due_on, h.withdrawal_until, h.notes, h.local_state, h.deleted_at
+    `select h.id, h.sheep_id, s.tag_number, s.name, h.kind, h.title, h.recorded_on, h.next_due_on, h.withdrawal_until, h.notes, h.plan_review, h.local_state, h.deleted_at
      from sheep_health_records h join sheep s on s.id = h.sheep_id
      where h.farm_id = ? and h.deleted_at is null and s.deleted_at is null and s.status = 'alive'
        and h.kind in ('vaccination', 'deworming')
@@ -258,7 +260,9 @@ async function readHealthReminders(database: LocalDatabase, farmId: string): Pro
   const bySheep = new Map<string, { tag: string; name: string | null; records: HealthRecord[] }>();
   for (const row of rows) {
     const animal = bySheep.get(row.sheep_id) ?? { tag: row.tag_number, name: row.name, records: [] };
+    const review = reviewIn(row.plan_review);
     animal.records.push({
+      ...(review ? { review } : {}),
       id: row.id,
       sheepId: row.sheep_id,
       kind: row.kind as HealthKind,

@@ -29,6 +29,7 @@ import {
   healthTables,
   latestOfEachCare,
   nextDueOf,
+  questionKindOf,
   readHealth,
   readHealthEntry,
   readHealthFlags,
@@ -164,6 +165,57 @@ describe("what the events say of an animal", () => {
     assert.deepEqual(nextDueOf(records, today), { record: wormed, day: "2026-12-01", daysLeft: -8, status: "overdue" }, "the soonest, overdue first");
     assert.deepEqual(nextDueOf([ppr, again], today)?.day, "2027-03-01");
     assert.equal(nextDueOf([record({ kind: "vet_visit", title: "Check" })], today), null);
+  });
+
+  test("care that is still to be checked settles nothing: what was due before it stays due", () => {
+    // Ticked on a task that had changed: the server keeps what was reported beside what the task plans.
+    const toCheck = {
+      wasDue: null,
+      nowDue: null,
+      wasUntil: null,
+      nowUntil: null,
+      wasKind: "vaccination",
+      wasTitle: "PPR",
+      nowKind: "vaccination",
+      nowTitle: "Sheep pox",
+    };
+    const due = record({ day: "2026-06-14", nextDueOn: "2026-12-12" });
+    const unconfirmed = record({ day: "2026-12-08", nextDueOn: "2027-06-08", review: toCheck });
+    const records = [unconfirmed, due];
+
+    assert.deepEqual(
+      latestOfEachCare(records).map((found) => found.id),
+      [unconfirmed.id, due.id],
+      "both still say something of the sheep pox",
+    );
+    assert.deepEqual(nextDueOf(records, today), { record: due, day: "2026-12-12", daysLeft: 3, status: "dueSoon" });
+    assert.deepEqual(dueStatusOf(due, records, today)?.day, "2026-12-12", "the older event still shows what is due");
+    assert.deepEqual(dueStatusOf(unconfirmed, records, today)?.day, "2027-06-08");
+    assert.deepEqual(healthFlagOf(records, today), { kind: "due", care: "vaccination", day: "2026-12-12", daysLeft: 3 });
+
+    // Once a person has confirmed it, it is the latest sheep pox like any other.
+    const confirmed = { ...unconfirmed, review: undefined };
+    assert.deepEqual(
+      latestOfEachCare([confirmed, due]).map((found) => found.id),
+      [confirmed.id],
+    );
+    assert.equal(nextDueOf([confirmed, due], today)?.day, "2027-06-08");
+    assert.equal(dueStatusOf(due, [confirmed, due], today), null);
+    // Dates to check alone do not put the care itself in doubt.
+    const datesOnly = { ...unconfirmed, review: { wasDue: null, nowDue: "2027-06-08", wasUntil: null, nowUntil: null } };
+    assert.equal(nextDueOf([datesOnly, due], today)?.day, "2027-06-08");
+  });
+
+  test("the words around a question follow what its two sides are", () => {
+    const dates = { wasDue: null, nowDue: null, wasUntil: "2026-12-22", nowUntil: "2027-01-05" };
+    const care = { ...dates, wasKind: "vaccination", wasTitle: "PPR", nowKind: "vaccination", nowTitle: "Sheep pox" };
+    assert.equal(questionKindOf(record({})), null);
+    assert.equal(questionKindOf(record({ review: dates })), "dates");
+    assert.equal(questionKindOf(record({ title: "PPR", review: care })), "plan", "the event says what was reported: the other side is only planned");
+    assert.equal(questionKindOf(record({ title: "PPR", review: { ...care, nowKind: null, nowTitle: null } })), "plan", "also when the task plans nothing");
+    assert.equal(questionKindOf(record({ title: "Sheep pox", review: care })), "reports", "the event says one report, the other side is another");
+    assert.equal(questionKindOf(record({ review: { ...dates, wasDay: "2026-12-19", nowDay: "2026-12-18" } })), "reports");
+    assert.equal(questionKindOf(record({ title: "PPR", review: { ...care, choices: true } })), "answers");
   });
 
   test("due within a week is said so, and the flag of the list puts a withdrawal before what is due", () => {

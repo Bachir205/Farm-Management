@@ -20,6 +20,8 @@ import {
 import { noteWeight, readWeighing, readWeights, undoWeightChange, correctWeight, removeWeight } from "../../features/sheep/weight-records.ts";
 import { tickAnimals, untickAnimal, readTaskEntry, readBoard, countToDo, correctTask } from "../../features/tasks/task-records.ts";
 import { saveSheepPhotoLocally } from "../../features/sheep/sheep-photos.ts";
+import { asRole } from "../../../supabase/tests/server-database.mjs";
+import { dayAfter, dayOf } from "../calendar-date.ts";
 import { createLocalDatabase } from "../db/local-database.ts";
 import { migrate } from "../db/migrate.ts";
 import { localSchema } from "../db/schema.ts";
@@ -1896,7 +1898,8 @@ for (const [label, changed, now] of [
       const [event, ...others] = await rows("sheep_health_records");
       assert.ok(event, "the treatment the worker reported is not gone");
       assert.deepEqual(others, [], "one completion is one dose");
-      const stands = now ?? { kind: "treatment", title: "Care" };
+      // The event says what the first report said: the owner's when it came first, never a plan nobody reported.
+      const stands = now && ownerFirst ? now : { kind: "treatment", title: "Care" };
       assert.deepEqual(
         [event.kind, event.title, event.recorded_on, event.next_due_on, event.withdrawal_until, event.deleted_at],
         [stands.kind, stands.title, day, null, long, null],
@@ -2172,5 +2175,283 @@ for (const reverse of [false, true]) {
     await converge(...care);
     row = await saved();
     assert.deepEqual([row.kind, row.title, row.plan_review], [...other, null]);
+  });
+}
+
+// --- What was reported is not what was planned, and one tick reported on two days ---------------
+// The count of care due that the server's daily job would send for a farm: asked
+// of the same function, under the role of the job. Nothing is sent anywhere.
+async function careDueOnServer(registration) {
+  const answer = await asRole(server, "service_role", null, () =>
+    server.query("select care from public.daily_reminders() where registration=$1", [registration]),
+  );
+  assert.ok(answer.ok, answer.error);
+  return Number(answer.result.rows[0]?.care ?? 0);
+}
+async function registerForReminders(farm) {
+  const added = await asRole(server, "authenticated", userA, () =>
+    server.query("insert into public.push_tokens(user_id,farm_id,device_id,token,platform) values($1,$2,'fixture','sample','android') returning id", [
+      userA,
+      farm,
+    ]),
+  );
+  assert.ok(added.ok, added.error);
+  return added.result.rows[0].id;
+}
+// The reminders of the Tasks tab about health, as "product, day, animals".
+const healthReminders = async (phone, farm, today) => {
+  const board = await readBoard(phone.db, farm, today);
+  return [...board.late, ...board.today, ...board.week, ...board.upcoming]
+    .filter((item) => item.source === "health")
+    .map((item) => [item.title, item.day, item.animals.map((animal) => animal.id)]);
+};
+const vaccineTask = (title, today) => ({
+  title: "Vaccinate",
+  dueOn: today,
+  species: "sheep",
+  notes: null,
+  kind: "health",
+  health: { kind: "vaccination", title, withdrawalUntil: null, nextDueOn: null },
+});
+
+for (const confirmed of ["Vaccine A", "Vaccine B"]) {
+  test(`a vaccine the task plans and nobody gave keeps its reminder beside the one that was reported; then ${confirmed} is confirmed`, async () => {
+    // The server's job counts from its own day: the dates here are around the real today.
+    const now = dayOf(new Date());
+    const dueB = dayAfter(now, 1);
+    const { a, b, farm, ewe, task, items, rows, converge } = await fixture({ checklist: true });
+    const earlier = await addHealthRecord(server, userA, farm, ewe, { title: "Vaccine B", recorded_on: dayAfter(now, -200), next_due_on: dueB });
+    assert.ok((await correctTask(a.db, farm, task, vaccineTask("Vaccine A", now))).ok);
+    await converge("farm_tasks", "sheep_health_records");
+    const registration = await registerForReminders(farm);
+    assert.equal(await careDueOnServer(registration), 1);
+    for (const phone of [a, b]) assert.deepEqual(await healthReminders(phone, farm, now), [["Vaccine B", dueB, [ewe]]]);
+
+    // The owner makes it a task for B and does not tick it. The worker gives A, as their phone says.
+    assert.ok((await correctTask(a.db, farm, task, vaccineTask("Vaccine B", now))).ok);
+    await a.connect();
+    assert.ok((await tickAnimals(b.db, { farmId: farm, userId: userB, taskId: task, rowIds: [items[0]], today: now, newId: uuid })).ok);
+    await converge(...care);
+
+    const given = (await rows("sheep_health_records")).filter((row) => row.id !== earlier);
+    assert.equal(given.length, 1);
+    const [event] = given;
+    assert.deepEqual([event.kind, event.title, event.recorded_on, event.deleted_at], ["vaccination", "Vaccine A", now, null], "the event is what was reported");
+    const sides = shownReview(event);
+    assert.deepEqual([sides.wasKind, sides.wasTitle, sides.nowKind, sides.nowTitle], ["vaccination", "Vaccine A", "vaccination", "Vaccine B"]);
+    assert.equal((await rows("sheep_health_records")).find((row) => row.id === earlier).next_due_on, dueB);
+    assert.equal(await careDueOnServer(registration), 1, "what the task plans was not given: B is still due on the server");
+    const shown = async (phone) => {
+      const history = await readHealth(phone.db, farm, ewe);
+      const due = nextDueOf(history, now);
+      return {
+        history: history.map((record) => [record.title, record.review ? [record.review.wasTitle, record.review.nowTitle] : null]).sort(),
+        due: due ? [due.record.title, due.day] : null,
+        flag: (await readHealthFlags(phone.db, farm, now))[ewe] ?? null,
+        board: await healthReminders(phone, farm, now),
+      };
+    };
+    for (const phone of [a, b]) {
+      assert.deepEqual(await shown(phone), {
+        // Both products are on the health card: the one reported, with the one the task plans beside it.
+        history: [
+          ["Vaccine A", ["Vaccine A", "Vaccine B"]],
+          ["Vaccine B", null],
+        ],
+        due: ["Vaccine B", dueB],
+        flag: { kind: "due", care: "vaccination", day: dueB, daysLeft: 1 },
+        board: [["Vaccine B", dueB, [ewe]]],
+      });
+      assert.deepEqual(await phone.waiting(), clear);
+    }
+
+    const opened = await readHealthEntry(a.db, farm, event.id);
+    const later = dayAfter(now, 180);
+    const answer = confirmed === "Vaccine A" ? { title: "Vaccine A", nextDueOn: null } : { title: "Vaccine B", nextDueOn: later };
+    assert.deepEqual(await correctHealth(a.db, farm, event.id, { ...opened, confirmReview: opened.review, kind: "vaccination", ...answer }), { ok: true });
+    await converge(...care);
+    const [settled] = (await rows("sheep_health_records")).filter((row) => row.id === event.id);
+    assert.deepEqual([settled.title, settled.next_due_on, settled.plan_review], [answer.title, answer.nextDueOn, null]);
+    if (confirmed === "Vaccine A") {
+      // A was given. B was not: it is due as before, everywhere.
+      assert.equal(await careDueOnServer(registration), 1);
+      for (const phone of [a, b]) {
+        const after = await shown(phone);
+        assert.deepEqual([after.due, after.flag?.day, after.board], [["Vaccine B", dueB], dueB, [["Vaccine B", dueB, [ewe]]]]);
+      }
+    } else {
+      // B was given after all: its reminder moves to the next one, as for any vaccination.
+      assert.equal(await careDueOnServer(registration), 0);
+      for (const phone of [a, b]) {
+        const after = await shown(phone);
+        assert.deepEqual([after.due, after.flag, after.board], [["Vaccine B", later], null, [["Vaccine B", later, [ewe]]]]);
+      }
+    }
+  });
+}
+
+for (const ownerFirst of [true, false]) {
+  test(`two people report different vaccines for one tick: no reminder is settled until someone decides, owner first: ${ownerFirst}`, async () => {
+    const now = dayOf(new Date());
+    const dueB = dayAfter(now, 1);
+    const { a, b, farm, ewe, task, items, rows, converge } = await fixture({ checklist: true });
+    const earlier = await addHealthRecord(server, userA, farm, ewe, { title: "Vaccine B", recorded_on: dayAfter(now, -200), next_due_on: dueB });
+    assert.ok((await correctTask(a.db, farm, task, vaccineTask("Vaccine A", now))).ok);
+    await converge("farm_tasks", "sheep_health_records");
+    const registration = await registerForReminders(farm);
+    assert.ok((await correctTask(a.db, farm, task, vaccineTask("Vaccine B", now))).ok);
+    await a.connect();
+    const tick = (phone) => tickAnimals(phone.db, { farmId: farm, userId: phone.user, taskId: task, rowIds: [items[0]], today: now, newId: uuid });
+    for (const phone of [a, b]) assert.ok((await tick(phone)).ok);
+    await (ownerFirst ? a : b).connect();
+    await (ownerFirst ? b : a).connect();
+    await converge(...care);
+
+    const given = (await rows("sheep_health_records")).filter((row) => row.id !== earlier);
+    assert.equal(given.length, 1, "one tick is one event, whatever two people say was given");
+    const [event] = given;
+    assert.equal(event.title, ownerFirst ? "Vaccine B" : "Vaccine A", "it says what the first report said");
+    const sides = shownReview(event);
+    assert.deepEqual([sides.wasTitle, sides.nowTitle], ["Vaccine A", "Vaccine B"], "and both products are kept for a person");
+    // Whoever came first, B is not counted as given while two people disagree.
+    assert.equal(await careDueOnServer(registration), 1);
+    for (const phone of [a, b]) {
+      assert.equal((await readHealth(phone.db, farm, ewe)).length, 2);
+      assert.deepEqual((await readHealthFlags(phone.db, farm, now))[ewe], { kind: "due", care: "vaccination", day: dueB, daysLeft: 1 });
+      assert.deepEqual(await healthReminders(phone, farm, now), [["Vaccine B", dueB, [ewe]]]);
+    }
+    const opened = await readHealthEntry(b.db, farm, event.id);
+    const later = dayAfter(now, 180);
+    assert.deepEqual(
+      await correctHealth(b.db, farm, event.id, { ...opened, confirmReview: opened.review, kind: "vaccination", title: "Vaccine B", nextDueOn: later }),
+      {
+        ok: true,
+      },
+    );
+    await converge(...care);
+    assert.equal(await careDueOnServer(registration), 0);
+    for (const phone of [a, b]) assert.deepEqual(await healthReminders(phone, farm, now), [["Vaccine B", later, [ewe]]]);
+  });
+}
+
+const firstDay = "2026-12-18";
+const nextDay = "2026-12-19";
+// Both phones have the same treatment checklist. Each ticks on the day it says.
+async function tickedOnTwoDays(ownerDay, workerDay, options = {}) {
+  const kit = await fixture({ checklist: true, ...options });
+  const { a, b, farm, task, items, converge } = kit;
+  assert.ok((await correctTask(a.db, farm, task, treatment(long, null))).ok);
+  await converge("farm_tasks");
+  const tick = (phone, today) => tickAnimals(phone.db, { farmId: farm, userId: phone.user, taskId: task, rowIds: [items[0]], today, newId: uuid });
+  assert.ok((await tick(a, ownerDay)).ok);
+  assert.ok((await tick(b, workerDay)).ok);
+  return kit;
+}
+
+for (const laterFirst of [false, true]) {
+  test(`one tick reported on two different days keeps both days for a person to choose, later day first: ${laterFirst}`, async () => {
+    const { a, b, farm, ewe, items, rows, converge } = await tickedOnTwoDays(firstDay, nextDay);
+    await (laterFirst ? b : a).connect();
+    await (laterFirst ? a : b).connect();
+    await converge(...care);
+    const [stands, other] = laterFirst ? [nextDay, firstDay] : [firstDay, nextDay];
+    const [event, ...others] = await rows("sheep_health_records");
+    assert.deepEqual(others, [], "one item, one event: the second report is not a second dose");
+    const bothDays = { wasDue: null, nowDue: null, wasUntil: long, nowUntil: long, wasDay: other, nowDay: stands };
+    assert.deepEqual([event.recorded_on, event.withdrawal_until, shownReview(event)], [stands, long, bothDays]);
+    const link = (await rows("farm_task_animals")).find((row) => row.id === items[0]);
+    assert.deepEqual([link.health_record_id, Boolean(link.done_at)], [event.id, true]);
+    for (const phone of [a, b]) {
+      const history = await readHealth(phone.db, farm, ewe);
+      assert.deepEqual(
+        history.map((record) => [record.id, record.day, record.review, record.refused]),
+        [[event.id, stands, bothDays, null]],
+      );
+      assert.equal((await phone.entry()).list[0].reviewDates, true);
+      assert.deepEqual((await readHealthFlags(phone.db, farm, dec24))[ewe], { kind: "withdrawal", until: long });
+    }
+    // Someone who sees both days chooses the other one. Every phone then has that day.
+    const opened = await readHealthEntry(a.db, farm, event.id);
+    assert.deepEqual(await correctHealth(a.db, farm, event.id, { ...opened, confirmReview: opened.review, day: other }), { ok: true });
+    await converge(...care);
+    const [settled, ...more] = await rows("sheep_health_records");
+    assert.deepEqual([settled.id, settled.recorded_on, settled.plan_review, more.length], [event.id, other, null, 0]);
+    for (const phone of [a, b]) {
+      const shown = await readHealthEntry(phone.db, farm, event.id);
+      assert.deepEqual([shown.day, shown.review], [other, undefined]);
+    }
+    for (const phone of [a, b, a, b]) await phone.connect();
+    assert.deepEqual(await rows("sheep_health_records"), [settled]);
+  });
+
+  test(`two reports of one tick on the same day are one event with nothing to check, worker first: ${laterFirst}`, async () => {
+    const { a, b, farm, ewe, rows, converge } = await tickedOnTwoDays(firstDay, firstDay);
+    await (laterFirst ? b : a).connect();
+    await (laterFirst ? a : b).connect();
+    await converge(...care);
+    const [event, ...others] = await rows("sheep_health_records");
+    assert.deepEqual([event.recorded_on, event.plan_review, others.length], [firstDay, null, 0]);
+    for (const phone of [a, b]) {
+      assert.equal((await readHealth(phone.db, farm, ewe)).length, 1);
+      assert.equal((await phone.entry()).list[0].reviewDates, undefined);
+    }
+  });
+}
+
+for (const pulled of [false, true]) {
+  test(`a report of another day sent again adds nothing and does not reopen the choice, reading after the lost reply: ${pulled}`, async () => {
+    const { a, b: first, farm, ewe, items, rows } = await tickedOnTwoDays(firstDay, nextDay, { onDisk: true });
+    let b = first;
+    await a.connect();
+    await unheard(b, "farm_task_animals", pulled);
+    const [asked, ...others] = await rows("sheep_health_records");
+    assert.deepEqual(others, []);
+    assert.deepEqual([asked.recorded_on, shownReview(asked).wasDay, shownReview(asked).nowDay], [firstDay, nextDay, firstDay]);
+
+    b = await b.restart();
+    assert.ok((await b.waiting()).waiting > 0);
+    await b.connect();
+    assert.deepEqual(await rows("sheep_health_records"), [asked], "the same report again: not a third side, not even a new moment");
+
+    await a.connect();
+    const opened = await readHealthEntry(a.db, farm, asked.id);
+    assert.deepEqual(opened.review?.wasDay, nextDay);
+    assert.deepEqual(await correctHealth(a.db, farm, asked.id, { ...opened, confirmReview: opened.review, day: nextDay }), { ok: true });
+    await a.connect();
+    const [chosen] = await rows("sheep_health_records");
+    assert.deepEqual([chosen.recorded_on, chosen.plan_review], [nextDay, null]);
+    for (const [reported, by] of [
+      [nextDay, userB],
+      [firstDay, userA],
+    ]) {
+      const again = await changesFor(
+        server,
+        by,
+      )({
+        table: "farm_task_animals",
+        action: "change",
+        key: { id: items[0] },
+        columns: [],
+        values: {},
+        check: {
+          item: (await rows("farm_task_animals")).find((row) => row.id === items[0]),
+          event: { ...asked, id: uuid(), recorded_on: reported, plan_review: null, notes: null },
+          generatedId: null,
+          observedPlan: { due: null, until: long },
+          removed: null,
+          removedRevision: null,
+        },
+      });
+      assert.ok(again.ok, JSON.stringify(again));
+    }
+    assert.deepEqual(await rows("sheep_health_records"), [chosen], "both days were weighed by the choice: neither report asks again");
+    await inStep(rows, [a, b], ...care);
+    for (const phone of [a, b]) {
+      const history = await readHealth(phone.db, farm, ewe);
+      assert.deepEqual(
+        history.map((record) => [record.day, record.review, record.refused]),
+        [[nextDay, undefined, null]],
+      );
+    }
   });
 }

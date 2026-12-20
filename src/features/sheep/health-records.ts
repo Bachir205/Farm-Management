@@ -131,6 +131,31 @@ function questionIn(text: string | null): { id: string | null; review: PlanRevie
   };
 }
 
+// What a stored question says, for a reading that only needs its sides.
+export const reviewIn = (text: string | null): PlanReview | undefined => questionIn(text)?.review;
+
+// What kind of question an event carries, which decides the words around it.
+//   plan     the event says what was reported, and the task plans something
+//            else now, or nothing: nobody reported the other side
+//   reports  another person reported the same tick differently: another
+//            product, another kind or another day than this event says
+//   answers  two people confirmed it differently
+//   dates    only the two dates differ
+export type QuestionKind = "plan" | "reports" | "answers" | "dates";
+export function questionKindOf(record: Pick<HealthRecord, "kind" | "title" | "review">): QuestionKind | null {
+  const review = record.review;
+  if (!review) {
+    return null;
+  }
+  if (review.choices) {
+    return "answers";
+  }
+  if (review.wasKind !== undefined) {
+    return review.wasKind === record.kind && review.wasTitle === record.title ? "plan" : "reports";
+  }
+  return review.wasDay !== undefined ? "reports" : "dates";
+}
+
 // Two readings of the same question, whatever the order of their entries.
 const sameQuestion = (first: PlanReview, second: PlanReview) => {
   const parts = (review: PlanReview) =>
@@ -228,16 +253,27 @@ export function withdrawalOf(records: readonly HealthRecord[], today: string): W
 export const careKey = (record: Pick<HealthRecord, "kind" | "title">) =>
   `${record.kind}\n${Array.from(record.title.trim(), (letter) => (letter === "İ" ? "i" : letter.toLowerCase())).join("")}`;
 
-// The latest event of each vaccine or product, the latest first. Only the
-// kinds that come again have a next due day that matters.
+// An event whose care a person still has to check: it was ticked on a task
+// that planned something else, or someone reported another product for the
+// same tick. Until someone decides, nobody knows that this care was given.
+export const careToCheck = (record: Pick<HealthRecord, "review">) => record.review?.wasKind !== undefined;
+
+// The events that still say when a vaccine or a product is due, the latest
+// first: the latest of each, and before it whatever an event still to be
+// checked has not settled. Such an event ends no reminder: a vaccine that a
+// task planned and nobody confirmed is still due. Only the kinds that come
+// again have a next due day that matters.
 export function latestOfEachCare(records: readonly HealthRecord[]): HealthRecord[] {
-  const seen = new Set<string>();
+  const settled = new Set<string>();
   const latest: HealthRecord[] = [];
   for (const record of [...standing(records)].sort((first, second) => second.day.localeCompare(first.day))) {
     const key = careKey(record);
-    if (!seen.has(key)) {
-      seen.add(key);
-      latest.push(record);
+    if (settled.has(key)) {
+      continue;
+    }
+    latest.push(record);
+    if (!careToCheck(record)) {
+      settled.add(key);
     }
   }
   return latest;
@@ -262,12 +298,11 @@ const dueOf = (record: HealthRecord, today: string): Due | null => {
   return { record, day: record.nextDueOn, daysLeft, status: daysLeft < 0 ? "overdue" : daysLeft <= dueSoonDays ? "dueSoon" : "upToDate" };
 };
 
-// What is due for this event's vaccine or product, when this event is the
-// latest of them and plans a next one. Null for the others: an older event
-// of a vaccine given again since has nothing due any more.
+// What is due for this event's vaccine or product, when this event still
+// says so and plans a next one. Null for the others: an older event of a
+// vaccine given again since has nothing due any more.
 export function dueStatusOf(record: HealthRecord, records: readonly HealthRecord[], today: string): Due | null {
-  const latest = latestOfEachCare(records).find((candidate) => careKey(candidate) === careKey(record));
-  return latest?.id === record.id ? dueOf(record, today) : null;
+  return latestOfEachCare(records).some((candidate) => candidate.id === record.id) ? dueOf(record, today) : null;
 }
 
 // The next thing due for the animal: the soonest next due day among the

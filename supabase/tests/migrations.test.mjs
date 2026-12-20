@@ -2160,10 +2160,10 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
       expectOk(`${words}: the older report arrives first`, await runAsOwner(apply, [report(second.line, given)]));
       const reversed = await eventsOf(second.animal);
       check(
-        `${words}: the event says what the task says now, with the same question as in the other order`,
+        `${words}: the event says what was reported, not what the task plans, with the same question as in the other order`,
         reversed.length === 1 &&
-          reversed[0].kind === planned.kind &&
-          reversed[0].title === planned.title &&
+          reversed[0].kind === given.kind &&
+          reversed[0].title === given.title &&
           reversed[0].until === "2027-01-05" &&
           JSON.stringify({ ...reversed[0].review, id: null }) === JSON.stringify({ ...events[0].review, id: null }),
         JSON.stringify(reversed),
@@ -2332,6 +2332,163 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   const undo = await runAsOwner("update public.sheep_health_records set deleted_at=now() where id=$1", [newerDose.result.rows[0].id]);
   if (!undo.ok) throw new Error(undo.error);
   check("a soft-deleted latest event no longer resolves an active reminder", JSON.stringify(await daily()) === "[[2,2]]");
+
+  // What was reported is not what was planned, and a report has a day: the
+  // rule on the server alone, counted by the same function as the daily job.
+  {
+    const base = (await daily())[0][0];
+    const today = (await safety.query("select current_date::text as day")).rows[0].day;
+    const careDue = async () => (await daily())[0]?.[0] ?? 0;
+    const answerSql = "update public.sheep_health_records set plan_review=$1 where id=$2 returning id";
+    // An animal whose Vaccine B is due tomorrow, from an event of last year.
+    const dueTomorrow = async (tag) => {
+      const animal = (await insert(tag, { sex: "female" })).result.id;
+      const earlier = await runAsOwner(
+        `insert into public.sheep_health_records(farm_id,sheep_id,kind,title,recorded_on,next_due_on)
+         values($1,$2,'vaccination','Vaccine B',current_date-200,current_date+1)`,
+        [herd, animal],
+      );
+      if (!earlier.ok) throw new Error(earlier.error);
+      return animal;
+    };
+    const taskOf = async (kind, title, until = null) =>
+      (
+        await runAsOwner(
+          `insert into public.farm_tasks(farm_id,title,kind,due_on,health_kind,health_title,health_withdrawal_until)
+           values ($1,'Round','health',current_date,$2,$3,$4) returning id`,
+          [herd, kind, title, until],
+        )
+      ).result.rows[0].id;
+    const lineOn = async (task, animal) =>
+      (await runAsOwner("insert into public.farm_task_animals(task_id,sheep_id,farm_id) values($1,$2,$3) returning *", [task, animal, herd])).result.rows[0];
+    const reportOf = (line, kind, title, day, until = null) => ({
+      ...line,
+      done_at: new Date().toISOString(),
+      health_record_id: randomUUID(),
+      observed_plan: { due: null, until },
+      event: { kind, title, recorded_on: day, next_due_on: null, withdrawal_until: until },
+    });
+    const given = async (animal) =>
+      (
+        await safety.query(
+          `select id, title, recorded_on::text as day, next_due_on::text as due, withdrawal_until::text as until,
+                  plan_review::jsonb as review, updated_at::text as moment
+           from public.sheep_health_records where sheep_id=$1 and recorded_on > current_date-100 and deleted_at is null order by created_at, id`,
+          [animal],
+        )
+      ).rows;
+    const same = async (animal, rows) => JSON.stringify(await given(animal)) === JSON.stringify(rows);
+
+    const vaccinate = await taskOf("vaccination", "Vaccine B");
+    const alone = await dueTomorrow("Planned-1");
+    check("a vaccine due tomorrow is counted", (await careDue()) === base + 1);
+    expectOk(
+      "the only report for an item names another vaccine than its task plans",
+      await runAsOwner(apply, [reportOf(await lineOn(vaccinate, alone), "vaccination", "Vaccine A", today)]),
+    );
+    let events = await given(alone);
+    check(
+      "the event says what was reported, with what the task plans beside it",
+      events.length === 1 && events[0].title === "Vaccine A" && events[0].review?.wasTitle === "Vaccine A" && events[0].review.nowTitle === "Vaccine B",
+      JSON.stringify(events),
+    );
+    check("what a task plans was not given: its reminder still counts", (await careDue()) === base + 1);
+
+    const both = await dueTomorrow("Planned-2");
+    const shared = await lineOn(vaccinate, both);
+    expectOk("someone reports the vaccine the task plans", await runAsOwner(apply, [reportOf(shared, "vaccination", "Vaccine B", today)]));
+    check("with nothing to check it was given: that animal's reminder is settled", (await careDue()) === base + 1);
+    const otherVaccine = reportOf(shared, "vaccination", "Vaccine A", today);
+    expectOk("someone else reports another vaccine for the same tick", await runAsOwner(apply, [otherVaccine]));
+    events = await given(both);
+    check(
+      "it is one event with both products kept",
+      events.length === 1 && events[0].title === "Vaccine B" && events[0].review?.wasTitle === "Vaccine A" && events[0].review.nowTitle === "Vaccine B",
+      JSON.stringify(events),
+    );
+    check("while two people disagree the vaccine is not counted as given: it is due again", (await careDue()) === base + 2);
+    expectOk("the other report again", await runAsOwner(apply, [otherVaccine]));
+    check("changes neither the event nor the count", (await same(both, events)) && (await careDue()) === base + 2);
+    expectOk(
+      "someone decides that the task's vaccine was given",
+      await runAsOwner(answerSql, [
+        JSON.stringify({ answer: events[0].review.id, kind: "vaccination", title: "Vaccine B", day: today, due: null, until: null }),
+        events[0].id,
+      ]),
+    );
+    check("its reminder is then settled like any vaccination's", (await careDue()) === base + 1);
+    const second = await runAsOwner(
+      `insert into public.sheep_health_records(farm_id,sheep_id,kind,title,recorded_on,next_due_on,plan_review)
+       values($1,$2,'vaccination','Vaccine B',current_date,current_date+2,$3)`,
+      [
+        herd,
+        alone,
+        JSON.stringify({
+          wasDue: null,
+          nowDue: null,
+          wasUntil: null,
+          nowUntil: null,
+          wasKind: "vaccination",
+          wasTitle: "Vaccine B",
+          nowKind: "vaccination",
+          nowTitle: "Vaccine C",
+        }),
+      ],
+    );
+    if (!second.ok) throw new Error(second.error);
+    check("a vaccine due from an event still to be checked and from the one before it counts once", (await careDue()) === base + 1);
+
+    // One tick reported on two days.
+    const treat = await taskOf("treatment", "Care", "2027-01-05");
+    const report = (line, day) => reportOf(line, "treatment", "Care", day, "2027-01-05");
+    const days = {};
+    for (const [tag, order] of [
+      ["Day-1", ["2026-12-18", "2026-12-19"]],
+      ["Day-2", ["2026-12-19", "2026-12-18"]],
+    ]) {
+      const animal = (await insert(tag, { sex: "female" })).result.id;
+      const line = await lineOn(treat, animal);
+      const [first, later] = order.map((day) => report(line, day));
+      expectOk(`${tag}: a tick reported on ${order[0]}`, await runAsOwner(apply, [first]));
+      expectOk(`${tag}: the same tick reported on ${order[1]} by someone else`, await runAsOwner(apply, [later]));
+      const rows = await given(animal);
+      check(
+        `${tag}: is one event on the day that came first, with both days kept for a person`,
+        rows.length === 1 &&
+          rows[0].day === order[0] &&
+          rows[0].until === "2027-01-05" &&
+          rows[0].review?.wasDay === order[1] &&
+          rows[0].review.nowDay === order[0] &&
+          rows[0].review.wasKind === undefined &&
+          rows[0].review.choices === undefined,
+        JSON.stringify(rows),
+      );
+      expectOk(`${tag}: both reports again`, await runAsOwner(apply, [{ ...later, health_record_id: randomUUID() }]));
+      expectOk(`${tag}: in either order`, await runAsOwner(apply, [{ ...first, health_record_id: randomUUID() }]));
+      check(`${tag}: add no side and no dose`, await same(animal, rows));
+      days[tag] = { animal, line, rows };
+    }
+    const chosen = days["Day-1"];
+    expectOk(
+      "someone who sees both days chooses the other one",
+      await runAsOwner(answerSql, [
+        JSON.stringify({ answer: chosen.rows[0].review.id, kind: "treatment", title: "Care", day: "2026-12-19", due: null, until: "2027-01-05" }),
+        chosen.rows[0].id,
+      ]),
+    );
+    const decided = await given(chosen.animal);
+    check("the event has that day and nothing left to check", decided.length === 1 && decided[0].day === "2026-12-19" && decided[0].review === null);
+    for (const day of ["2026-12-18", "2026-12-19"]) {
+      expectOk(`the report of ${day} arrives once more`, await runAsOwner(apply, [report(chosen.line, day)]));
+    }
+    check("neither day asks again once someone has chosen", await same(chosen.animal, decided));
+    const sameDay = (await insert("Day-3", { sex: "female" })).result.id;
+    const together = await lineOn(treat, sameDay);
+    expectOk("two people report a tick on the same day", await runAsOwner(apply, [report(together, "2026-12-18")]));
+    expectOk("the second of them", await runAsOwner(apply, [report(together, "2026-12-18")]));
+    const one = await given(sameDay);
+    check("which is one event with nothing to check", one.length === 1 && one[0].day === "2026-12-18" && one[0].review === null, JSON.stringify(one));
+  }
   await safety.close();
 }
 
@@ -2478,6 +2635,84 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   check(
     "the question it left open takes a whole answer, its day included",
     whole.review === null && whole.day === "2026-12-14" && whole.until === "2027-01-05" && whole.title === "Care",
+  );
+  await old.close();
+}
+// A project where 0017 already wrote an event with the product its task
+// planned, and weighed reports without a day.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0018_"));
+  const old = await createDatabase(migrationFiles.slice(0, step), projectDefaults.current);
+  const asOwner = async (sql, values = []) => {
+    const outcome = await asUser(old, userA, () => old.query(sql, values));
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.result.rows;
+  };
+  const today = (await old.query("select current_date::text as day")).rows[0].day;
+  const [{ id: farm }] = await asOwner("insert into public.farms(name) values ('Planned') returning id");
+  const [{ id: registration }] = await asOwner(
+    "insert into public.push_tokens(user_id,farm_id,device_id,token,platform) values($1,$2,'fixture','sample','android') returning id",
+    [userA, farm],
+  );
+  const careDue = async () => {
+    const result = await asRole(old, "service_role", null, () => old.query("select care from public.daily_reminders() where registration=$1", [registration]));
+    if (!result.ok) throw new Error(result.error);
+    return Number(result.result.rows[0]?.care ?? 0);
+  };
+  const applySql = "select public.apply_task_check($1::jsonb)";
+  const ticked = async (tag, plannedKind, plannedTitle, reported) => {
+    const [animal] = await asOwner("insert into public.sheep(farm_id,tag_number,sex) values ($1,$2,'female') returning id", [farm, tag]);
+    const [task] = await asOwner(
+      "insert into public.farm_tasks(farm_id,title,kind,due_on,health_kind,health_title) values ($1,'Round','health',current_date,$2,$3) returning id",
+      [farm, plannedKind, plannedTitle],
+    );
+    const [item] = await asOwner("insert into public.farm_task_animals(task_id,sheep_id,farm_id) values($1,$2,$3) returning *", [task.id, animal.id, farm]);
+    const request = (day) => ({
+      ...item,
+      done_at: new Date().toISOString(),
+      health_record_id: randomUUID(),
+      observed_plan: { due: null, until: null },
+      event: { ...reported, recorded_on: day, next_due_on: null, withdrawal_until: null },
+    });
+    const first = request(today);
+    await asOwner(applySql, [first]);
+    return { animal: animal.id, id: first.health_record_id, request };
+  };
+  const stored = async (id) =>
+    (
+      await old.query(
+        "select title, recorded_on::text as day, plan_review::jsonb as review, updated_at::text as moment from public.sheep_health_records where id=$1",
+        [id],
+      )
+    ).rows[0];
+  // Vaccine B is due tomorrow. The task plans B, and the only report says A.
+  const planned = await ticked("U-1", "vaccination", "Vaccine B", { kind: "vaccination", title: "Vaccine A" });
+  await asOwner(
+    "insert into public.sheep_health_records(farm_id,sheep_id,kind,title,recorded_on,next_due_on) values($1,$2,'vaccination','Vaccine B',current_date-200,current_date+1)",
+    [farm, planned.animal],
+  );
+  const plain = await ticked("U-2", "treatment", "Care", { kind: "treatment", title: "Care" });
+  const before = [await stored(planned.id), await stored(plain.id)];
+  check(
+    "the populated project holds an event under the product its task planned, which hides the vaccine that is due",
+    before[0].title === "Vaccine B" && before[0].review?.wasTitle === "Vaccine A" && before[1].review === null && (await careDue()) === 0,
+    JSON.stringify(before),
+  );
+  await old.exec(readFileSync(migrationFiles[step], "utf8"));
+  check("the upgrade rewrites no event", JSON.stringify([await stored(planned.id), await stored(plain.id)]) === JSON.stringify(before));
+  check("and the vaccine is due again while that care is still to be checked", (await careDue()) === 1);
+  await asOwner(applySql, [plain.request(today)]);
+  check(
+    "a report weighed before the upgrade, without its day, is not asked about on the same day",
+    JSON.stringify(await stored(plain.id)) === JSON.stringify(before[1]),
+  );
+  const yesterday = (await old.query("select (current_date-1)::text as day")).rows[0].day;
+  await asOwner(applySql, [plain.request(yesterday)]);
+  const asked = await stored(plain.id);
+  check(
+    "a report of another day is kept beside it from now on",
+    asked.day === today && asked.review?.wasDay === yesterday && asked.review.nowDay === today,
+    JSON.stringify(asked),
   );
   await old.close();
 }
