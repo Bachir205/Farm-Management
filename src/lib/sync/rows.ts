@@ -117,6 +117,19 @@ type PhoneRow = ServerRow & {
   local_changes: string | null;
 };
 
+// When a checklist response was lost, the pull may be the first evidence
+// of a longer withdrawal or of a retired provisional dose. The checklist
+// itself must still wait for the RPC receipt. Compare only this exact event
+// to the sent values so a later, unsent note remains a local change.
+async function careInFlight(tx: DatabaseCalls, row: ServerRow) {
+  const link = await tx.first<{ item_id: string }>("select item_id from task_checks where health_id=? and farm_id=?", [row.id, row.farm_id]);
+  if (!link) return null;
+  const check = (await attempted(tx, "farm_task_animals", [link.item_id]))?.check;
+  const event = check?.event;
+  if (!event || event.id !== row.id || event.farm_id !== row.farm_id || event.sheep_id !== row.sheep_id) return null;
+  return event;
+}
+
 // Gives the phone's row what the server says, and keeps what the phone has
 // changed and the server has not taken yet. True when the phone's row changed.
 //
@@ -183,6 +196,10 @@ export async function takeServerRow(
     return false;
   await acknowledge(transaction, tableName, key);
   const stillChanged: LocalChanges = {};
+  const provisional =
+    !sent && source === "pull" && tableName === "sheep_health_records" && (serverRow.plan_review || serverRow.deleted_at)
+      ? await careInFlight(transaction, serverRow)
+      : null;
   // A pull can succeed immediately after an ambiguous write failure. Do not
   // silently rebase a removal onto a new membership or an old edit onto a
   // confirmed correction made on a different device.
@@ -201,7 +218,8 @@ export async function takeServerRow(
       // The checklist transaction can lengthen the withdrawal period and
       // add a review. A newer local revision (e.g. a note typed during the
       // request) does not mean the user changed every field of this event.
-      if (sent && tableName === "sheep_health_records" && has(sent.values, column) && phoneRow[column] === sent.values[column]) continue;
+      const recorded = sent?.values ?? provisional;
+      if (recorded && tableName === "sheep_health_records" && has(recorded, column) && phoneRow[column] === recorded[column]) continue;
       if (newMembership && column === "deleted_at" && phoneRow[column] === flight.values[column]) continue;
       if (protectProposal && (!has(before, column) || before[column] !== serverRow[column])) overwritten = true;
       if (

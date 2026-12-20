@@ -9,6 +9,8 @@ import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { createDatabase, listMigrationFiles, projectDefaults, userA, userB } from "../../../supabase/tests/server-database.mjs";
 import { readHealth } from "../../features/sheep/health-records.ts";
+import { readSheepProfile, putBackInFlock, recordLeaving as recordExit } from "../../features/sheep/sheep-records.ts";
+import { reviewConflict } from "./conflicts.ts";
 import { readTaskEntry, tickAnimals, untickAnimal } from "../../features/tasks/task-records.ts";
 import { createLocalDatabase } from "../db/local-database.ts";
 import { migrate, readSchemaVersion } from "../db/migrate.ts";
@@ -57,7 +59,7 @@ const day = "2026-12-15";
 const files = listMigrationFiles();
 const audit = readFileSync("supabase/tests/stabilization-preflight.sql", "utf8");
 
-async function interrupted(t, acknowledged, otherFirst, single = false, changed = false) {
+async function interrupted(t, acknowledged, otherFirst, single = false, changed = false, pullReceipt = false) {
   const server = await createDatabase(files.slice(0, 11), projectDefaults.current);
   t.after(() => server.close());
   const farm = await createFarm(server, userA, "Upgrade");
@@ -118,7 +120,10 @@ async function interrupted(t, acknowledged, otherFirst, single = false, changed 
   for (const migration of files.slice(11, 13)) await server.exec(readFileSync(migration, "utf8"));
   for (const p of [a, b]) {
     const { driver, connection } = openNodeDatabase(p.file);
-    t.after(() => connection.close());
+    t.after(() => {
+      if (connection.isOpen) connection.close();
+    });
+    p.connection = connection;
     p.db = createLocalDatabase(driver);
     await migrate(p.db, localSchema.slice(0, 11));
     assert.equal(await readSchemaVersion(p.db), 11);
@@ -158,6 +163,7 @@ async function interrupted(t, acknowledged, otherFirst, single = false, changed 
     // may resurrect a retired provisional entry.
     assert.deepEqual(await syncAccount(b.db, b.api, b.user), { ok: true });
     let accepted = false;
+    const failedReply = pullReceipt ? { ok: false, error: "unknown" } : offline;
     const lost = await syncAccount(
       a.db,
       {
@@ -167,13 +173,24 @@ async function interrupted(t, acknowledged, otherFirst, single = false, changed 
           if (!request.check) return answer;
           assert.ok(answer.ok, JSON.stringify(answer));
           accepted = true;
-          return offline;
+          return failedReply;
         },
       },
       a.user,
     );
     assert.equal(accepted, true);
-    assert.deepEqual(lost, offline);
+    assert.deepEqual(lost, failedReply);
+    if (pullReceipt) {
+      assert.deepEqual((await readHealth(a.db, farm, sheep)).map((event) => event.id).sort(), [independent, b.generated].sort());
+      assert.ok((await countWaiting(a.db, a.user)).waiting > 0);
+    }
+    // Do not depend on a still-live request object in the process.
+    a.connection.close();
+    const restarted = openNodeDatabase(a.file);
+    t.after(() => restarted.connection.close());
+    a.db = createLocalDatabase(restarted.driver);
+    await migrate(a.db, localSchema);
+    assert.ok((await countWaiting(a.db, a.user)).waiting > 0);
   }
   await sync();
   if (changed) {
@@ -185,6 +202,7 @@ async function interrupted(t, acknowledged, otherFirst, single = false, changed 
     return;
   }
   await verify(true);
+  assert.equal((await readTaskEntry(a.db, farm, task)).list[0].healthRecordId, ordered[0].generated);
   assert.ok((await untickAnimal(b.db, farm, item)).ok);
   await sync();
   await verify(false);
@@ -198,6 +216,10 @@ for (const ack of [false, true]) {
   }
 }
 test("v9 interrupted last item: server derives completion despite the old pending summary", (t) => interrupted(t, false, true, true));
+for (const ack of [false, true]) {
+  test(`v9 interrupted vaccination: a pull follows the lost reconciliation response, old receipt: ${ack}`, (t) =>
+    interrupted(t, ack, true, false, false, true));
+}
 
 test("preflight reports an active tick whose exact event was deleted and never repairs it", async (t) => {
   const server = await createDatabase(files.slice(0, 13), projectDefaults.current);
@@ -217,6 +239,8 @@ test("preflight reports an active tick whose exact event was deleted and never r
     ).rows;
   const before = await snapshot();
   for (let i = 0; i < 2; i++) assert.deepEqual((await server.query(audit)).rows, [{ issue: "deleted_check_event", farm_id: farm, record_id: item }]);
+  assert.deepEqual(await snapshot(), before);
+  await assert.rejects(server.exec(readFileSync(files[13], "utf8")), /deleted_check_event/);
   assert.deepEqual(await snapshot(), before);
 });
 test("v9 conflicting history: do not retire a dose edited on the server", (t) => interrupted(t, false, true, false, true));
@@ -252,5 +276,55 @@ test("v9 pending sale price with no decision id: preserve the proposal on upgrad
     } finally {
       connection.close();
     }
+  }
+});
+
+test("restart with a pending price, then restart after a replacement: preserve the original decision and proposal", async (t) => {
+  const server = await createDatabase(files, projectDefaults.current);
+  t.after(() => server.close());
+  const farm = await createFarm(server, userA, "Owner's sales");
+  const sheep = await addSheep(server, userA, farm, { tag_number: "70", status: "sold", sale_date: day });
+  const api = { sendChange: changesFor(server, userA), fetchPage: pagesFor(server, userA) };
+  const sync = async (db) => assert.deepEqual(await syncAccount(db, api, userA), { ok: true });
+  const aFile = path.join(folder, randomUUID() + ".db");
+  const open = async (file) => {
+    const { driver, connection } = openNodeDatabase(file);
+    t.after(() => {
+      if (connection.isOpen) connection.close();
+    });
+    const db = createLocalDatabase(driver);
+    await migrate(db, localSchema);
+    return { db, connection };
+  };
+  const a = await open(aFile);
+  const b = await open(":memory:");
+  await sync(a.db);
+  await sync(b.db);
+  const original = (await readSheepProfile(a.db, farm, sheep)).saleId;
+  assert.ok(original);
+  assert.ok((await recordExit(a.db, farm, sheep, { kind: "sold", day, salePrice: 45000, expectedSaleId: original })).ok);
+  a.connection.close();
+  assert.ok((await putBackInFlock(b.db, farm, sheep, { clearSalePrice: true })).ok);
+  await sync(b.db);
+  assert.ok((await recordExit(b.db, farm, sheep, { kind: "sold", day })).ok);
+  await sync(b.db);
+  const replacement = (await serverRows(server, "sheep"))[0].sale_id;
+  assert.ok(replacement && replacement !== original);
+  for (const restart of [0, 1]) {
+    const device = await open(aFile);
+    const waiting = await countWaiting(device.db, userA);
+    assert.deepEqual(waiting, restart === 0 ? { waiting: 1, refused: 0 } : { waiting: 0, refused: 1 });
+    for (const db of [device.db, b.db, device.db, b.db]) await sync(db);
+    assert.deepEqual(await serverRows(server, "sheep_prices"), []);
+    for (const db of [device.db, b.db]) {
+      const visible = await readSheepProfile(db, farm, sheep);
+      assert.deepEqual([visible.saleId, visible.salePrice], [replacement, null]);
+    }
+    const proposal = await reviewConflict(device.db, farm, true);
+    assert.deepEqual([proposal.amount, proposal.currentSale, proposal.saleChanged], [45000, replacement, 1]);
+    assert.deepEqual(await device.db.first("select sale_id,sale_price from sheep_prices where sheep_id=?", [sheep]), { sale_id: original, sale_price: 45000 });
+    assert.deepEqual(await countWaiting(device.db, userA), { waiting: 0, refused: 1 });
+    assert.deepEqual(await countWaiting(b.db, userA), { waiting: 0, refused: 0 });
+    device.connection.close();
   }
 });

@@ -1088,6 +1088,13 @@ for (const [label, oldLimit, newLimit, oldDue, newDue] of [
         return request.check ? { ok: false, error: "unknown" } : response;
       });
       assert.deepEqual(missing, { ok: false, error: "unknown" });
+      // The pull succeeded. Even before the RPC receipt is retried, this
+      // phone has received the restriction; do not present a clear animal.
+      const observed = await readHealthEntry(b.db, farm, id);
+      assert.equal(observed.review?.nowUntil, long);
+      assert.equal(observed.withdrawalUntil, long);
+      assert.deepEqual((await readHealthFlags(b.db, farm, "2026-12-24"))[ewe], { kind: "withdrawal", until: long });
+      assert.ok((await b.waiting()).waiting > 0);
     }
     await converge("sheep_health_records", "farm_tasks", "farm_task_animals");
     const events = await rows("sheep_health_records");
@@ -1382,3 +1389,40 @@ for (const [together, purchase] of [
     await converge("sheep", "sheep_prices");
   });
 }
+
+test("an ambiguous treatment receipt shows the longer date immediately and preserves a later note", async () => {
+  const { a, b, farm, ewe, items, task, rows, converge } = await fixture({ checklist: true });
+  await correctTask(a.db, farm, task, treatment(short, long));
+  await converge("farm_tasks");
+  await correctTask(a.db, farm, task, treatment(long, short));
+  await a.connect();
+  await b.tick([items[0]]);
+  const id = (await b.entry()).list[0].healthRecordId;
+  const result = await b.sync(async (request) => {
+    const response = await b.send(request);
+    if (!request.check) return response;
+    assert.ok(response.ok);
+    const event = await readHealthEntry(b.db, farm, id);
+    assert.ok((await correctHealth(b.db, farm, id, { ...event, notes: "Batch 21" })).ok);
+    return { ok: false, error: "unknown" };
+  });
+  assert.deepEqual(result, { ok: false, error: "unknown" });
+  const observed = await readHealthEntry(b.db, farm, id);
+  assert.equal(observed.withdrawalUntil, long);
+  assert.equal(observed.nextDueOn, short);
+  assert.equal(observed.review?.nowUntil, long);
+  assert.equal(observed.notes, "Batch 21");
+  assert.deepEqual((await readHealthFlags(b.db, farm, "2026-12-24"))[ewe], { kind: "withdrawal", until: long });
+  assert.equal((await b.entry()).list[0].reviewDates, true);
+  // Retrying the atomic check releases the note for an ordinary edit on
+  // the following pass. Its receipt is not a receipt for that later edit.
+  await b.connect();
+  assert.deepEqual(await b.waiting(), { waiting: 1, refused: 0 });
+  assert.equal((await readHealthEntry(b.db, farm, id)).notes, "Batch 21");
+  await converge("sheep_health_records", "farm_task_animals");
+  const [saved] = await rows("sheep_health_records");
+  assert.equal(saved.notes, "Batch 21");
+  assert.equal(saved.withdrawal_until, long);
+  assert.equal(saved.next_due_on, short);
+  assert.ok(saved.plan_review);
+});

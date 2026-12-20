@@ -351,11 +351,16 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         const previous = await attempted(transaction, tableName, key);
         const changed = coupledColumns(tableName, Object.keys(readChanges(row.local_changes, table)));
         const fields = isMadeHere(table, row) ? table.creatable : changed;
-        if (!previous && fields.length && (row.updated_at !== null || table.creatable.length)) {
+        // Retry the very same tick even if a pull already delivered the
+        // retired dose or the server changed the dates for safety.
+        const retry = previous?.revision === row.local_revision ? previous.check : undefined;
+        const check = tableName === "farm_task_animals" ? (retry ?? (await checkFor(transaction, row))) : null;
+        if ((!previous || (check && !retry)) && fields.length && (row.updated_at !== null || table.creatable.length)) {
           await remember(transaction, tableName, key, String(row.farm_id ?? row.id), {
             revision: row.local_revision,
             version: row.updated_at === null ? null : String(row.updated_at),
             values: pick(row, fields),
+            ...(check ? { check } : {}),
           });
         }
         const blockedSale =
@@ -388,7 +393,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           blockedSale,
           wrongSale,
           derivedCompletion,
-          check: tableName === "farm_task_animals" ? await checkFor(transaction, row) : null,
+          check,
         };
       });
       if (!next) return stopped;
