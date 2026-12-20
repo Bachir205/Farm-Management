@@ -2,9 +2,8 @@
 // under the account's actual Postgres role in the server fixture.
 import assert from "node:assert/strict";
 import { randomUUID as uuid } from "node:crypto";
-import { before, after, test } from "node:test";
+import { before, beforeEach, after, test } from "node:test";
 
-import { userA, userB } from "../../../supabase/tests/server-database.mjs";
 import { createSheep, correctSheep, readFlock, readSheepProfile, recordLeaving, putBackInFlock, undoSheepChange } from "../../features/sheep/sheep-records.ts";
 import {
   readHealthFlags,
@@ -39,8 +38,17 @@ import {
 const day = "2026-12-15";
 const clear = { waiting: 0, refused: 0 };
 let server;
+let userA;
+let userB;
 before(async () => {
   server = await newServer();
+});
+// Do not make later phones download every earlier test's farms. Accounts
+// are independent across cases, not across the two devices in a case.
+beforeEach(async () => {
+  userA = uuid();
+  userB = uuid();
+  await server.query("insert into auth.users(id) values ($1), ($2)", [userA, userB]);
 });
 after(async () => {
   await server.close();
@@ -1143,3 +1151,234 @@ test("a note while the care receipt is in flight cannot clear the safety review"
   assert.equal(saved.withdrawal_until, long);
   assert.ok(saved.plan_review);
 });
+
+for (const replacementDay of ["2026-12-19", "2026-12-12"]) {
+  test(`price belongs to the sale the owner saw, replacement on ${replacementDay}`, async () => {
+    const { a, b, farm, ewe, rows, converge } = await fixture({ bothOwners: true });
+    const sale = { kind: "sold", day: "2026-12-12" };
+    assert.ok((await recordLeaving(b.db, farm, ewe, sale)).ok);
+    await converge("sheep", "sheep_prices");
+    const current = async () => (await rows("sheep")).find((s) => s.id === ewe);
+    const original = await current();
+    assert.ok((await recordLeaving(a.db, farm, ewe, { ...sale, salePrice: 45000 })).ok);
+    assert.equal((await readSheepProfile(a.db, farm, ewe)).salePrice, 45000);
+    assert.ok((await putBackInFlock(b.db, farm, ewe, { clearSalePrice: true })).ok);
+    await b.connect();
+    assert.equal((await current()).status, "alive");
+    assert.ok((await recordLeaving(b.db, farm, ewe, { kind: "sold", day: replacementDay })).ok);
+    await b.connect();
+    for (const p of [a, b, a, b]) await p.connect();
+    assert.equal((await rows("sheep_prices")).find((r) => !r.deleted_at)?.sale_price ?? null, null);
+    assert.equal((await current()).sale_date, replacementDay);
+    assert.ok(original.sale_id);
+    assert.notEqual((await current()).sale_id, original.sale_id);
+    for (const p of [a, b]) {
+      const profile = await readSheepProfile(p.db, farm, ewe);
+      assert.equal(profile.salePrice, null);
+      assert.equal(profile.leftOn, replacementDay);
+    }
+    assert.deepEqual(await b.waiting(), clear);
+    assert.deepEqual(await a.waiting(), { waiting: 0, refused: 1 });
+    const [pending] = await a.db.all("select * from sheep_prices where sheep_id=?", [ewe]);
+    assert.equal(pending.sale_price, 45000);
+    assert.equal(JSON.parse(pending.local_error).code, "saleChanged");
+  });
+}
+test("sale price sent after an in-flight return and resale is a proposal only", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture({ bothOwners: true });
+  const sale = { kind: "sold", day };
+  await recordLeaving(b.db, farm, ewe, sale);
+  await converge("sheep");
+  await recordLeaving(a.db, farm, ewe, { ...sale, salePrice: 45000 });
+  let replaced = false;
+  await a.sync(async (request) => {
+    if (request.table === "sheep_prices" && !replaced) {
+      await putBackInFlock(b.db, farm, ewe, { clearSalePrice: true });
+      await recordLeaving(b.db, farm, ewe, sale);
+      await b.connect();
+      replaced = true;
+    }
+    return a.send(request);
+  });
+  assert.ok(replaced);
+  await a.connect();
+  assert.deepEqual(await rows("sheep_prices"), []);
+  assert.deepEqual(await a.waiting(), { waiting: 0, refused: 1 });
+});
+
+test("stale sale clear must not clear the same amount on a later sale", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture({ bothOwners: true });
+  const sale = { kind: "sold", day, salePrice: 45000 };
+  await recordLeaving(a.db, farm, ewe, sale);
+  await converge("sheep", "sheep_prices");
+  await recordLeaving(a.db, farm, ewe, { ...sale, salePrice: null });
+  await putBackInFlock(b.db, farm, ewe, { clearSalePrice: true });
+  await b.connect();
+  await recordLeaving(b.db, farm, ewe, sale);
+  await b.connect();
+  for (const p of [a, b, a, b]) await p.connect();
+  const [sold] = await rows("sheep_prices");
+  assert.equal(sold.sale_price, 45000);
+  assert.equal(sold.deleted_at, null);
+  assert.equal((await readSheepProfile(a.db, farm, ewe)).salePrice, 45000);
+  assert.deepEqual(await a.waiting(), { waiting: 0, refused: 1 });
+  const { reviewConflict, restoreConflict } = await import("./conflicts.ts");
+  const conflict = await reviewConflict(a.db, farm, true);
+  assert.equal(conflict.amount, null);
+  assert.equal(conflict.serverAmount, 45000);
+  assert.equal(conflict.saleChanged, 1);
+  assert.ok(await restoreConflict(a.db, farm, conflict));
+  await converge("sheep_prices");
+  await recordLeaving(a.db, farm, ewe, { ...sale, salePrice: null });
+  await converge("sheep_prices");
+  assert.equal((await rows("sheep_prices"))[0].sale_price, null);
+});
+
+test("a stale sale form must not rebind the amount after a same-day replacement", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture({ bothOwners: true });
+  const sale = { kind: "sold", day };
+  await recordLeaving(b.db, farm, ewe, sale);
+  await converge("sheep");
+  const opened = await readSheepProfile(a.db, farm, ewe);
+  await putBackInFlock(b.db, farm, ewe, { clearSalePrice: true });
+  await b.connect();
+  await recordLeaving(b.db, farm, ewe, sale);
+  await converge("sheep");
+  const outcome = await recordLeaving(a.db, farm, ewe, { ...sale, salePrice: 45000, expectedSaleId: opened.saleId ?? null });
+  assert.deepEqual(outcome, { ok: false, error: "saleChanged" });
+  assert.deepEqual(await a.waiting(), clear);
+  assert.deepEqual(await rows("sheep_prices"), []);
+});
+
+test("lost sale-price receipt then a same-day replacement: never revive an archived amount", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture({ bothOwners: true });
+  const sale = { kind: "sold", day };
+  await recordLeaving(a.db, farm, ewe, sale);
+  await converge("sheep");
+  await recordLeaving(a.db, farm, ewe, { ...sale, salePrice: 45000 });
+  await loseReply(a, "sheep_prices");
+  await b.connect();
+  await putBackInFlock(b.db, farm, ewe, { clearSalePrice: true });
+  await b.connect();
+  await recordLeaving(b.db, farm, ewe, sale);
+  await b.connect();
+  for (const p of [a, b, a, b]) await p.connect();
+  assert.equal((await rows("sheep_prices")).filter((r) => r.sale_price !== null && !r.deleted_at).length, 0);
+  assert.equal((await readSheepProfile(a.db, farm, ewe)).salePrice, null);
+  assert.equal((await readSheepProfile(b.db, farm, ewe)).salePrice, null);
+  assert.deepEqual(await a.waiting(), { waiting: 0, refused: 1 });
+});
+
+test("an unrelated animal correction is not a new sale; legitimate prices and clears survive", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture({ bothOwners: true });
+  const sale = { kind: "sold", day };
+  await recordLeaving(b.db, farm, ewe, sale);
+  await converge("sheep");
+  const id = (await readSheepProfile(a.db, farm, ewe)).saleId;
+  await recordLeaving(a.db, farm, ewe, { ...sale, salePrice: 45000 });
+  await correctSheep(b.db, farm, ewe, { sex: "female", tag: "01", name: "Marie", purchasePrice: 35000 });
+  await b.connect();
+  await converge("sheep", "sheep_prices");
+  const [p] = await rows("sheep_prices");
+  assert.deepEqual([p.purchase_price, p.sale_price], [35000, 45000]);
+  assert.ok(id);
+  assert.equal(p.sale_id, id);
+  await recordLeaving(a.db, farm, ewe, { ...sale, salePrice: null });
+  await loseReply(a, "sheep_prices");
+  await converge("sheep", "sheep_prices");
+  assert.deepEqual(
+    (await rows("sheep_prices")).map((x) => [x.purchase_price, x.sale_price]),
+    [[35000, null]],
+  );
+});
+
+test("resolving a replaced sale keeps the owner's independent pending purchase edit", async () => {
+  const { a, b, ewe, farm, converge, rows } = await fixture({ bothOwners: true });
+  const sale = { kind: "sold", day };
+  await recordLeaving(b.db, farm, ewe, sale);
+  await converge("sheep");
+  await recordLeaving(a.db, farm, ewe, { ...sale, salePrice: 45000 });
+  await correctSheep(a.db, farm, ewe, { tag: "01", sex: "female", purchasePrice: 35000 });
+  await putBackInFlock(b.db, farm, ewe, { clearSalePrice: true });
+  await b.connect();
+  await recordLeaving(b.db, farm, ewe, sale);
+  await b.connect();
+  await a.connect();
+  const { reviewConflict, restoreConflict } = await import("./conflicts.ts");
+  const conflict = await reviewConflict(a.db, farm, true);
+  assert.equal(conflict.amount, 45000);
+  assert.ok(await restoreConflict(a.db, farm, conflict));
+  await converge("sheep", "sheep_prices");
+  assert.deepEqual(
+    (await rows("sheep_prices")).map((p) => [p.purchase_price, p.sale_price]),
+    [[35000, null]],
+  );
+});
+
+test("a replaced, priced sale keeps the farm price and the owner's separate proposal until review", async () => {
+  const { a, b, ewe, farm, converge, rows } = await fixture({ bothOwners: true });
+  const sale = { kind: "sold", day };
+  await recordLeaving(b.db, farm, ewe, sale);
+  await converge("sheep");
+  const firstDecision = (await readSheepProfile(a.db, farm, ewe)).saleId;
+  await recordLeaving(a.db, farm, ewe, { ...sale, salePrice: 45000 });
+  await putBackInFlock(b.db, farm, ewe, { clearSalePrice: true });
+  await recordLeaving(b.db, farm, ewe, { ...sale, salePrice: 62000 });
+  for (const p of [b, a, b, a]) await p.connect();
+  const { reviewConflict, restoreConflict } = await import("./conflicts.ts");
+  const conflict = await reviewConflict(a.db, farm, true);
+  assert.deepEqual([conflict?.amount, conflict?.serverAmount, conflict?.saleChanged], [45000, 62000, 1]);
+  assert.equal(await reviewConflict(a.db, farm, false), null);
+  assert.deepEqual(await a.waiting(), { waiting: 0, refused: 1 });
+  assert.deepEqual(await b.waiting(), clear);
+  const [price] = await rows("sheep_prices");
+  assert.equal(price.sale_price, 62000);
+  assert.notEqual(price.sale_id, firstDecision);
+  for (const p of [a, b]) {
+    const current = await readSheepProfile(p.db, farm, ewe);
+    assert.deepEqual([current.saleId, current.salePrice], [price.sale_id, 62000]);
+  }
+  // A return is not approval to discard a disputed proposal.
+  assert.deepEqual(await putBackInFlock(a.db, farm, ewe, { clearSalePrice: true }), { ok: false, error: "saleChanged" });
+  assert.deepEqual(await reviewConflict(a.db, farm, true), conflict);
+  assert.ok((await correctSheep(a.db, farm, ewe, { tag: "01", sex: "female", purchasePrice: 35000 })).ok);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), { waiting: 0, refused: 1 });
+  const updated = await reviewConflict(a.db, farm, true);
+  assert.deepEqual([updated.amount, updated.serverAmount], [45000, 62000]);
+  assert.equal(await restoreConflict(a.db, farm, conflict), false);
+  assert.ok(await restoreConflict(a.db, farm, updated));
+  await converge("sheep", "sheep_prices");
+  assert.equal((await readSheepProfile(a.db, farm, ewe)).salePrice, 62000);
+  assert.equal((await rows("sheep_prices"))[0].purchase_price, 35000);
+});
+
+for (const [together, purchase] of [
+  [false, null],
+  [true, null],
+  [true, 35000],
+]) {
+  test(`a new sale amount can replace an archived price after a return; offline throughout: ${together}, purchase: ${purchase}`, async () => {
+    const { a, b, ewe, farm, converge, rows } = await fixture({ bothOwners: true });
+    const sale = { kind: "sold", day };
+    if (purchase) await correctSheep(a.db, farm, ewe, { tag: "01", sex: "female", purchasePrice: purchase });
+    await recordLeaving(a.db, farm, ewe, { ...sale, salePrice: 45000 });
+    await converge("sheep", "sheep_prices");
+    const firstDecision = (await readSheepProfile(a.db, farm, ewe)).saleId;
+    await putBackInFlock(a.db, farm, ewe, { clearSalePrice: true });
+    if (!together) await a.connect();
+    await recordLeaving(a.db, farm, ewe, { ...sale, salePrice: 62000 });
+    for (const p of [a, b, a, b]) await p.connect();
+    const active = (await rows("sheep_prices")).filter((r) => !r.deleted_at);
+    assert.deepEqual(
+      active.map((row) => [row.sale_price, row.purchase_price]),
+      [[62000, purchase]],
+    );
+    assert.notEqual(active[0].sale_id, firstDecision);
+    for (const p of [a, b]) {
+      const current = await readSheepProfile(p.db, farm, ewe);
+      assert.deepEqual([current.saleId, current.salePrice], [active[0].sale_id, 62000]);
+    }
+    await converge("sheep", "sheep_prices");
+  });
+}

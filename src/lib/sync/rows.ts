@@ -10,7 +10,10 @@ import type { SyncedTable } from "./tables.ts";
 // A row with the columns of the server.
 // The outcome and both dates are one decision, never independent patches.
 export function coupledColumns(table: string, fields: string[]) {
-  const exit = ["status", "sale_date", "death_date"];
+  if (table === "sheep_prices" && (fields.includes("sale_id") || fields.includes("sale_price"))) {
+    return [...new Set([...fields, "sale_price", "sale_id"])];
+  }
+  const exit = ["status", "sale_date", "death_date", "sale_id"];
   return table === "sheep" && fields.some((field) => exit.includes(field)) ? [...new Set([...fields, ...exit])] : fields;
 }
 export type ServerRow = Record<string, SqlValue>;
@@ -139,7 +142,7 @@ export async function takeServerRow(
   table: SyncedTable,
   serverRow: ServerRow,
   sent?: { values: Record<string, SqlValue>; revision: number },
-  source: "pull" | "collision" | "reply" = "pull",
+  source: "pull" | "collision" | "reply" | "saleChanged" = "pull",
 ): Promise<boolean> {
   const key = keyOf(table, serverRow);
   const phoneRow = await transaction.first<PhoneRow>(
@@ -226,6 +229,28 @@ export async function takeServerRow(
       stillChanged[column] = serverRow[column];
     }
   }
+  // Keep a refused sale proposal and its identity together even when the
+  // other sale happens to have the same price. The farm's accepted values
+  // remain in local_changes for the profile and the owner's discard action.
+  const saleProposal =
+    tableName === "sheep_prices" &&
+    !sent &&
+    (has(before, "sale_price") || has(before, "sale_id") || (first && (phoneRow.sale_price !== null || phoneRow.sale_id !== null)));
+  const replaced =
+    saleProposal &&
+    (source === "saleChanged" ||
+      (phoneRow.local_state === "refused" && phoneRow.local_error && JSON.parse(phoneRow.local_error).code === "saleChanged") ||
+      (phoneRow.sale_id !== serverRow.sale_id && serverRow.sale_id !== null && !serverRow.deleted_at && serverRow.sale_id !== before.sale_id) ||
+      !!(await transaction.first("select 1 from sheep where id=? and farm_id=? and sale_id is not ?", [
+        phoneRow.sheep_id,
+        phoneRow.farm_id,
+        phoneRow.sale_id,
+      ])));
+  if (replaced) {
+    stillChanged.sale_id = serverRow.sale_id;
+    stillChanged.sale_price = serverRow.sale_price;
+    stillChanged.deleted_at = serverRow.deleted_at;
+  }
   const waits = Object.keys(stillChanged).length > 0;
   // A change the server has refused stays refused until the user does something about it.
   const amountConflict =
@@ -234,13 +259,14 @@ export async function takeServerRow(
       (column) =>
         (tableName === "feed_purchase_costs" || tableName === "sheep_prices") &&
         column !== "deleted_at" &&
+        column !== "sale_id" &&
         // A companion inserted elsewhere can still have an unspecified
         // amount. But after a lost reply a later clear is indistinguishable
         // from an untouched null on an edited row. Require an owner decision.
         (serverRow[column] !== null || (source !== "collision" && flight && serverRow.created_at !== serverRow.updated_at)) &&
         serverRow[column] !== flight?.values[column],
     );
-  const refused = waits && !sent && (phoneRow.local_state === "refused" || amountConflict || overwritten);
+  const refused = waits && !sent && (phoneRow.local_state === "refused" || amountConflict || overwritten || replaced);
   const others = table.columns.filter((column) => !table.key.includes(column));
 
   await transaction.run(
@@ -249,11 +275,13 @@ export async function takeServerRow(
     [
       ...others.map((column) => (has(stillChanged, column) ? phoneRow[column] : serverRow[column])),
       !waits ? "synced" : refused ? "refused" : "pending",
-      amountConflict || overwritten
-        ? JSON.stringify({ code: "conflict", message: "Another device changed this value." })
-        : refused
-          ? phoneRow.local_error
-          : null,
+      replaced
+        ? JSON.stringify({ code: "saleChanged", message: "Sale changed." })
+        : amountConflict || overwritten
+          ? JSON.stringify({ code: "conflict", message: "Another device changed this value." })
+          : refused
+            ? phoneRow.local_error
+            : null,
       waits ? JSON.stringify(stillChanged) : null,
       ...key,
     ],

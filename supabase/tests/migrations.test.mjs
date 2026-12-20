@@ -44,6 +44,7 @@ const ownSchemas = [apiSchema, privateSchema];
 // Level Security then decides on which rows. A role that is not listed has no
 // access, and a table that is not listed fails: every new table states its access.
 const expectedTableAccess = {
+  "private.sale_decisions": {},
   "private.pedigree_revisions": {},
   "private.withdrawn_sales": {},
   "public.push_tokens": { authenticated: ["delete", "insert", "select", "update"] },
@@ -65,6 +66,9 @@ const expectedTableAccess = {
 const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
 // Roles that may call each function. Nobody calls a trigger function directly.
 const expectedFunctionCallers = {
+  "private.identify_sale()": [],
+  "private.register_sale()": [],
+  "private.check_price_decision()": [],
   "private.keep_checked_care()": [],
   "private.keep_review_dates()": [],
   "private.reconcile_checklist()": [],
@@ -689,12 +693,14 @@ expectError(
 );
 
 // Prices are for the owner of the farm only. The worker (userB) is a member again at this point.
-const priceSql = "insert into public.sheep_prices (sheep_id, farm_id, purchase_price, sale_price) values ($1, $2, $3, $4) returning *";
+const priceSql = `insert into public.sheep_prices (sheep_id, farm_id, purchase_price, sale_price, sale_id)
+  values ($1,$2,$3,$4, (select sale_id from public.sheep where id=$1 and farm_id=$2)) returning *`;
 // What a phone sends: the row again, whether the server already has it or not.
 const pushPriceSql = `
-  insert into public.sheep_prices (sheep_id, farm_id, purchase_price, sale_price)
-  values ($1, $2, $3, $4)
+  insert into public.sheep_prices (sheep_id, farm_id, purchase_price, sale_price, sale_id)
+  values ($1, $2, $3, $4, (select sale_id from public.sheep where id=$1 and farm_id=$2))
   on conflict (sheep_id) do update set
+    sale_id=excluded.sale_id,
     purchase_price = excluded.purchase_price,
     sale_price = excluded.sale_price,
     deleted_at = null
@@ -1716,7 +1722,7 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
       await old.query(
         `select 1 from public.sheep s
     join public.sheep_prices p on p.sheep_id=s.id join public.farm_tasks t on t.farm_id=s.farm_id where s.sire_id=$1
-    and p.purchase_price=30000 and p.sale_price=80000 and t.completed_at is not null`,
+    and p.purchase_price=30000 and p.sale_price=80000 and p.sale_id=s.sale_id and t.completed_at is not null`,
         [animal.id],
       )
     ).rows.length === 1,
@@ -1758,6 +1764,39 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   expectOk("return a sold animal to the flock", await runAsOwner("update public.sheep set sale_date=null,status='alive' where id=$1", [first.id]));
   const amounts = (await runAsOwner("select * from public.sheep_prices where deleted_at is null and sheep_id=$1", [first.id])).result.rows[0];
   check("purchase remains after the sale is withdrawn", Number(amounts?.purchase_price) === 35000 && amounts?.sale_price === null);
+
+  const resold = (await runAsOwner("update public.sheep set status='sold',sale_date='2026-01-01' where id=$1 returning sale_id", [first.id])).result.rows[0];
+  check("a replacement sale on the same day has a new identity", !!resold.sale_id && resold.sale_id !== first.sale_id);
+  expectError(
+    "old sale id cannot post an amount to a replacement",
+    await runAsOwner("update public.sheep_prices set sale_price=45000,sale_id=$2 where sheep_id=$1", [first.id, first.sale_id]),
+    "sale changed",
+  );
+  expectError(
+    "a price without an identifiable sale must be reviewed",
+    await runAsOwner("update public.sheep_prices set sale_price=45000,sale_id=null where sheep_id=$1", [first.id]),
+    "sale changed",
+  );
+  expectOk(
+    "current sale accepts the owner's price",
+    await runAsOwner("update public.sheep_prices set sale_price=45000,sale_id=$2 where sheep_id=$1", [first.id, resold.sale_id]),
+  );
+  expectError(
+    "old sale id cannot clear the price of a later sale",
+    await runAsOwner("update public.sheep_prices set sale_price=null,sale_id=$2 where sheep_id=$1", [first.id, first.sale_id]),
+    "sale changed",
+  );
+  expectError(
+    "a prior decision cannot be reused",
+    await runAsOwner("update public.sheep set sale_id=$2 where id=$1", [first.id, first.sale_id]),
+    "sale_decisions_pkey",
+  );
+  const [keptPrice] = (await runAsOwner("select * from public.sheep_prices where sheep_id=$1", [first.id])).result.rows;
+  check(
+    "stale sale writes preserve both current amounts and id",
+    keptPrice.sale_id === resold.sale_id && Number(keptPrice.purchase_price) === 35000 && Number(keptPrice.sale_price) === 45000,
+  );
+  expectOk("return after the replacement sale", await runAsOwner("update public.sheep set status='alive',sale_date=null where id=$1", [first.id]));
 
   const plan = (
     await runAsOwner(

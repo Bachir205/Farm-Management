@@ -61,6 +61,7 @@ export const syncedTables = {
       "width_cm",
       "purchase_date",
       "sale_date",
+      "sale_id",
       "death_date",
       "photo_path",
       "notes",
@@ -88,6 +89,7 @@ export const syncedTables = {
       "width_cm",
       "purchase_date",
       "sale_date",
+      "sale_id",
       "death_date",
       "photo_path",
       "notes",
@@ -110,6 +112,7 @@ export const syncedTables = {
       "width_cm",
       "purchase_date",
       "sale_date",
+      "sale_id",
       "death_date",
       "photo_path",
       "notes",
@@ -124,11 +127,11 @@ export const syncedTables = {
     changeable: ["measured_on", "weight_kg", "notes", "deleted_at"],
   },
   sheep_prices: {
-    columns: ["sheep_id", "farm_id", "purchase_price", "sale_price", "created_at", "updated_at", "deleted_at"],
+    columns: ["sheep_id", "farm_id", "purchase_price", "sale_price", "sale_id", "created_at", "updated_at", "deleted_at"],
     // One row per animal, under the animal's own id: a price set twice is one row.
     key: ["sheep_id"],
-    creatable: ["sheep_id", "farm_id", "purchase_price", "sale_price", "deleted_at"],
-    changeable: ["purchase_price", "sale_price", "deleted_at"],
+    creatable: ["sheep_id", "farm_id", "purchase_price", "sale_price", "sale_id", "deleted_at"],
+    changeable: ["purchase_price", "sale_price", "sale_id", "deleted_at"],
   },
   feed_items: {
     columns: ["id", "farm_id", "name", "unit", "species", "low_stock_days", "notes", "created_at", "updated_at", "deleted_at"],

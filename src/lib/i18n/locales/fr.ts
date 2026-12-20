@@ -124,6 +124,13 @@ export const fr: Translations = {
     reviewFeed: "Ouvrez Aliments pour voir les saisies en rouge.",
     reviewEntry: "Vérifiez {{entry}}. Touchez pour corriger ou annuler.",
     checkConflict: "Pointage refusé : {{entry}}. Touchez pour vérifier.",
+    saleConflict:
+      "Vente à vérifier pour {{entry}}. Proposition du téléphone : {{phone}}. Prix actuel : {{farm}}. La vente a changé ou n’a pas pu être identifiée. Touchez pour vérifier.",
+    keepProposal: "Garder la proposition",
+    discardProposal: "Abandonner la proposition",
+    clearSaleAmount: "Effacer le prix",
+    confirmSaleRestore:
+      "Abandonner seulement cette proposition ? Notez-la d’abord. Si elle concerne la vente actuelle, rouvrez la fiche de l’animal et saisissez le prix après vérification.",
     amountConflict: "{{entry}} · Téléphone : {{phone}}. Ferme : {{farm}}. Touchez pour vérifier.",
     confirmRestore: "Abandonner cette modification refusée sur ce téléphone ? Notez-la avant si vous voulez la ressaisir.",
     restore: "Version de la ferme",
@@ -542,6 +549,7 @@ export const fr: Translations = {
       price: "Prix de vente",
       pricePlaceholder: "Par exemple 85000",
       priceHint: "En FCFA. Vos employés ne le voient pas.",
+      saleChanged: "La vente doit être vérifiée. Notez vos modifications, vérifiez les éventuels refus sur l’accueil puis rouvrez la fiche de l’animal.",
       noPrice: "Prix non saisi",
       save: "Enregistrer",
       errors: {

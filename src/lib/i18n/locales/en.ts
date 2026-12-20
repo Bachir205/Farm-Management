@@ -123,6 +123,13 @@ export const en = {
     reviewFeed: "Open Feed to review the entries marked in red.",
     reviewEntry: "Review {{entry}}. Tap to correct or undo.",
     checkConflict: "Checklist not accepted: {{entry}}. Tap to review.",
+    saleConflict:
+      "Sale to check for {{entry}}. This phone proposed: {{phone}}. Current price: {{farm}}. The sale changed or could not be identified. Tap to review.",
+    keepProposal: "Keep proposal",
+    discardProposal: "Discard proposal",
+    clearSaleAmount: "Remove the price",
+    confirmSaleRestore:
+      "Discard only this proposal? Keep a note of it first. If it belongs to the current sale, reopen the animal and enter the price after checking the sale.",
     amountConflict: "{{entry}} · This phone: {{phone}}. Farm: {{farm}}. Tap to review.",
     confirmRestore: "Discard this refused change on this phone? Keep a note of it if you want to re-enter it.",
     restore: "Use farm version",
@@ -568,6 +575,7 @@ export const en = {
       price: "Sale price",
       pricePlaceholder: "For example 85000",
       priceHint: "In FCFA. Your workers do not see it.",
+      saleChanged: "The sale needs review. Keep a note of your changes, check any refused changes on Home, then reopen the animal.",
       noPrice: "No price entered",
       save: "Save",
       errors: {

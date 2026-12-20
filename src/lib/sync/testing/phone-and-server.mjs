@@ -106,8 +106,14 @@ export const addWeight = (server, userId, farmId, sheepId, values) =>
   addRowElsewhere(server, userId, "sheep_weight_records", { ...values, farm_id: farmId, sheep_id: sheepId });
 
 // What it cost and was sold for, which only the owner of the farm may write.
-export const setPrices = (server, ownerId, farmId, sheepId, values) =>
-  addRowElsewhere(server, ownerId, "sheep_prices", { ...values, farm_id: farmId, sheep_id: sheepId }, "sheep_id");
+export async function setPrices(server, ownerId, farmId, sheepId, values) {
+  const sale =
+    values.sale_price != null
+      ? (await done(await asUser(server, ownerId, () => server.query("select sale_id from public.sheep where id=$1 and farm_id=$2", [sheepId, farmId]))))
+          .rows[0]
+      : {};
+  return addRowElsewhere(server, ownerId, "sheep_prices", { ...sale, ...values, farm_id: farmId, sheep_id: sheepId }, "sheep_id");
+}
 
 // A kind of feed of the farm, entered by one of its people.
 export const addFeedItem = (server, userId, farmId, values) => addRowElsewhere(server, userId, "feed_items", { unit: "kg", ...values, farm_id: farmId });

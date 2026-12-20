@@ -467,6 +467,7 @@ export type Database = {
           photo_path: string | null
           purchase_date: string | null
           sale_date: string | null
+          sale_id: string | null
           sex: Database["public"]["Enums"]["sheep_sex"]
           sire_id: string | null
           status: Database["public"]["Enums"]["sheep_status"]
@@ -493,6 +494,7 @@ export type Database = {
           photo_path?: string | null
           purchase_date?: string | null
           sale_date?: string | null
+          sale_id: string | null
           sex: Database["public"]["Enums"]["sheep_sex"]
           sire_id?: string | null
           status?: Database["public"]["Enums"]["sheep_status"]
@@ -518,6 +520,7 @@ export type Database = {
           photo_path?: string | null
           purchase_date?: string | null
           sale_date?: string | null
+          sale_id?: string | null
           sex?: Database["public"]["Enums"]["sheep_sex"]
           sire_id?: string | null
           status?: Database["public"]["Enums"]["sheep_status"]
@@ -691,6 +694,7 @@ export type Database = {
           deleted_at: string | null
           farm_id: string
           purchase_price: number | null
+          sale_id: string | null
           sale_price: number | null
           sheep_id: string
           updated_at: string
@@ -701,6 +705,7 @@ export type Database = {
           deleted_at?: string | null
           farm_id: string
           purchase_price?: number | null
+          sale_id?: string | null
           sale_price?: number | null
           sheep_id: string
           updated_at?: string
@@ -710,6 +715,7 @@ export type Database = {
           deleted_at?: string | null
           farm_id?: string
           purchase_price?: number | null
+          sale_id?: string | null
           sale_price?: number | null
           sheep_id?: string
           updated_at?: string

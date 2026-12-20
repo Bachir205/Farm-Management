@@ -44,7 +44,7 @@ type Typed = {
 type Problems = {
   kind?: "kindRequired";
   day?: "dayRequired" | "dayInvalid" | "dayInFuture" | "dayBeforeBirth";
-  form?: "unknown";
+  form?: "unknown" | "saleChanged";
 };
 
 // As many digits as the highest price has.
@@ -86,6 +86,7 @@ function StatusForm({ profile, onDone }: { profile: SheepProfile; onDone: () => 
   // The price of a sale is the owner's: a worker neither sees nor types one.
   const isOwner = farm?.role === "owner";
   const gone = profile.status !== "alive";
+  const [openedSaleId] = useState(profile.saleId ?? null);
 
   const [typed, setTyped] = useState<Typed>(() => ({
     kind: profile.status === "alive" ? null : profile.status,
@@ -140,6 +141,7 @@ function StatusForm({ profile, onDone }: { profile: SheepProfile; onDone: () => 
     inFlight.current = true;
     setSaving(true);
     const result = await leave(profile.id, {
+      expectedSaleId: openedSaleId,
       kind: typed.kind,
       day,
       salePrice: isOwner ? (typed.price === "" ? null : Number(typed.price)) : undefined,
@@ -152,7 +154,7 @@ function StatusForm({ profile, onDone }: { profile: SheepProfile; onDone: () => 
         Keyboard.dismiss();
         setProblems({ day: "dayBeforeBirth" });
       } else {
-        setProblems({ form: "unknown" });
+        setProblems({ form: result.error === "saleChanged" ? "saleChanged" : "unknown" });
       }
       return;
     }
@@ -203,30 +205,30 @@ function StatusForm({ profile, onDone }: { profile: SheepProfile; onDone: () => 
             returnKeyType="done"
           />
         ) : null}
-        {problems.form ? <Banner tone="danger" icon="alert" text={t(`leave.errors.${problems.form}`)} /> : null}
+        {problems.form ? <Banner tone="danger" icon="alert" text={t(problems.form === "saleChanged" ? "leave.saleChanged" : "leave.errors.unknown")} /> : null}
         <View className="pt-1">
           <Button label={t("leave.save")} loading={saving} onPress={() => void save()} />
         </View>
       </AboveKeyboard>
-      {gone ? <PutBack sheepId={profile.id} tag={profile.tag} onDone={onDone} /> : null}
+      {gone ? <PutBack sheepId={profile.id} expectedSaleId={openedSaleId} tag={profile.tag} onDone={onDone} /> : null}
     </FormScrollView>
   );
 }
 
 // For what was recorded by mistake: the animal is alive again, in the flock.
 // At the very end of the screen and never in one press, like deleting.
-function PutBack({ sheepId, tag, onDone }: { sheepId: string; tag: string; onDone: () => void }) {
+function PutBack({ sheepId, tag, expectedSaleId, onDone }: { sheepId: string; tag: string; expectedSaleId: string | null; onDone: () => void }) {
   const { t } = useTranslation("sheep");
   const { putBack } = useSheepWriter();
   const [asking, setAsking] = useState(false);
   const [working, setWorking] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"saleChanged" | "failed" | null>(null);
   const inFlight = useRef(false);
 
   const ask = () => {
     // The question opens at the end of the screen: the keyboard would be over it.
     Keyboard.dismiss();
-    setFailed(false);
+    setFailed(null);
     setAsking(true);
   };
 
@@ -236,7 +238,7 @@ function PutBack({ sheepId, tag, onDone }: { sheepId: string; tag: string; onDon
     }
     inFlight.current = true;
     setWorking(true);
-    const result = await putBack(sheepId);
+    const result = await putBack(sheepId, expectedSaleId);
     if (result.ok) {
       onDone();
       return;
@@ -244,13 +246,13 @@ function PutBack({ sheepId, tag, onDone }: { sheepId: string; tag: string; onDon
     inFlight.current = false;
     setWorking(false);
     setAsking(false);
-    setFailed(true);
+    setFailed(result.error === "saleChanged" ? "saleChanged" : "failed");
   };
 
   if (!asking) {
     return (
       <View className="mt-6 gap-1 border-t border-line-strong pt-4">
-        {failed ? <Banner tone="danger" icon="alert" text={t("leave.putBack.failed")} /> : null}
+        {failed ? <Banner tone="danger" icon="alert" text={t(failed === "saleChanged" ? "leave.saleChanged" : "leave.putBack.failed")} /> : null}
         <Button variant="ghost" label={t("leave.putBack.action")} onPress={ask} />
         <AppText variant="description" color="muted" className="text-center">
           {t("leave.putBack.hint")}

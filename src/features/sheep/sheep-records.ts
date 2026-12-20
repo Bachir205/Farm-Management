@@ -328,7 +328,7 @@ export type NewSheep = SheepEntry & {
 //                 longer in this farm, or the phone has no such animal: they
 //                 signed out, were removed, or the animal left the phone meanwhile
 export type SheepResult =
-  { ok: true } | { ok: false; error: "tagTaken" | "hasOffspring" | "sexFixed" | "sireUnfit" | "damUnfit" | "dayBeforeBirth" | "notHere" };
+  { ok: true } | { ok: false; error: "tagTaken" | "hasOffspring" | "sexFixed" | "sireUnfit" | "damUnfit" | "dayBeforeBirth" | "notHere" | "saleChanged" };
 
 const lengthOf = (text: string) => [...text].length;
 
@@ -702,6 +702,7 @@ export type SheepProfile = {
   leftOn: string | null;
   // What it was sold for, in the farm's money. Only the owner's phone holds it.
   salePrice: number | null;
+  saleId?: string;
   // Its parents, when the phone can name them.
   sire: SheepParent | null;
   dam: SheepParent | null;
@@ -741,11 +742,12 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
         sex: string;
         birth_date: string | null;
         status: string;
+        sale_id: string | null;
         sale_date: string | null;
         death_date: string | null;
       }
   >(
-    `select tag_number, photo_path, name, breed, sex, birth_date, status, sale_date, death_date, ${sectionColumns}, local_state, local_error, updated_at, deleted_at
+    `select tag_number, photo_path, name, breed, sex, birth_date, status, sale_id, sale_date, death_date, ${sectionColumns}, local_state, local_error, updated_at, deleted_at
      from sheep where id = ? and farm_id = ? and (deleted_at is null or local_state = 'refused')`,
     [sheepId, farmId],
   );
@@ -754,8 +756,13 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
   }
   // No row on a worker's phone: the prices are never sent there.
   const price = await database.first<{ purchase_price: number | null; sale_price: number | null }>(
-    "select purchase_price, sale_price from sheep_prices where sheep_id = ? and deleted_at is null",
-    [sheepId],
+    `select purchase_price, case
+       when local_state='refused' and json_extract(local_error,'$.code')='saleChanged'
+         then case when coalesce(json_extract(local_changes,'$.sale_id'),sale_id) is ?
+           and json_extract(local_changes,'$.deleted_at') is null then json_extract(local_changes,'$.sale_price') end
+       when sale_id is ? then sale_price end as sale_price
+      from sheep_prices where sheep_id = ? and farm_id=? and deleted_at is null`,
+    [row.sale_id, row.sale_id, sheepId, farmId],
   );
   // Its weights, in the order of the list of weights turned round (see weight-records.ts): the last one is last.
   const weights = await database.all<{ weight_kg: number; measured_on: string }>(
@@ -776,6 +783,7 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
     birthDay: row.birth_date,
     status: statusOf(row.status),
     leftOn: leftOnOf(row),
+    ...(row.sale_id ? { saleId: row.sale_id } : {}),
     // A price only means something for an animal that was sold.
     salePrice: row.status === "sold" ? (price?.sale_price ?? null) : null,
     sire: await readParent(database, row.sire_id),
@@ -923,8 +931,30 @@ export async function correctSheep(
 // The highest price the form takes, in the farm's money: nine digits.
 export const highestPrice = 999_999_999;
 
+// Make a distinct offline decision even for a return and resale in the
+// same millisecond. SQLite supplies random bytes on all three platforms.
+async function newSaleId(tx: DatabaseCalls): Promise<string> {
+  const row = await tx.first<{ id: string }>(`select lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||substr(hex(randomblob(2)),2)||
+    '-8'||substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6))) as id`);
+  if (!row) throw new Error("Missing sale id");
+  return row.id;
+}
+
+// Neither an ordinary correction nor a return to the flock is permission to
+// throw away a refused price. That decision belongs to the owner's review.
+async function hasSaleProposal(tx: DatabaseCalls, farmId: string, sheepId: string) {
+  if (!(await ownsFarm(tx, farmId))) return false;
+  return !!(await tx.first(
+    `select 1 from sheep_prices where sheep_id=? and farm_id=? and local_state='refused'
+    and json_extract(local_error,'$.code')='saleChanged'`,
+    [sheepId, farmId],
+  ));
+}
+
 // How an animal left the flock, and the day it did.
 export type SheepLeaving = {
+  // Pin a form to its initial decision across background refreshes.
+  expectedSaleId?: string | null;
   kind: "sold" | "dead";
   // In the server's words ("2026-12-14"), see dayFromParts.
   day: string;
@@ -958,31 +988,32 @@ export async function recordLeaving(
   const price = checkedPrice(leaving.salePrice ?? null);
 
   return database.inOneTransaction(async (transaction): Promise<SheepResult> => {
-    const animal = await transaction.first<{ birth_date: string | null }>("select birth_date from sheep where id = ? and farm_id = ? and deleted_at is null", [
-      sheepId,
-      farmId,
-    ]);
-    if (!animal) {
-      return { ok: false, error: "notHere" };
-    }
+    const animal = await transaction.first<{ birth_date: string | null; status: string; sale_date: string | null; sale_id: string | null }>(
+      "select birth_date,status,sale_date,sale_id from sheep where id=? and farm_id=? and deleted_at is null",
+      [sheepId, farmId],
+    );
+    if (!animal) return { ok: false, error: "notHere" };
+    if (leaving.expectedSaleId !== undefined && leaving.expectedSaleId !== animal.sale_id) return { ok: false, error: "saleChanged" };
+    if (await hasSaleProposal(transaction, farmId, sheepId)) return { ok: false, error: "saleChanged" };
     // Days written this way compare as texts.
     if (animal.birth_date !== null && leaving.day < animal.birth_date) {
       return { ok: false, error: "dayBeforeBirth" };
     }
     const sold = leaving.kind === "sold";
+    const decision = !sold ? null : animal.status === "sold" && animal.sale_date === leaving.day ? animal.sale_id : await newSaleId(transaction);
     if (
       !(await changeRowIn(
         transaction,
         "sheep",
         { id: sheepId },
-        { status: leaving.kind, sale_date: sold ? leaving.day : null, death_date: sold ? null : leaving.day },
+        { status: leaving.kind, sale_date: sold ? leaving.day : null, death_date: sold ? null : leaving.day, sale_id: decision },
       ))
     ) {
       return { ok: false, error: "notHere" };
     }
     if (leaving.salePrice !== undefined) {
       // An animal that died was not sold: a price noted for an earlier sale goes.
-      await writePrices(transaction, farmId, sheepId, { sale_price: sold ? price : null }, at);
+      await writePrices(transaction, farmId, sheepId, { sale_price: sold ? price : null, sale_id: decision }, at);
     }
     return { ok: true };
   });
@@ -995,17 +1026,21 @@ export async function putBackInFlock(
   database: LocalDatabase,
   farmId: string,
   sheepId: string,
-  { clearSalePrice, at = new Date().toISOString() }: { clearSalePrice: boolean; at?: string },
+  { clearSalePrice, expectedSaleId, at = new Date().toISOString() }: { clearSalePrice: boolean; expectedSaleId?: string | null; at?: string },
 ): Promise<SheepResult> {
   return database.inOneTransaction(async (transaction): Promise<SheepResult> => {
-    if ((await transaction.first("select 1 as found from sheep where id = ? and farm_id = ? and deleted_at is null", [sheepId, farmId])) === null) {
-      return { ok: false, error: "notHere" };
-    }
-    if (!(await changeRowIn(transaction, "sheep", { id: sheepId }, { status: "alive", sale_date: null, death_date: null }))) {
+    const animal = await transaction.first<{ sale_id: string | null }>("select sale_id from sheep where id = ? and farm_id = ? and deleted_at is null", [
+      sheepId,
+      farmId,
+    ]);
+    if (!animal) return { ok: false, error: "notHere" };
+    if (expectedSaleId !== undefined && animal.sale_id !== expectedSaleId) return { ok: false, error: "saleChanged" };
+    if (await hasSaleProposal(transaction, farmId, sheepId)) return { ok: false, error: "saleChanged" };
+    if (!(await changeRowIn(transaction, "sheep", { id: sheepId }, { status: "alive", sale_date: null, death_date: null, sale_id: null }))) {
       return { ok: false, error: "notHere" };
     }
     if (clearSalePrice) {
-      await writePrices(transaction, farmId, sheepId, { sale_price: null }, at);
+      await writePrices(transaction, farmId, sheepId, { sale_price: null, sale_id: null }, at);
     }
     return { ok: true };
   });
@@ -1018,15 +1053,21 @@ async function writePrices(
   transaction: DatabaseCalls,
   farmId: string,
   sheepId: string,
-  prices: { purchase_price?: number | null; sale_price?: number | null },
+  prices: { purchase_price?: number | null; sale_price?: number | null; sale_id?: string | null },
   at: string,
 ): Promise<void> {
   if (!(await ownsFarm(transaction, farmId))) return;
   const previous = await transaction.first<{ deleted_at: string | null }>("select deleted_at from sheep_prices where sheep_id = ?", [sheepId]);
   if (previous) {
-    const archived = previous.deleted_at !== null ? { sale_price: null, purchase_price: null } : {};
+    const reviewing = await hasSaleProposal(transaction, farmId, sheepId);
+    const archived = previous.deleted_at !== null && !reviewing ? { sale_price: null, purchase_price: null, sale_id: null } : {};
     await changeRowIn(transaction, "sheep_prices", { sheep_id: sheepId }, { ...archived, ...prices, deleted_at: null });
-  } else if (Object.values(prices).some((price) => price != null)) {
+    if (reviewing) {
+      // An independent purchase correction waits with the proposal until
+      // review. It must not requeue an unbound sale amount or clear.
+      await transaction.run(`update sheep_prices set local_state='refused',local_error='{"code":"saleChanged"}' where sheep_id=?`, [sheepId]);
+    }
+  } else if (prices.purchase_price != null || prices.sale_price != null) {
     await addRow(transaction, "sheep_prices", {
       sheep_id: sheepId,
       farm_id: farmId,
@@ -1078,7 +1119,7 @@ export async function undoSheepChange(database: LocalDatabase, sheepId: string):
     if (!animal) return false;
     if (isMadeHere(syncedTables.sheep, animal)) {
       await discardNewFamily(transaction, sheepId);
-    } else if (animal.local_changes && ["status", "sale_date"].some((field) => Object.hasOwn(JSON.parse(animal.local_changes ?? "{}"), field))) {
+    } else if (animal.local_changes && ["status", "sale_date", "sale_id"].some((field) => Object.hasOwn(JSON.parse(animal.local_changes ?? "{}"), field))) {
       // Only the refused sale belongs to the proposed exit, not a purchase.
       const price = await transaction.first<{
         updated_at: string | null;
@@ -1088,7 +1129,12 @@ export async function undoSheepChange(database: LocalDatabase, sheepId: string):
       }>("select * from sheep_prices where sheep_id=? and local_state='refused'", [sheepId]);
       if (price && price.updated_at === null && price.purchase_price === null) await dropChangesIn(transaction, "sheep_prices", { sheep_id: sheepId });
       else if (price)
-        await changeRowIn(transaction, "sheep_prices", { sheep_id: sheepId }, { sale_price: JSON.parse(price.local_changes ?? "{}").sale_price ?? null });
+        await changeRowIn(
+          transaction,
+          "sheep_prices",
+          { sheep_id: sheepId },
+          { sale_price: JSON.parse(price.local_changes ?? "{}").sale_price ?? null, sale_id: JSON.parse(price.local_changes ?? "{}").sale_id ?? null },
+        );
     }
     // On an explicit undo, discard only the capture attached to the
     // disputed path. A pending replacement of an unchanged path stays.

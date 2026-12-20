@@ -220,3 +220,37 @@ test("preflight reports an active tick whose exact event was deleted and never r
   assert.deepEqual(await snapshot(), before);
 });
 test("v9 conflicting history: do not retire a dose edited on the server", (t) => interrupted(t, false, true, false, true));
+
+test("v9 pending sale price with no decision id: preserve the proposal on upgrade and restart", async (t) => {
+  const server = await createDatabase(files.slice(0, 11), projectDefaults.current);
+  t.after(() => server.close());
+  const farm = await createFarm(server, userA, "Legacy prices");
+  const sheep = await addSheep(server, userA, farm, { tag_number: "SN-57", status: "sold", sale_date: day });
+  const api = { sendChange: changesFor(server, userA), fetchPage: pagesFor(server, userA) };
+  const file = path.join(folder, randomUUID() + ".db");
+  const original = openNodeDatabase(file);
+  const device = v9.createLocalDatabase(original.driver);
+  const { recordLeaving } = await import(oldSource("src/features/sheep/sheep-records.ts"));
+  try {
+    await v9.migrate(device, v9.localSchema);
+    assert.deepEqual(await v9.syncAccount(device, api, userA), { ok: true });
+    assert.ok((await recordLeaving(device, farm, sheep, { kind: "sold", day, salePrice: 45000 })).ok);
+  } finally {
+    original.connection.close();
+  }
+  for (const migration of files.slice(11)) await server.exec(readFileSync(migration, "utf8"));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { connection, driver } = openNodeDatabase(file);
+    try {
+      const db = createLocalDatabase(driver);
+      await migrate(db, localSchema);
+      assert.deepEqual(await syncAccount(db, api, userA), { ok: true });
+      assert.deepEqual(await serverRows(server, "sheep_prices"), []);
+      const [proposed] = await db.all("select sale_price,local_state from sheep_prices where sheep_id=?", [sheep]);
+      assert.deepEqual(proposed, { sale_price: 45000, local_state: "refused" });
+      assert.deepEqual(await countWaiting(db, userA), { waiting: 0, refused: 1 });
+    } finally {
+      connection.close();
+    }
+  }
+});

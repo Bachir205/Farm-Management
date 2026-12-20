@@ -90,7 +90,11 @@ export function answerOfFailure(status: number, error: { code?: unknown; message
   if (!aboutTheRow) {
     return { ok: false, error: "unknown" };
   }
-  return { ok: false, refused: { code, message: typeof error?.message === "string" ? error.message : "" } };
+  const message = typeof error?.message === "string" ? error.message : "";
+  if (code === "23514" && (message.startsWith("sale changed:") || message === "sale requires a sold animal")) {
+    return { ok: false, refused: { code: "saleChanged", message } };
+  }
+  return { ok: false, refused: { code, message } };
 }
 
 type WaitingRow = ServerRow & { place: number; local_state: string; local_revision: number; local_changes: string | null };
@@ -185,6 +189,32 @@ async function sendChangedColumns(
       return { refusal: { code: noSuchRow, message: "The server changed no row." } };
     }
     const current = read.serverRow;
+    // A return and resale can arrive in one animal patch. Its trigger has
+    // just archived the preceding price (or cleared only the sale half of a
+    // purchase). The new sale must explicitly reopen that companion. The
+    // CAS and the server's decision check still apply to the second patch.
+    const replacingSale =
+      tableName === "sheep_prices" && changed.includes("sale_price") && row.sale_id != null && original.sale_id != null && row.sale_id !== original.sale_id;
+    if (replacingSale && current.deleted_at && current.sale_id === original.sale_id && current.sale_price === original.sale_price) {
+      values.deleted_at = null;
+    }
+    if (replacingSale && !current.deleted_at && current.sale_id === null && current.sale_price === null) {
+      original.sale_id = null;
+      original.sale_price = null;
+    }
+
+    // A price correction (even a clear) cannot be rebased onto a different
+    // sale. An unchanged base id can be an archived preceding sale while
+    // this same phone records its replacement.
+    if (
+      tableName === "sheep_prices" &&
+      changed.includes("sale_price") &&
+      current.sale_id !== row.sale_id &&
+      current.sale_id !== original.sale_id &&
+      current.sale_id !== null
+    ) {
+      return { refusal: { code: "saleChanged", message: "Sale changed." }, current };
+    }
     const same = (name: string, value: SqlValue) =>
       current[name] === value || (name.endsWith("_at") && typeof value === "string" && Date.parse(String(current[name])) === Date.parse(value));
     // v9 sent the summary too. Once another phone has checked the item,
@@ -207,8 +237,12 @@ async function sendChangedColumns(
     const competingExit =
       tableName === "sheep" &&
       changed.includes("status") &&
-      ["status", "sale_date", "death_date"].some((name) => !same(name, original[name])) &&
-      !(previous && previous.revision !== row.local_revision && ["status", "sale_date", "death_date"].every((name) => same(name, previous.values[name])));
+      ["status", "sale_date", "death_date", "sale_id"].some((name) => !same(name, original[name])) &&
+      !(
+        previous &&
+        previous.revision !== row.local_revision &&
+        ["status", "sale_date", "death_date", "sale_id"].every((name) => same(name, previous.values[name]))
+      );
     if (conflicts || competingExit || (tableName === "farm_members" && changed.includes("deleted_at") && !current.deleted_at)) {
       return { refusal: { code: "conflict", message: "Another device changed this value." }, current };
     }
@@ -330,8 +364,17 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           row.sale_price !== null &&
           (await transaction.first(
             `select 1 from sheep where id=? and farm_id=? and local_state='refused'
-           and (json_type(local_changes,'$.status') is not null or json_type(local_changes,'$.sale_date') is not null)`,
+           and (json_type(local_changes,'$.status') is not null or json_type(local_changes,'$.sale_date') is not null or json_type(local_changes,'$.sale_id') is not null)`,
             [row.sheep_id, row.farm_id],
+          ));
+        const wrongSale =
+          tableName === "sheep_prices" &&
+          fields.includes("sale_price") &&
+          (row.sale_price !== null || row.sale_id !== null || changed.includes("sale_price")) &&
+          (await transaction.first(
+            `select 1 from sheep where id=? and farm_id=? and
+            (sale_id is not ? or (status='sold' and sale_id is null))`,
+            [row.sheep_id, row.farm_id, row.sale_id],
           ));
         const derivedCompletion =
           tableName === "farm_tasks" &&
@@ -343,6 +386,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           changed,
           forbidden,
           blockedSale,
+          wrongSale,
           derivedCompletion,
           check: tableName === "farm_task_animals" ? await checkFor(transaction, row) : null,
         };
@@ -371,6 +415,8 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         outcome = { refusal: { code: "42501", message: "Only the farm owner can send an amount." } };
       } else if (next.result.blockedSale) {
         outcome = { refusal: { code: "conflict", message: "Resolve the animal's sale before setting its price." } };
+      } else if (next.result.wrongSale) {
+        outcome = { refusal: { code: "saleChanged", message: "Sale changed." } };
       } else if (check) {
         const values = pick(row, table.changeable);
         const answer = await sendChange({
@@ -418,7 +464,8 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           const source = !settled.sent && !previous ? "collision" : "reply";
           return takeServerRow(transaction, tableName, table, settled.serverRow, settled.sent, source);
         }
-        if (settled.current) await takeServerRow(transaction, tableName, table, settled.current, undefined, "reply");
+        if (settled.current)
+          await takeServerRow(transaction, tableName, table, settled.current, undefined, settled.refusal.code === "saleChanged" ? "saleChanged" : "reply");
         if (check?.event) {
           await transaction.run("update sheep_health_records set local_state='refused',local_error=? where id=? and local_revision=?", [
             JSON.stringify(settled.refusal),

@@ -599,7 +599,7 @@ describe("an animal that leaves the flock", () => {
       sale_date: "2026-12-10",
       death_date: null,
       local_state: "pending",
-      local_changes: JSON.stringify({ status: "alive", sale_date: null }),
+      local_changes: JSON.stringify({ status: "alive", sale_date: null, sale_id: null }),
     });
     assert.deepEqual(await priceRow(database, ram), {
       farm_id: baobab,

@@ -154,7 +154,13 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
   const text =
     conflict.type === "check"
       ? t("checkConflict", { entry: conflict.label })
-      : t("amountConflict", { entry: conflict.label, phone: money(conflict.amount), farm: money(conflict.serverAmount) });
+      : conflict.saleChanged
+        ? t("saleConflict", {
+            entry: conflict.label,
+            phone: conflict.amount == null ? t("clearSaleAmount") : money(conflict.amount),
+            farm: money(conflict.serverAmount),
+          })
+        : t("amountConflict", { entry: conflict.label, phone: money(conflict.amount), farm: money(conflict.serverAmount) });
   if (!asking) return <Banner tone="danger" icon="alert" title={title} text={text} onPress={() => setAsking(true)} />;
   const resolve = async () => {
     if (busy) return;
@@ -165,11 +171,17 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
   return (
     <Card className="gap-2">
       <AppText variant="strong">{text}</AppText>
-      <AppText>{t("confirmRestore")}</AppText>
+      <AppText>{t(conflict.saleChanged ? "confirmSaleRestore" : "confirmRestore")}</AppText>
       {failed ? <Banner tone="danger" text={t("errorEmpty")} icon="alert" /> : null}
       <View className="flex-row flex-wrap gap-2">
-        <Button className="grow" variant="soft" label={t("farm.keep")} disabled={busy} onPress={() => setAsking(false)} />
-        <Button className="grow" variant="danger" label={t("restore")} loading={busy} onPress={resolve} />
+        <Button
+          className="grow"
+          variant="soft"
+          label={t(conflict.saleChanged ? "keepProposal" : "farm.keep")}
+          disabled={busy}
+          onPress={() => setAsking(false)}
+        />
+        <Button className="grow" variant="danger" label={t(conflict.saleChanged ? "discardProposal" : "restore")} loading={busy} onPress={resolve} />
       </View>
     </Card>
   );

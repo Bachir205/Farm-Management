@@ -1,6 +1,7 @@
 // Resolve a refusal in the farm where it happened. Money is never even
 // queried in the worker branch. Compare revisions again on confirmation.
 import type { DatabaseCalls, LocalDatabase } from "../db/local-database";
+import { acknowledge } from "./attempts.ts";
 import { dropChangesIn } from "./local-changes.ts";
 
 export type Conflict = {
@@ -8,6 +9,8 @@ export type Conflict = {
   id: string;
   label: string;
   revision: number;
+  saleChanged?: number;
+  currentSale?: string | null;
   amount?: number | null;
   serverAmount?: number | null;
   sheep?: string;
@@ -31,9 +34,13 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
   if (check) return check;
   if (owner) {
     const price = await first(`select 'price' as type,p.sheep_id as id,'#'||s.tag_number as label,p.local_revision as revision,
-      case when json_type(p.local_changes,'$.sale_price') is not null or (p.updated_at is null and p.sale_price is not null)
+      json_extract(p.local_error,'$.code')='saleChanged' as saleChanged, s.sale_id as currentSale,
+      case when json_extract(p.local_error,'$.code')='saleChanged' or json_type(p.local_changes,'$.sale_price') is not null or (p.updated_at is null and p.sale_price is not null)
         then p.sale_price else p.purchase_price end as amount,
-      case when json_type(p.local_changes,'$.sale_price') is not null then json_extract(p.local_changes,'$.sale_price')
+      case when json_extract(p.local_error,'$.code')='saleChanged' then
+        case when json_extract(p.local_changes,'$.sale_id')=s.sale_id and json_extract(p.local_changes,'$.deleted_at') is null
+          then json_extract(p.local_changes,'$.sale_price') end
+        when json_type(p.local_changes,'$.sale_price') is not null then json_extract(p.local_changes,'$.sale_price')
         else json_extract(p.local_changes,'$.purchase_price') end as serverAmount
       from sheep_prices p join sheep s on s.id=p.sheep_id where p.farm_id=? and p.local_state='refused'`);
     if (price) return price;
@@ -64,6 +71,27 @@ export async function restoreConflict(db: LocalDatabase, farm: string, conflict:
     const current = await reviewConflict(tx, farm, !!owner);
     if (!current || JSON.stringify(current) !== JSON.stringify(conflict)) return false;
     const { id, type } = conflict;
+    if (type === "price" && current.saleChanged) {
+      // Confirming this refusal discards only the stale sale. Preserve an
+      // independent purchase, including a pending clear. Never silently
+      // approve a different purchase amount already on the server.
+      const kept = await tx.run(
+        `update sheep_prices set
+        sale_price=json_extract(local_changes,'$.sale_price'),sale_id=json_extract(local_changes,'$.sale_id'),
+        local_state=case when json_extract(local_changes,'$.purchase_price') is not null then 'refused' else 'pending' end,
+        local_error=case when json_extract(local_changes,'$.purchase_price') is not null then '{"code":"conflict"}' end,
+        local_revision=local_revision+1,
+        local_changes=case when updated_at is null then null else json_remove(local_changes,'$.sale_price','$.sale_id') end
+        where sheep_id=? and farm_id=? and ((updated_at is null and purchase_price is not null)
+        or json_type(local_changes,'$.purchase_price') is not null)`,
+        [id, farm],
+      );
+      if (kept) {
+        await acknowledge(tx, "sheep_prices", [id]);
+        tx.changed(["sheep_prices"]);
+        return true;
+      }
+    }
     if (type === "price") return dropChangesIn(tx, "sheep_prices", { sheep_id: id });
     if (type === "feed") return dropChangesIn(tx, "feed_purchase_costs", { movement_id: id });
     if (type !== "check") return false;

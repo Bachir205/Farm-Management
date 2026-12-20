@@ -416,4 +416,16 @@ export const localSchema: readonly string[] = [
       and (a.updated_at is null or case when json_valid(a.local_changes)
         then json_type(a.local_changes,'$.health_record_id') is not null end);
   `,
+  // Version 13: bind prices to the sale the owner saw, not only the animal.
+  `
+  alter table sheep add column sale_id text;
+  alter table sheep_prices add column sale_id text;
+  -- A disconnected price-only edit from a pre-id phone cannot be tied
+  -- to the currently visible sale, even if its date is unchanged. Keep
+  -- both the amount and any outstanding request for owner review.
+  update sheep_prices set local_state='refused',
+    local_error='{"code":"saleChanged","message":"Sale identity needs review."}'
+    where local_state='pending' and ((updated_at is null and sale_price is not null)
+      or case when json_valid(local_changes) then json_type(local_changes,'$.sale_price') is not null end);
+  `,
 ];
