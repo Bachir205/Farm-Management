@@ -9,6 +9,7 @@ import type { LocalDatabase } from "@/lib/db/local-database";
 
 import { dayFromParts, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
+import { answerIn, answerText } from "../../lib/sync/care-answers.ts";
 import { addRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
@@ -34,12 +35,20 @@ export type RefusedHealth = {
   otherDose?: boolean;
 };
 
-// The dates recorded at the tick and those found on the task at delivery.
+// One pair of care dates: the day the next care is due and the day the withdrawal ends.
+export type CarePlan = { due: string | null; until: string | null };
+
+// The dates to check, side by side: those recorded at the tick and those
+// found on the task at delivery.
 export type PlanReview = {
   wasDue: string | null;
   nowDue: string | null;
   wasUntil: string | null;
   nowUntil: string | null;
+  // Two people each confirmed a pair: "was" is the answer that came first, "now" the other one.
+  choices?: true;
+  // Pairs someone else recorded or confirmed besides those two.
+  more?: CarePlan[];
 };
 
 export type HealthRecord = {
@@ -80,22 +89,63 @@ type HealthRow = {
 const healthColumns =
   "id, sheep_id, kind, title, recorded_on, next_due_on, withdrawal_until, plan_review, notes, updated_at, deleted_at, local_state, case when json_valid(local_error) then json_extract(local_error,'$.code')='otherDose' else 0 end as other_dose";
 
-const recordOf = (row: HealthRow): HealthRecord => ({
-  ...(row.checklist_id ? { checklistId: row.checklist_id } : {}),
-  ...(row.plan_review ? { review: JSON.parse(row.plan_review) as PlanReview } : {}),
-  id: row.id,
-  sheepId: row.sheep_id,
-  kind: row.kind as HealthKind,
-  title: row.title,
-  day: row.recorded_on,
-  nextDueOn: row.next_due_on,
-  withdrawalUntil: row.withdrawal_until,
-  notes: row.notes,
-  refused:
-    row.local_state === "refused"
-      ? { isNew: isMadeHere(syncedTables.sheep_health_records, row), removal: row.deleted_at !== null, ...(row.other_dose ? { otherDose: true } : {}) }
-      : null,
-});
+// The question the server asks about an event, with the id it gave it. None
+// while this phone's answer waits for the server: the person has answered.
+function questionIn(text: string | null): { id: string | null; review: PlanReview } | null {
+  if (!text || answerIn(text)) {
+    return null;
+  }
+  const stored = JSON.parse(text) as Record<string, unknown>;
+  const day = (value: unknown) => (typeof value === "string" ? value : null);
+  const more = Array.isArray(stored.more)
+    ? stored.more.map((pair: Record<string, unknown> | null): CarePlan => ({ due: day(pair?.due), until: day(pair?.until) }))
+    : [];
+  return {
+    id: typeof stored.id === "string" ? stored.id : null,
+    review: {
+      wasDue: day(stored.wasDue),
+      nowDue: day(stored.nowDue),
+      wasUntil: day(stored.wasUntil),
+      nowUntil: day(stored.nowUntil),
+      ...(stored.choices === true ? { choices: true } : {}),
+      ...(more.length > 0 ? { more } : {}),
+    },
+  };
+}
+
+// Two readings of the same question, whatever the order of their entries.
+const sameQuestion = (first: PlanReview, second: PlanReview) => {
+  const parts = (review: PlanReview) =>
+    JSON.stringify([
+      review.wasDue,
+      review.nowDue,
+      review.wasUntil,
+      review.nowUntil,
+      review.choices === true,
+      (review.more ?? []).map((pair) => [pair.due, pair.until]),
+    ]);
+  return parts(first) === parts(second);
+};
+
+const recordOf = (row: HealthRow): HealthRecord => {
+  const review = questionIn(row.plan_review)?.review;
+  return {
+    ...(row.checklist_id ? { checklistId: row.checklist_id } : {}),
+    ...(review ? { review } : {}),
+    id: row.id,
+    sheepId: row.sheep_id,
+    kind: row.kind as HealthKind,
+    title: row.title,
+    day: row.recorded_on,
+    nextDueOn: row.next_due_on,
+    withdrawalUntil: row.withdrawal_until,
+    notes: row.notes,
+    refused:
+      row.local_state === "refused"
+        ? { isNew: isMadeHere(syncedTables.sheep_health_records, row), removal: row.deleted_at !== null, ...(row.other_dose ? { otherDose: true } : {}) }
+        : null,
+  };
+};
 
 // The health events of an animal, the latest first. An event noted on this
 // phone is there at once, before the server knows. One that was removed is
@@ -218,7 +268,9 @@ export function nextDueOf(records: readonly HealthRecord[], today: string): Due 
 // something to say: a withdrawal period, which comes first, or a vaccination
 // or a deworming due within a week or overdue.
 // If the dates disagree, even the later date expiring is not a review.
-export const disputedWithdrawal = (record: HealthRecord) => !!record.review && record.review.wasUntil !== record.review.nowUntil;
+export const withdrawalDiffers = (review: PlanReview) =>
+  [review.nowUntil, ...(review.more ?? []).map((pair) => pair.until)].some((until) => until !== review.wasUntil);
+export const disputedWithdrawal = (record: HealthRecord) => !!record.review && withdrawalDiffers(record.review);
 
 export type HealthFlag = { kind: "review" } | { kind: "withdrawal"; until: string } | { kind: "due"; care: HealthKind; day: string; daysLeft: number };
 
@@ -392,14 +444,17 @@ export async function correctHealth(database: LocalDatabase, farmId: string, rec
     }
     // An ordinary save (including one from a form opened before sync) is
     // not consent to shorten a disputed restriction.
-    const review: PlanReview | undefined = found.plan_review ? JSON.parse(found.plan_review) : undefined;
-    if (review || entry.confirmReview) {
-      const fields = (plan: PlanReview) => [plan.wasDue, plan.nowDue, plan.wasUntil, plan.nowUntil];
-      if (!review || !entry.confirmReview || JSON.stringify(fields(review)) !== JSON.stringify(fields(entry.confirmReview)))
-        return { ok: false, error: "review" };
+    const question = questionIn(found.plan_review);
+    if (question || entry.confirmReview) {
+      if (!question?.id || !entry.confirmReview || !sameQuestion(question.review, entry.confirmReview)) return { ok: false, error: "review" };
     }
-    const values = { ...valuesOf(entry), ...(review ? { plan_review: null } : {}) };
-    return (await changeRowIn(transaction, "sheep_health_records", { id: recordId }, values)) ? { ok: true } : { ok: false, error: "notHere" };
+    // The answer is the question this person saw and both days, as one value:
+    // two answers are never merged day by day. One that still waits on this
+    // phone follows a later correction of its days.
+    const values = valuesOf(entry);
+    const asked = question?.id ?? answerIn(found.plan_review)?.answer;
+    const answered = asked ? { ...values, plan_review: answerText(asked, values.next_due_on, values.withdrawal_until) } : values;
+    return (await changeRowIn(transaction, "sheep_health_records", { id: recordId }, answered)) ? { ok: true } : { ok: false, error: "notHere" };
   });
 }
 

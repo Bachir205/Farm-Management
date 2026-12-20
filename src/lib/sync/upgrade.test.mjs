@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { createDatabase, listMigrationFiles, projectDefaults, userA, userB } from "../../../supabase/tests/server-database.mjs";
-import { readHealth } from "../../features/sheep/health-records.ts";
+import { correctHealth, readHealth, readHealthEntry, undoHealthChange } from "../../features/sheep/health-records.ts";
 import { readSheepProfile, putBackInFlock, recordLeaving as recordExit } from "../../features/sheep/sheep-records.ts";
 import { reviewConflict } from "./conflicts.ts";
 import { readTaskEntry, tickAnimals, untickAnimal } from "../../features/tasks/task-records.ts";
@@ -16,7 +16,7 @@ import { createLocalDatabase } from "../db/local-database.ts";
 import { migrate, readSchemaVersion } from "../db/migrate.ts";
 import { localSchema } from "../db/schema.ts";
 import { openNodeDatabase } from "../db/testing/node-sqlite.mjs";
-import { countWaiting } from "./local-changes.ts";
+import { changeRow, countWaiting } from "./local-changes.ts";
 import { syncAccount } from "./sync.ts";
 import {
   addHealthRecord,
@@ -326,5 +326,83 @@ test("restart with a pending price, then restart after a replacement: preserve t
     assert.deepEqual(await countWaiting(device.db, userA), { waiting: 0, refused: 1 });
     assert.deepEqual(await countWaiting(b.db, userA), { waiting: 0, refused: 0 });
     device.connection.close();
+  }
+});
+
+test("a care question asked before 0016: named by the upgrade, and an older column-by-column answer is refused, never merged", async (t) => {
+  const short = "2026-12-22";
+  const long = "2027-01-05";
+  const step = files.findIndex((file) => path.basename(file).startsWith("0016_"));
+  const server = await createDatabase(files.slice(0, step), projectDefaults.current);
+  t.after(() => server.close());
+  const farm = await createFarm(server, userA, "Asked before");
+  await join(server, userA, farm, userB, "Samba");
+  const sheep = await addSheep(server, userA, farm, { tag_number: "SN-61" });
+  const task = await addTask(server, userA, farm, {
+    kind: "health",
+    title: "Treat",
+    health_kind: "treatment",
+    health_title: "Care",
+    health_withdrawal_until: short,
+    due_on: day,
+  });
+  const item = await addTaskAnimal(server, userA, farm, task, sheep);
+  const phone = async (user) => {
+    const { driver, connection } = openNodeDatabase(path.join(folder, randomUUID() + ".db"));
+    t.after(() => {
+      if (connection.isOpen) connection.close();
+    });
+    const db = createLocalDatabase(driver);
+    await migrate(db, localSchema);
+    const api = { sendChange: changesFor(server, user), fetchPage: pagesFor(server, user) };
+    const sync = async () => assert.deepEqual(await syncAccount(db, api, user), { ok: true });
+    await sync();
+    return { db, user, sync };
+  };
+  const a = await phone(userA);
+  const b = await phone(userB);
+  // The owner extends the withdrawal. The worker's phone gives the care under the dates it had.
+  await server.query("update public.farm_tasks set health_withdrawal_until=$1 where id=$2", [long, task]);
+  assert.ok((await tickAnimals(b.db, { userId: userB, farmId: farm, taskId: task, rowIds: [item], today: day, newId: randomUUID })).ok);
+  for (const p of [b, a]) await p.sync();
+  const stored = async () => (await serverRows(server, "sheep_health_records"))[0];
+  const asked = await stored();
+  assert.deepEqual(JSON.parse(asked.plan_review), { wasDue: null, nowDue: null, wasUntil: short, nowUntil: long });
+  assert.equal(asked.withdrawal_until, long);
+
+  // What the previous build queued to settle it: three columns, one request, no question named.
+  assert.ok(await changeRow(b.db, "sheep_health_records", { id: asked.id }, { plan_review: null, withdrawal_until: short }));
+  // This build cannot answer a question it cannot name. Nothing is queued.
+  const unnamed = await readHealthEntry(a.db, farm, asked.id);
+  assert.deepEqual(unnamed.review, { wasDue: null, nowDue: null, wasUntil: short, nowUntil: long });
+  const answer = (opened, until) => correctHealth(a.db, farm, asked.id, { ...opened, confirmReview: opened.review, withdrawalUntil: until });
+  assert.deepEqual(await answer(unnamed, long), { ok: false, error: "review" });
+  assert.deepEqual(await countWaiting(a.db, userA), { waiting: 0, refused: 0 });
+
+  await server.exec(readFileSync(files[step], "utf8"));
+  const named = await stored();
+  const { id: question, ...dates } = JSON.parse(named.plan_review);
+  assert.match(question, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(dates, JSON.parse(asked.plan_review));
+  assert.deepEqual([named.withdrawal_until, named.next_due_on], [long, null]);
+
+  await b.sync();
+  assert.deepEqual(await stored(), named, "the older answer changed nothing on the server");
+  assert.deepEqual(await countWaiting(b.db, userB), { waiting: 0, refused: 1 });
+  assert.equal((await readHealth(b.db, farm, sheep))[0].refused?.isNew, false);
+
+  // The owner's phone reads the name and answers. The worker gives up the refused change.
+  await a.sync();
+  const opened = await readHealthEntry(a.db, farm, asked.id);
+  assert.deepEqual(opened.review, unnamed.review);
+  assert.deepEqual(await answer(opened, long), { ok: true });
+  assert.ok(await undoHealthChange(b.db, asked.id));
+  for (const p of [a, b, a, b]) await p.sync();
+  const settled = await stored();
+  assert.deepEqual([settled.withdrawal_until, settled.next_due_on, settled.plan_review], [long, null, null]);
+  for (const p of [a, b]) {
+    assert.deepEqual(await phoneRows(p.db, "sheep_health_records"), [settled]);
+    assert.deepEqual(await countWaiting(p.db, p.user), { waiting: 0, refused: 0 });
+    assert.equal((await readTaskEntry(p.db, farm, task)).list[0].healthRecordId, asked.id);
   }
 });

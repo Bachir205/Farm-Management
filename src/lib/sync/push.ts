@@ -13,6 +13,7 @@ import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-databas
 import { checkFor, settleCheck, type TaskCheck } from "./task-checks.ts";
 
 import { attempted, remember, acknowledge, type Attempt } from "./attempts.ts";
+import { answerIn } from "./care-answers.ts";
 import { belongsTo, ownsFarm } from "../db/account.ts";
 import { coupledColumns, isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
 import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
@@ -355,11 +356,18 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         // retired dose or the server changed the dates for safety.
         const retry = previous?.revision === row.local_revision ? previous.check : undefined;
         const check = tableName === "farm_task_animals" ? (retry ?? (await checkFor(transaction, row))) : null;
+        // The answer to a question about care dates goes first, as the one
+        // value it is (see care-answers.ts). A corrected day of the event
+        // goes with it: the server holds the confirmed days against that day.
+        const answer =
+          tableName === "sheep_health_records" && row.updated_at !== null && answerIn(row.plan_review)
+            ? pick(row, changed.includes("recorded_on") ? ["recorded_on", "plan_review"] : ["plan_review"])
+            : null;
         if ((!previous || (check && !retry)) && fields.length && (row.updated_at !== null || table.creatable.length)) {
           await remember(transaction, tableName, key, String(row.farm_id ?? row.id), {
             revision: row.local_revision,
             version: row.updated_at === null ? null : String(row.updated_at),
-            values: pick(row, fields),
+            values: answer ?? pick(row, fields),
             ...(check ? { check } : {}),
           });
         }
@@ -394,6 +402,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           wrongSale,
           derivedCompletion,
           check,
+          answer,
         };
       });
       if (!next) return stopped;
@@ -436,6 +445,20 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         if ("noRow" in accepted) return { ok: false, error: "unknown" };
         if (answer.ok && Array.isArray(answer.rows)) checkAnswer = answer.rows[0];
         outcome = "serverRow" in accepted ? { ...accepted, sent: { revision, values } } : accepted;
+      } else if (next.result.answer) {
+        // No version and no merge: the server rules on the whole answer
+        // against the question as it stands there at that moment.
+        const values = next.result.answer;
+        const request = { table: tableName, key: keyFor(table, row), columns: table.columns };
+        let ruling = settle(await sendChange({ ...request, action: "change", values }), table, key);
+        // It writes nothing for an answer it already has: the row is as it stands.
+        if ("noRow" in ruling) ruling = settle(await sendChange({ ...request, action: "read", values: {} }), table, key);
+        outcome =
+          "serverRow" in ruling
+            ? { serverRow: ruling.serverRow, sent: { values, revision } }
+            : "noRow" in ruling
+              ? { refusal: { code: noSuchRow, message: "The server changed no row." } }
+              : ruling;
       } else if (isMadeHere(table, row)) {
         outcome = await sendNewRow(sendChange, tableName, table, row);
       } else {

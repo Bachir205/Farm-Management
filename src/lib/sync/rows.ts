@@ -4,6 +4,7 @@
 import type { DatabaseCalls, SqlValue } from "../db/local-database";
 
 import { attempted, acknowledge } from "./attempts.ts";
+import { answerIn, careColumns } from "./care-answers.ts";
 import { serverTimeInMilliseconds } from "./server-time.ts";
 import type { SyncedTable } from "./tables.ts";
 
@@ -12,6 +13,10 @@ import type { SyncedTable } from "./tables.ts";
 export function coupledColumns(table: string, fields: string[]) {
   if (table === "sheep_prices" && (fields.includes("sale_id") || fields.includes("sale_price"))) {
     return [...new Set([...fields, "sale_price", "sale_id"])];
+  }
+  // The answer to a question about care dates is the question and both days.
+  if (table === "sheep_health_records" && fields.includes("plan_review")) {
+    return [...new Set([...fields, ...careColumns])];
   }
   const exit = ["status", "sale_date", "death_date", "sale_id"];
   return table === "sheep" && fields.some((field) => exit.includes(field)) ? [...new Set([...fields, ...exit])] : fields;
@@ -182,6 +187,11 @@ export async function takeServerRow(
   const first = isMadeHere(table, phoneRow);
   const before = readChanges(phoneRow.local_changes, table);
   const flight = await attempted(transaction, tableName, key);
+  // An answer about care dates waits whole. A reading in the meantime leaves
+  // the person's question and two days together. Only the server's ruling on
+  // that very answer takes their place, and it takes the place of all three.
+  const answering = tableName === "sheep_health_records" && answerIn(phoneRow.plan_review) !== null;
+  const ruled = answering && !!sent && sent.values.plan_review === phoneRow.plan_review;
   // A reading is not the receipt for an atomic checklist request: the
   // receipt carries the canonical health id and any retired dose as well.
   // Retry the same RPC until that receipt arrives or the server refuses it.
@@ -211,10 +221,14 @@ export async function takeServerRow(
   const beforeFirstSend = source === "pull" && !flight && !sent && !first && phoneRow.local_state === "pending";
   const protectProposal = beforeFirstSend && ["sheep", "sheep_weight_records", "sheep_prices", "feed_purchase_costs"].includes(tableName);
   let overwritten = !!(beforeFirstSend && tableName === "farm_members" && has(before, "deleted_at") && !serverRow.deleted_at);
-  if (!sent || phoneRow.local_revision !== sent.revision) {
+  if (!sent || phoneRow.local_revision !== sent.revision || answering) {
     const columns = first ? table.changeable : new Set(coupledColumns(tableName, [...Object.keys(before), ...Object.keys(sent?.values ?? {})]));
     for (const column of columns) {
       if (phoneRow[column] === serverRow[column]) continue;
+      if (answering && careColumns.includes(column)) {
+        if (!ruled) stillChanged[column] = serverRow[column];
+        continue;
+      }
       // The checklist transaction can lengthen the withdrawal period and
       // add a review. A newer local revision (e.g. a note typed during the
       // request) does not mean the user changed every field of this event.

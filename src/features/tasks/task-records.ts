@@ -168,7 +168,8 @@ export async function readTaskEntry(database: LocalDatabase, farmId: string, tas
     return null;
   }
   const animals = await database.all<TaskAnimalRow>(
-    `select a.id, a.sheep_id, s.tag_number, s.name, s.sex, s.birth_date, a.done_at, a.health_record_id, h.plan_review is not null as needs_review
+    `select a.id, a.sheep_id, s.tag_number, s.name, s.sex, s.birth_date, a.done_at, a.health_record_id,
+       (h.plan_review is not null and json_extract(h.plan_review,'$.answer') is null) as needs_review
      from farm_task_animals a join sheep s on s.id = a.sheep_id
        left join sheep_health_records h on h.id=a.health_record_id and h.sheep_id=s.id and h.farm_id=a.farm_id and h.deleted_at is null
      where a.task_id = ? and a.deleted_at is null and s.farm_id=a.farm_id and ${eligible}`,
