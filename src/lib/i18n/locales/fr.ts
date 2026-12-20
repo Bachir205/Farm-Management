@@ -725,10 +725,14 @@ export const fr: Translations = {
       reviewTitleCare: "Vérifier ce soin",
       reviewEntry: "Ce soin a été noté avec deux séries de dates différentes. Ouvrez le soin pour les confirmer.",
       reviewEntryChoices: "Deux personnes ont confirmé ce soin différemment. Ouvrez le soin pour décider.",
-      reviewEntryCare: "Ce soin ne correspond pas à ce que sa tâche indique maintenant. Ouvrez le soin pour vérifier ce qui a été fait.",
+      reviewEntryPlan: "Noté : {{reported}}. La tâche indique maintenant : {{planned}}. Ouvrez le soin pour vérifier ce qui a été fait.",
+      reviewEntryReports: "Une autre personne a noté {{other}} pour la même coche. Ouvrez le soin pour vérifier ce qui a été fait.",
+      reviewEntryDay: "Une autre personne a noté ce soin le {{date}}. Ouvrez le soin pour choisir le jour.",
       reviewHold: "Ne pas vendre avant vérification des délais d’attente.",
       reviewDates: "Au moment du soin → planning mis à jour",
       reviewChoices: "Première confirmation → autre confirmation",
+      reviewReported: "Noté → sur la tâche maintenant",
+      reviewOtherReport: "Saisie d’une autre personne → ce soin",
       reviewAlso: "Aussi relevé",
       reviewNoCare: "Aucun soin sur la tâche",
       notSet: "Aucune",
@@ -738,6 +742,8 @@ export const fr: Translations = {
       reviewHelp: "Le délai le plus long et le rappel le plus proche ont été retenus. Vérifiez les consignes, corrigez les dates si nécessaire puis confirmez.",
       reviewCareHelp:
         "Ce qui a été coché ne correspond pas à la tâche telle qu’elle est maintenant. Le délai le plus long et le rappel le plus proche ont été retenus. Vérifiez ce qui a été réellement fait, corrigez ci-dessous si nécessaire puis confirmez.",
+      reviewReportsHelp:
+        "Deux personnes ont noté la même coche différemment. C’est un seul soin, et les deux saisies sont conservées. Vérifiez ce qui a été réellement fait et quand, corrigez ci-dessous si nécessaire puis confirmez.",
       reviewChoicesHelp:
         "Deux personnes ont confirmé ce soin différemment. En attendant une décision, le délai le plus long et le rappel le plus proche s’appliquent. Vérifiez ensemble ce qui a été fait et quand, corrigez ci-dessous puis confirmez.",
       withdrawalAfter: "Délai d'attente après le traitement du {{date}}",

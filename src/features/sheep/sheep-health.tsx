@@ -9,15 +9,26 @@ import {
   dueStatusOf,
   disputedWithdrawal,
   groupHealth,
+  healthKinds,
   nextDueOf,
+  questionKindOf,
   withdrawalOf,
   type Due,
   type HealthFlag,
   type HealthGroup,
+  type HealthKind,
   type HealthRecord,
   type RefusedHealth,
   type Withdrawal,
 } from "./health-records";
+
+// What one side of a question says was given: "Treatment · Oxytetracycline",
+// or that the task plans no care.
+export function useCareWords() {
+  const { t } = useTranslation("sheep");
+  return (kind: string | null | undefined, title: string | null | undefined) =>
+    kind && title ? `${healthKinds.includes(kind as HealthKind) ? t(`health.kinds.${kind as HealthKind}`) : kind} · ${title}` : t("health.reviewNoCare");
+}
 
 // The chip of an event: what is due of its vaccine or product, or until when
 // the animal must not be sold. Never by the colour alone.
@@ -170,7 +181,23 @@ export function SheepHealth({ records, today, canRecord, onOpen, onRecord, onGiv
 function HealthEvent({ record, records, today, onOpen }: { record: HealthRecord; records: readonly HealthRecord[]; today: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation("sheep");
   const { dueChip, withdrawalChip } = useHealthChips();
+  const careWords = useCareWords();
   const due = dueStatusOf(record, records, today);
+  // What there is to check, in a sentence that names every product it is about.
+  const review = record.review;
+  const question = questionKindOf(record);
+  const toCheck =
+    !review || question === null
+      ? ""
+      : question === "answers"
+        ? t("health.reviewEntryChoices")
+        : question === "plan"
+          ? t("health.reviewEntryPlan", { reported: careWords(review.wasKind, review.wasTitle), planned: careWords(review.nowKind, review.nowTitle) })
+          : question === "dates"
+            ? t("health.reviewEntry")
+            : review.wasKind !== undefined
+              ? t("health.reviewEntryReports", { other: careWords(review.wasKind, review.wasTitle) })
+              : t("health.reviewEntryDay", { date: formatCalendarDay(review.wasDay ?? record.day, i18n.language) });
   const withdrawal =
     record.withdrawalUntil !== null && record.withdrawalUntil >= today ? { until: record.withdrawalUntil, day: record.day, title: record.title } : null;
   const chip = withdrawal ? withdrawalChip(withdrawal, today) : due ? dueChip(due) : undefined;
@@ -188,7 +215,7 @@ function HealthEvent({ record, records, today, onOpen }: { record: HealthRecord;
           tone={disputedWithdrawal(record) ? "danger" : "warn"}
           icon="alert"
           title={t(record.review.wasKind !== undefined ? "health.reviewTitleCare" : "health.reviewTitle")}
-          text={t(record.review.choices ? "health.reviewEntryChoices" : record.review.wasKind !== undefined ? "health.reviewEntryCare" : "health.reviewEntry")}
+          text={toCheck}
           onPress={onOpen}
         />
       ) : null}

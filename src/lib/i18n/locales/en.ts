@@ -780,11 +780,17 @@ export const en = {
       reviewEntry: "This care was recorded under two different sets of dates. Open the event to confirm the dates.",
       // Two people each confirmed dates for the same event, and not the same ones.
       reviewEntryChoices: "Two people confirmed this care differently. Open the event to decide.",
-      // The care was ticked on a checklist that said something else by then, or nothing.
-      reviewEntryCare: "This care does not match what its task says now. Open the event to check what was given.",
+      // What was reported, and what the task planned instead by then: only the first was said to be given.
+      reviewEntryPlan: "Reported: {{reported}}. The task now says: {{planned}}. Open the event to check what was given.",
+      // Two people ticked the same line and did not report the same thing.
+      reviewEntryReports: "Another person reported {{other}} for the same tick. Open the event to check what was given.",
+      reviewEntryDay: "Another person recorded this care on {{date}}. Open the event to choose the day.",
       reviewHold: "Do not sell until the withdrawal dates have been checked.",
       reviewDates: "At the time of care → updated plan",
       reviewChoices: "First confirmation → other confirmation",
+      // The two sides of the other questions: a report beside the task, and two reports of one tick.
+      reviewReported: "Reported → on the task now",
+      reviewOtherReport: "Another person's report → this event",
       // Before a further pair of dates, when more than two were recorded.
       reviewAlso: "Also recorded",
       // In place of a care, for a task that plans none any more.
@@ -796,6 +802,8 @@ export const en = {
       reviewHelp: "We kept the later withdrawal date and the earlier follow-up. Check the instructions, correct the dates below if needed, then confirm.",
       reviewCareHelp:
         "What was ticked does not match the task as it is now. We kept the later withdrawal date and the earlier follow-up. Check what was really given, correct it below if needed, then confirm.",
+      reviewReportsHelp:
+        "Two people reported the same tick differently. It is one event, and both reports are kept. Check what was really given and when, correct it below if needed, then confirm.",
       reviewChoicesHelp:
         "Two people confirmed this care differently. Until someone decides, the later withdrawal date and the earlier follow-up apply. Check together what was given and when, correct it below, then confirm.",
       withdrawalAfter: "Withdrawal period after the {{date}} treatment",

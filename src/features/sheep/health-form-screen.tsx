@@ -24,9 +24,10 @@ import {
   type TextFieldInput,
 } from "@/lib/ui";
 
-import { healthKinds, longestHealthNotes, longestHealthTitle, withdrawalDiffers, type HealthKind, type HealthRecord } from "./health-records";
+import { healthKinds, longestHealthNotes, longestHealthTitle, questionKindOf, withdrawalDiffers, type HealthKind, type HealthRecord } from "./health-records";
 import { QuestionAtEnd } from "./question-at-end";
 import { SheepPicker } from "./sheep-picker";
+import { useCareWords } from "./sheep-health";
 import type { SheepProfile } from "./sheep-records";
 import { titleOf } from "./sheep-words";
 import { useFlock, useSheepProfile } from "./use-flock";
@@ -113,11 +114,23 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
   const [openedReview] = useState(editing?.review);
   const review = editing?.review;
   const date = (day: string | null) => (day ? formatCalendarDay(day, i18n.language) : t("health.notSet"));
-  // What one side says was given: "Treatment · Oxytetracycline", or that the task plans no care.
-  const careWords = (kind: string | null | undefined, title: string | null | undefined) =>
-    kind && title ? `${healthKinds.includes(kind as HealthKind) ? t(`health.kinds.${kind as HealthKind}`) : kind} · ${title}` : t("health.reviewNoCare");
+  const careWords = useCareWords();
   // The question is about more than two dates: another care, or another day.
   const otherCare = review?.wasKind !== undefined || review?.wasDay !== undefined;
+  // Which two sides the question puts beside each other: its title and its advice say so.
+  const question = editing ? questionKindOf(editing) : null;
+  const sidesWords = {
+    plan: "health.reviewReported",
+    reports: "health.reviewOtherReport",
+    answers: "health.reviewChoices",
+    dates: "health.reviewDates",
+  } as const;
+  const adviceWords = {
+    plan: "health.reviewCareHelp",
+    reports: "health.reviewReportsHelp",
+    answers: "health.reviewChoicesHelp",
+    dates: "health.reviewHelp",
+  } as const;
   const { record, correct, remove } = useHealthWriter();
 
   const [typed, setTyped] = useState<Typed>(() => ({
@@ -246,8 +259,8 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
               <Banner
                 tone={withdrawalDiffers(review) ? "danger" : "warn"}
                 icon="alert"
-                // Two plans of the task, or two answers people gave: the words say which.
-                title={t(review.choices ? "health.reviewChoices" : "health.reviewDates")}
+                // What was reported beside the task, two reports, two answers or two plans: the words say which.
+                title={t(sidesWords[question ?? "dates"])}
                 text={[
                   ...(review.wasKind !== undefined
                     ? [`${t("health.kind")}: ${careWords(review.wasKind, review.wasTitle)} → ${careWords(review.nowKind, review.nowTitle)}`]
@@ -261,7 +274,7 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
                       `${t("health.withdrawalUntil")}: ${date(side.until)} · ${t("health.nextDueOn")}: ${date(side.due)}`,
                     ].join(""),
                   ),
-                  t(review.choices ? "health.reviewChoicesHelp" : review.wasKind !== undefined ? "health.reviewCareHelp" : "health.reviewHelp"),
+                  t(adviceWords[question ?? "dates"]),
                 ].join("\n")}
               />
             ) : null}
