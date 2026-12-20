@@ -1,8 +1,8 @@
 # Farm Management — offline data integrity review
 
-**Local changes only.** Baseline `08dbd44`; implementation and regression tests through `9d3b9ab`. Do not release this client against the old database. It needs the checklist transaction in migration 0013. No remote data was inspected, reset or repaired. No hosted schema, function, job, notification, user account, release or Git remote was changed. There are no new packages or native modules.
+**Local changes only.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`. Do not release this client against the old database. It requires migrations 0012–0015 and SQLite v13. No remote data was inspected, reset or repaired. No hosted schema, function, job, notification, user account, release or Git remote was changed. There are no new packages or native modules.
 
-## Results
+## Results through `37e80d1`
 
 | Check                                                                     |     Original |                        After changes |
 | ------------------------------------------------------------------------- | -----------: | -----------------------------------: |
@@ -14,11 +14,54 @@
 | Local Expo exports                                                        | Not measured |       Android, iOS and web succeeded |
 | Isolated browser checks                                                   | Not measured | 532 passed across English and French |
 
-The original tests were green before the fixes. The first 19 two-phone regressions then failed against that version. Further failing cases covered sign-out, migration constraints, late writes, lost acknowledgements, stale forms, photos, reminders and the UI. The added application coverage consists of 51 sync and domain scenarios, three photo cases, two notification cases, a calendar case and a request-coalescing case. The two-phone fixtures share only a PGlite instance, use a new farm per scenario and run the actual `syncAccount` on independent SQLite databases. They use two owner devices or an owner and worker, not two connections to a single SQLite file. Network tests include letting PostgreSQL commit before withholding its answer. A file-backed upgrade test closes and reopens the phone with an uncertain write.
+The original tests were green before the fixes. The first 19 two-phone regressions then failed against that version. Further failing cases covered sign-out, migration constraints, late writes, lost acknowledgements, stale forms, photos, reminders and the UI. The first stabilization pass added 51 sync and domain scenarios, three photo cases, two notification cases, a calendar case and a request-coalescing case. The two-phone fixtures share only a PGlite instance, use a new farm per scenario and run the actual `syncAccount` on independent SQLite databases. They use two owner devices or an owner and worker, not two connections to a single SQLite file. Network tests include letting PostgreSQL commit before withholding its answer. A file-backed upgrade test closes and reopens the phone with an uncertain write.
 
 Convergence checks compare the relevant SQLite rows to the server, verify waiting and refused counts, check that the worker has no price rows and compare the task counts. Deliberately disputed proposals must remain reviewable; an empty queue is not the goal in those tests. The existing price fixtures now establish a valid sale for sale-price tests. Authentication, push, storage and browser network responses were simulated. PGlite serializes statements; interleaved sends and multi-row transactions are not a substitute for a real two-connection lock test.
 
-## Findings and fixes
+## Final verification of the follow-up
+
+| Check                                                    |        At `37e80d1` |                           Local follow-up |
+| -------------------------------------------------------- | ------------------: | ----------------------------------------: |
+| Database (`npm.cmd run test:db`)                         |          464 passed |                                493 passed |
+| Application (`npm.cmd run test:local`)                   |          479 passed |           512 passed, 0 failed, 0 skipped |
+| TypeScript (`npx.cmd tsc --noEmit`), ESLint and Prettier |              Passed |                  Passed, no lint warnings |
+| Local Expo exports                                       |   Android, iOS, web |                         Android, iOS, web |
+| Browser (different scope)                                | 532 original checks | 156 targeted checks in English and French |
+
+- The follow-up adds 29 database checks and 33 application cases, including 11 upgrade, interruption and restart cases in the [upgrade suite](../src/lib/sync/upgrade.test.mjs). The [two-phone suite](../src/lib/sync/reliability.test.mjs) still exercises duplicate ticks on upgraded devices, independent purchase/sale merging in both orders and removal after reinvitation. Earlier full runs timed out as the same test users accumulated every previous farm. Cases now have distinct test accounts; each pair of phones still uses the real access rules and sync. No test was skipped to meet the timeout.
+- On a locally exported web app at 360 by 680 CSS pixels, 84 checks covered the new paths for both roles in both languages, plus 36 existing Health checks per language. Screens were inspected visually. This exposed overlapping care labels, an initially scrolled-off safety notice and a misleading confirmation label. After correction, labels fit their controls, both date sets were in view on entry, Health led to the checked animal's task, and owner review offered explicit keep/discard choices. The worker sale form had no amounts. One existing English Health pass was restarted after Edge stopped answering. Only completed runs were counted; they reported no console errors. This was not a rerun of all 532 earlier browser checks.
+- The three local exports wrote their bundles and exited successfully; Expo reported forcing the shutdown of a lingering process after output. No APK was made. No emulator, physical device, real PostgreSQL connection pair or private data clone was used. The existing device and deployment gates below still apply.
+
+## Follow-up: four release blockers at `37e80d1`
+
+All four were reproduced against the local baseline before the fixes. All four are **LOCALLY FIXED — MIGRATION NOT DEPLOYED**. This is evidence about the tested data, not an audit of any live farm. The tests use the real migrations in disposable PostgreSQL (PGlite), separate SQLite installations, real sync functions and synthetic accounts. No fixtures call Supabase, Storage or a notification service on the network.
+
+### 1. An interrupted older vaccination could create a second dose
+
+- **Reproduction.** The upgrade suite imports the actual `08dbd44` source from local Git history into a disposable directory. Run with that commit available (not a shallow checkout missing the object). Two separate file-backed v9 phones, one owner and one worker, pulled the same data from a server at 0011 and checked the same animal offline. Phone A delivered the generated event, but not its link. With phone B reconnecting first after upgrade, there were two active generated events whether or not A had received the event receipt. With the missing receipt both queues even showed zero waiting and zero refused. The server-only preflight was empty because it could not see either pending link. A-first was a necessary control.
+- **Cause and change.** v11 captured only a new, still-pending dose. An accepted event could already be on the server, or marked synced on the phone. v12 recovers the pending link by its exact id. The transaction in 0014 checks the original item state, event id, farm, animal, content, revision and evidence of an unchanged insert. If no one won yet it links the delivered event. If another phone won, it soft-retires only the proven redundant provisional event and returns the canonical link and retired row. A late pull is not a transaction receipt. The phone retains the exact outstanding checklist request until acknowledgement, including across restart, even if the pull has already returned the tombstone. A stale v9 task summary cannot override derived completion.
+- **Evidence.** Both acknowledgement variants, both orders, an interrupted last item, a further lost transaction receipt with and without pull, restart and repeated sync were exercised. After passing through 0013 and v11 and applying the fixes, both phones and the server agree on the winning id, one checked row, one generated event, task completion and empty queues. Untick and re-check converge. An independent vaccination with the same animal, product and date survives both actions. A deliberately edited server event is retained and the check is refused for review, not silently merged.
+- **Limit.** Reconciliation depends on the installation that retains the link. A missing phone, missing provenance or conflicting history needs human review. A same-day product match alone proves nothing. Inventory all devices before approval, including ones that have not synced recently.
+
+### 2. A Health removal could be reversed or strand a completed task
+
+- **Reproduction.** Before the first sync, Health reported success but the atomic checklist delivery brought the event back. After sync, a direct removal left a completed checklist with a deleted event. The old preflight missed it.
+- **Change and evidence.** Health now links to the exact checklist instead of offering direct removal. The SQLite writer rechecks the active link inside the write transaction, including for stale forms. Both before and after sync a direct attempt returns `checklist` without changing the queue. Unticking via the checklist reopens the parent and removes exactly its linked dose. Independent care can still be deleted normally. Deferred server checks allow atomic undo but reject a broken active pair. The preflight returns `deleted_check_event` with just the farm and item ids. Two reads and an attempted 0014 upgrade on the broken fixture leave the original rows unchanged; the migration stops.
+- **Limit.** Existing contradictions must be reviewed with the farmer before deployment. The audit does not decide whether a treatment took place or write repairs. Rehearse concurrent removal and completion in separate authorized database sessions.
+
+### 3. A stale offline treatment could shorten withdrawal
+
+- **Reproduction.** The transaction checked kind and product but not dates. After an owner extended December 22, 2026 to January 5, 2027, an offline worker's tick could leave the animal without a withdrawal warning on December 24. A follow-up date added, changed or cleared could also be missed.
+- **Change and evidence.** The phone records the plan at completion, including nulls. The server compares it to the locked task, saves the actual treatment and checked link, and retains both sets of dates in `plan_review`. It uses the later applicable withdrawal and earlier applicable follow-up until explicit review. Both devices show the January 5 restriction on December 24. An unresolved withdrawal discrepancy still displays **Do not sell** after the later date passes. The checklist and profile open the exact event, show both plans and require explicit confirmation. An ordinary edit cannot silently confirm. Tests cover adding, clearing and changing dates, confirmation on both phones, lost replies and a later note. If a pull succeeds after a lost receipt, the longer restriction is visible immediately, even before the retried receipt releases the note for sync.
+- **Limit.** No disconnected device can know an unseen change. Verify treatment instructions before selling; the app displays a warning, not veterinary approval. Older queue entries without a raw plan can compare only the retained effective dates. The conservative dates are provisional, not an automatic medical decision.
+
+### 4. A pending owner price could follow the sheep into a new sale
+
+- **Reproduction.** An amount was identified only by the sheep, and an animal sold again still satisfied the sold-state check. A 45,000 FCFA proposal for December 12 attached to a December 19 replacement or even a different sale on December 12. A stale clear could erase the second price. A date or the animal's general update timestamp is not a sale identity.
+- **Change and evidence.** Each sale decision has a unique id, also for a return and resale in one offline patch. The status form pins the id it opened. A private registry prevents id reuse. Owner-only amounts and explicit clears carry the original decision through SQLite, merge and server validation. An unmatched proposal stays on the originating owner device (zero waiting, one refused); the server and both profiles have no price for the replacement unless it has its own amount. When the replacement has 62,000 FCFA, that value stays visible beside the separately reviewable 45,000 FCFA proposal. Keep or discard the proposal explicitly on Home. A return cannot discard it. After checking, enter the amount anew only if appropriate. Workers neither request nor see the price. Tests include both orderings, a lost price receipt, stale forms, replacement during a send, a restart with both pending and refused work, an older unbound proposal, explicit clears, an independent purchase, and valid resales with and without a purchase. The original 35,000 FCFA purchase and 60,000 FCFA sale merge in either order.
+- **Limit.** Backfilling a current decision does not establish the history of an old unsent price or correct amounts already attached incorrectly. Review those against the owner's records. Do not permit legacy writers during rollout: an old partial update may omit the decision field altogether. Real concurrent lock ordering remains to be rehearsed.
+
+## Findings and fixes from the original stabilization
 
 Statuses refer to this local version. “Verified” means the named fixtures passed, not deployment or device certification. “Migration not deployed” means server enforcement was tested on the real migration SQL in memory only.
 
@@ -28,7 +71,7 @@ Statuses refer to this local version. “Verified” means the named fixtures pa
 
 ### 02 — Independent prices disappeared
 
-**FIXED AND VERIFIED.** Reproduced both ways. A newly created price row uses the sheep id, not a new random key. The other phone's default null was treated as a second edit when the key already existed. The merge now distinguishes an absent price from an intentional clear. Both devices and the server retain the 35,000 FCFA purchase and 60,000 FCFA sale. Explicit clear, replay after clearing, competing feed costs and the stale worker-form path have tests. Conflicting amounts require owner review. SQLite and the sender recheck ownership; PostgreSQL financial access remains owner-only. The sold/price constraint in 0012 is an additional defense.
+**FIXED AND VERIFIED.** Reproduced both ways. A newly created price row uses the sheep id, not a new random key. The other phone's default null was treated as a second edit when the key already existed. The merge now distinguishes an absent price from an intentional clear. Both devices and the server retain the 35,000 FCFA purchase and 60,000 FCFA sale. Explicit clear, replay after clearing, competing feed costs and the stale worker-form path have tests. Conflicting amounts require owner review. SQLite and the sender recheck ownership; PostgreSQL financial access remains owner-only. The sold/price constraint in 0012 and the decision check in 0015 are additional defenses.
 
 ### 03 — Duplicate animal identities
 
@@ -90,9 +133,9 @@ Statuses refer to this local version. “Verified” means the named fixtures pa
 
 **FIXED BUT DEVICE TESTING REQUIRED.** Reproduced a task draft surviving a farm switch, cramped French photo and dashboard labels, and redundant sync requests when a screen opened during a run. Scoped navigation now closes old drafts. Narrow layouts stack the affected controls. Screen focus shares an active sync; a saved edit still queues a follow-up. Capture/commit and checklist actions guard rapid taps. Local day refresh covers midnight, resume and badge counts. Reviewed long farm names, animal tags, emails, empty lists, pending/refused state, busy actions, scrolling and bottom navigation in the isolated browser. No native keyboard, system inset or maximum accessibility font conclusion is inferred from the browser.
 
-## What was exercised
+## What was exercised through `37e80d1`
 
-- The final isolated web pass comprised 108 shell checks per language, 18 sign-in and renewal checks, 76 farm checks, 104 gallery and dashboard checks, 92 task checks and 26 local database checks. These are browser assertions, not additional Node tests. The browser drove the exported app with synthetic accounts, a local API and generated images, never the hosted project. The runs included first sign-in, a returning user, automatic refresh of an expired simulated session, an offline restart, staying signed in with unsent work, a refused farm, switching farm and role while a task was open, and setup after worker removal. Both English and French were exercised. Expected SQLite failure and retry were intentionally injected. The completed browser runs reported no unexpected console errors.
+- The original stabilization web pass comprised 108 shell checks per language, 18 sign-in and renewal checks, 76 farm checks, 104 gallery and dashboard checks, 92 task checks and 26 local database checks. These are browser assertions, not additional Node tests. The browser drove the exported app with synthetic accounts, a local API and generated images, never the hosted project. The runs included first sign-in, a returning user, automatic refresh of an expired simulated session, an offline restart, staying signed in with unsent work, a refused farm, switching farm and role while a task was open, and setup after worker removal. Both English and French were exercised. Expected SQLite failure and retry were intentionally injected. The completed browser runs reported no unexpected console errors.
 - Screens were visually inspected, including narrow layouts, worker and owner views, pending, sending, offline and refused messages, checklist confirmation, the solo dashboard, profile and zoom. The test harness used separate sessions per language after earlier Edge reload failures. A second sync on focus could race the waiting state; the fix shares an active run for reads but still schedules a real edit. The final checks saw the waiting banner and exactly one accepted follow-up patch in each language. The temporary API fixtures and export folders were removed.
 - One web export timed out after producing the preview. A clean export to another empty location passed. All three final Expo commands exited successfully after writing their bundles; the CLI did report forcing shutdown of a lingering process. These are local exports, not installed or published builds.
 - Notification tests use a fake registration store and a stubbed transport. They cover device opt-in and opt-out, a delayed in-flight registration, farm and language changes, account separation, token rotation and failed removal. Registration writes are now serialized. No real push, Edge Function deployment, or change to authentication was made. A dashboard call to `send-reminders` without an authenticated application user is still expected to return 401.
@@ -104,19 +147,21 @@ Statuses refer to this local version. “Verified” means the named fixtures pa
 
 1. Obtain approval for the environment, a maintenance window and a backup. Keep a recoverable database snapshot, a copy of the referenced private photos and an inventory of each phone's pending, refused and uploading work. Rehearse a restore to an isolated instance. Never uninstall, reset, force sign-out or clear a queue as a migration step. Keep old writers from submitting further offline decisions during cutover.
 2. Confirm PostgreSQL 17 or newer, UTF8 and availability of `pg_catalog.pg_c_utf8` before the audit. Use an approved private clone with full visibility to run the read-only script [stabilization preflight](../supabase/tests/stabilization-preflight.sql). It returns issue labels and internal IDs rather than names or amounts. Protect that output. No conclusion about existing hosted conflicts can be drawn from synthetic fixtures.
-3. Resolve every blocking finding under owner supervision, preserving original rows and a decision trail. For empty or equivalent tags check the physical animal, farm and parent links; distinguish different animals by a confirmed corrected tag. For duplicate days compare the original readings and notes; retain the agreed measurement and archive or soft-delete a mistaken entry only after review. For circular pedigrees correct the documented parent link, never the family by inference. For inconsistent exits and active sale amounts reconcile the actual sale, death or return with the owner's records. Check every invalid or reused health link against its farm, animal and task. Possible duplicate doses are review prompts, not proof: never erase an independent treatment by matching its name or date. Recheck the audit and record counts after corrections.
-4. The populated migration test starts with 0011 data, detects conflicting identities, checks that a blocked upgrade keeps the animals and then rehearses reviewed corrections. It also checks weight history, cycle members, prices and checklist completion. It is not evidence of a clean production database. Run concurrent write tests in two **separate** database sessions on the private instance before approving rollout: crossed parents, two ticks, a tick racing a departure, simultaneous exits and prices, and duplicate weights and tags. Use both commit orders. Verify rollback/retry on lock contention and compare stored rows, counts and permissions.
+3. Resolve every blocking finding under owner supervision, preserving original rows and a decision trail. For empty or equivalent tags check the physical animal, farm and parent links; distinguish different animals by a confirmed corrected tag. For duplicate days compare the original readings and notes; retain the agreed measurement and archive or soft-delete a mistaken entry only after review. For circular pedigrees correct the documented parent link, never the family by inference. For inconsistent exits and active sale amounts reconcile the actual sale, death or return with the owner's records. Check every invalid or reused health link against its farm, animal and task. For `deleted_check_event` document whether the farmer intended to undo the tick or preserve the treatment, and verify both halves after any separately approved correction. Possible duplicate doses are review prompts, not proof: never erase an independent treatment by matching its name or date. Recheck the audit and record counts after corrections.
+4. The populated migration test starts with 0011 data, detects conflicting identities, checks that a blocked upgrade keeps the animals and then rehearses reviewed corrections. It also checks weight history, cycle members, prices and checklist completion. It is not evidence of a clean production database. Run concurrent write tests in two **separate** database sessions on the private instance before approving rollout: crossed parents, two ticks, a tick racing a departure, a withdrawal edit racing an offline tick, removal racing a link, a price change or clear racing a same-day resale, simultaneous exits and prices, and duplicate weights and tags. Use both commit orders. Verify rollback/retry on lock contention and compare stored rows, counts and permissions.
 
 ### Ordered rollout and impact
 
 1. With approval, freeze writers and back up again. Apply **0012** in a transaction first. It validates existing animals and prices, builds two partial unique indexes and checks pedigree changes at commit. It locks the relevant tables during validation. The new farm revision and withdrawn-sale tables are private, RLS-enabled and have no API grants. A detected violation must stop the transaction; it must not prompt an automatic purge.
 2. Apply **0013** in its own transaction. It validates checklist links, enforces their uniqueness, adds the authenticated `apply_task_check` transaction, recalculates completion on existing group tasks and aligns the daily SQL reminder calculation. Existing checklists may get new update timestamps and appear in the next pull. No Cron, push function or notification credential change is part of this upgrade. Monitor locking and the first sync volume.
-3. The repository's `db:types` script targets the remote schema. The local public type definitions include the proposed RPC and foreign key; they were checked by TypeScript and the database fixtures, **not** regenerated from the hosted project. After explicit approval and migration, regenerate and diff the public types, verify the API schema cache, grants, worker denial of financial reads and writes, cross-farm isolation, security advisors and trigger behavior. Only then release the matching client.
-4. Upgrade every writer together. SQLite v10 adds durable request metadata, and v11 links pending checklist events to decisions and carries forward identifiable unsent doses. No prior SQLite migration was edited. Keep each installation's data in place, sync a pilot pair, and inspect refusals, event links, active prices, task counts and uploads. A legacy phone can still write an event and check separately; mixed-version writing is not equivalent to the atomic protocol. Resolve uncertain old deliveries and historical duplicates explicitly. Do not assume the old server can accept the new RPC.
+3. Apply **0014** in its own transaction. It locks care and checklist tables, stops on an active completed link to deleted care, adds `plan_review`, enforces the paired changes at commit and upgrades the authenticated checklist transaction. It does not automatically match historical events by content.
+4. Apply **0015** in its own transaction. It locks animals and prices, adds sale identities, registers used ids privately and pairs current sold animals with accepted active prices. The backfill changes sync timestamps; plan for the additional pull. There is no amount on the shared animal and no member-facing access to the registry. Check active prices, purchase totals, previous withdrawals and sale ids against the backup.
+5. The repository's `db:types` script targets the remote schema. The local public type definitions include the proposed RPC, foreign key, care review and sale identifiers; they were checked by TypeScript and the database fixtures, **not** regenerated from the hosted project. After explicit approval and migration, regenerate and diff the public types, verify the API schema cache, grants, worker denial of financial reads and writes, cross-farm isolation, security advisors and trigger behavior. Only then release the matching client.
+6. Upgrade every writer together. SQLite v10 adds durable request metadata, v11 links pending checklist events to decisions, v12 recovers interrupted links and stores observed plans, and v13 binds prices to sale ids and puts unbound pending sale proposals into owner review. No prior SQLite migration was edited. Keep each installation's data in place, sync a pilot pair, and inspect refusals, event links, active prices, task counts and uploads. A legacy phone can still write an event and check separately; mixed-version writing is not equivalent to the atomic protocol. Resolve uncertain old deliveries and historical duplicates explicitly. Do not assume the old server can accept the new RPC.
 
 ### Stop or recover
 
-If a migration fails, roll back its transaction, keep writers paused, inspect the affected ids and repeat on the clone. If 0012 committed and 0013 failed, leave the new client disabled. If a problem appears after cutover, stop writes, preserve both the current state and the pre-upgrade backup, and prefer an approved forward correction. For recovery restore the backup into a **separate** instance and reconcile post-backup changes before any switch; never reset the hosted database. Do not put an older app over SQLite v11 or delete local state to downgrade. Use a compatible recovery build. Check history, queued work, row-level access and both devices before resuming.
+If a migration fails, roll back its transaction, keep writers paused, inspect the affected ids and repeat on the clone. If only some steps committed, leave the new client disabled. Preserve all committed identifiers, pending local links and proposals. If a problem appears after cutover, stop writes, preserve both the current state and the pre-upgrade backup, and prefer an approved forward correction. For recovery restore the backup into a **separate** instance and reconcile post-backup changes before any switch; never reset the hosted database. Do not put an older app over SQLite v13 or delete local state to downgrade. Use a compatible recovery build. Check history, queued work, row-level access and both devices before resuming.
 
 ### Limitations to carry forward
 
@@ -169,7 +214,9 @@ Paths below are relative to the repository root and link to the reviewed version
 
 ### `src/features/sheep`
 
+- [`src/features/sheep/animals-screen.tsx`](../src/features/sheep/animals-screen.tsx)
 - [`src/features/sheep/family-records.ts`](../src/features/sheep/family-records.ts)
+- [`src/features/sheep/health-form-screen.tsx`](../src/features/sheep/health-form-screen.tsx)
 - [`src/features/sheep/health-records.ts`](../src/features/sheep/health-records.ts)
 - [`src/features/sheep/photo-storage.ts`](../src/features/sheep/photo-storage.ts)
 - [`src/features/sheep/refused-animal.tsx`](../src/features/sheep/refused-animal.tsx)
@@ -179,7 +226,10 @@ Paths below are relative to the repository root and link to the reviewed version
 - [`src/features/sheep/sheep-health.tsx`](../src/features/sheep/sheep-health.tsx)
 - [`src/features/sheep/sheep-photos.test.mjs`](../src/features/sheep/sheep-photos.test.mjs)
 - [`src/features/sheep/sheep-photos.ts`](../src/features/sheep/sheep-photos.ts)
+- [`src/features/sheep/sheep-records.test.mjs`](../src/features/sheep/sheep-records.test.mjs)
 - [`src/features/sheep/sheep-records.ts`](../src/features/sheep/sheep-records.ts)
+- [`src/features/sheep/sheep-status-screen.tsx`](../src/features/sheep/sheep-status-screen.tsx)
+- [`src/features/sheep/use-flock.ts`](../src/features/sheep/use-flock.ts)
 - [`src/features/sheep/weight-form-screen.tsx`](../src/features/sheep/weight-form-screen.tsx)
 - [`src/features/sheep/weight-records.ts`](../src/features/sheep/weight-records.ts)
 
@@ -234,15 +284,22 @@ Paths below are relative to the repository root and link to the reviewed version
 - [`src/lib/sync/sync.ts`](../src/lib/sync/sync.ts)
 - [`src/lib/sync/tables.ts`](../src/lib/sync/tables.ts)
 - [`src/lib/sync/task-checks.ts`](../src/lib/sync/task-checks.ts)
+- [`src/lib/sync/upgrade.test.mjs`](../src/lib/sync/upgrade.test.mjs)
 
 ### `src/lib/sync/testing`
 
 - [`src/lib/sync/testing/phone-and-server.mjs`](../src/lib/sync/testing/phone-and-server.mjs)
 
+### `src/lib/ui`
+
+- [`src/lib/ui/segmented-control.tsx`](../src/lib/ui/segmented-control.tsx)
+
 ### `supabase/migrations`
 
 - [`supabase/migrations/0012_animal_integrity.sql`](../supabase/migrations/0012_animal_integrity.sql)
 - [`supabase/migrations/0013_checklist_integrity.sql`](../supabase/migrations/0013_checklist_integrity.sql)
+- [`supabase/migrations/0014_checked_care.sql`](../supabase/migrations/0014_checked_care.sql)
+- [`supabase/migrations/0015_sale_decisions.sql`](../supabase/migrations/0015_sale_decisions.sql)
 
 ### `supabase/tests`
 
@@ -264,3 +321,8 @@ Paths below are relative to the repository root and link to the reviewed version
 - `3913712` Recheck local owner rights and defer late changes until their parents are saved
 - `de95455` Guard late account writes and preserve contested edits received before sending
 - `9d3b9ab` Verify reminder cutoffs and same-day care on the migrated database
+- `37e80d1` Document local stabilization results, rollout checks and recovery steps
+- `3ac5850` Recover interrupted checklist doses and keep disputed care dates visible
+- `fc8c909` Bind owner price edits and clears to a single sale decision
+- `f14f166` Keep the care review visible and its choices legible on narrow screens
+- `bac037f` Retain the exact checklist request across lost receipts and restarts
