@@ -14,7 +14,7 @@ export function coupledColumns(table: string, fields: string[]) {
   if (table === "sheep_prices" && (fields.includes("sale_id") || fields.includes("sale_price"))) {
     return [...new Set([...fields, "sale_price", "sale_id"])];
   }
-  // The answer to a question about care dates is the question and both days.
+  // The answer to a question about a care is the question and the whole care.
   if (table === "sheep_health_records" && fields.includes("plan_review")) {
     return [...new Set([...fields, ...careColumns])];
   }
@@ -187,9 +187,9 @@ export async function takeServerRow(
   const first = isMadeHere(table, phoneRow);
   const before = readChanges(phoneRow.local_changes, table);
   const flight = await attempted(transaction, tableName, key);
-  // An answer about care dates waits whole. A reading in the meantime leaves
-  // the person's question and two days together. Only the server's ruling on
-  // that very answer takes their place, and it takes the place of all three.
+  // An answer about a care waits whole. A reading in the meantime leaves what
+  // the person confirmed together: the care, its day and its two dates. Only
+  // the server's ruling on that very answer takes their place, all at once.
   const answering = tableName === "sheep_health_records" && answerIn(phoneRow.plan_review) !== null;
   const ruled = answering && !!sent && sent.values.plan_review === phoneRow.plan_review;
   // A reading is not the receipt for an atomic checklist request: the

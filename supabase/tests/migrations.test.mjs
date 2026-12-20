@@ -2051,6 +2051,245 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
     );
   }
 
+  // A report of care whose task has changed since, and an answer sent twice.
+  // Again the whole rule is in the database, for any app that writes there.
+  {
+    const answerSql = "update public.sheep_health_records set plan_review=$1 where id=$2 returning id";
+    const eventsOf = async (sheepId) =>
+      (
+        await safety.query(
+          `select id, kind, title, recorded_on::text as day, next_due_on::text as due, withdrawal_until::text as until,
+                  plan_review::jsonb as review, updated_at::text as moment, deleted_at
+           from public.sheep_health_records where sheep_id=$1 order by created_at, id`,
+          [sheepId],
+        )
+      ).rows;
+    const same = async (sheepId, rows) => JSON.stringify(await eventsOf(sheepId)) === JSON.stringify(rows);
+    const lineOf = async (id) => (await safety.query("select done_at, health_record_id from public.farm_task_animals where id=$1", [id])).rows[0];
+    const taskFor = async (care) =>
+      (
+        await runAsOwner(
+          `insert into public.farm_tasks(farm_id,title,kind,due_on,health_kind,health_title,health_withdrawal_until)
+           values ($1,'Round',$2,'2026-12-15',$3,$4,$5) returning id`,
+          [herd, care ? "health" : "general", care?.kind ?? null, care?.title ?? null, care ? "2027-01-05" : null],
+        )
+      ).result.rows[0].id;
+    const lineFor = async (task, tag) => {
+      const animal = (await insert(tag, { sex: "female" })).result;
+      const line = (await runAsOwner("insert into public.farm_task_animals(task_id,sheep_id,farm_id) values($1,$2,$3) returning *", [task, animal.id, herd]))
+        .result.rows[0];
+      return { animal: animal.id, line };
+    };
+    // What a phone sends for a tick: with the care it gave, or with none.
+    const report = (line, care) => ({
+      ...line,
+      done_at: new Date().toISOString(),
+      health_record_id: care ? randomUUID() : null,
+      observed_plan: care ? { due: null, until: "2027-01-05" } : null,
+      event: care ? { kind: care.kind, title: care.title, recorded_on: "2026-12-15", next_due_on: null, withdrawal_until: "2027-01-05" } : null,
+    });
+    const given = { kind: "treatment", title: "Care" };
+    const keptBeside = (review, was, now) =>
+      !!review?.id &&
+      review.wasKind === was.kind &&
+      review.wasTitle === was.title &&
+      review.nowKind === (now?.kind ?? null) &&
+      review.nowTitle === (now?.title ?? null);
+
+    // The task no longer plans a care.
+    const plain = await taskFor(null);
+    const one = await lineFor(plain, "Report-1");
+    expectOk("an item completed on a task that plans no care", await runAsOwner(apply, [report(one.line, null)]));
+    const late = report(one.line, given);
+    expectOk("the treatment someone else gave for it, under the task as their phone had it", await runAsOwner(apply, [late]));
+    let events = await eventsOf(one.animal);
+    check(
+      "is written, once, as it was reported, and still holds the animal back",
+      events.length === 1 &&
+        events[0].id === late.health_record_id &&
+        events[0].kind === "treatment" &&
+        events[0].title === "Care" &&
+        events[0].until === "2027-01-05",
+      JSON.stringify(events),
+    );
+    check(
+      "what was reported is kept beside a task that says nothing, for a person to check",
+      keptBeside(events[0]?.review, given, null) && events[0].review.wasUntil === "2027-01-05" && events[0].review.nowUntil === null,
+    );
+    check("the item stays completed and is the one that owns the event", (await lineOf(one.line.id)).health_record_id === late.health_record_id);
+    expectOk("the same report, sent again", await runAsOwner(apply, [late]));
+    expectOk("and once more as another request", await runAsOwner(apply, [{ ...late, health_record_id: randomUUID() }]));
+    check("is one dose: nothing was added or moved", await same(one.animal, events));
+
+    const two = await lineFor(plain, "Report-2");
+    const early = report(two.line, given);
+    expectOk("the treatment arrives before the completion without care", await runAsOwner(apply, [early]));
+    events = await eventsOf(two.animal);
+    check(
+      "it is taken, no longer refused, with the same question",
+      events.length === 1 && events[0].title === "Care" && events[0].until === "2027-01-05" && keptBeside(events[0].review, given, null),
+      JSON.stringify(events),
+    );
+    expectOk("then the completion without care", await runAsOwner(apply, [report(two.line, null)]));
+    check("which changes nothing of it", (await same(two.animal, events)) && (await lineOf(two.line.id)).health_record_id === early.health_record_id);
+
+    // The task plans another product, or another kind of care.
+    for (const [words, planned] of [
+      ["another product", { kind: "treatment", title: "Care Plus" }],
+      ["another kind of care", { kind: "deworming", title: "Care" }],
+    ]) {
+      const changed = await taskFor(planned);
+      const first = await lineFor(changed, `${planned.title}-${planned.kind}-1`);
+      const matching = report(first.line, planned);
+      expectOk(`${words}: a completion that reports what the task says`, await runAsOwner(apply, [matching]));
+      events = await eventsOf(first.animal);
+      check(`${words}: is one event with nothing to check`, events.length === 1 && events[0].review === null && events[0].title === planned.title);
+      const differing = report(first.line, given);
+      expectOk(`${words}: a second completion that reports the care of the older task`, await runAsOwner(apply, [differing]));
+      events = await eventsOf(first.animal);
+      check(
+        `${words}: adds no dose, and what it reported is kept beside the event`,
+        events.length === 1 && events[0].kind === planned.kind && events[0].title === planned.title && keptBeside(events[0].review, given, planned),
+        JSON.stringify(events),
+      );
+      expectOk(`${words}: both reports again`, await runAsOwner(apply, [differing]));
+      expectOk(`${words}: in either order`, await runAsOwner(apply, [{ ...matching, health_record_id: randomUUID() }]));
+      check(`${words}: change nothing`, await same(first.animal, events));
+
+      const second = await lineFor(changed, `${planned.title}-${planned.kind}-2`);
+      expectOk(`${words}: the older report arrives first`, await runAsOwner(apply, [report(second.line, given)]));
+      const reversed = await eventsOf(second.animal);
+      check(
+        `${words}: the event says what the task says now, with the same question as in the other order`,
+        reversed.length === 1 &&
+          reversed[0].kind === planned.kind &&
+          reversed[0].title === planned.title &&
+          reversed[0].until === "2027-01-05" &&
+          JSON.stringify({ ...reversed[0].review, id: null }) === JSON.stringify({ ...events[0].review, id: null }),
+        JSON.stringify(reversed),
+      );
+      expectOk(`${words}: then the completion that matches the task`, await runAsOwner(apply, [report(second.line, planned)]));
+      check(`${words}: which changes nothing`, await same(second.animal, reversed));
+    }
+    const strict = await lineFor(await taskFor(given), "Report-3");
+    expectError("a task that plans a care still needs one with its first tick", await runAsOwner(apply, [report(strict.line, null)]), "health event required");
+
+    // An answer is the whole care. One the server already has writes nothing.
+    events = await eventsOf(one.animal);
+    const event = events[0].id;
+    const answer = (to, care, more = "") => runAsOwner(answerSql.replace(" where", `${more} where`), [JSON.stringify({ answer: to, ...care }), event]);
+    const whole = { kind: "treatment", title: "Care", day: "2026-12-18", due: "2026-12-28", until: "2026-12-22" };
+    for (const [column, value] of [
+      ["title", "'Care forte'"],
+      ["kind", "'deworming'"],
+      ["recorded_on", "'2026-12-14'"],
+    ]) {
+      expectError(
+        `${column} of a care under a question changes with a whole answer only`,
+        await runAsOwner(`update public.sheep_health_records set ${column}=${value} where id=$1`, [event]),
+        "confirm the care dates first",
+      );
+    }
+    expectError(
+      "an answer names the care whole or not at all",
+      await answer(events[0].review.id, { kind: "treatment", due: null, until: null }),
+      "names the care whole",
+    );
+    const taken = expectOk("the whole answer to the open question", await answer(events[0].review.id, whole));
+    let [row] = await eventsOf(one.animal);
+    check(
+      "is the care that stands: what was given, its day and both dates",
+      taken.rows.length === 1 &&
+        row.review === null &&
+        row.kind === "treatment" &&
+        row.title === "Care" &&
+        row.day === "2026-12-18" &&
+        row.due === "2026-12-28" &&
+        row.until === "2026-12-22",
+      JSON.stringify(row),
+    );
+    expectOk(
+      "someone who read the 18th corrects the day to the 17th",
+      await runAsOwner("update public.sheep_health_records set recorded_on='2026-12-17' where id=$1", [event]),
+    );
+    [row] = await eventsOf(one.animal);
+    const sentAgain = expectOk("the accepted answer arrives again", await answer(events[0].review.id, whole));
+    check("and writes nothing: the 17th stands", sentAgain.rows.length === 0 && (await same(one.animal, [row])) && row.day === "2026-12-17");
+    const beside = expectOk(
+      "the same answer from a build that sent the day as a column beside it",
+      await answer(events[0].review.id, { due: whole.due, until: whole.until }, ", recorded_on='2026-12-18'"),
+    );
+    check("cannot bring the 18th back either", beside.rows.length === 0 && (await same(one.animal, [row])));
+
+    const otherDay = expectOk(
+      "a different day for the same dates, as an answer to the question already answered",
+      await answer(events[0].review.id, { ...whole, day: "2026-12-16" }),
+    );
+    [row] = await eventsOf(one.animal);
+    check(
+      "is kept beside the day that stands, which it does not replace",
+      otherDay.rows.length === 1 &&
+        row.day === "2026-12-17" &&
+        row.review.choices === true &&
+        row.review.wasDay === "2026-12-17" &&
+        row.review.nowDay === "2026-12-16" &&
+        row.review.wasKind === undefined &&
+        row.due === "2026-12-28" &&
+        row.until === "2026-12-22",
+      JSON.stringify(row),
+    );
+    expectOk(
+      "another care, as one more answer to the first question",
+      await answer(events[0].review.id, { ...whole, day: "2026-12-17", kind: "deworming", title: "Care forte" }),
+    );
+    [row] = await eventsOf(one.animal);
+    check(
+      "joins the open question whole, never as a kind here and a product there",
+      row.kind === "treatment" &&
+        row.title === "Care" &&
+        row.review.more?.length === 1 &&
+        row.review.more[0].kind === "deworming" &&
+        row.review.more[0].title === "Care forte",
+      JSON.stringify(row),
+    );
+    expectOk(
+      "someone sees every side and decides",
+      await answer(row.review.id, { kind: "deworming", title: "Care forte", day: "2026-12-16", due: null, until: "2026-12-30" }),
+    );
+    [row] = await eventsOf(one.animal);
+    check(
+      "the decision is exactly that care",
+      row.review === null &&
+        row.kind === "deworming" &&
+        row.title === "Care forte" &&
+        row.day === "2026-12-16" &&
+        row.due === null &&
+        row.until === "2026-12-30",
+      JSON.stringify(row),
+    );
+    let written = 0;
+    for (const [to, care] of [
+      [events[0].review.id, whole],
+      [events[0].review.id, { ...whole, day: "2026-12-16" }],
+      [events[0].review.id, { ...whole, day: "2026-12-17", kind: "deworming", title: "Care forte" }],
+    ]) {
+      const replay = await answer(to, care);
+      written += replay.ok ? replay.result.rows.length : 1;
+    }
+    check("no earlier answer, sent again, reopens it or moves its day", written === 0 && (await same(one.animal, [row])));
+    expectOk("nor does the first report, arriving once more", await runAsOwner(apply, [{ ...late, health_record_id: randomUUID() }]));
+    check("the care and the item are as decided", (await same(one.animal, [row])) && (await lineOf(one.line.id)).health_record_id === event);
+    expectError(
+      "a question says that the care differs with both sides whole",
+      await runAsOwner(
+        `insert into public.sheep_health_records(farm_id,sheep_id,kind,title,recorded_on,plan_review)
+         values($1,$2,'treatment','Dip','2026-12-15',$3)`,
+        [herd, one.animal, JSON.stringify({ wasDue: null, nowDue: null, wasUntil: null, nowUntil: null, wasKind: "treatment" })],
+      ),
+      "care_review_dates",
+    );
+  }
+
   // Run only the database calculation, never a delivery. Exercise the
   // calendar limits in the server's own time zone, including the tie breaker.
   const registration = await runAsOwner(
@@ -2169,6 +2408,77 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   ]);
   const answered = await stored(events[0]);
   check("the named question takes a whole answer", answered.review === null && answered.due === "2027-01-12" && answered.until === "2027-01-05");
+  await old.close();
+}
+// A project that already holds questions, answers and weighed plans as 0016
+// wrote them, without the care or the day in them.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0017_"));
+  const old = await createDatabase(migrationFiles.slice(0, step), projectDefaults.current);
+  const asOwner = async (sql, values = []) => {
+    const outcome = await asUser(old, userA, () => old.query(sql, values));
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.result.rows;
+  };
+  const [{ id: farm }] = await asOwner("insert into public.farms(name) values ('Weighed') returning id");
+  const [{ id: task }] = await asOwner(
+    `insert into public.farm_tasks(farm_id,title,kind,due_on,health_kind,health_title,health_withdrawal_until)
+     values ($1,'Treat','health','2026-12-15','treatment','Care','2027-01-05') returning id`,
+    [farm],
+  );
+  const applySql = "select public.apply_task_check($1::jsonb)";
+  const answerSql = "update public.sheep_health_records set plan_review=$1 where id=$2 returning id";
+  const completions = [];
+  for (const tag of ["W-1", "W-2"]) {
+    const [animal] = await asOwner("insert into public.sheep(farm_id,tag_number,sex) values ($1,$2,'female') returning id", [farm, tag]);
+    const [item] = await asOwner("insert into public.farm_task_animals(task_id,sheep_id,farm_id) values($1,$2,$3) returning *", [task, animal.id, farm]);
+    // Given under an older plan, so the server asks: until December 22 then, January 5 now.
+    const first = {
+      ...item,
+      done_at: new Date().toISOString(),
+      health_record_id: randomUUID(),
+      observed_plan: { due: null, until: "2026-12-22" },
+      event: { title: "Care", kind: "treatment", recorded_on: "2026-12-15", next_due_on: null, withdrawal_until: "2026-12-22" },
+    };
+    await asOwner(applySql, [first]);
+    completions.push(first);
+  }
+  const stored = async (id) =>
+    (
+      await old.query(
+        `select kind, title, recorded_on::text as day, next_due_on::text as due, withdrawal_until::text as until, plan_review::jsonb as review, updated_at::text as moment
+         from public.sheep_health_records where id=$1`,
+        [id],
+      )
+    ).rows[0];
+  const [open, settled] = completions.map((completion) => completion.health_record_id);
+  // The second was answered the way 0016 took answers: both dates, nothing else.
+  const answered = (await stored(settled)).review.id;
+  const legacy = JSON.stringify({ answer: answered, due: null, until: "2026-12-22" });
+  await asOwner(answerSql, [legacy, settled]);
+  const before = [await stored(open), await stored(settled)];
+  check(
+    "the populated project has one open question and one answered, neither naming a care",
+    before[0].review?.wasKind === undefined && before[0].until === "2027-01-05" && before[1].review === null && before[1].until === "2026-12-22",
+  );
+  await old.exec(readFileSync(migrationFiles[step], "utf8"));
+  check(
+    "the upgrade rewrites no event: questions, dates and moments are as they were",
+    JSON.stringify([await stored(open), await stored(settled)]) === JSON.stringify(before),
+  );
+  const replayed = await asOwner(answerSql, [legacy, settled]);
+  check("an answer taken before the upgrade, sent again in its older form, still writes nothing", replayed.length === 0);
+  await asOwner(applySql, [{ ...completions[0], health_record_id: randomUUID() }]);
+  check("a plan weighed before the upgrade is not asked about again", JSON.stringify([await stored(open), await stored(settled)]) === JSON.stringify(before));
+  await asOwner(answerSql, [
+    JSON.stringify({ answer: before[0].review.id, kind: "treatment", title: "Care", day: "2026-12-14", due: null, until: "2027-01-05" }),
+    open,
+  ]);
+  const whole = await stored(open);
+  check(
+    "the question it left open takes a whole answer, its day included",
+    whole.review === null && whole.day === "2026-12-14" && whole.until === "2027-01-05" && whole.title === "Care",
+  );
   await old.close();
 }
 await db.close();

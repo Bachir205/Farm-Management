@@ -1,4 +1,4 @@
--- Read-only review before 0012–0016. Run on a private copy with all farms
+-- Read-only review before 0012–0017. Run on a private copy with all farms
 -- visible. Requires PG 17+, UTF8 and pg_catalog.pg_c_utf8. Output is sensitive:
 -- internal farm and record IDs only. No names, prices, notes or contact details.
 -- A possible_duplicate_dose is a review prompt, never proof of a duplicate.

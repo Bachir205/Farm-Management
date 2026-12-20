@@ -11,7 +11,7 @@ import { dayFromParts, daysBetween, partsOfDay } from "../../lib/calendar-date.t
 import { belongsTo } from "../../lib/db/account.ts";
 import { answerIn, answerText } from "../../lib/sync/care-answers.ts";
 import { addRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
-import { isMadeHere } from "../../lib/sync/rows.ts";
+import { has, isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 
 // The tables the health of an animal depends on: read them again when one changes.
@@ -35,20 +35,30 @@ export type RefusedHealth = {
   otherDose?: boolean;
 };
 
-// One pair of care dates: the day the next care is due and the day the withdrawal ends.
-export type CarePlan = { due: string | null; until: string | null };
+// One more side of a question: its two dates and, only where they differ
+// from what the event says, what was given and the day it was given.
+export type CarePlan = { due: string | null; until: string | null; kind?: string; title?: string; day?: string };
 
-// The dates to check, side by side: those recorded at the tick and those
-// found on the task at delivery.
+// What there is to check about an event, side by side: what was recorded at
+// the tick ("was") and what the task said at delivery ("now").
 export type PlanReview = {
   wasDue: string | null;
   nowDue: string | null;
   wasUntil: string | null;
   nowUntil: string | null;
-  // Two people each confirmed a pair: "was" is the answer that came first, "now" the other one.
+  // Two people each confirmed a care: "was" is the answer that came first, "now" the other one.
   choices?: true;
-  // Pairs someone else recorded or confirmed besides those two.
+  // Sides someone else recorded or confirmed besides those two.
   more?: CarePlan[];
+  // All four, when the care itself differs: another product or another kind.
+  // Both of "now" are null for a task that plans no care any more.
+  wasKind?: string | null;
+  wasTitle?: string | null;
+  nowKind?: string | null;
+  nowTitle?: string | null;
+  // Both, when two people confirmed different days for the event.
+  wasDay?: string;
+  nowDay?: string;
 };
 
 export type HealthRecord = {
@@ -98,8 +108,14 @@ function questionIn(text: string | null): { id: string | null; review: PlanRevie
   const stored = JSON.parse(text) as Record<string, unknown>;
   const day = (value: unknown) => (typeof value === "string" ? value : null);
   const more = Array.isArray(stored.more)
-    ? stored.more.map((pair: Record<string, unknown> | null): CarePlan => ({ due: day(pair?.due), until: day(pair?.until) }))
+    ? stored.more.map((side: Record<string, unknown> | null): CarePlan => ({
+        due: day(side?.due),
+        until: day(side?.until),
+        ...(typeof side?.kind === "string" && typeof side.title === "string" ? { kind: side.kind, title: side.title } : {}),
+        ...(typeof side?.day === "string" ? { day: side.day } : {}),
+      }))
     : [];
+  const otherCare = ["wasKind", "wasTitle", "nowKind", "nowTitle"].every((name) => has(stored, name));
   return {
     id: typeof stored.id === "string" ? stored.id : null,
     review: {
@@ -109,6 +125,8 @@ function questionIn(text: string | null): { id: string | null; review: PlanRevie
       nowUntil: day(stored.nowUntil),
       ...(stored.choices === true ? { choices: true } : {}),
       ...(more.length > 0 ? { more } : {}),
+      ...(otherCare ? { wasKind: day(stored.wasKind), wasTitle: day(stored.wasTitle), nowKind: day(stored.nowKind), nowTitle: day(stored.nowTitle) } : {}),
+      ...(typeof stored.wasDay === "string" && typeof stored.nowDay === "string" ? { wasDay: stored.wasDay, nowDay: stored.nowDay } : {}),
     },
   };
 }
@@ -122,7 +140,9 @@ const sameQuestion = (first: PlanReview, second: PlanReview) => {
       review.wasUntil,
       review.nowUntil,
       review.choices === true,
-      (review.more ?? []).map((pair) => [pair.due, pair.until]),
+      (review.more ?? []).map((side) => [side.due, side.until, side.kind ?? null, side.title ?? null, side.day ?? null]),
+      [review.wasKind, review.wasTitle, review.nowKind, review.nowTitle].map((value) => (value === undefined ? "" : value)),
+      [review.wasDay ?? null, review.nowDay ?? null],
     ]);
   return parts(first) === parts(second);
 };
@@ -448,12 +468,15 @@ export async function correctHealth(database: LocalDatabase, farmId: string, rec
     if (question || entry.confirmReview) {
       if (!question?.id || !entry.confirmReview || !sameQuestion(question.review, entry.confirmReview)) return { ok: false, error: "review" };
     }
-    // The answer is the question this person saw and both days, as one value:
-    // two answers are never merged day by day. One that still waits on this
-    // phone follows a later correction of its days.
+    // The answer is the question this person saw and the whole care they
+    // confirm, as one value: what was given, its day and its two dates. Two
+    // answers are never merged part by part, and one sent twice is written
+    // once. An answer that still waits on this phone follows a later
+    // correction of what it says.
     const values = valuesOf(entry);
     const asked = question?.id ?? answerIn(found.plan_review)?.answer;
-    const answered = asked ? { ...values, plan_review: answerText(asked, values.next_due_on, values.withdrawal_until) } : values;
+    const care = { kind: values.kind, title: values.title, day: values.recorded_on, due: values.next_due_on, until: values.withdrawal_until };
+    const answered = asked ? { ...values, plan_review: answerText(asked, care) } : values;
     return (await changeRowIn(transaction, "sheep_health_records", { id: recordId }, answered)) ? { ok: true } : { ok: false, error: "notHere" };
   });
 }

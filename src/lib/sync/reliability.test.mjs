@@ -1866,3 +1866,311 @@ test("the first completion sent again after its dates were answered asks nothing
   assert.deepEqual(await rows("sheep_health_records"), [answered]);
   for (const phone of [a, b]) assert.deepEqual(await shows(phone, farm, ewe, asked.id), { due: null, until: short, review: null, dec24: null, later: null });
 });
+
+// --- A treatment recorded under a checklist that was changed, and an answer sent twice -----------
+// What the owner made of the task after the worker's phone had loaded it as a
+// treatment with "Care", not to be sold until the later day.
+const careTask = (kind, title, until = long) => ({ ...treatment(until, null), health: { kind, title, withdrawalUntil: until, nextDueOn: null } });
+for (const [label, changed, now] of [
+  ["the health entry taken off the task", { ...treatment(long, null), kind: "general", health: null }, null],
+  ["another product", careTask("treatment", "Care Plus"), { kind: "treatment", title: "Care Plus", until: long }],
+  ["another kind of care", careTask("deworming", "Care"), { kind: "deworming", title: "Care", until: long }],
+  ["another product with a shorter withdrawal", careTask("treatment", "Care Plus", short), { kind: "treatment", title: "Care Plus", until: short }],
+]) {
+  for (const ownerFirst of [true, false]) {
+    test(`a treatment ticked on a checklist the owner has since changed, ${label}, owner first: ${ownerFirst}`, async () => {
+      const { a, b, farm, ewe, task, items, rows, converge } = await fixture({ checklist: true });
+      assert.ok((await correctTask(a.db, farm, task, treatment(long, null))).ok);
+      await converge("farm_tasks");
+      assert.ok((await correctTask(a.db, farm, task, changed)).ok);
+      await a.connect();
+      for (const phone of [a, b]) assert.ok((await phone.tick([items[0]])).ok);
+      const [reported] = await readHealth(b.db, farm, ewe);
+      assert.deepEqual([reported.kind, reported.title, reported.withdrawalUntil], ["treatment", "Care", long]);
+      assert.equal((await readHealth(a.db, farm, ewe)).length, now ? 1 : 0);
+      await (ownerFirst ? a : b).connect();
+      await (ownerFirst ? b : a).connect();
+      await converge(...care);
+
+      // One dose on the server, whoever came first, and it still holds the animal back.
+      const [event, ...others] = await rows("sheep_health_records");
+      assert.ok(event, "the treatment the worker reported is not gone");
+      assert.deepEqual(others, [], "one completion is one dose");
+      const stands = now ?? { kind: "treatment", title: "Care" };
+      assert.deepEqual(
+        [event.kind, event.title, event.recorded_on, event.next_due_on, event.withdrawal_until, event.deleted_at],
+        [stands.kind, stands.title, day, null, long, null],
+      );
+      // What the worker recorded is kept beside what the task says now.
+      const disagreement = {
+        wasDue: null,
+        nowDue: null,
+        wasUntil: long,
+        nowUntil: now?.until ?? null,
+        wasKind: "treatment",
+        wasTitle: "Care",
+        nowKind: now?.kind ?? null,
+        nowTitle: now?.title ?? null,
+      };
+      assert.deepEqual(shownReview(event), disagreement);
+      const link = (await rows("farm_task_animals")).find((row) => row.id === items[0]);
+      assert.equal(link.health_record_id, event.id);
+      assert.ok(link.done_at);
+      for (const phone of [a, b]) {
+        const history = await readHealth(phone.db, farm, ewe);
+        assert.equal(history.length, 1, "neither phone counts two doses");
+        assert.deepEqual([history[0].id, history[0].kind, history[0].title, history[0].refused], [event.id, stands.kind, stands.title, null]);
+        assert.deepEqual(await shows(phone, farm, ewe, event.id), {
+          due: null,
+          until: long,
+          review: disagreement,
+          dec24: long,
+          later: now?.until === long ? null : "review",
+        });
+        const line = (await phone.entry()).list[0];
+        assert.deepEqual([line.healthRecordId, line.reviewDates, Boolean(line.doneAt)], [event.id, true, true]);
+      }
+
+      // The owner sees both and confirms what was given: every phone then has exactly that.
+      const opened = await readHealthEntry(a.db, farm, event.id);
+      const confirmed = { ...opened, confirmReview: opened.review, kind: "treatment", title: "Care", nextDueOn: null, withdrawalUntil: long };
+      assert.deepEqual(await correctHealth(a.db, farm, event.id, confirmed), { ok: true });
+      await converge(...care);
+      const [settled, ...more] = await rows("sheep_health_records");
+      assert.deepEqual(
+        [settled.id, settled.kind, settled.title, settled.withdrawal_until, settled.plan_review, more.length],
+        [event.id, "treatment", "Care", long, null, 0],
+      );
+      for (const phone of [a, b]) {
+        assert.deepEqual(await shows(phone, farm, ewe, event.id), { due: null, until: long, review: null, dec24: long, later: null });
+        assert.equal((await readHealth(phone.db, farm, ewe))[0].title, "Care");
+      }
+    });
+  }
+}
+
+for (const ownerFirst of [true, false]) {
+  test(`two completions under the same checklist are one event with nothing to check, owner first: ${ownerFirst}`, async () => {
+    const { a, b, farm, ewe, task, items, rows, converge } = await fixture({ checklist: true });
+    assert.ok((await correctTask(a.db, farm, task, treatment(long, null))).ok);
+    await converge("farm_tasks");
+    for (const phone of [a, b]) assert.ok((await phone.tick([items[0]])).ok);
+    await (ownerFirst ? a : b).connect();
+    await (ownerFirst ? b : a).connect();
+    await converge(...care);
+    const [event, ...others] = await rows("sheep_health_records");
+    assert.deepEqual([event.kind, event.title, event.withdrawal_until, event.plan_review, others.length], ["treatment", "Care", long, null, 0]);
+    for (const phone of [a, b]) assert.deepEqual(await shows(phone, farm, ewe, event.id), { due: null, until: long, review: null, dec24: long, later: null });
+  });
+}
+
+for (const pulled of [false, true]) {
+  for (const restarted of [false, true]) {
+    test(`an accepted answer sent again leaves a newer correction of the day alone, reading in between: ${pulled}, restart: ${restarted}`, async () => {
+      const { a, b: first, farm, event, saved, rows } = await disputed(undefined, undefined, { onDisk: true });
+      let b = first;
+      const opened = await readHealthEntry(b.db, farm, event.id);
+      const answer = { ...opened, confirmReview: opened.review, day: "2026-12-18", nextDueOn: mine.due, withdrawalUntil: mine.until };
+      assert.deepEqual(await correctHealth(b.db, farm, event.id, answer), { ok: true });
+      await loseReply(b, "sheep_health_records");
+      let row = await saved();
+      assert.deepEqual([row.recorded_on, row.next_due_on, row.withdrawal_until, row.plan_review], ["2026-12-18", mine.due, mine.until, null]);
+
+      // The owner sees the 18th, knows it was the 17th, and corrects it.
+      await a.connect();
+      const seen = await readHealthEntry(a.db, farm, event.id);
+      assert.deepEqual([seen.day, seen.review], ["2026-12-18", undefined]);
+      assert.deepEqual(await correctHealth(a.db, farm, event.id, { ...seen, day: "2026-12-17" }), { ok: true });
+      await a.connect();
+      row = await saved();
+      assert.equal(row.recorded_on, "2026-12-17");
+
+      if (pulled) {
+        // The worker's phone reads the server while its answer still cannot be sent.
+        const reading = await b.sync(async (request) => (request.table === "sheep_health_records" ? { ok: false, error: "unknown" } : b.send(request)));
+        assert.deepEqual(reading, { ok: false, error: "unknown" });
+      }
+      if (restarted) b = await b.restart();
+      assert.ok((await b.waiting()).waiting > 0);
+      await b.connect();
+      assert.deepEqual(await saved(), row, "the answer the server already took writes nothing, not even the day");
+      await inStep(rows, [a, b], ...care);
+      assert.deepEqual(await saved(), row);
+      for (const phone of [a, b]) {
+        const shown = await readHealthEntry(phone.db, farm, event.id);
+        assert.deepEqual([shown.day, shown.nextDueOn, shown.withdrawalUntil, shown.review], ["2026-12-17", mine.due, mine.until, undefined]);
+      }
+
+      // A correction the worker makes now, having read the 17th, is a new one.
+      const known = await readHealthEntry(b.db, farm, event.id);
+      assert.deepEqual(await correctHealth(b.db, farm, event.id, { ...known, day: "2026-12-16" }), { ok: true });
+      await inStep(rows, [a, b], ...care);
+      assert.equal((await saved()).recorded_on, "2026-12-16");
+      for (const phone of [a, b]) assert.equal((await readHealthEntry(phone.db, farm, event.id)).day, "2026-12-16");
+    });
+  }
+}
+
+const offTheTask = { ...treatment(long, null), kind: "general", health: null };
+for (const [label, changed, now] of [
+  ["the health entry taken off the task", offTheTask, null],
+  ["another product", careTask("treatment", "Care Plus"), { kind: "treatment", title: "Care Plus" }],
+]) {
+  for (const pulled of [false, true]) {
+    test(`a late report sent again adds no dose and does not reopen what was checked, ${label}, reading after the lost reply: ${pulled}`, async () => {
+      const { a, b: first, farm, ewe, task, items, rows, converge } = await fixture({ checklist: true, onDisk: true });
+      let b = first;
+      assert.ok((await correctTask(a.db, farm, task, treatment(long, null))).ok);
+      await converge("farm_tasks");
+      assert.ok((await correctTask(a.db, farm, task, changed)).ok);
+      await a.connect();
+      for (const phone of [a, b]) assert.ok((await phone.tick([items[0]])).ok);
+      await a.connect();
+      await unheard(b, "farm_task_animals", pulled);
+      const [asked, ...others] = await rows("sheep_health_records");
+      assert.deepEqual(others, []);
+      assert.deepEqual([asked.withdrawal_until, shownReview(asked).wasTitle, shownReview(asked).nowTitle], [long, "Care", now?.title ?? null]);
+
+      b = await b.restart();
+      assert.ok((await b.waiting()).waiting > 0);
+      await b.connect();
+      assert.deepEqual(await rows("sheep_health_records"), [asked], "the same report again: one dose, and not even its moment moved");
+
+      // The owner checks it and confirms what the task says now, or what was given when it says nothing.
+      await a.connect();
+      const opened = await readHealthEntry(a.db, farm, asked.id);
+      assert.deepEqual(await correctHealth(a.db, farm, asked.id, { ...opened, confirmReview: opened.review }), { ok: true });
+      await a.connect();
+      const [answered, ...none] = await rows("sheep_health_records");
+      assert.deepEqual(
+        [answered.kind, answered.title, answered.withdrawal_until, answered.plan_review, none.length],
+        [now?.kind ?? "treatment", now?.title ?? "Care", long, null, 0],
+      );
+      const again = await changesFor(
+        server,
+        userB,
+      )({
+        table: "farm_task_animals",
+        action: "change",
+        key: { id: items[0] },
+        columns: [],
+        values: {},
+        check: {
+          item: (await rows("farm_task_animals")).find((row) => row.id === items[0]),
+          event: { ...asked, id: uuid(), kind: "treatment", title: "Care", next_due_on: null, withdrawal_until: long, plan_review: null, notes: null },
+          generatedId: null,
+          observedPlan: { due: null, until: long },
+          removed: null,
+          removedRevision: null,
+        },
+      });
+      assert.ok(again.ok, JSON.stringify(again));
+      assert.deepEqual(await rows("sheep_health_records"), [answered], "a report the decision already weighed asks nothing again");
+      await inStep(rows, [a, b], ...care);
+      for (const phone of [a, b]) {
+        assert.equal((await readHealth(phone.db, farm, ewe)).length, 1);
+        assert.deepEqual(await shows(phone, farm, ewe, asked.id), { due: null, until: long, review: null, dec24: long, later: null });
+      }
+    });
+  }
+}
+
+test("a late report can be undone from its checklist like any tick, and that is a person's decision", async () => {
+  const { a, b, farm, ewe, task, items, rows, converge } = await fixture({ checklist: true });
+  assert.ok((await correctTask(a.db, farm, task, treatment(long, null))).ok);
+  await converge("farm_tasks");
+  assert.ok((await correctTask(a.db, farm, task, offTheTask)).ok);
+  await a.connect();
+  for (const phone of [a, b]) assert.ok((await phone.tick([items[0]])).ok);
+  await converge(...care);
+  const [event] = await rows("sheep_health_records");
+  assert.deepEqual(await removeHealth(a.db, farm, event.id), { ok: false, error: "checklist" });
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await converge(...care);
+  const [retired, ...others] = await rows("sheep_health_records");
+  assert.deepEqual([retired.id, Boolean(retired.deleted_at), others.length], [event.id, true, 0]);
+  for (const phone of [a, b]) {
+    assert.deepEqual(await readHealth(phone.db, farm, ewe), []);
+    assert.equal((await phone.entry()).list[0].doneAt, null);
+    assert.equal((await readHealthFlags(phone.db, farm, dec24))[ewe], undefined);
+  }
+});
+
+for (const reverse of [false, true]) {
+  test(`two answers that agree on the dates and not on the day are both kept, B first: ${reverse}`, async () => {
+    const { a, b, farm, ewe, event, saved, converge } = await disputed();
+    const confirm = async (phone, dayGiven, choice = theirs) => {
+      const opened = await readHealthEntry(phone.db, farm, event.id);
+      const entry = { ...opened, confirmReview: opened.review, day: dayGiven, nextDueOn: choice.due, withdrawalUntil: choice.until };
+      assert.deepEqual(await correctHealth(phone.db, farm, event.id, entry), { ok: true });
+    };
+    await confirm(a, "2026-12-14");
+    await confirm(b, day);
+    const [early, late] = reverse ? [b, a] : [a, b];
+    const [kept, other] = reverse ? [day, "2026-12-14"] : ["2026-12-14", day];
+    await early.connect();
+    let row = await saved();
+    assert.deepEqual([row.recorded_on, row.next_due_on, row.withdrawal_until, row.plan_review], [kept, theirs.due, theirs.until, null]);
+    await late.connect();
+    await converge(...care);
+    row = await saved();
+    const days = { wasDue: theirs.due, nowDue: theirs.due, wasUntil: theirs.until, nowUntil: theirs.until, wasDay: kept, nowDay: other, choices: true };
+    assert.deepEqual([row.recorded_on, shownReview(row)], [kept, days]);
+    for (const phone of [a, b]) {
+      const shown = await readHealthEntry(phone.db, farm, event.id);
+      assert.deepEqual([shown.day, shown.review], [kept, days]);
+      assert.equal((await phone.entry()).list[0].reviewDates, true);
+    }
+    // Whoever sees both days decides. That day is then the one on every phone.
+    await confirm(early, other);
+    await converge(...care);
+    row = await saved();
+    assert.deepEqual([row.recorded_on, row.next_due_on, row.withdrawal_until, row.plan_review], [other, theirs.due, theirs.until, null]);
+    for (const phone of [a, b]) {
+      assert.equal((await readHealthEntry(phone.db, farm, event.id)).day, other);
+      assert.deepEqual((await shows(phone, farm, ewe, event.id)).review, null);
+    }
+  });
+
+  test(`two answers that name different care are both kept whole, B first: ${reverse}`, async () => {
+    const { a, b, farm, event, saved, converge } = await disputed();
+    const confirm = async (phone, kind, title) => {
+      const opened = await readHealthEntry(phone.db, farm, event.id);
+      const entry = { ...opened, confirmReview: opened.review, kind, title, nextDueOn: theirs.due, withdrawalUntil: theirs.until };
+      assert.deepEqual(await correctHealth(phone.db, farm, event.id, entry), { ok: true });
+    };
+    await confirm(a, "treatment", "Care");
+    await confirm(b, "deworming", "Care forte");
+    const [early, late] = reverse ? [b, a] : [a, b];
+    const sides = [
+      ["treatment", "Care"],
+      ["deworming", "Care forte"],
+    ];
+    const [kept, other] = reverse ? [sides[1], sides[0]] : sides;
+    await early.connect();
+    await late.connect();
+    await converge(...care);
+    let row = await saved();
+    // Never the kind of one answer with the product of the other.
+    assert.deepEqual([row.kind, row.title], kept);
+    assert.deepEqual(shownReview(row), {
+      wasDue: theirs.due,
+      nowDue: theirs.due,
+      wasUntil: theirs.until,
+      nowUntil: theirs.until,
+      wasKind: kept[0],
+      wasTitle: kept[1],
+      nowKind: other[0],
+      nowTitle: other[1],
+      choices: true,
+    });
+    for (const phone of [a, b]) {
+      const shown = await readHealthEntry(phone.db, farm, event.id);
+      assert.deepEqual([shown.kind, shown.title, shown.review?.nowTitle], [...kept, other[1]]);
+    }
+    await confirm(late, ...other);
+    await converge(...care);
+    row = await saved();
+    assert.deepEqual([row.kind, row.title, row.plan_review], [...other, null]);
+  });
+}

@@ -356,13 +356,11 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         // retired dose or the server changed the dates for safety.
         const retry = previous?.revision === row.local_revision ? previous.check : undefined;
         const check = tableName === "farm_task_animals" ? (retry ?? (await checkFor(transaction, row))) : null;
-        // The answer to a question about care dates goes first, as the one
-        // value it is (see care-answers.ts). A corrected day of the event
-        // goes with it: the server holds the confirmed days against that day.
-        const answer =
-          tableName === "sheep_health_records" && row.updated_at !== null && answerIn(row.plan_review)
-            ? pick(row, changed.includes("recorded_on") ? ["recorded_on", "plan_review"] : ["plan_review"])
-            : null;
+        // The answer to a question about the care of an event goes first
+        // and alone, as the one value it is (see care-answers.ts). The day
+        // and what was given are inside it, never columns beside it: sent
+        // twice, a column would be written twice.
+        const answer = tableName === "sheep_health_records" && row.updated_at !== null && answerIn(row.plan_review) ? pick(row, ["plan_review"]) : null;
         if ((!previous || (check && !retry)) && fields.length && (row.updated_at !== null || table.creatable.length)) {
           await remember(transaction, tableName, key, String(row.farm_id ?? row.id), {
             revision: row.local_revision,
