@@ -775,20 +775,29 @@ export const en = {
       linkedCare: "This event comes from a checklist. To remove it and reopen the task, open the checklist and untick this animal.",
       openChecklist: "Open checklist",
       reviewTitle: "Check the care dates",
+      // The same, when what was given is itself in question.
+      reviewTitleCare: "Check this care",
       reviewEntry: "This care was recorded under two different sets of dates. Open the event to confirm the dates.",
       // Two people each confirmed dates for the same event, and not the same ones.
-      reviewEntryChoices: "Two people confirmed different dates for this care. Open the event to decide.",
+      reviewEntryChoices: "Two people confirmed this care differently. Open the event to decide.",
+      // The care was ticked on a checklist that said something else by then, or nothing.
+      reviewEntryCare: "This care does not match what its task says now. Open the event to check what was given.",
       reviewHold: "Do not sell until the withdrawal dates have been checked.",
       reviewDates: "At the time of care → updated plan",
       reviewChoices: "First confirmation → other confirmation",
       // Before a further pair of dates, when more than two were recorded.
       reviewAlso: "Also recorded",
+      // In place of a care, for a task that plans none any more.
+      reviewNoCare: "No care on the task",
       notSet: "None",
       confirmDates: "Confirm dates and save",
+      confirmCare: "Confirm and save",
       reviewChanged: "The dates changed. Reopen this event to review them.",
       reviewHelp: "We kept the later withdrawal date and the earlier follow-up. Check the instructions, correct the dates below if needed, then confirm.",
+      reviewCareHelp:
+        "What was ticked does not match the task as it is now. We kept the later withdrawal date and the earlier follow-up. Check what was really given, correct it below if needed, then confirm.",
       reviewChoicesHelp:
-        "Two people confirmed different dates. Until someone decides, the later withdrawal date and the earlier follow-up apply. Check the instructions together, set the dates below, then confirm.",
+        "Two people confirmed this care differently. Until someone decides, the later withdrawal date and the earlier follow-up apply. Check together what was given and when, correct it below, then confirm.",
       withdrawalAfter: "Withdrawal period after the {{date}} treatment",
       doNotSell: "Do not sell",
       vaccineDue: "Vaccine due",

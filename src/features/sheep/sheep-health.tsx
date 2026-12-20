@@ -187,8 +187,8 @@ function HealthEvent({ record, records, today, onOpen }: { record: HealthRecord;
         <Banner
           tone={disputedWithdrawal(record) ? "danger" : "warn"}
           icon="alert"
-          title={t("health.reviewTitle")}
-          text={t(record.review.choices ? "health.reviewEntryChoices" : "health.reviewEntry")}
+          title={t(record.review.wasKind !== undefined ? "health.reviewTitleCare" : "health.reviewTitle")}
+          text={t(record.review.choices ? "health.reviewEntryChoices" : record.review.wasKind !== undefined ? "health.reviewEntryCare" : "health.reviewEntry")}
           onPress={onOpen}
         />
       ) : null}

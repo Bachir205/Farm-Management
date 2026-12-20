@@ -113,6 +113,11 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
   const [openedReview] = useState(editing?.review);
   const review = editing?.review;
   const date = (day: string | null) => (day ? formatCalendarDay(day, i18n.language) : t("health.notSet"));
+  // What one side says was given: "Treatment · Oxytetracycline", or that the task plans no care.
+  const careWords = (kind: string | null | undefined, title: string | null | undefined) =>
+    kind && title ? `${healthKinds.includes(kind as HealthKind) ? t(`health.kinds.${kind as HealthKind}`) : kind} · ${title}` : t("health.reviewNoCare");
+  // The question is about more than two dates: another care, or another day.
+  const otherCare = review?.wasKind !== undefined || review?.wasDay !== undefined;
   const { record, correct, remove } = useHealthWriter();
 
   const [typed, setTyped] = useState<Typed>(() => ({
@@ -244,12 +249,19 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
                 // Two plans of the task, or two answers people gave: the words say which.
                 title={t(review.choices ? "health.reviewChoices" : "health.reviewDates")}
                 text={[
+                  ...(review.wasKind !== undefined
+                    ? [`${t("health.kind")}: ${careWords(review.wasKind, review.wasTitle)} → ${careWords(review.nowKind, review.nowTitle)}`]
+                    : []),
+                  ...(review.wasDay && review.nowDay ? [`${t("health.day")}: ${date(review.wasDay)} → ${date(review.nowDay)}`] : []),
                   `${t("health.withdrawalUntil")}: ${date(review.wasUntil)} → ${date(review.nowUntil)}`,
                   `${t("health.nextDueOn")}: ${date(review.wasDue)} → ${date(review.nowDue)}`,
-                  ...(review.more ?? []).map(
-                    (pair) => `${t("health.reviewAlso")} — ${t("health.withdrawalUntil")}: ${date(pair.until)} · ${t("health.nextDueOn")}: ${date(pair.due)}`,
+                  ...(review.more ?? []).map((side) =>
+                    [
+                      `${t("health.reviewAlso")} — ${side.kind ? `${careWords(side.kind, side.title)} · ` : ""}${side.day ? `${date(side.day)} · ` : ""}`,
+                      `${t("health.withdrawalUntil")}: ${date(side.until)} · ${t("health.nextDueOn")}: ${date(side.due)}`,
+                    ].join(""),
                   ),
-                  t(review.choices ? "health.reviewChoicesHelp" : "health.reviewHelp"),
+                  t(review.choices ? "health.reviewChoicesHelp" : review.wasKind !== undefined ? "health.reviewCareHelp" : "health.reviewHelp"),
                 ].join("\n")}
               />
             ) : null}
@@ -313,7 +325,7 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
           {problems.form ? <Banner tone="danger" icon="alert" text={t(problems.form === "review" ? "health.reviewChanged" : "health.errors.unknown")} /> : null}
           <View className="gap-1 pt-1">
             <Button
-              label={t(review ? "health.confirmDates" : "health.save")}
+              label={t(!review ? "health.save" : otherCare ? "health.confirmCare" : "health.confirmDates")}
               loading={saving === "one"}
               disabled={saving === "another"}
               onPress={() => void save(false)}
