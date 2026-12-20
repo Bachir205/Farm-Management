@@ -188,7 +188,7 @@ function HealthEvent({ record, records, today, onOpen }: { record: HealthRecord;
           tone={disputedWithdrawal(record) ? "danger" : "warn"}
           icon="alert"
           title={t("health.reviewTitle")}
-          text={t("health.reviewEntry")}
+          text={t(record.review.choices ? "health.reviewEntryChoices" : "health.reviewEntry")}
           onPress={onOpen}
         />
       ) : null}

@@ -775,13 +775,20 @@ export const en = {
       linkedCare: "This event comes from a checklist. To remove it and reopen the task, open the checklist and untick this animal.",
       openChecklist: "Open checklist",
       reviewTitle: "Check the care dates",
-      reviewEntry: "The task dates changed while this phone was offline. Open the event to confirm the dates.",
+      reviewEntry: "This care was recorded under two different sets of dates. Open the event to confirm the dates.",
+      // Two people each confirmed dates for the same event, and not the same ones.
+      reviewEntryChoices: "Two people confirmed different dates for this care. Open the event to decide.",
       reviewHold: "Do not sell until the withdrawal dates have been checked.",
       reviewDates: "At the time of care → updated plan",
+      reviewChoices: "First confirmation → other confirmation",
+      // Before a further pair of dates, when more than two were recorded.
+      reviewAlso: "Also recorded",
       notSet: "None",
       confirmDates: "Confirm dates and save",
       reviewChanged: "The dates changed. Reopen this event to review them.",
       reviewHelp: "We kept the later withdrawal date and the earlier follow-up. Check the instructions, correct the dates below if needed, then confirm.",
+      reviewChoicesHelp:
+        "Two people confirmed different dates. Until someone decides, the later withdrawal date and the earlier follow-up apply. Check the instructions together, set the dates below, then confirm.",
       withdrawalAfter: "Withdrawal period after the {{date}} treatment",
       doNotSell: "Do not sell",
       vaccineDue: "Vaccine due",

@@ -24,7 +24,7 @@ import {
   type TextFieldInput,
 } from "@/lib/ui";
 
-import { healthKinds, longestHealthNotes, longestHealthTitle, type HealthKind, type HealthRecord } from "./health-records";
+import { healthKinds, longestHealthNotes, longestHealthTitle, withdrawalDiffers, type HealthKind, type HealthRecord } from "./health-records";
 import { QuestionAtEnd } from "./question-at-end";
 import { SheepPicker } from "./sheep-picker";
 import type { SheepProfile } from "./sheep-records";
@@ -239,13 +239,17 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
           <BroughtIntoView className="gap-3">
             {review ? (
               <Banner
-                tone={review.wasUntil !== review.nowUntil ? "danger" : "warn"}
+                tone={withdrawalDiffers(review) ? "danger" : "warn"}
                 icon="alert"
-                title={t("health.reviewDates")}
+                // Two plans of the task, or two answers people gave: the words say which.
+                title={t(review.choices ? "health.reviewChoices" : "health.reviewDates")}
                 text={[
                   `${t("health.withdrawalUntil")}: ${date(review.wasUntil)} → ${date(review.nowUntil)}`,
                   `${t("health.nextDueOn")}: ${date(review.wasDue)} → ${date(review.nowDue)}`,
-                  t("health.reviewHelp"),
+                  ...(review.more ?? []).map(
+                    (pair) => `${t("health.reviewAlso")} — ${t("health.withdrawalUntil")}: ${date(pair.until)} · ${t("health.nextDueOn")}: ${date(pair.due)}`,
+                  ),
+                  t(review.choices ? "health.reviewChoicesHelp" : "health.reviewHelp"),
                 ].join("\n")}
               />
             ) : null}
