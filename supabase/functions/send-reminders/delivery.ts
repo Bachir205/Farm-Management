@@ -34,10 +34,24 @@ export async function deliver(
   let sent = 0;
   for (let start = 0; start < rows.length; start += 100) {
     const batch = rows.slice(start, start + 100);
-    const tickets = await send(batch.map(message));
+    // One batch that does not go, or one registration that cannot be removed,
+    // must not keep the reminders of the phones that follow. What did not go
+    // counts as failed, and a registration left behind is found again tomorrow.
+    let tickets: Ticket[];
+    try {
+      tickets = await send(batch.map(message));
+    } catch {
+      continue;
+    }
     for (const [i, row] of batch.entries()) {
       if (tickets[i]?.status === "ok") sent++;
-      else if (tickets[i]?.details?.error === "DeviceNotRegistered") await retire(row);
+      else if (tickets[i]?.details?.error === "DeviceNotRegistered") {
+        try {
+          await retire(row);
+        } catch {
+          // The next phones still have their reminders to get.
+        }
+      }
     }
   }
   return { sent, failed: rows.length - sent };

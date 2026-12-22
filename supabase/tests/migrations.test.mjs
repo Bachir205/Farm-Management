@@ -78,6 +78,7 @@ const expectedFunctionCallers = {
   "private.check_pedigree()": [],
   "private.require_sale()": [],
   "private.withdraw_sale()": [],
+  "private.release_push_token()": [],
   "public.daily_reminders()": ["service_role"],
   "public.retire_push_token(uuid, text)": ["service_role"],
   "public.set_updated_at()": [],
@@ -590,9 +591,10 @@ check("the owner can delete the photo", (await asUser(db, userA, () => db.query(
 
 const register = (who, forUser, farmId = farm.id) =>
   asUser(db, who, () =>
-    db.query("insert into public.push_tokens(user_id,farm_id,device_id,token,platform) values ($1,$2,'phone','sample','android') returning id", [
+    db.query("insert into public.push_tokens(user_id,farm_id,device_id,token,platform) values ($1,$2,'phone',$3,'android') returning id", [
       forUser,
       farmId,
+      `sample-${forUser}`,
     ]),
   );
 expectError("a non-member cannot register", await register(userC, userC), "row-level security");
@@ -2857,6 +2859,72 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   await asOwner("update public.sheep_health_records set withdrawal_until='2027-01-20' where sheep_id=$1", [kept.animal]);
   await apply(undo(await itemNow(kept.item.id)));
   check("an undo from an earlier app, which names no care, is taken as before", (await events(kept.animal))[0].removed && !(await itemNow(kept.item.id)).done);
+  await old.close();
+}
+// A project on 0019 where two people have used one phone: the server holds the
+// same token for both, and the phone gets the reminders of the one who left.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0020_"));
+  const old = await createDatabase(step < 0 ? migrationFiles : migrationFiles.slice(0, step), projectDefaults.current);
+  const as = async (user, sql, values = []) => {
+    const outcome = await asUser(old, user, () => old.query(sql, values));
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.result;
+  };
+  const farms = [];
+  for (const name of ["North", "South"]) {
+    farms.push((await as(userA, "insert into public.farms(name) values ($1) returning id", [name])).rows[0].id);
+  }
+  await old.query("insert into public.farm_members(farm_id,user_id,role,name) values ($1,$2,'worker','Moussa')", [farms[0], userB]);
+  await as(userA, "insert into public.feed_items(farm_id,name,unit) values ($1,'Straw','kg')", [farms[0]]);
+  // As the app registers a phone (see registration.ts).
+  const register = (user, farm, device, token) =>
+    as(
+      user,
+      `insert into public.push_tokens(user_id,farm_id,device_id,token,platform) values ($1,$2,$3,$4,'android')
+       on conflict (user_id,farm_id,device_id) do update set token=excluded.token, platform=excluded.platform`,
+      [user, farm, device, token],
+    );
+  const registered = async () =>
+    (await old.query("select user_id, farm_id, device_id, token from public.push_tokens order by created_at, id")).rows.map((row) =>
+      [row.user_id === userA ? "owner" : "worker", farms.indexOf(row.farm_id), row.device_id, row.token].join(" "),
+    );
+  const reminded = async () => (await asRole(old, "service_role", null, () => old.query("select token from public.daily_reminders()"))).result.rows.length;
+
+  await register(userA, farms[0], "shared", "one-phone");
+  await register(userB, farms[0], "shared", "one-phone");
+  const before = await registered();
+  check("before the upgrade, one phone holds the registrations of two people and gets both reminders", before.length === 2 && (await reminded()) === 2);
+
+  await old.exec(step < 0 ? "" : readFileSync(migrationFiles[step], "utf8"));
+  check("the upgrade removes no registration", JSON.stringify(await registered()) === JSON.stringify(before));
+
+  await register(userB, farms[0], "shared", "one-phone");
+  check(
+    "the person who uses the phone now is the only one it is registered for",
+    JSON.stringify(await registered()) === JSON.stringify(["worker 0 shared one-phone"]) && (await reminded()) === 1,
+    JSON.stringify(await registered()),
+  );
+
+  await register(userA, farms[0], "own", "owner-phone");
+  await register(userA, farms[1], "own", "owner-phone");
+  await register(userA, farms[0], "tablet", "owner-tablet");
+  check("one person keeps every farm and every phone, and nobody else's is touched", (await registered()).length === 4, JSON.stringify(await registered()));
+
+  // The token of a phone changes: the app writes the new one, here on the phone the worker had.
+  await register(userA, farms[0], "tablet", "one-phone");
+  check(
+    "a token that moves to another person's registration leaves the first",
+    JSON.stringify((await registered()).filter((row) => row.endsWith("one-phone"))) === JSON.stringify(["owner 0 tablet one-phone"]),
+    JSON.stringify(await registered()),
+  );
+  const outsider = await asUser(old, userC, () =>
+    old.query("insert into public.push_tokens(user_id,farm_id,device_id,token,platform) values ($1,$2,'x','owner-phone','android')", [userC, farms[0]]),
+  );
+  check(
+    "someone who is not of the farm registers nothing and removes nothing",
+    !outsider.ok && (await registered()).filter((row) => row.endsWith("owner-phone")).length === 2,
+  );
   await old.close();
 }
 await db.close();

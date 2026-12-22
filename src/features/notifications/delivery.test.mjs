@@ -25,6 +25,26 @@ test("each batch matches invalid tokens to the right registration and keeps tran
   assert.deepEqual(result, { sent: 98, failed: 4 });
 });
 
+test("a batch that cannot be sent, or a registration that cannot be removed, does not keep the others from their reminder", async () => {
+  const rows = Array.from({ length: 250 }, (_, registration) => ({ registration, language: "en" }));
+  let batches = 0;
+  const result = await deliver(
+    rows,
+    async (batch) => {
+      batches += 1;
+      if (batches === 1) {
+        throw new Error("Delivery failed");
+      }
+      return batch.map((_, i) => (i === 0 ? { status: "error", details: { error: "DeviceNotRegistered" } } : { status: "ok" }));
+    },
+    async () => {
+      throw new Error("Reminder request failed");
+    },
+  );
+  assert.equal(batches, 3);
+  assert.deepEqual(result, { sent: 148, failed: 102 });
+});
+
 test("notification opt-in follows the active farm and language; other accounts and phones are untouched", async () => {
   const { registerDevice, clearDevice } = await import("./registration-flow.ts");
   const stored = new Map();
