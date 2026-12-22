@@ -1,6 +1,6 @@
 # Farm Management — offline data integrity review
 
-**Local changes only.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`. Do not release this client against the old database. It requires migrations 0012–0018 and SQLite v13. No remote data was inspected, reset or repaired. No hosted schema, function, job, notification, user account, release or Git remote was changed. There are no new packages or native modules.
+**Local changes only.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `e48aa3b`. Do not release this client against the old database. It requires migrations 0012–0019 and SQLite v13. No remote data was inspected, reset or repaired. No hosted schema, function, job, notification, user account, release or Git remote was changed. There are no new packages or native modules.
 
 ## Results through `37e80d1`
 
@@ -31,6 +31,63 @@ Convergence checks compare the relevant SQLite rows to the server, verify waitin
 - The follow-up adds 29 database checks and 33 application cases, including 11 upgrade, interruption and restart cases in the [upgrade suite](../src/lib/sync/upgrade.test.mjs). The [two-phone suite](../src/lib/sync/reliability.test.mjs) still exercises duplicate ticks on upgraded devices, independent purchase/sale merging in both orders and removal after reinvitation. Earlier full runs timed out as the same test users accumulated every previous farm. Cases now have distinct test accounts; each pair of phones still uses the real access rules and sync. No test was skipped to meet the timeout.
 - On a locally exported web app at 360 by 680 CSS pixels, 84 checks covered the new paths for both roles in both languages, plus 36 existing Health checks per language. Screens were inspected visually. This exposed overlapping care labels, an initially scrolled-off safety notice and a misleading confirmation label. After correction, labels fit their controls, both date sets were in view on entry, Health led to the checked animal's task, and owner review offered explicit keep/discard choices. The worker sale form had no amounts. One existing English Health pass was restarted after Edge stopped answering. Only completed runs were counted; they reported no console errors. This was not a rerun of all 532 earlier browser checks.
 - The three local exports wrote their bundles and exited successfully; Expo reported forcing the shutdown of a lingering process after output. No APK was made. No emulator, physical device, real PostgreSQL connection pair or private data clone was used. The existing device and deployment gates below still apply.
+
+## Care-decision follow-up at `c93a85c`
+
+An audit of `c93a85c` reproduced five more faults on separate SQLite phones with the real sync and the real migrations in disposable PostgreSQL (PGlite). A sixth came up while they were being fixed. All are fixed locally in `da55e7c` (the rule on the server), `b7289aa` (the sync, what the phone counts and the tests) and `e48aa3b` (the screens). They are **LOCALLY FIXED — MIGRATION NOT DEPLOYED**. The fix needs migration 0019 on the server. The phone's database stays at SQLite v13.
+
+| Check                                          |      At `c93a85c` |                                                   After the follow-up |
+| ---------------------------------------------- | ----------------: | --------------------------------------------------------------------: |
+| Database (`npm.cmd run test:db`)               |        648 passed |                                                            664 passed |
+| Application (`npm.cmd run test:local`)         |        581 passed |                                       627 passed, 0 failed, 0 skipped |
+| TypeScript, `npm.cmd run lint`, Prettier       |            Passed |                                                                Passed |
+| ESLint on `src` and `supabase`, tests included |        0 warnings |                                                            0 warnings |
+| Local Expo exports                             | Android, iOS, web |                                                     Android, iOS, web |
+| Browser, English and French, two roles         |        120 checks | 92 checks on the new screens; the 120 earlier ones were not run again |
+
+The first 38 two-phone cases were written before any change. 25 failed against `c93a85c`. The other 13 passed and stay as controls: a note merges with a correction, two people who decide the same agree, and a request sent twice counts once. No existing test was changed or removed.
+
+### 11. A refused correction hid the farm's withdrawal
+
+- **Reproduction.** An event held the animal until December 22, 2026. One phone extended it to January 5, 2027 and synced. Another, offline, changed it to an earlier day and synced: its correction was refused. On December 24 that phone showed no withdrawal warning, although the farm had January 5. A reminder of the farm disappeared the same way.
+- **Cause.** The phone counted only its own refused version of the event.
+- **Change and evidence.** While a correction is refused, the animal is held back until the later of the two days, and reminders follow the farm's version. The health card shows both versions, whole. "Use farm version" takes the farm's; opening the form and saving it, even with nothing retyped, sends this phone's. After either choice the server and both phones agree and the queues are empty. This holds after a restart and repeated sync.
+
+### 12. The moment of a sync could skip the question
+
+- **Reproduction.** Someone extends a withdrawal. A correction typed on another phone between the sending and the reading of one sync, or while a note was on its way, was taken for a correction of the version that had just arrived. It could replace a withdrawal that nobody on that phone had seen. One typed while the first was being refused stayed waiting instead of being refused with it.
+- **Change and evidence.** What an event says of a care (kind, product, day, both dates, its question and its removal) is one decision, compared with what the person had in view. If the farm's care differs, the phone's is kept whole and waits for a person, whichever way the farm's row arrived. A note alone still merges.
+
+### 13. A removal and an extension crossed without a question
+
+- **Reproduction.** One person removes an event while another extends its withdrawal. In both orders one of the two went through unseen. Two people removing the same event were reported as in conflict. Unticking an animal removed its event even when someone had extended it since.
+- **Change and evidence.** The second to arrive is refused in both orders, the animal stays held on that phone, and the card says when the farm has removed the event. Two removals agree. An undo names the care it removes, and 0019 refuses it if that care was corrected since. A repeated untick after a lost reply is still one untick.
+
+### 14. Two corrections were merged into care nobody gave
+
+- **Reproduction.** One person corrected the product and cleared the withdrawal; another extended the withdrawal of the first product. The result mixed the two. A task's plan could be mixed the same way.
+- **Change and evidence.** The first care to arrive is taken whole and the other whole one is kept beside it, in both orders, for events and for the care a task plans. A new day or title for a task still merges with a new plan.
+
+### 15. Care given on a removed task, or to an animal that has left, was lost
+
+- **Reproduction.** A treatment was ticked offline while the owner removed the task. The server refused it ("task not available") and the animal had no trace of it. When the animal had been sold or had died meanwhile, the only choice was to discard the care.
+- **Change and evidence.** A removed task still takes the report: one event with its withdrawal, and a question saying that no task plans that care now. The task stays removed. A second report is weighed like any other. The server still refuses a tick for an animal that has left the flock, but Home now names the care and its day and offers to keep it on the health card, to decide later, or to discard it. Kept, it is on the card once and nothing is left waiting. It is not offered when the server already has the event or someone else's tick stands, since that would be a second dose.
+
+### 16. A form left open wrote the old care back
+
+- **Reproduction.** A health or task form is open while a sync brings another person's correction. Saving the form sent what it had been opened with.
+- **Change and evidence.** The form says that the entry changed while it was open and saves nothing. Opened again, it shows the current version.
+
+### What the browser checks covered
+
+The exported web app ran against all 19 migrations in memory while another member acted on the same server. For each role and language, 23 checks covered the open form, a refused correction, an event removed elsewhere, two plans of one task, and care ticked for an animal sold meanwhile. The server's rows were read after each choice. The screens were looked at in both languages, no button had its words cut, and the browser console showed no error.
+
+### Limits
+
+- A tick and the event it creates are two refused rows, so Home says "2 changes were refused" for one care. One answer settles both.
+- Removing an event by hand and removing its task on the same phone before a sync can end in a refusal of the first, because health rows are sent before tasks. It is shown with a way out and nothing is lost.
+- An earlier build does not name the care it undoes. The server takes its undo as before, so the protection of issue 13 needs the matching client.
+- These rules are decided under row locks that one in-memory connection cannot contend for. No physical phone was used.
 
 ## Reported-care follow-up at `472b75e`
 
@@ -306,7 +363,7 @@ Statuses refer to this local version. “Verified” means the named fixtures pa
 1. Obtain approval for the environment, a maintenance window and a backup. Keep a recoverable database snapshot, a copy of the referenced private photos and an inventory of each phone's pending, refused and uploading work. Rehearse a restore to an isolated instance. Never uninstall, reset, force sign-out or clear a queue as a migration step. Keep old writers from submitting further offline decisions during cutover.
 2. Confirm PostgreSQL 17 or newer, UTF8 and availability of `pg_catalog.pg_c_utf8` before the audit. Use an approved private clone with full visibility to run the read-only script [stabilization preflight](../supabase/tests/stabilization-preflight.sql). It returns issue labels and internal IDs rather than names or amounts. Protect that output. No conclusion about existing hosted conflicts can be drawn from synthetic fixtures.
 3. Resolve every blocking finding under owner supervision, preserving original rows and a decision trail. For empty or equivalent tags check the physical animal, farm and parent links; distinguish different animals by a confirmed corrected tag. For duplicate days compare the original readings and notes; retain the agreed measurement and archive or soft-delete a mistaken entry only after review. For circular pedigrees correct the documented parent link, never the family by inference. For inconsistent exits and active sale amounts reconcile the actual sale, death or return with the owner's records. Check every invalid or reused health link against its farm, animal and task. For `deleted_check_event` document whether the farmer intended to undo the tick or preserve the treatment, and verify both halves after any separately approved correction. Possible duplicate doses are review prompts, not proof: never erase an independent treatment by matching its name or date. Recheck the audit and record counts after corrections.
-4. The populated migration test starts with 0011 data, detects conflicting identities, checks that a blocked upgrade keeps the animals and then rehearses reviewed corrections. It also checks weight history, cycle members, prices and checklist completion. It is not evidence of a clean production database. Run concurrent write tests in two **separate** database sessions on the private instance before approving rollout: crossed parents, two ticks, a tick racing a departure, a withdrawal edit racing an offline tick, two completions of one item under different dates, different care or different days, a completion racing a change of the task's product, a completion without care racing one with care, two answers to one care-date question, an answer racing a correction of the day, removal racing a link, a price change or clear racing a same-day resale, simultaneous exits and prices, and duplicate weights and tags. Use both commit orders. Verify rollback/retry on lock contention and compare stored rows, counts and permissions.
+4. The populated migration test starts with 0011 data, detects conflicting identities, checks that a blocked upgrade keeps the animals and then rehearses reviewed corrections. It also checks weight history, cycle members, prices and checklist completion. It is not evidence of a clean production database. Run concurrent write tests in two **separate** database sessions on the private instance before approving rollout: crossed parents, two ticks, a tick racing a departure, a withdrawal edit racing an offline tick, two completions of one item under different dates, different care or different days, a completion racing a change of the task's product, a completion without care racing one with care, two answers to one care-date question, an answer racing a correction of the day, a removal or an untick racing an extended withdrawal, a tick racing the removal of its task, removal racing a link, a price change or clear racing a same-day resale, simultaneous exits and prices, and duplicate weights and tags. Use both commit orders. Verify rollback/retry on lock contention and compare stored rows, counts and permissions.
 
 ### Ordered rollout and impact
 
@@ -317,8 +374,9 @@ Statuses refer to this local version. “Verified” means the named fixtures pa
 5. Apply **0016** in its own transaction. It locks health events, adds the private record of questions and answers (RLS-enabled, no API grant, read only by a trigger that runs with its owner's rights), gives every open question an identity, replaces the trigger that guards dates under a question and upgrades the checklist transaction. Rows holding a question get a new moment and appear in the next pull. It adds no public table, column or function, so the generated public types do not change. Until the matching client is out, an answer from the previous local build is refused and can be undone; released v9 phones never answer questions.
 6. Apply **0017** in its own transaction. It locks health events, widens the check on what a question may hold, and replaces the trigger that guards a care under a question and the checklist transaction. It rewrites no row and adds no table, column or function: nothing new appears in a pull and the generated public types do not change. Entries that 0016 recorded without a care or a day keep their meaning. From then on a report whose product or kind is not the task's is written with a question where it was refused, and the kind, the product and the day of a care under a question are refused to any app that changes them outside a whole answer, v9 included.
 7. Apply **0018** in its own transaction. It locks health events and replaces three functions: the trigger that guards a care under a question, the checklist transaction and the SQL calculation of the daily reminders. It rewrites no row and adds no table, column or function: nothing new appears in a pull and the generated public types do not change. From then on the event of a tick says what was reported, a report of the same care on another day is kept beside the event, and the daily count of care no longer drops for an event whose care is still to be checked; a vaccine with several events counts once. An event written by 0017 keeps its product and its question. The grants are restated: the checklist transaction for signed-in members, the daily calculation for the server's job only. No Cron, push function or notification credential changes.
-8. The repository's `db:types` script targets the remote schema. The local public type definitions include the proposed RPC, foreign key, care review and sale identifiers; they were checked by TypeScript and the database fixtures, **not** regenerated from the hosted project. After explicit approval and migration, regenerate and diff the public types, verify the API schema cache, grants, worker denial of financial reads and writes, cross-farm isolation, security advisors and trigger behavior. Only then release the matching client.
-9. Upgrade every writer together. SQLite v10 adds durable request metadata, v11 links pending checklist events to decisions, v12 recovers interrupted links and stores observed plans, and v13 binds prices to sale ids and puts unbound pending sale proposals into owner review. No prior SQLite migration was edited. Keep each installation's data in place, sync a pilot pair, and inspect refusals, event links, active prices, task counts and uploads. A legacy phone can still write an event and check separately; mixed-version writing is not equivalent to the atomic protocol. Resolve uncertain old deliveries and historical duplicates explicitly. Do not assume the old server can accept the new RPC. The answer to a question about a care needs no new SQLite step, but it needs 0016 and 0017: an older server refuses it and the answer stays on the phone to be undone or sent later. What the phone sends for a tick is unchanged by 0018; on a server without it the day of a second report is still dropped and the daily count still falls.
+8. Apply **0019** in its own transaction. It replaces one function, the checklist transaction. It rewrites no row and adds no table, column or function: nothing new appears in a pull and the generated public types do not change. From then on a removed task still takes reports of care already given, with a question, and an undo that names a care is refused if that care was corrected since. An undo from an earlier build names none and is taken as before. The grant is restated for signed-in members only.
+9. The repository's `db:types` script targets the remote schema. The local public type definitions include the proposed RPC, foreign key, care review and sale identifiers; they were checked by TypeScript and the database fixtures, **not** regenerated from the hosted project. After explicit approval and migration, regenerate and diff the public types, verify the API schema cache, grants, worker denial of financial reads and writes, cross-farm isolation, security advisors and trigger behavior. Only then release the matching client.
+10. Upgrade every writer together. SQLite v10 adds durable request metadata, v11 links pending checklist events to decisions, v12 recovers interrupted links and stores observed plans, and v13 binds prices to sale ids and puts unbound pending sale proposals into owner review. No prior SQLite migration was edited. Keep each installation's data in place, sync a pilot pair, and inspect refusals, event links, active prices, task counts and uploads. A legacy phone can still write an event and check separately; mixed-version writing is not equivalent to the atomic protocol. Resolve uncertain old deliveries and historical duplicates explicitly. Do not assume the old server can accept the new RPC. The answer to a question about a care needs no new SQLite step, but it needs 0016 and 0017: an older server refuses it and the answer stays on the phone to be undone or sent later. What the phone sends for a tick is unchanged by 0018; on a server without it the day of a second report is still dropped and the daily count still falls. Without 0019, care ticked on a removed task is refused and an undo can still remove a care that someone extended.
 
 ### Stop or recover
 
@@ -337,6 +395,7 @@ Paths below are relative to the repository root and link to the reviewed version
 
 ### `docs`
 
+- [`docs/DEVICE-TESTS.md`](../docs/DEVICE-TESTS.md)
 - [`docs/SPEC.md`](../docs/SPEC.md)
 - [`docs/STABILIZATION.md`](../docs/STABILIZATION.md)
 - [`docs/TASKS.md`](../docs/TASKS.md)
@@ -408,8 +467,10 @@ Paths below are relative to the repository root and link to the reviewed version
 ### `src/features/tasks`
 
 - [`src/features/tasks/task-batch-screen.tsx`](../src/features/tasks/task-batch-screen.tsx)
+- [`src/features/tasks/task-form-screen.tsx`](../src/features/tasks/task-form-screen.tsx)
 - [`src/features/tasks/task-records.ts`](../src/features/tasks/task-records.ts)
 - [`src/features/tasks/tasks-screen.tsx`](../src/features/tasks/tasks-screen.tsx)
+- [`src/features/tasks/use-tasks.ts`](../src/features/tasks/use-tasks.ts)
 
 ### `src/lib`
 
@@ -466,6 +527,7 @@ Paths below are relative to the repository root and link to the reviewed version
 - [`supabase/migrations/0016_care_decisions.sql`](../supabase/migrations/0016_care_decisions.sql)
 - [`supabase/migrations/0017_care_reports.sql`](../supabase/migrations/0017_care_reports.sql)
 - [`supabase/migrations/0018_reported_care.sql`](../supabase/migrations/0018_reported_care.sql)
+- [`supabase/migrations/0019_removed_care.sql`](../supabase/migrations/0019_removed_care.sql)
 
 ### `supabase/tests`
 
@@ -501,3 +563,7 @@ Paths below are relative to the repository root and link to the reviewed version
 - `472b75e` Record the changed-checklist and repeated-answer evidence and the 0017 upgrade step
 - `8ce0ebb` Keep reported care apart from the planned care and keep both days of one tick
 - `a6640ff` Name the product reported and the one the task plans, and the day of each report
+- `c93a85c` Record the reported-care and two-day evidence for both sync orders and the 0018 upgrade step
+- `da55e7c` Take reports of care on a removed task and stop an undo of care someone corrected since
+- `b7289aa` Keep a care as one decision and never let a refused correction hide a withdrawal
+- `e48aa3b` Show this phone's version beside the farm's and let refused care stay on the health card
