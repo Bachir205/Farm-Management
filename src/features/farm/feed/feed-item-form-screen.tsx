@@ -62,7 +62,7 @@ type Problems = {
   unit?: "unitRequired";
   lowStockDays?: "lowStockRequired" | "lowStockInvalid";
   openingQuantity?: "quantityInvalid" | "quantityTooLarge";
-  form?: "unknown";
+  form?: "changed" | "unknown";
 };
 
 // The units most farms count in, offered under the field: a press fills it in.
@@ -129,6 +129,8 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
   const isOwner = farm?.role === "owner";
   const { createItem, correctItem, removeItem } = useFeedWriter();
 
+  // As this form was opened with it: only what the person changed from here is theirs to write.
+  const [opened] = useState(editing);
   const [typed, setTyped] = useState<Typed>(() => ({
     name: editing?.name ?? "",
     unit: editing?.unit ?? "",
@@ -207,8 +209,8 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
       lowStockDays,
       notes: typed.notes,
     };
-    const result = editing
-      ? await correctItem(editing.id, values)
+    const result = opened
+      ? await correctItem(opened.id, { ...values, opened })
       : await createItem(
           values,
           openingQuantity === null
@@ -219,7 +221,7 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
     setSaving(false);
 
     if (!result.ok) {
-      setProblems({ form: "unknown" });
+      setProblems({ form: result.error === "changed" ? "changed" : "unknown" });
       return;
     }
     onDone();

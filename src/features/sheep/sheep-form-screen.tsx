@@ -112,7 +112,7 @@ type Problems = {
   bodyLength?: "measureInvalid" | "measureTooLarge";
   width?: "measureInvalid" | "measureTooLarge";
   purchase?: "purchaseInvalid" | "purchaseInFuture" | "purchaseBeforeBirth";
-  form?: "refused" | "unknown";
+  form?: "changed" | "refused" | "unknown";
 };
 
 // Which closed part holds each message: it is opened when the message appears.
@@ -244,6 +244,8 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
   const { add, correct } = useSheepWriter();
   const decimalSign = formatNumber(1.5, language).includes(",") ? "," : ".";
 
+  // As this form was opened with it: only what the person changed from here is theirs to write.
+  const [opened] = useState(editing);
   const [photo, setPhoto] = useState<Capture | null>();
   const [typed, setTyped] = useState<Typed>(() => (editing ? typedOf(editing, decimalSign) : nothingTyped));
   const [problems, setProblems] = useState<Problems>(() => (editing ? problemsOf(editing) : {}));
@@ -382,10 +384,10 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
       ...(isOwner ? { purchasePrice: typed.price === "" ? null : Number(typed.price) } : {}),
       // A parent is only said when it was chosen or removed here: one the
       // animal already has, which this phone may not even hold, stays as it is.
-      ...(editing && sireId === editing.sireId ? {} : { sireId }),
-      ...(editing && damId === editing.damId ? {} : { damId }),
+      ...(opened && sireId === opened.sireId ? {} : { sireId }),
+      ...(opened && damId === opened.damId ? {} : { damId }),
     };
-    const result = editing ? await correct(editing.id, entry, photo) : await add(entry, photo);
+    const result = opened ? await correct(opened.id, { ...entry, opened }, photo) : await add(entry, photo);
     inFlight.current = false;
     setSaving(null);
 
@@ -397,7 +399,7 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
       } else if (result.error === "sireUnfit" || result.error === "damUnfit") {
         show(result.error === "sireUnfit" ? { sire: "sireUnfit" } : { dam: "damUnfit" });
       } else {
-        show({ form: "unknown" });
+        show({ form: result.error === "changed" ? "changed" : "unknown" });
       }
       return;
     }

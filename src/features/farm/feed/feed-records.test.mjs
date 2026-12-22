@@ -697,6 +697,33 @@ describe("what the forms write", () => {
     assert.equal(await undoFeedItemChange(database, nextId()), false);
   });
 
+  test("giving up an item that cannot be finished gives up nothing: its movements and its costs are still there", async () => {
+    const database = await phoneWithFarm();
+    const id = nextId();
+    await createFeedItem(database, newItem({ id, openingStock: { movementId: nextId(), quantity: 100, day: today, cost: 20000 } }));
+    await database.run("update feed_items set local_state = 'refused', local_error = '{\"code\":\"23514\"}' where id = ?", [id]);
+    await database.run("create trigger full before delete on feed_items begin select raise(abort, 'the phone is full'); end");
+
+    await assert.rejects(undoFeedItemChange(database, id), /the phone is full/);
+
+    assert.equal((await rowsOf(database, "feed_items")).length, 1);
+    assert.equal((await rowsOf(database, "feed_movements")).length, 1);
+    assert.equal((await rowsOf(database, "feed_purchase_costs")).length, 1);
+  });
+
+  test("giving up a purchase that cannot be finished keeps its cost", async () => {
+    const database = await phoneWithFarm();
+    const hay = await itemFromServer(database, { name: "Hay" });
+    const bought = nextId();
+    await recordMovement(database, newMovement(hay, { id: bought, kind: "purchase", quantity: 100, cost: 20000 }));
+    await database.run("update feed_movements set local_state = 'refused', local_error = '{\"code\":\"23514\"}' where id = ?", [bought]);
+    await database.run("create trigger full before delete on feed_movements begin select raise(abort, 'the phone is full'); end");
+
+    await assert.rejects(undoMovementChange(database, bought), /the phone is full/);
+
+    assert.equal((await rowsOf(database, "feed_purchase_costs")).length, 1);
+  });
+
   test("giving up a purchase the server never had takes its cost with it", async () => {
     const database = await phoneWithFarm();
     const hay = await itemFromServer(database, { name: "Hay" });

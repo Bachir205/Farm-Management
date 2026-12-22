@@ -219,6 +219,16 @@ async function keepMyFarmsOnly(database: LocalDatabase, userId: string): Promise
         ...kept,
       ]);
     }
+    // A picture taken for an animal of a farm that is left waits for nothing any more.
+    const pictures = farms.length > 0 ? `not in (${farms.map(() => "?").join(", ")})` : "is not null";
+    if (
+      (await transaction.run(
+        `delete from pending_photo_uploads where farm_id ${pictures}`,
+        farms.map((farm) => farm.id),
+      )) > 0
+    ) {
+      emptied.push("pending_photo_uploads");
+    }
     await transaction.run("delete from task_checks where not exists(select 1 from farm_task_animals a where a.id=task_checks.item_id)");
     if (emptied.length > 0) {
       transaction.changed(emptied);

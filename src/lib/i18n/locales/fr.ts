@@ -311,6 +311,7 @@ export const fr: Translations = {
         lowStockInvalid: "Entre 1 et {{max}} jours.",
         quantityInvalid: "Saisissez une quantité, avec une virgule ou un point pour les décimales.",
         quantityTooLarge: "Au plus {{max}} pour une saisie.",
+        changed: "Cet aliment a été modifié pendant qu'il était ouvert. Rien n'a été enregistré. Revenez en arrière et rouvrez-le.",
         unknown: "Quelque chose s'est mal passé. Réessayez.",
       },
       remove: {
@@ -354,6 +355,7 @@ export const fr: Translations = {
         dayRequired: "Saisissez le jour.",
         dayInvalid: "Cette date n'existe pas. Saisissez le jour, le mois et les 4 chiffres de l'année.",
         dayInFuture: "Le jour ne peut pas être après aujourd'hui.",
+        changed: "Cette saisie a été modifiée pendant qu'elle était ouverte. Rien n'a été enregistré. Revenez en arrière et rouvrez-la.",
         unknown: "Quelque chose s'est mal passé. Réessayez.",
       },
       remove: {
@@ -684,6 +686,7 @@ export const fr: Translations = {
         dayInFuture: "Le jour ne peut pas être après aujourd'hui.",
         dayBeforeBirth: "Le jour ne peut pas être avant sa naissance.",
         dayTaken: "Une autre pesée est déjà notée ce jour-là.",
+        changed: "Cette pesée a été modifiée pendant qu'elle était ouverte. Rien n'a été enregistré. Revenez en arrière et rouvrez-la.",
         unknown: "Un problème est survenu. Réessayez.",
       },
       far: {
@@ -893,6 +896,7 @@ export const fr: Translations = {
           expectedBeforeDay: "L'agnelage ne peut pas être prévu avant la saillie.",
           notAEwe: "Cet animal n'est plus une brebis du troupeau.",
           notARam: "Cet animal n'est plus un bélier du troupeau.",
+          changed: "Cette saillie a été modifiée pendant qu'elle était ouverte. Rien n'a été enregistré. Revenez en arrière et rouvrez-la.",
           unknown: "Quelque chose n'a pas marché. Réessayez.",
         },
         remove: {
@@ -940,6 +944,7 @@ export const fr: Translations = {
           weightInvalid: "Ce n'est pas un poids. Tapez les kilos, par exemple 3,5.",
           notAEwe: "Cet animal n'est plus une brebis du troupeau.",
           notARam: "Cet animal n'est plus un bélier du troupeau.",
+          alreadyLambed: "Cette naissance est déjà enregistrée, avec ses agneaux. Rien n'a été enregistré. Regardez l'onglet Reproduction de la brebis.",
           unknown: "Quelque chose n'a pas marché. Réessayez.",
         },
       },
@@ -1011,6 +1016,7 @@ export const fr: Translations = {
         purchaseInFuture: "L'achat ne peut pas être après aujourd'hui.",
         purchaseBeforeBirth: "L'achat ne peut pas être avant sa naissance.",
         refused: "Le serveur n'a pas accepté cet animal. Corrigez-le, puis enregistrez.",
+        changed: "Cet animal a été modifié pendant qu'il était ouvert. Rien n'a été enregistré. Revenez en arrière et rouvrez-le.",
         unknown: "Un problème est survenu. Réessayez.",
       },
     },

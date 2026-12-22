@@ -321,6 +321,7 @@ export const en = {
         lowStockInvalid: "Between 1 and {{max}} days.",
         quantityInvalid: "Enter a quantity, with a comma or a point for the decimals.",
         quantityTooLarge: "At most {{max}} for one entry.",
+        changed: "Someone changed this feed while it was open. Nothing was saved. Go back and open it again.",
         unknown: "Something went wrong. Try again.",
       },
       remove: {
@@ -366,6 +367,7 @@ export const en = {
         dayRequired: "Enter the day.",
         dayInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
         dayInFuture: "The day cannot be after today.",
+        changed: "Someone changed this entry while it was open. Nothing was saved. Go back and open it again.",
         unknown: "Something went wrong. Try again.",
       },
       remove: {
@@ -729,6 +731,7 @@ export const en = {
         dayInFuture: "The day cannot be after today.",
         dayBeforeBirth: "The day cannot be before its birth.",
         dayTaken: "Another weight is already noted for this day.",
+        changed: "Someone changed this weight while it was open. Nothing was saved. Go back and open it again.",
         unknown: "Something went wrong. Try again.",
       },
       // Asked once, when the weight is more than twice the nearest one or less than half of it.
@@ -964,6 +967,7 @@ export const en = {
           expectedBeforeDay: "The lambing cannot be expected before the mating.",
           notAEwe: "This animal is not a ewe of the flock any more.",
           notARam: "This animal is not a ram of the flock any more.",
+          changed: "Someone changed this mating while it was open. Nothing was saved. Go back and open it again.",
           unknown: "Something went wrong. Try again.",
         },
         remove: {
@@ -1012,6 +1016,7 @@ export const en = {
           weightInvalid: "This is not a weight. Type the kilograms, for example 3.5.",
           notAEwe: "This animal is not a ewe of the flock any more.",
           notARam: "This animal is not a ram of the flock any more.",
+          alreadyLambed: "This birth was already recorded, with its lambs. Nothing was saved. Look at the ewe's Breeding tab.",
           unknown: "Something went wrong. Try again.",
         },
       },
@@ -1092,6 +1097,7 @@ export const en = {
         purchaseInFuture: "The purchase cannot be after today.",
         purchaseBeforeBirth: "The purchase cannot be before its birth.",
         refused: "The server did not accept this animal. Correct it, then save.",
+        changed: "Someone changed this animal while it was open. Nothing was saved. Go back and open it again.",
         unknown: "Something went wrong. Try again.",
       },
     },

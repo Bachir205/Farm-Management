@@ -7,7 +7,7 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { ageOn, dayFromParts, partsOfDay, type Age } from "../../lib/calendar-date.ts";
 import { belongsTo, ownsFarm } from "../../lib/db/account.ts";
-import { addRow, changeRow, changeRowIn, dropChangesIn } from "../../lib/sync/local-changes.ts";
+import { addRow, changeRow, changeRowIn, dropChangesIn, ownAnswers } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 
@@ -327,8 +327,10 @@ export type NewSheep = SheepEntry & {
 // notHere         the phone's database is no longer this person's, they are no
 //                 longer in this farm, or the phone has no such animal: they
 //                 signed out, were removed, or the animal left the phone meanwhile
+// changed         something the person corrected is no longer what the form was opened with
 export type SheepResult =
-  { ok: true } | { ok: false; error: "tagTaken" | "hasOffspring" | "sexFixed" | "sireUnfit" | "damUnfit" | "dayBeforeBirth" | "notHere" | "saleChanged" };
+  | { ok: true }
+  | { ok: false; error: "changed" | "tagTaken" | "hasOffspring" | "sexFixed" | "sireUnfit" | "damUnfit" | "dayBeforeBirth" | "notHere" | "saleChanged" };
 
 const lengthOf = (text: string) => [...text].length;
 
@@ -872,58 +874,93 @@ async function discardNewFamily(tx: DatabaseCalls, id: string) {
   tx.changed(["pending_photo_uploads"]);
 }
 
+// The animal as a form was opened with it, in the columns of its table.
+const openedColumns = (opened: SheepEntryRead) => ({
+  tag_number: opened.tag,
+  name: opened.name,
+  breed: opened.breed,
+  sex: opened.sex,
+  birth_date: opened.birthDay,
+  sire_id: opened.sireId,
+  dam_id: opened.damId,
+  colors: opened.colors,
+  traits: opened.traits,
+  height_cm: opened.heightCm,
+  body_length_cm: opened.bodyLengthCm,
+  width_cm: opened.widthCm,
+  purchase_date: opened.purchaseDay,
+  notes: opened.notes,
+});
+
 // Corrects what was entered of an animal. The change is written on the phone
 // and sent by the sync: an animal the server refused gets another try with
 // its new values. Saying again what the phone already has changes nothing.
 // What the owner says it cost is a row of its own: both are written as a
 // whole, or neither.
+//
+// With `opened`, the animal as the form showed it, only what the person
+// changed is written (see ownAnswers): the rest stays as it is by now, and the
+// checks are about the animal as it will be.
 export async function correctSheep(
   database: LocalDatabase,
   farmId: string,
   sheepId: string,
-  entry: SheepEntry,
+  { opened, ...entry }: SheepEntry & { opened?: SheepEntryRead },
   // The moment by the phone's clock, for a price that is noted for the first time.
   at: string = new Date().toISOString(),
   photo?: PhotoChange,
 ): Promise<SheepResult> {
   const columns = columnsOf(entry);
-  const purchasePrice = entry.purchasePrice === undefined ? undefined : checkedPrice(entry.purchasePrice);
+  const typedPrice = entry.purchasePrice === undefined ? undefined : checkedPrice(entry.purchasePrice);
 
   return database.inOneTransaction(async (transaction): Promise<SheepResult> => {
-    if (await tagIsTaken(transaction, farmId, columns.tag_number, sheepId)) {
-      return { ok: false, error: "tagTaken" };
-    }
-    const animal = await transaction.first<{ sire_id: string | null; dam_id: string | null }>(
-      "select sire_id, dam_id from sheep where id = ? and farm_id = ? and deleted_at is null",
-      [sheepId, farmId],
-    );
+    const animal = await transaction.first<
+      SectionRow & { tag_number: string; name: string | null; breed: string | null; sex: string; birth_date: string | null }
+    >(`select tag_number, name, breed, sex, birth_date, ${sectionColumns} from sheep where id = ? and farm_id = ? and deleted_at is null`, [sheepId, farmId]);
     if (!animal) {
       return { ok: false, error: "notHere" };
     }
+    const mine = ownAnswers(animal, opened && openedColumns(opened), columns, [["birth_date", "purchase_date"]]);
+    const price = await ownPrice(transaction, sheepId, opened?.purchasePrice, typedPrice);
+    if (mine === null || price === null) {
+      return { ok: false, error: "changed" };
+    }
+    if (await tagIsTaken(transaction, farmId, mine.tag_number ?? animal.tag_number, sheepId)) {
+      return { ok: false, error: "tagTaken" };
+    }
     // The server keeps the sex of an animal that is the sire or the dam of another.
     const fixed = await sexAsParent(transaction, sheepId);
-    if (fixed !== null && columns.sex !== fixed) {
+    if (fixed !== null && (mine.sex ?? animal.sex) !== fixed) {
       return { ok: false, error: "sexFixed" };
     }
     // A parent is looked at when it is given and is another than before: what
     // the animal already says of its parents does not keep the rest from being corrected.
     const unfit = await unfitParent(transaction, farmId, sheepId, {
-      sire: columns.sire_id === animal.sire_id ? undefined : columns.sire_id,
-      dam: columns.dam_id === animal.dam_id ? undefined : columns.dam_id,
+      sire: mine.sire_id === animal.sire_id ? undefined : mine.sire_id,
+      dam: mine.dam_id === animal.dam_id ? undefined : mine.dam_id,
     });
     if (unfit) {
       return { ok: false, error: unfit };
     }
-    if (!(await changeRowIn(transaction, "sheep", { id: sheepId }, columns))) {
+    if (!(await changeRowIn(transaction, "sheep", { id: sheepId }, mine))) {
       return { ok: false, error: "notHere" };
     }
-    if (purchasePrice !== undefined) {
-      await writePrices(transaction, farmId, sheepId, { purchase_price: purchasePrice }, at);
+    if (Object.hasOwn(price, "purchase_price")) {
+      await writePrices(transaction, farmId, sheepId, price, at);
     }
     await photo?.(transaction);
     await retryFamily(transaction, sheepId);
     return { ok: true };
   });
+}
+
+// The same question about what it cost, which is a row of its own.
+async function ownPrice(tx: DatabaseCalls, sheepId: string, opened: number | null | undefined, typed: number | null | undefined) {
+  if (typed === undefined) {
+    return {};
+  }
+  const row = await tx.first<{ purchase_price: number | null }>("select purchase_price from sheep_prices where sheep_id = ? and deleted_at is null", [sheepId]);
+  return ownAnswers({ purchase_price: row?.purchase_price ?? null }, opened === undefined ? undefined : { purchase_price: opened }, { purchase_price: typed });
 }
 
 // --- An animal that leaves the flock ---------------------------------------------------

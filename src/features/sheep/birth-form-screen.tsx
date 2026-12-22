@@ -47,6 +47,10 @@ type LambTyped = {
 
 type Typed = {
   ewe: MatingAnimal | null;
+  // The mating she carried from when she was chosen. It stays the one of this
+  // form when another phone records its birth meanwhile: the lambs would
+  // otherwise be entered a second time, as those of no mating.
+  matingId: string | null;
   ram: MatingAnimal | null;
   lambedOn: DateParts;
   stillborn: string;
@@ -61,7 +65,7 @@ type Problems = {
   lambedOn?: "dayRequired" | "dayInvalid" | "dayInFuture" | "dayBeforeMating";
   stillborn?: "stillbornInvalid";
   lambs?: "nothingBorn";
-  form?: "unknown";
+  form?: "alreadyLambed" | "unknown";
 };
 
 const asMatingAnimal = (animal: Pick<FlockAnimal, "id" | "tag" | "name">): MatingAnimal => ({ id: animal.id, tag: animal.tag, name: animal.name });
@@ -119,6 +123,7 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
 
   const [typed, setTyped] = useState<Typed>(() => ({
     ewe: presetEwe ? asMatingAnimal(presetEwe) : null,
+    matingId: presetMatingId ?? (presetEwe ? (carryingOf(matings, presetEwe.id)?.id ?? null) : null),
     ram: null,
     lambedOn: partsOfDay(dayOf(new Date())),
     stillborn: "0",
@@ -134,9 +139,9 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
   const living = animals.filter((animal) => animal.status === "alive" && animal.refused === null);
   const ewes = living.filter((animal) => animal.sex === "female");
   const rams = living.filter((animal) => animal.sex === "male");
-  // The mating the ewe carries from: the one of the address, else the one the phone knows.
+  // The mating the ewe carries from: the one she was chosen with, else the one the phone knows by now.
   const carrying = typed.ewe
-    ? (matings.find((mating) => mating.id === presetMatingId && mating.ewe.id === typed.ewe?.id) ?? carryingOf(matings, typed.ewe.id))
+    ? (matings.find((mating) => mating.id === typed.matingId && mating.ewe.id === typed.ewe?.id) ?? carryingOf(matings, typed.ewe.id))
     : null;
   const sexSegments: Segment<SheepSex | "none">[] = [
     { value: "female", label: t("stages.ewe"), icon: "female" },
@@ -268,7 +273,7 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
       } else if (result.error === "nothingBorn") {
         setProblems({ lambs: "nothingBorn" });
       } else {
-        setProblems({ form: "unknown" });
+        setProblems({ form: result.error === "alreadyLambed" ? "alreadyLambed" : "unknown" });
       }
       return;
     }
@@ -308,7 +313,11 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
                     title={titleOf(typed.ewe)}
                     trailing={
                       presetEwe ? undefined : (
-                        <IconButton icon="x" accessibilityLabel={t("breeding.form.clear")} onPress={() => type({ ewe: null, ram: null }, ["ewe"])} />
+                        <IconButton
+                          icon="x"
+                          accessibilityLabel={t("breeding.form.clear")}
+                          onPress={() => type({ ewe: null, matingId: null, ram: null }, ["ewe"])}
+                        />
                       )
                     }
                   />
@@ -448,7 +457,12 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
           emptyTitle={t(picking === "ewe" ? "breeding.form.pickEweEmpty.title" : "breeding.form.pickRamEmpty.title")}
           emptyText={t(picking === "ewe" ? "breeding.form.pickEweEmpty.text" : "breeding.form.pickRamEmpty.text")}
           onPick={(animal) => {
-            type(picking === "ewe" ? { ewe: asMatingAnimal(animal), ram: null } : { ram: asMatingAnimal(animal) }, [picking]);
+            type(
+              picking === "ewe"
+                ? { ewe: asMatingAnimal(animal), matingId: carryingOf(matings, animal.id)?.id ?? null, ram: null }
+                : { ram: asMatingAnimal(animal) },
+              [picking],
+            );
             setPicking(null);
           }}
           onClose={() => setPicking(null)}

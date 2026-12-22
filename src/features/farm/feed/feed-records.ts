@@ -10,7 +10,7 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayAfter, dayFromParts, daysBetween, partsOfDay } from "../../../lib/calendar-date.ts";
 import { belongsTo, ownsFarm } from "../../../lib/db/account.ts";
-import { addRow, changeRow, changeRowIn, dropChanges } from "../../../lib/sync/local-changes.ts";
+import { addRow, changeRow, changeRowIn, dropChangesIn, ownAnswers } from "../../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../../lib/sync/rows.ts";
 import { syncedTables } from "../../../lib/sync/tables.ts";
 
@@ -318,7 +318,7 @@ export async function readFeedItem(database: LocalDatabase, farmId: string, item
 
 // notHere  the phone's database is no longer this person's, they are no longer
 //          in this farm, or the phone has no such item or movement
-export type FeedResult = { ok: true } | { ok: false; error: "notHere" };
+export type FeedResult = { ok: true } | { ok: false; error: "changed" | "notHere" };
 
 export type FeedItemValues = {
   name: string;
@@ -451,24 +451,40 @@ export async function createFeedItem(database: LocalDatabase, item: NewFeedItem)
   });
 }
 
+// What is said of a kind of feed, in the columns of its table.
+const columnsOfItem = (item: FeedItemValues) => ({
+  name: item.name,
+  unit: item.unit,
+  species: item.species,
+  low_stock_days: item.lowStockDays,
+  notes: item.notes,
+});
+
 // Corrects what is said of a kind of feed. An item the server refused gets
-// another try with its new values.
-export async function correctFeedItem(database: LocalDatabase, farmId: string, itemId: string, item: FeedItemValues): Promise<FeedResult> {
-  const values = checkedItem(item);
-  return (await changeRow(
-    database,
-    "feed_items",
-    { id: itemId },
-    {
-      name: values.name,
-      unit: values.unit,
-      species: values.species,
-      low_stock_days: values.lowStockDays,
-      notes: values.notes,
-    },
-  ))
-    ? { ok: true }
-    : { ok: false, error: "notHere" };
+// another try with its new values. With `opened`, the item as the form showed
+// it, what the person left as it was is not written (see ownAnswers).
+export async function correctFeedItem(
+  database: LocalDatabase,
+  farmId: string,
+  itemId: string,
+  { opened, ...item }: FeedItemValues & { opened?: FeedItemValues },
+): Promise<FeedResult> {
+  const values = columnsOfItem(checkedItem(item));
+  return database.inOneTransaction(async (transaction): Promise<FeedResult> => {
+    const found = await transaction.first<Record<string, unknown>>(
+      "select name, unit, species, low_stock_days, notes from feed_items where id = ? and farm_id = ? and deleted_at is null",
+      [itemId, farmId],
+    );
+    if (!found) {
+      return { ok: false, error: "notHere" };
+    }
+    const mine = ownAnswers(found, opened && columnsOfItem(opened), values);
+    if (mine === null) {
+      return { ok: false, error: "changed" };
+    }
+    await changeRowIn(transaction, "feed_items", { id: itemId }, mine);
+    return { ok: true };
+  });
 }
 
 // Removes a kind of feed the farm no longer keeps, or that was entered by
@@ -639,12 +655,14 @@ export async function recordMovement(database: LocalDatabase, movement: NewMovem
 
 // Corrects a movement that was recorded: its quantity, its day, its animals,
 // its notes, and on the owner's phone what a purchase cost. A movement the
-// server refused gets another try with its new values.
+// server refused gets another try with its new values. With `opened`, the
+// movement as the form showed it, what the person left as it was is not
+// written (see ownAnswers).
 export async function correctMovement(
   database: LocalDatabase,
   farmId: string,
   movementId: string,
-  values: MovementValues,
+  { opened, ...values }: MovementValues & { opened?: MovementValues },
   at: string = new Date().toISOString(),
 ): Promise<FeedResult> {
   checkedQuantity(values.quantity, values.day);
@@ -655,29 +673,32 @@ export async function correctMovement(
   }
 
   return database.inOneTransaction(async (transaction): Promise<FeedResult> => {
-    const found = await transaction.first<{ kind: string }>("select kind from feed_movements where id = ? and farm_id = ? and deleted_at is null", [
-      movementId,
-      farmId,
-    ]);
+    const found = await transaction.first<{ kind: string; total_cost: number | null }>(
+      `select m.kind, m.quantity, m.recorded_on, m.species, m.notes, c.total_cost
+       from feed_movements m left join feed_purchase_costs c on c.movement_id = m.id and c.deleted_at is null
+       where m.id = ? and m.farm_id = ? and m.deleted_at is null`,
+      [movementId, farmId],
+    );
     if (!found) {
       return { ok: false, error: "notHere" };
     }
-    const changed = await changeRowIn(
-      transaction,
-      "feed_movements",
-      { id: movementId },
-      {
-        quantity: values.quantity,
-        recorded_on: values.day,
-        species: found.kind === "usage" ? values.species : null,
-        notes,
-      },
-    );
-    if (!changed) {
-      return { ok: false, error: "notHere" };
+    const mine = ownAnswers(found, opened && { quantity: opened.quantity, recorded_on: opened.day, species: opened.species, notes: opened.notes }, {
+      quantity: values.quantity,
+      recorded_on: values.day,
+      species: found.kind === "usage" ? values.species : null,
+      notes,
+    });
+    // The cost is a row of its own, and only the owner says it.
+    const cost =
+      found.kind === "purchase" && values.cost !== undefined
+        ? ownAnswers({ total_cost: found.total_cost }, opened?.cost === undefined ? undefined : { total_cost: opened.cost }, { total_cost: values.cost })
+        : {};
+    if (mine === null || cost === null) {
+      return { ok: false, error: "changed" };
     }
-    if (found.kind === "purchase" && values.cost !== undefined) {
-      await writeCost(transaction, farmId, movementId, values.cost, at);
+    await changeRowIn(transaction, "feed_movements", { id: movementId }, mine);
+    if (cost.total_cost !== undefined) {
+      await writeCost(transaction, farmId, movementId, cost.total_cost, at);
     }
     return { ok: true };
   });
@@ -701,32 +722,37 @@ export async function removeMovement(database: LocalDatabase, farmId: string, mo
 // movements and the costs noted for it, which go with it. False when the
 // phone has no such item.
 export async function undoFeedItemChange(database: LocalDatabase, itemId: string): Promise<boolean> {
-  const item = await database.first<{ updated_at: string | null; local_state: string }>("select updated_at, local_state from feed_items where id = ?", [
-    itemId,
-  ]);
-  if (item && isMadeHere(syncedTables.feed_items, item)) {
-    const costs = await database.run(
-      "delete from feed_purchase_costs where updated_at is null and movement_id in (select id from feed_movements where feed_item_id = ? and updated_at is null)",
-      [itemId],
-    );
-    const movements = await database.run("delete from feed_movements where feed_item_id = ? and updated_at is null", [itemId]);
-    if (costs > 0 || movements > 0) {
-      database.changed(["feed_movements", "feed_purchase_costs"]);
+  return database.inOneTransaction(async (transaction) => {
+    const item = await transaction.first<{ updated_at: string | null; local_state: string }>("select updated_at, local_state from feed_items where id = ?", [
+      itemId,
+    ]);
+    if (item && isMadeHere(syncedTables.feed_items, item)) {
+      const costs = await transaction.run(
+        "delete from feed_purchase_costs where updated_at is null and movement_id in (select id from feed_movements where feed_item_id = ? and updated_at is null)",
+        [itemId],
+      );
+      const movements = await transaction.run("delete from feed_movements where feed_item_id = ? and updated_at is null", [itemId]);
+      if (costs > 0 || movements > 0) {
+        transaction.changed(["feed_movements", "feed_purchase_costs"]);
+      }
     }
-  }
-  return dropChanges(database, "feed_items", { id: itemId });
+    return dropChangesIn(transaction, "feed_items", { id: itemId });
+  });
 }
 
 // The same for a movement. A purchase the server never had takes its cost
 // with it.
 export async function undoMovementChange(database: LocalDatabase, movementId: string): Promise<boolean> {
-  const movement = await database.first<{ updated_at: string | null; local_state: string }>("select updated_at, local_state from feed_movements where id = ?", [
-    movementId,
-  ]);
-  if (movement && isMadeHere(syncedTables.feed_movements, movement)) {
-    if ((await database.run("delete from feed_purchase_costs where movement_id = ? and updated_at is null", [movementId])) > 0) {
-      database.changed(["feed_purchase_costs"]);
+  return database.inOneTransaction(async (transaction) => {
+    const movement = await transaction.first<{ updated_at: string | null; local_state: string }>(
+      "select updated_at, local_state from feed_movements where id = ?",
+      [movementId],
+    );
+    if (movement && isMadeHere(syncedTables.feed_movements, movement)) {
+      if ((await transaction.run("delete from feed_purchase_costs where movement_id = ? and updated_at is null", [movementId])) > 0) {
+        transaction.changed(["feed_purchase_costs"]);
+      }
     }
-  }
-  return dropChanges(database, "feed_movements", { id: movementId });
+    return dropChangesIn(transaction, "feed_movements", { id: movementId });
+  });
 }

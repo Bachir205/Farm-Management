@@ -9,7 +9,7 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayAfter, dayFromParts, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
-import { addRow, changeRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
+import { addRow, changeRow, changeRowIn, dropChanges, ownAnswers } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 import { compareTags, createSheepIn, type NewSheep, type SheepResult } from "./sheep-records.ts";
@@ -198,8 +198,9 @@ export async function readPregnantEwes(database: LocalDatabase, farmId: string):
 // notARam         the ram is not a male of the flock, or is the ewe
 // notHere         the phone's database is no longer this person's, they are no
 //                 longer in this farm, or the phone has no such mating
+// changed         what the person corrected is no longer what the form was opened with
 // tagTaken...     what entering a lamb can say (see createSheep)
-export type MatingResult = { ok: true } | { ok: false; error: "notAEwe" | "notARam" | "notHere" };
+export type MatingResult = { ok: true } | { ok: false; error: "changed" | "notAEwe" | "notARam" | "notHere" };
 
 export type MatingEntry = {
   ramId: string | null;
@@ -232,7 +233,12 @@ function checkedMating(entry: MatingEntry) {
 
 // The two animals of a mating as the phone has them: a female and a male of
 // the flock, not deleted, and not the same.
-async function animalsFit(calls: Pick<DatabaseCalls, "first">, farmId: string, eweId: string, ramId: string | null): Promise<MatingResult> {
+async function animalsFit(
+  calls: Pick<DatabaseCalls, "first">,
+  farmId: string,
+  eweId: string,
+  ramId: string | null,
+): Promise<{ ok: true } | { ok: false; error: "notAEwe" | "notARam" }> {
   const isOfSex = async (sheepId: string, sex: "female" | "male") =>
     (await calls.first("select 1 as found from sheep where id = ? and farm_id = ? and sex = ? and deleted_at is null", [sheepId, farmId, sex])) !== null;
   if (!(await isOfSex(eweId, "female"))) {
@@ -292,28 +298,56 @@ export async function recordMating(database: LocalDatabase, mating: NewMating): 
 }
 
 // Corrects a mating that was recorded: its ram, its days, its status, its
-// notes. One the server refused gets another try with its new values.
-export async function correctMating(database: LocalDatabase, farmId: string, matingId: string, entry: MatingEntry): Promise<MatingResult> {
+// notes. One the server refused gets another try with its new values. With
+// `opened`, the mating as the form showed it, what the person left as it was is
+// not written (see ownAnswers).
+//
+// The form has no word for a mating that lambed: it says "mated" there, which
+// is not an answer. Only a birth changes that status.
+export async function correctMating(
+  database: LocalDatabase,
+  farmId: string,
+  matingId: string,
+  { opened, ...entry }: MatingEntry & { opened?: Mating },
+): Promise<MatingResult> {
   checkedMating(entry);
 
   return database.inOneTransaction(async (transaction): Promise<MatingResult> => {
-    const found = await transaction.first<{ ewe_id: string }>("select ewe_id from sheep_matings where id = ? and farm_id = ? and deleted_at is null", [
-      matingId,
-      farmId,
-    ]);
+    const found = await transaction.first<{ ewe_id: string; ram_id: string | null; mated_on: string; lambed_on: string | null; status: string }>(
+      "select ewe_id, ram_id, mated_on, expected_lambing_on, status, lambed_on, notes from sheep_matings where id = ? and farm_id = ? and deleted_at is null",
+      [matingId, farmId],
+    );
     if (!found) {
       return { ok: false, error: "notHere" };
     }
-    const fit = await animalsFit(transaction, farmId, found.ewe_id, entry.ramId);
+    const lambed = (opened?.status ?? found.status) === "lambed";
+    const mine = ownAnswers(
+      found,
+      opened && {
+        ram_id: opened.ramId,
+        mated_on: opened.matedOn,
+        expected_lambing_on: opened.expectedOn,
+        status: opened.status,
+        notes: opened.notes,
+      },
+      {
+        ram_id: entry.ramId,
+        mated_on: entry.matedOn,
+        expected_lambing_on: entry.expectedOn,
+        ...(lambed ? {} : { status: entry.status }),
+        notes: kept(entry.notes),
+      },
+      [["mated_on", "expected_lambing_on"]],
+    );
+    // A ewe does not lamb before her mating: a birth recorded while the form was open bounds the day.
+    if (mine === null || (opened && !lambed && found.lambed_on !== null && (mine.mated_on ?? found.mated_on) > found.lambed_on)) {
+      return { ok: false, error: "changed" };
+    }
+    const fit = await animalsFit(transaction, farmId, found.ewe_id, mine.ram_id === undefined ? found.ram_id : mine.ram_id);
     if (!fit.ok) {
       return fit;
     }
-    const changed = await changeRowIn(
-      transaction,
-      "sheep_matings",
-      { id: matingId },
-      { ram_id: entry.ramId, mated_on: entry.matedOn, expected_lambing_on: entry.expectedOn, status: entry.status, notes: kept(entry.notes) },
-    );
+    const changed = await changeRowIn(transaction, "sheep_matings", { id: matingId }, mine);
     return changed ? { ok: true } : { ok: false, error: "notHere" };
   });
 }
@@ -363,10 +397,13 @@ export type NewBirth = {
 // Why a lamb could not be entered: what createSheep says.
 export type LambProblem = Exclude<SheepResult, { ok: true }>["error"];
 
+// alreadyLambed   the birth from this mating was recorded meanwhile, with its lambs
 // nothingBorn     neither a lamb born alive nor one born dead
 // lamb            one of the lambs could not be entered: which, and why; nothing was written
 export type BirthResult =
-  { ok: true } | { ok: false; error: "notAEwe" | "notARam" | "notHere" | "nothingBorn" } | { ok: false; error: "lamb"; tag: string; reason: LambProblem };
+  | { ok: true }
+  | { ok: false; error: "alreadyLambed" | "notAEwe" | "notARam" | "notHere" | "nothingBorn" }
+  | { ok: false; error: "lamb"; tag: string; reason: LambProblem };
 
 function checkedBirth(birth: NewBirth) {
   if (!isDay(birth.lambedOn)) {
@@ -404,12 +441,16 @@ export async function recordBirth(database: LocalDatabase, birth: NewBirth): Pro
       }
       let ramId = birth.ramId;
       if (birth.matingId !== null) {
-        const mating = await transaction.first<{ ewe_id: string; ram_id: string | null; mated_on: string }>(
-          "select ewe_id, ram_id, mated_on from sheep_matings where id = ? and farm_id = ? and ewe_id = ? and deleted_at is null",
+        const mating = await transaction.first<{ ewe_id: string; ram_id: string | null; mated_on: string; status: string }>(
+          "select ewe_id, ram_id, mated_on, status from sheep_matings where id = ? and farm_id = ? and ewe_id = ? and deleted_at is null",
           [birth.matingId, birth.farmId, birth.eweId],
         );
         if (!mating) {
           return { ok: false, error: "notHere" };
+        }
+        // A ewe lambs once from a mating: a second birth would enter the same lambs again.
+        if (mating.status === "lambed") {
+          return { ok: false, error: "alreadyLambed" };
         }
         if (birth.lambedOn < mating.mated_on) {
           throw new Error("A ewe does not lamb before her mating.");

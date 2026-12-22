@@ -40,9 +40,37 @@ export async function saveSheepPhotoLocally(transaction: DatabaseCalls, farmId: 
   transaction.changed(["pending_photo_uploads", "sheep"]);
 }
 
+// Settles the pictures that wait with what became of their animals, so that
+// none waits for ever.
+//
+// One whose animal the farm deleted, or that this person no longer has, has
+// nowhere to go. It stays while the deletion is only this phone's, or was
+// refused: the animal can still be put back.
+//
+// One whose animal has no picture any more: another phone removed the picture
+// before this one, which was taken here since. The new one is the animal's.
+async function settlePhotos(transaction: DatabaseCalls) {
+  const dropped = await transaction.run(
+    `delete from pending_photo_uploads where not exists (
+       select 1 from sheep s where s.farm_id = pending_photo_uploads.farm_id
+         and pending_photo_uploads.photo_path = s.farm_id || '/' || s.id || '.jpg' and (s.deleted_at is null or s.local_state <> 'synced'))`,
+  );
+  if (dropped > 0) {
+    transaction.changed(["pending_photo_uploads"]);
+  }
+  const without = await transaction.all<{ id: string; photo_path: string }>(
+    `select s.id, p.photo_path from pending_photo_uploads p join sheep s on s.farm_id = p.farm_id and p.photo_path = s.farm_id || '/' || s.id || '.jpg'
+     where s.photo_path is null and s.deleted_at is null and s.local_state = 'synced'`,
+  );
+  for (const animal of without) {
+    await changeRowIn(transaction, "sheep", { id: animal.id }, { photo_path: animal.photo_path });
+  }
+}
+
 export async function uploadWaitingPhotos(database: LocalDatabase, userId: string, stillSignedIn: () => boolean, upload: (photo: Upload) => Promise<void>) {
   const rows = await database.inOneTransaction(async (transaction) => {
-    if (!(await belongsTo(transaction, userId))) return [];
+    if (!stillSignedIn() || !(await belongsTo(transaction, userId))) return [];
+    await settlePhotos(transaction);
     return transaction.all<{ photo_path: string; created_at: string }>(`select photo_path,created_at from pending_photo_uploads order by created_at`);
   });
   for (const pending of rows) {

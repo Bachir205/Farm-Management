@@ -17,6 +17,7 @@ import {
   removeMating,
   undoMatingChange,
   type BirthResult,
+  type Mating,
   type MatingEntry,
   type MatingResult,
   type NewBirth,
@@ -115,8 +116,8 @@ export function useBreedingWriter() {
     // Records a mating of a ewe, under an id made here that it keeps on the server.
     record: (eweId: string, entry: MatingEntry) =>
       written((farmId, userId) => recordMating(database, { ...entry, id: newId(), farmId, eweId, userId }), notHere),
-    // Corrects a mating that was recorded.
-    correct: (matingId: string, entry: MatingEntry) => written((farmId) => correctMating(database, farmId, matingId, entry), notHere),
+    // Corrects a mating that was recorded, from what the form was opened with.
+    correct: (matingId: string, entry: MatingEntry & { opened: Mating }) => written((farmId) => correctMating(database, farmId, matingId, entry), notHere),
     // Removes a mating that was recorded by mistake.
     remove: (matingId: string) => written((farmId) => removeMating(database, farmId, matingId), notHere),
     // Records a birth: the lambing, and the lambs as animals of the flock.

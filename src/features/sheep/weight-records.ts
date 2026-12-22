@@ -7,7 +7,7 @@ import type { LocalDatabase } from "@/lib/db/local-database";
 
 import { dayFromParts, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
-import { addRow, changeRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
+import { addRow, changeRow, changeRowIn, dropChanges, ownAnswers } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 import { acceptedWeights, compareTags } from "./sheep-records.ts";
@@ -182,13 +182,11 @@ export function inSessionOrder(animals: readonly WeighingAnimal[]): WeighingAnim
   return [...animals.filter((animal) => animal.weighed === null), ...done];
 }
 
+export type WeightEntry = { id: string; sheepId: string; day: string; kilograms: number };
+
 // What the form that corrects a weight shows of it, with the animal it
 // belongs to. Null when the farm has no such weight.
-export async function readWeight(
-  database: LocalDatabase,
-  farmId: string,
-  weightId: string,
-): Promise<{ id: string; sheepId: string; day: string; kilograms: number } | null> {
+export async function readWeight(database: LocalDatabase, farmId: string, weightId: string): Promise<WeightEntry | null> {
   const row = await database.first<{ sheep_id: string; measured_on: string; weight_kg: number }>(
     "select sheep_id, measured_on, weight_kg from sheep_weight_records where id = ? and farm_id = ? and deleted_at is null",
     [weightId, farmId],
@@ -200,7 +198,8 @@ export async function readWeight(
 // dayTaken        another weight of the animal already has that day
 // notHere         the phone's database is no longer this person's, they are no
 //                 longer in this farm, or the phone has no such animal or weight
-export type WeightResult = { ok: true; replaced: boolean } | { ok: false; error: "dayBeforeBirth" | "dayTaken" | "notHere" };
+// changed         what the person corrected is no longer what the form was opened with
+export type WeightResult = { ok: true; replaced: boolean } | { ok: false; error: "changed" | "dayBeforeBirth" | "dayTaken" | "notHere" };
 
 function checked(day: string, kilograms: number) {
   if (dayFromParts(partsOfDay(day)) !== day) {
@@ -280,37 +279,43 @@ export async function noteWeight(database: LocalDatabase, weight: NewWeight): Pr
 }
 
 // Corrects a weight that was noted: its kilograms, its day, or both. A weight
-// the server refused gets another try with its new values.
+// the server refused gets another try with its new values. With `opened`, the
+// weight as the form showed it, what the person left as it was is not written
+// (see ownAnswers).
 export async function correctWeight(
   database: LocalDatabase,
   farmId: string,
   weightId: string,
-  entry: { day: string; kilograms: number },
+  { opened, ...entry }: { day: string; kilograms: number; opened?: Pick<WeightEntry, "day" | "kilograms"> },
 ): Promise<WeightResult> {
   checked(entry.day, entry.kilograms);
 
   return database.inOneTransaction(async (transaction): Promise<WeightResult> => {
-    const found = await transaction.first<{ sheep_id: string; birth_date: string | null }>(
-      `select w.sheep_id, s.birth_date from sheep_weight_records w join sheep s on s.id = w.sheep_id
+    const found = await transaction.first<{ sheep_id: string; birth_date: string | null; measured_on: string; weight_kg: number }>(
+      `select w.sheep_id, s.birth_date, w.measured_on, w.weight_kg from sheep_weight_records w join sheep s on s.id = w.sheep_id
        where w.id = ? and w.farm_id = ? and w.deleted_at is null`,
       [weightId, farmId],
     );
     if (!found) {
       return { ok: false, error: "notHere" };
     }
-    if (found.birth_date !== null && entry.day < found.birth_date) {
+    const mine = ownAnswers(found, opened && { measured_on: opened.day, weight_kg: opened.kilograms }, { measured_on: entry.day, weight_kg: entry.kilograms });
+    if (mine === null) {
+      return { ok: false, error: "changed" };
+    }
+    const day = mine.measured_on ?? found.measured_on;
+    if (found.birth_date !== null && day < found.birth_date) {
       return { ok: false, error: "dayBeforeBirth" };
     }
+    // A weight the server refused has no day of the animal: only an accepted one, or one that may be, takes it.
     const otherThatDay = await transaction.first(
-      "select 1 as found from sheep_weight_records where sheep_id = ? and measured_on = ? and deleted_at is null and id <> ? limit 1",
-      [found.sheep_id, entry.day, weightId],
+      `select 1 as found from ${acceptedWeights} w where w.sheep_id = ? and w.measured_on = ? and w.deleted_at is null and w.id <> ? limit 1`,
+      [found.sheep_id, day, weightId],
     );
     if (otherThatDay) {
       return { ok: false, error: "dayTaken" };
     }
-    return (await changeRowIn(transaction, "sheep_weight_records", { id: weightId }, { measured_on: entry.day, weight_kg: entry.kilograms }))
-      ? { ok: true, replaced: false }
-      : { ok: false, error: "notHere" };
+    return (await changeRowIn(transaction, "sheep_weight_records", { id: weightId }, mine)) ? { ok: true, replaced: false } : { ok: false, error: "notHere" };
   });
 }
 

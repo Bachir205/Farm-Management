@@ -95,8 +95,9 @@ export function useWeightWriter() {
     // Notes a weight for an animal, under an id made here that it keeps on the server.
     note: (sheepId: string, entry: { day: string; kilograms: number }) =>
       written((farmId, userId) => noteWeight(database, { ...entry, id: newId(), farmId, sheepId, userId })),
-    // Corrects a weight that was noted.
-    correct: (weightId: string, entry: { day: string; kilograms: number }) => written((farmId) => correctWeight(database, farmId, weightId, entry)),
+    // Corrects a weight that was noted, from what the form was opened with.
+    correct: (weightId: string, entry: { day: string; kilograms: number; opened: { day: string; kilograms: number } }) =>
+      written((farmId) => correctWeight(database, farmId, weightId, entry)),
     // Removes a weight that was noted by mistake.
     remove: (weightId: string) => written((farmId) => removeWeight(database, farmId, weightId)),
   };

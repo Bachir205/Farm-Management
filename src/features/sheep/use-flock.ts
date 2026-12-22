@@ -22,6 +22,7 @@ import {
   removeSheep,
   undoSheepChange,
   type SheepEntry,
+  type SheepEntryRead,
   type SheepLeaving,
   type SheepResult,
   type SheepSex,
@@ -81,8 +82,8 @@ export function useSheepWriter() {
 
   // What an animal cost is the owner's to say: a worker's phone holds no price
   // and writes none, whatever the screen gives.
-  const withoutPrice = ({ purchasePrice: _notTheirs, ...entry }: SheepEntry): SheepEntry => entry;
-  const theirs = (entry: SheepEntry) => (isOwner ? entry : withoutPrice(entry));
+  const withoutPrice = <Entry extends SheepEntry>({ purchasePrice: _notTheirs, ...entry }: Entry) => entry;
+  const theirs = <Entry extends SheepEntry>(entry: Entry) => (isOwner ? entry : withoutPrice(entry));
 
   return {
     // Enters a new animal, under an id made here that it keeps on the server.
@@ -91,8 +92,8 @@ export function useSheepWriter() {
         const id = newId();
         return createSheep(database, { ...theirs(entry), id, farmId, userId }, await preparePhoto(farmId, id, picture));
       }),
-    // Corrects what was entered of an animal.
-    correct: (sheepId: string, entry: SheepEntry, picture?: Capture | null) =>
+    // Corrects what was entered of an animal, from what the form was opened with.
+    correct: (sheepId: string, entry: SheepEntry & { opened: SheepEntryRead }, picture?: Capture | null) =>
       written(async (farmId) => correctSheep(database, farmId, sheepId, theirs(entry), undefined, await preparePhoto(farmId, sheepId, picture))),
     picture: (id: string, capture: Capture | null) =>
       written(async (farmId) => {

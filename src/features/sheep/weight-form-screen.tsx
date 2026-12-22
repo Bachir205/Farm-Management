@@ -41,7 +41,7 @@ type Typed = {
 type Problems = {
   weight?: "required" | "invalid" | "tooHeavy";
   day?: "dayRequired" | "dayInvalid" | "dayInFuture" | "dayBeforeBirth" | "dayTaken";
-  form?: "unknown";
+  form?: "changed" | "unknown";
 };
 
 type Editing = { id: string; day: string; kilograms: number };
@@ -118,6 +118,8 @@ function WeightForm({ profile, weights, editing, onRemoving, onDone }: WeightFor
   // The sign a person of this language types between the kilograms and their tenths.
   const decimalSign = formatNumber(1.5, language).includes(",") ? "," : ".";
 
+  // As this form was opened with it: only what the person changed from here is theirs to write.
+  const [opened] = useState(editing);
   const [typed, setTyped] = useState<Typed>(() => ({
     weight: editing ? weightToType(editing.kilograms, decimalSign) : "",
     // Most often a weight is noted at the scale: today is there, to be changed.
@@ -138,9 +140,10 @@ function WeightForm({ profile, weights, editing, onRemoving, onDone }: WeightFor
   const kilograms = kilogramsFrom(typed.weight);
   // The other weights of the animal, the latest first: the one of the chosen
   // day if there is one, the weighing before that day, which the change is
-  // counted from, and failing that the first one after it.
+  // counted from, and failing that the first one after it. One the server
+  // refused does not take its day.
   const others = weights.filter((weight) => weight.id !== editing?.id);
-  const sameDay = day ? others.find((weight) => weight.day === day) : undefined;
+  const sameDay = day ? others.find((weight) => weight.day === day && weight.refused === null) : undefined;
   const before = day ? others.find((weight) => weight.day < day) : others[0];
   const after = day ? others.filter((weight) => weight.day > day).at(-1) : undefined;
   const nearest = before ?? after;
@@ -199,7 +202,7 @@ function WeightForm({ profile, weights, editing, onRemoving, onDone }: WeightFor
 
     inFlight.current = true;
     setSaving(true);
-    const result = editing ? await correct(editing.id, { day, kilograms }) : await note(profile.id, { day, kilograms });
+    const result = opened ? await correct(opened.id, { day, kilograms, opened }) : await note(profile.id, { day, kilograms });
     inFlight.current = false;
     setSaving(false);
 
@@ -209,7 +212,7 @@ function WeightForm({ profile, weights, editing, onRemoving, onDone }: WeightFor
         Keyboard.dismiss();
         setProblems({ day: result.error });
       } else {
-        setProblems({ form: "unknown" });
+        setProblems({ form: result.error === "changed" ? "changed" : "unknown" });
       }
       return;
     }

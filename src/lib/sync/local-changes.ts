@@ -146,6 +146,32 @@ export async function changeRowIn(
   return true;
 }
 
+// What a person changed in a form, out of everything the form writes. A form
+// stays open while other phones correct the same row, and still shows what the
+// row held when it was opened: what they left as it was is not theirs to
+// write. The answer is the columns that are, or null when one of them was
+// changed elsewhere in the meantime: the form then writes nothing, and the
+// person looks at the row again.
+//
+// `together` names the columns that only make sense side by side (the day of a
+// birth and that of a purchase): an answer to one is not put beside another's
+// answer to the other. Without `opened` every value is the person's.
+export function ownAnswers<Values extends Record<string, SqlValue>>(
+  current: Readonly<Record<string, unknown>>,
+  opened: Readonly<Record<string, SqlValue>> | undefined,
+  values: Values,
+  together: readonly (readonly string[])[] = [],
+): Partial<Values> | null {
+  if (!opened) {
+    return values;
+  }
+  const mine = Object.keys(values).filter((column) => values[column] !== opened[column] && values[column] !== current[column]);
+  const theirs = Object.keys(opened).filter((column) => current[column] !== opened[column]);
+  const answeredTwice = mine.some((column) => theirs.includes(column));
+  const answeredApart = together.some((group) => group.some((column) => mine.includes(column)) && group.some((column) => theirs.includes(column)));
+  return answeredTwice || answeredApart ? null : (Object.fromEntries(mine.map((column) => [column, values[column]])) as Partial<Values>);
+}
+
 // Gives a row the server refused another try as it stands. Someone who opens
 // it with the farm's version in view and saves it unchanged has decided:
 // changeRow finds nothing to write there, and it must not wait for ever.

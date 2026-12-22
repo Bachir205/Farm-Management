@@ -398,8 +398,8 @@ export async function takeServerRow(
     ],
   );
   // Only retire a queued file after our deletion was accepted, never on a
-  // refusal or while the outcome is uncertain. A remote deletion alone is
-  // not approval to discard a capture on this phone.
+  // refusal or while the outcome is uncertain. The picture of an animal that
+  // someone else deleted is settled when the pictures are sent (sheep-photos.ts).
   if (tableName === "sheep" && serverRow.deleted_at && phoneRow.deleted_at && (sent?.values.deleted_at || flight?.values.deleted_at)) {
     const path = `${serverRow.farm_id}/${serverRow.id}.jpg`;
     if (await transaction.run("delete from pending_photo_uploads where photo_path=? and farm_id=?", [path, serverRow.farm_id])) {

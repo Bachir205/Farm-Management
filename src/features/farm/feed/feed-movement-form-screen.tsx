@@ -61,7 +61,7 @@ type Problems = {
   item?: "itemRequired";
   quantity?: "quantityRequired" | "quantityInvalid" | "quantityTooLarge";
   day?: "dayRequired" | "dayInvalid" | "dayInFuture";
-  form?: "unknown";
+  form?: "changed" | "unknown";
 };
 
 // As many digits as the highest cost has.
@@ -159,6 +159,8 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
   const choices =
     editing && !items.some((item) => item.id === editing.itemId) ? [...items, { id: editing.itemId, name: editing.itemName, unit: editing.unit }] : items;
 
+  // As this form was opened with it: only what the person changed from here is theirs to write.
+  const [opened] = useState(editing);
   const [typed, setTyped] = useState<Typed>(() => {
     const firstItem = editing?.itemId ?? presetItemId ?? (items.length === 1 ? items[0].id : null);
     const chosen = items.find((item) => item.id === firstItem);
@@ -259,12 +261,12 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
       notes: typed.notes,
       cost: kind === "purchase" && isOwner ? (typed.cost === "" ? null : Number(typed.cost)) : undefined,
     };
-    const result = editing ? await correctMovement(editing.id, values) : await record(typed.itemId, kind, values);
+    const result = opened ? await correctMovement(opened.id, { ...values, opened }) : await record(typed.itemId, kind, values);
     inFlight.current = false;
     setSaving(null);
 
     if (!result.ok) {
-      setProblems({ form: "unknown" });
+      setProblems({ form: result.error === "changed" ? "changed" : "unknown" });
       return;
     }
     if (andAnother) {

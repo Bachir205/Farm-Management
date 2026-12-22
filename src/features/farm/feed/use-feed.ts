@@ -141,14 +141,16 @@ export function useFeedWriter() {
         }
         return createFeedItem(database, item);
       }),
-    correctItem: (itemId: string, values: FeedItemValues) => written((farmId) => correctFeedItem(database, farmId, itemId, values)),
+    // Corrects an item, or a movement, from what the form was opened with.
+    correctItem: (itemId: string, values: FeedItemValues & { opened: FeedItemValues }) =>
+      written((farmId) => correctFeedItem(database, farmId, itemId, values)),
     removeItem: (itemId: string) => written((farmId) => removeFeedItem(database, farmId, itemId)),
     // Gives up what the server refused of an item: a change is taken back, and an item the server never had leaves the phone.
     giveUpItem: (itemId: string) => undoFeedItemChange(database, itemId),
     // Records a purchase, or what was given on a day, under an id made here.
     record: (itemId: string, kind: MovementKind, values: MovementValues) =>
       written((farmId, userId) => recordMovement(database, { ...values, cost: costOf(values.cost), id: newId(), farmId, itemId, kind, userId })),
-    correctMovement: (movementId: string, values: MovementValues) =>
+    correctMovement: (movementId: string, values: MovementValues & { opened: MovementValues }) =>
       written((farmId) => correctMovement(database, farmId, movementId, { ...values, cost: costOf(values.cost) })),
     removeMovement: (movementId: string) => written((farmId) => removeMovement(database, farmId, movementId)),
     giveUpMovement: (movementId: string) => undoMovementChange(database, movementId),

@@ -6,7 +6,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { before, beforeEach, after, test } from "node:test";
 
-import { createSheep, correctSheep, readFlock, readSheepProfile, recordLeaving, putBackInFlock, undoSheepChange } from "../../features/sheep/sheep-records.ts";
+import {
+  createSheep,
+  correctSheep,
+  readFlock,
+  readSheepEntry,
+  readSheepProfile,
+  recordLeaving,
+  putBackInFlock,
+  removeSheep,
+  undoSheepChange,
+} from "../../features/sheep/sheep-records.ts";
 import {
   readHealthFlags,
   readHealth,
@@ -18,9 +28,11 @@ import {
   correctHealth,
   undoHealthChange,
 } from "../../features/sheep/health-records.ts";
-import { noteWeight, readWeighing, readWeights, undoWeightChange, correctWeight, removeWeight } from "../../features/sheep/weight-records.ts";
+import { noteWeight, readWeighing, readWeight, readWeights, undoWeightChange, correctWeight, removeWeight } from "../../features/sheep/weight-records.ts";
 import { tickAnimals, untickAnimal, readTaskEntry, readBoard, countToDo, correctTask, removeTask } from "../../features/tasks/task-records.ts";
-import { saveSheepPhotoLocally } from "../../features/sheep/sheep-photos.ts";
+import { saveSheepPhotoLocally, uploadWaitingPhotos } from "../../features/sheep/sheep-photos.ts";
+import { correctMating, readMatingEntry, recordBirth } from "../../features/sheep/breeding-records.ts";
+import { correctFeedItem, correctMovement, readFeedItem, readFeedMovement } from "../../features/farm/feed/feed-records.ts";
 import { asRole } from "../../../supabase/tests/server-database.mjs";
 import { dayAfter, dayOf } from "../calendar-date.ts";
 import { createLocalDatabase } from "../db/local-database.ts";
@@ -31,7 +43,11 @@ import * as conflicts from "./conflicts.ts";
 import { changeRow, checkBeforeSignOut, countWaiting } from "./local-changes.ts";
 import { syncAccount } from "./sync.ts";
 import {
+  addFeedItem,
+  addFeedMovement,
+  addMating,
   addSheep,
+  addWeight,
   addHealthRecord,
   addTask,
   addTaskAnimal,
@@ -42,7 +58,10 @@ import {
   openPhone,
   pagesFor,
   phoneRows,
+  removeMember,
   serverRows,
+  setFeedCost,
+  setPrices,
 } from "./testing/phone-and-server.mjs";
 
 const { reviewConflict, restoreConflict, keepReportedCare } = conflicts;
@@ -3069,4 +3088,231 @@ test("an event still counts when its checklist row does not wait with it", async
     await states(item, event);
     assert.deepEqual(await a.waiting(), expected, `checklist ${item}, event ${event}`);
   }
+});
+
+// --- A form that was open while the farm changed ------------------------------------------------
+//
+// A form writes everything it shows. What the person did not touch is not
+// theirs to write: it stays as the farm has it by the time they save.
+
+const changedMeanwhile = { ok: false, error: "changed" };
+
+test("18 an animal's form keeps what another phone corrected while it was open", async () => {
+  const { a, b, farm, ewe, lamb, rows, converge } = await fixture({ bothOwners: true });
+  await setPrices(server, userA, farm, ewe, { purchase_price: 35000 });
+  await converge("sheep", "sheep_prices");
+  const opened = await readSheepEntry(b.db, farm, ewe);
+  // The other phone gives the animal a new tag, which its old one leaves to another animal.
+  assert.ok((await correctSheep(a.db, farm, ewe, { ...opened, tag: "77", breed: "Ladoum", purchasePrice: 40000 })).ok);
+  assert.ok((await correctSheep(a.db, farm, lamb, { tag: "01", sex: "female" })).ok);
+  await a.connect();
+  await b.connect();
+
+  assert.deepEqual(await correctSheep(b.db, farm, ewe, { ...opened, notes: "Left ear torn", opened }), { ok: true });
+  await converge("sheep", "sheep_prices");
+  const animal = (await rows("sheep")).find((row) => row.id === ewe);
+  assert.deepEqual([animal.tag_number, animal.breed, animal.notes], ["77", "Ladoum", "Left ear torn"]);
+  assert.equal((await rows("sheep_prices"))[0].purchase_price, 40000);
+});
+
+test("18 two answers to one thing of an animal are not settled by who saves last", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture({ bothOwners: true });
+  await setPrices(server, userA, farm, ewe, { purchase_price: 35000 });
+  await converge("sheep", "sheep_prices");
+  const opened = await readSheepEntry(b.db, farm, ewe);
+  assert.ok((await correctSheep(a.db, farm, ewe, { ...opened, breed: "Ladoum", birthDay: "2026-05-01", purchasePrice: 40000 })).ok);
+  await a.connect();
+  await b.connect();
+
+  for (const mine of [{ breed: "Touabire" }, { purchasePrice: 45000 }, { purchaseDay: "2026-03-01" }]) {
+    assert.deepEqual(await correctSheep(b.db, farm, ewe, { ...opened, ...mine, notes: "Mine", opened }), changedMeanwhile, JSON.stringify(mine));
+    assert.deepEqual(await b.waiting(), clear, "nothing was written");
+  }
+  // The same answer twice is no question.
+  assert.deepEqual(await correctSheep(b.db, farm, ewe, { ...opened, breed: "Ladoum", purchasePrice: 40000, opened }), { ok: true });
+  await converge("sheep", "sheep_prices");
+  assert.equal((await rows("sheep")).find((row) => row.id === ewe).breed, "Ladoum");
+});
+
+test("18 a weight's form keeps the day or the kilograms another phone corrected", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture();
+  const id = await addWeight(server, userA, farm, ewe, { measured_on: day, weight_kg: 42 });
+  await converge("sheep_weight_records");
+  const opened = await readWeight(b.db, farm, id);
+  assert.ok((await correctWeight(a.db, farm, id, { day, kilograms: 44 })).ok);
+  await a.connect();
+  await b.connect();
+  assert.deepEqual(await correctWeight(b.db, farm, id, { day, kilograms: 40, opened }), changedMeanwhile);
+  assert.ok((await correctWeight(b.db, farm, id, { day: "2026-12-14", kilograms: 42, opened })).ok);
+  await converge("sheep_weight_records");
+  assert.deepEqual(
+    (await rows("sheep_weight_records")).map((row) => [row.measured_on, row.weight_kg]),
+    [["2026-12-14", 44]],
+  );
+});
+
+test("18 a weight the server refused does not take the day of an accepted one", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture();
+  const kept = await addWeight(server, userA, farm, ewe, { measured_on: "2026-12-10", weight_kg: 40 });
+  await converge("sheep_weight_records");
+  await a.weigh(42);
+  await b.weigh(43);
+  await a.connect();
+  await b.connect();
+  const refused = (await readWeights(b.db, farm, ewe)).find((weight) => weight.refused);
+  await removeWeight(a.db, farm, (await rows("sheep_weight_records")).find((row) => row.measured_on === day).id);
+  await a.connect();
+  await b.connect();
+  // Nothing accepted has that day any more: only the proposal waits there.
+  assert.equal(refused.kilograms, 43);
+  assert.deepEqual(await correctWeight(b.db, farm, kept, { day, kilograms: 40 }), { ok: true, replaced: false });
+});
+
+test("18 a feed's form and an entry's form keep what another phone corrected", async () => {
+  const { a, b, farm, rows, converge } = await fixture({ bothOwners: true });
+  const hay = await addFeedItem(server, userA, farm, { name: "Hay", low_stock_days: 14 });
+  const bought = await addFeedMovement(server, userA, farm, hay, { kind: "purchase", quantity: 500, recorded_on: day });
+  await setFeedCost(server, userA, farm, bought, 96000);
+  await converge("feed_items", "feed_movements", "feed_purchase_costs");
+  const item = await readFeedItem(b.db, farm, hay);
+  const entry = await readFeedMovement(b.db, farm, bought);
+
+  assert.ok((await correctFeedItem(a.db, farm, hay, { ...item, lowStockDays: 21 })).ok);
+  assert.ok((await correctMovement(a.db, farm, bought, { ...entry, quantity: 450, cost: 90000 })).ok);
+  await a.connect();
+  await b.connect();
+
+  assert.deepEqual(await correctFeedItem(b.db, farm, hay, { ...item, lowStockDays: 7, opened: item }), changedMeanwhile);
+  assert.deepEqual(await correctMovement(b.db, farm, bought, { ...entry, quantity: 400, opened: entry }), changedMeanwhile);
+  assert.deepEqual(await correctMovement(b.db, farm, bought, { ...entry, cost: 80000, notes: "Mine", opened: entry }), changedMeanwhile);
+  assert.deepEqual(await b.waiting(), clear, "nothing was written");
+  assert.ok((await correctFeedItem(b.db, farm, hay, { ...item, notes: "Behind the barn", opened: item })).ok);
+  assert.ok((await correctMovement(b.db, farm, bought, { ...entry, notes: "Market of Thiès", opened: entry })).ok);
+  await converge("feed_items", "feed_movements", "feed_purchase_costs");
+  const [savedItem] = await rows("feed_items");
+  const [savedEntry] = await rows("feed_movements");
+  assert.deepEqual([savedItem.low_stock_days, savedItem.notes], [21, "Behind the barn"]);
+  assert.deepEqual([savedEntry.quantity, savedEntry.notes], [450, "Market of Thiès"]);
+  assert.equal((await rows("feed_purchase_costs"))[0].total_cost, 90000);
+});
+
+// --- A ewe lambs once from a mating ---------------------------------------------------------------
+
+const lambing = (phone, farm, ewe, matingId, tag, values = {}) =>
+  recordBirth(phone.db, {
+    farmId: farm,
+    userId: phone.user,
+    eweId: ewe,
+    matingId,
+    id: uuid(),
+    ramId: null,
+    lambedOn: day,
+    stillborn: 0,
+    notes: null,
+    lambs: [{ id: uuid(), tag, sex: "female" }],
+    ...values,
+  });
+
+test("19 a mating's form open during the birth does not take the birth back", async () => {
+  const { a, b, farm, ewe, ram, rows, converge } = await fixture();
+  const mating = await addMating(server, userA, farm, ewe, { ram_id: ram });
+  await converge("sheep_matings");
+  const opened = await readMatingEntry(b.db, farm, mating);
+  const form = { ramId: opened.ramId, matedOn: opened.matedOn, expectedOn: opened.expectedOn, status: "mated", notes: null };
+  assert.ok((await lambing(a, farm, ewe, mating, "L-1")).ok);
+  await a.connect();
+  await b.connect();
+
+  assert.deepEqual(await correctMating(b.db, farm, mating, { ...form, status: "failed", opened }), changedMeanwhile);
+  assert.ok((await correctMating(b.db, farm, mating, { ...form, notes: "Pen 2", opened })).ok);
+  // The form has no word for a mating that lambed. It must not write another.
+  const lambed = await readMatingEntry(b.db, farm, mating);
+  assert.ok((await correctMating(b.db, farm, mating, { ...form, notes: "Pen 3", opened: lambed })).ok);
+  await converge("sheep", "sheep_matings");
+  const [row] = await rows("sheep_matings");
+  assert.deepEqual([row.status, row.lambed_on, row.notes], ["lambed", day, "Pen 3"]);
+});
+
+test("19 a birth form left open does not enter the lambs a second time", async () => {
+  const { a, b, farm, ewe, ram, rows, converge } = await fixture();
+  const mating = await addMating(server, userA, farm, ewe, { ram_id: ram });
+  await converge("sheep_matings");
+  assert.ok((await lambing(a, farm, ewe, mating, "L-1")).ok);
+  assert.deepEqual(await lambing(a, farm, ewe, mating, "L-2"), { ok: false, error: "alreadyLambed" }, "on the same phone");
+  await a.connect();
+  await b.connect();
+  assert.deepEqual(await lambing(b, farm, ewe, mating, "L-3"), { ok: false, error: "alreadyLambed" }, "on the other one");
+  await converge("sheep", "sheep_matings");
+  assert.equal((await rows("sheep")).filter((row) => row.dam_id === ewe).length, 1);
+});
+
+// --- Pictures that wait for ever ------------------------------------------------------------------
+
+const picture = (phone, farm, id, uri = "file") => phone.db.inOneTransaction((tx) => saveSheepPhotoLocally(tx, farm, id, async () => uri));
+const sendPictures = async (phone) => {
+  const sent = [];
+  await uploadWaitingPhotos(
+    phone.db,
+    phone.user,
+    () => true,
+    async (photo) => sent.push(photo.photo_path),
+  );
+  return sent;
+};
+
+test("20 a picture of an animal the farm deleted does not wait for ever", async () => {
+  const { a, b, farm, lamb } = await fixture();
+  await picture(b, farm, lamb);
+  await b.connect();
+  assert.ok((await removeSheep(a.db, farm, lamb)).ok);
+  await a.connect();
+  await b.connect();
+  assert.deepEqual(await sendPictures(b), []);
+  assert.deepEqual(await b.waiting(), clear);
+  assert.equal(await checkBeforeSignOut(b.db, b.user, unsent), 0);
+});
+
+test("20 a picture waits while the deletion of its animal is not settled", async () => {
+  const { b, farm, lamb } = await fixture();
+  await picture(b, farm, lamb);
+  await b.connect();
+  assert.ok((await removeSheep(b.db, farm, lamb)).ok);
+  assert.deepEqual(await sendPictures(b), []);
+  assert.equal((await b.db.all("select * from pending_photo_uploads")).length, 1, "the deletion can still be taken back");
+  await b.connect();
+  assert.deepEqual(await sendPictures(b), []);
+  assert.deepEqual(await b.waiting(), clear);
+});
+
+test("20 a new picture outlives the removal of the one before on another phone", async () => {
+  const { a, b, farm, ewe, rows, converge } = await fixture();
+  await picture(a, farm, ewe);
+  await a.connect();
+  await sendPictures(a);
+  await b.connect();
+  await picture(a, farm, ewe, null);
+  await picture(b, farm, ewe, "new");
+  await a.connect();
+  await b.connect();
+  assert.deepEqual(await sendPictures(b), [`${farm}/${ewe}.jpg`]);
+  await converge("sheep");
+  assert.equal((await rows("sheep")).find((row) => row.id === ewe).photo_path, `${farm}/${ewe}.jpg`);
+});
+
+test("20 pictures of a farm left behind go with its other rows", async () => {
+  const { a, b, farm, ewe } = await fixture();
+  const own = await createFarm(server, userB, "Niayes");
+  const goat = await addSheep(server, userB, own, { tag_number: "N1" });
+  await b.connect();
+  await picture(b, farm, ewe);
+  await picture(b, own, goat);
+  await removeMember(server, userA, farm, userB);
+  await b.connect();
+  assert.deepEqual(
+    (await b.db.all("select farm_id from pending_photo_uploads")).map((row) => row.farm_id),
+    [own],
+  );
+  assert.equal((await a.waiting()).refused, 0);
+  await sendPictures(b);
+  assert.deepEqual(await b.waiting(), clear);
 });

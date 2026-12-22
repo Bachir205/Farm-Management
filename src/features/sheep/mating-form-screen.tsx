@@ -56,7 +56,7 @@ type Problems = {
   ram?: "notARam";
   matedOn?: "dayRequired" | "dayInvalid" | "dayInFuture";
   expectedOn?: "expectedInvalid" | "expectedBeforeDay";
-  form?: "unknown";
+  form?: "changed" | "unknown";
 };
 
 const asMatingAnimal = (animal: Pick<FlockAnimal, "id" | "tag" | "name">): MatingAnimal => ({ id: animal.id, tag: animal.tag, name: animal.name });
@@ -127,6 +127,8 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
 
+  // As this form was opened with it: only what the person changed from here is theirs to write.
+  const [opened] = useState(editing);
   const [typed, setTyped] = useState<Typed>(() => {
     const matedOn = editing ? editing.matedOn : dayOf(new Date());
     return {
@@ -206,12 +208,18 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
     inFlight.current = true;
     setSaving(true);
     const values = { ramId: typed.ram?.id ?? null, matedOn, expectedOn, status: typed.status, notes: typed.notes.trim() === "" ? null : typed.notes.trim() };
-    const result = editing ? await correct(editing.id, values) : await record(typed.ewe.id, values);
+    const result = opened ? await correct(opened.id, { ...values, opened }) : await record(typed.ewe.id, values);
     inFlight.current = false;
     setSaving(false);
     if (!result.ok) {
       Keyboard.dismiss();
-      setProblems(result.error === "notAEwe" ? { ewe: "notAEwe" } : result.error === "notARam" ? { ram: "notARam" } : { form: "unknown" });
+      setProblems(
+        result.error === "notAEwe"
+          ? { ewe: "notAEwe" }
+          : result.error === "notARam"
+            ? { ram: "notARam" }
+            : { form: result.error === "changed" ? "changed" : "unknown" },
+      );
       return;
     }
     onDone();
