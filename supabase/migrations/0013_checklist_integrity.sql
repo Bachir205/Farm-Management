@@ -1,3 +1,5 @@
+begin;
+
 -- Reject inconsistent historical links. Never match a product by name and
 -- assume that an independent vaccination belonged to a task.
 alter table public.sheep_health_records add constraint health_identity unique (id,sheep_id,farm_id);
@@ -175,3 +177,5 @@ language sql stable security definer set search_path = '' as $$
   from recipients p join totals t using (farm_id)
   where t.care + t.births + t.feed > 0 order by p.id
 $$;
+
+commit;

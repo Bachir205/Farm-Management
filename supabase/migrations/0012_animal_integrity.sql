@@ -1,3 +1,5 @@
+begin;
+
 -- Preflight is deliberately fail-closed. Resolve conflicting identities, days,
 -- family links and exits with the farmer before retrying this transaction.
 -- PostgreSQL 17+, UTF8: use Unicode simple lower, not the database locale.
@@ -121,3 +123,5 @@ end $$;
 revoke execute on function private.require_sale() from public, anon, authenticated, service_role;
 create trigger check_sale after insert or update on public.sheep_prices
   for each row when (new.sale_price is not null and new.deleted_at is null) execute function private.require_sale();
+
+commit;

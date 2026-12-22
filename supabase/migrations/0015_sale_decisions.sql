@@ -1,3 +1,5 @@
+begin;
+
 -- A sheep may be sold twice, even on the same day. Its id and its date
 -- cannot distinguish those decisions. No amounts go on the shared animal.
 lock table public.sheep, public.sheep_prices in share row exclusive mode;
@@ -91,3 +93,5 @@ end $$;
 revoke execute on function private.check_price_decision() from public, anon, authenticated, service_role;
 create trigger verify_sale_price after insert or update on public.sheep_prices
   for each row execute function private.check_price_decision();
+
+commit;

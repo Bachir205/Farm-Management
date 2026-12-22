@@ -73,12 +73,65 @@ export const userB = "bbbbbbbb-0000-4000-8000-000000000002";
 export const userC = "cccccccc-0000-4000-8000-000000000003";
 export const userD = "dddddddd-0000-4000-8000-000000000004";
 
+// The statements of a migration, one by one. A semicolon inside a comment, a
+// string, a quoted name or the body of a function does not end a statement.
+export function splitStatements(sql) {
+  const statements = [];
+  let start = 0;
+  let at = 0;
+  let hasCode = false;
+  const skipTo = (end, from) => {
+    const found = sql.indexOf(end, from);
+    if (found < 0) throw new Error(`Unfinished ${end} in a migration`);
+    return found + end.length;
+  };
+  while (at < sql.length) {
+    const rest = sql.slice(at, at + 80);
+    const dollarTag = /^\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$/.exec(rest)?.[0];
+    if (rest.startsWith("--")) {
+      const lineEnd = sql.indexOf("\n", at);
+      at = lineEnd < 0 ? sql.length : lineEnd + 1;
+    } else if (rest.startsWith("/*")) {
+      at = skipTo("*/", at + 2);
+    } else if (dollarTag) {
+      hasCode = true;
+      at = skipTo(dollarTag, at + dollarTag.length);
+    } else if (rest[0] === "'" || rest[0] === '"') {
+      hasCode = true;
+      at = skipTo(rest[0], at + 1);
+    } else if (rest[0] === ";") {
+      if (hasCode) statements.push(sql.slice(start, at + 1).trim());
+      at += 1;
+      start = at;
+      hasCode = false;
+    } else {
+      if (/\S/.test(rest[0])) hasCode = true;
+      at += 1;
+    }
+  }
+  if (hasCode) statements.push(sql.slice(start).trim());
+  return statements;
+}
+
+// Applies a migration the way `supabase db push` does on the hosted project:
+// each statement on its own, with no transaction around the file. One that has
+// to go through whole says so itself with begin and commit. When a statement is
+// refused, the tool hangs up, and that takes back what was not committed.
+export async function applyMigration(db, migrationFile) {
+  try {
+    for (const statement of splitStatements(readFileSync(migrationFile, "utf8"))) await db.exec(statement);
+  } catch (error) {
+    await db.exec("rollback");
+    throw error;
+  }
+}
+
 export async function createDatabase(migrationFiles, defaultsSql) {
   const db = new PGlite();
   await db.exec(supabaseBootstrapSql);
   await db.exec(defaultsSql);
   for (const migrationFile of migrationFiles) {
-    await db.exec(readFileSync(migrationFile, "utf8"));
+    await applyMigration(db, migrationFile);
   }
   await db.query("insert into auth.users (id, email) values ($1, 'a@test'), ($2, 'b@test'), ($3, 'c@test'), ($4, 'd@test')", [userA, userB, userC, userD]);
   return db;

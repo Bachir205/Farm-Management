@@ -1,3 +1,5 @@
+begin;
+
 -- One phone has one push token, whoever is signed in on it. When a person signs
 -- out without a connection, the registration of that person stays here, and the
 -- phone would go on getting the reminders of a farm its next user may not be
@@ -25,3 +27,5 @@ revoke all on function private.release_push_token() from public, anon, authentic
 
 create trigger push_tokens_release after insert or update of token on public.push_tokens
   for each row execute function private.release_push_token();
+
+commit;

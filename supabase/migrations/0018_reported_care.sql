@@ -1,3 +1,5 @@
+begin;
+
 -- Two things a report of care still lost. The one event of a tick took the
 -- product the task PLANNED when the task had changed, so a vaccine nobody
 -- gave looked given and its reminder went. And a second report of the same
@@ -401,3 +403,5 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.daily_reminders() from public, anon, authenticated, service_role;
 grant execute on function public.daily_reminders() to service_role;
+
+commit;

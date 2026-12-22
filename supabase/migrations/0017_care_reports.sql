@@ -1,3 +1,5 @@
+begin;
+
 -- A treatment ticked on a checklist is a report of what a person gave. It was
 -- refused, or dropped without a word, when the owner had changed the task
 -- since: another product, another kind of care, or no care at all. And the
@@ -375,3 +377,5 @@ begin
 end $$;
 revoke execute on function public.apply_task_check(jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.apply_task_check(jsonb) to authenticated;
+
+commit;

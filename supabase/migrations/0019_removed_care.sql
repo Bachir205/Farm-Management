@@ -1,3 +1,5 @@
+begin;
+
 -- Two things a checklist still decided for the people who use it. Care given
 -- while someone else removed its task was refused, so the animal had no trace
 -- of it and no withdrawal. And unticking an animal removed its event as it was
@@ -204,3 +206,5 @@ begin
 end $$;
 revoke execute on function public.apply_task_check(jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.apply_task_check(jsonb) to authenticated;
+
+commit;

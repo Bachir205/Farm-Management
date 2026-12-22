@@ -1,3 +1,5 @@
+begin;
+
 -- Two people can complete one checklist item under different instructions, and
 -- two people can answer one question about its dates. Remember every pair of
 -- days put side by side for an event and every answer a question received.
@@ -322,3 +324,5 @@ begin
 end $$;
 revoke execute on function public.apply_task_check(jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.apply_task_check(jsonb) to authenticated;
+
+commit;

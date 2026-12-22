@@ -1,3 +1,5 @@
+begin;
+
 -- A kind of feed the farm no longer uses. Deleting it takes its purchases, its
 -- feedings and what they cost out of everything the farm reads, which is right
 -- for a feed entered by mistake and wrong for one the farm bought and gave. One
@@ -54,3 +56,5 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.daily_reminders() from public, anon, authenticated, service_role;
 grant execute on function public.daily_reminders() to service_role;
+
+commit;

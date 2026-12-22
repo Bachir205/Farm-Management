@@ -8,7 +8,20 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { asRole, asUser, createDatabase, listMigrationFiles, migrationsFolder, projectDefaults, userA, userB, userC, userD } from "./server-database.mjs";
+import {
+  applyMigration,
+  asRole,
+  asUser,
+  createDatabase,
+  listMigrationFiles,
+  migrationsFolder,
+  projectDefaults,
+  splitStatements,
+  userA,
+  userB,
+  userC,
+  userD,
+} from "./server-database.mjs";
 
 let failures = 0;
 function check(label, condition, detail = "") {
@@ -261,7 +274,7 @@ for (const projectKind of ["older", "bare"]) {
   let applied = { ok: true };
   try {
     for (const migrationFile of migrationFiles.slice(firstLater)) {
-      await earlier.exec(readFileSync(migrationFile, "utf8"));
+      await applyMigration(earlier, migrationFile);
     }
   } catch (error) {
     applied = { ok: false, error: error.message };
@@ -1674,6 +1687,22 @@ const farmRemoval = expectOk(
 );
 check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
 
+// `supabase db push` puts no transaction around a file, so each of these opens and
+// closes its own: it goes through whole or not at all, and its table locks hold.
+{
+  const isWhole = (file) => {
+    const words = splitStatements(readFileSync(file, "utf8")).map((statement) =>
+      statement
+        .replace(/^(\s*--[^\n]*\n)+/, "")
+        .trim()
+        .toLowerCase(),
+    );
+    return words[0] === "begin;" && words.at(-1) === "commit;" && words.filter((word) => /^(begin|commit|rollback)\b/.test(word)).length === 2;
+  };
+  const later = migrationFiles.filter((file) => path.basename(file) >= "0012");
+  check("every migration since 0012 is one transaction of its own", later.length >= 10 && later.every(isWhole));
+}
+
 // A legacy conflict stops the upgrade, leaving both records available for review.
 {
   const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0012_"));
@@ -1687,13 +1716,19 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   check("read-only preflight lists both tag identities", beforeCheck.length === 2 && beforeCheck.every((r) => r.issue === "duplicate_tag"));
   let stopped = false;
   try {
-    await old.exec(readFileSync(migrationFiles[step], "utf8"));
+    await applyMigration(old, migrationFiles[step]);
   } catch (error) {
     stopped = error.code === "23505";
   }
   check(
     "conflicting identities abort the upgrade without changing either animal",
     stopped && (await old.query("select * from public.sheep")).rows.length === 2,
+  );
+  check(
+    "a refused upgrade leaves nothing of itself behind and no transaction open",
+    (await old.query("select 1 from pg_constraint where conname='sheep_tag_present'")).rows.length === 0 &&
+      (await old.query("select 1 from pg_namespace n join pg_class c on c.relnamespace=n.oid where n.nspname='private' and c.relkind='r'")).rows.length === 0 &&
+      (await old.query("select now()=statement_timestamp() as alone")).rows[0].alone,
   );
   // Simulate a reviewed correction on a populated pre-upgrade fixture.
   await old.query("update public.sheep set tag_number='reviewed' where id=$1", [other.id]);
@@ -1721,7 +1756,7 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
     .rows[0];
   await old.query("insert into public.farm_task_animals(task_id,farm_id,sheep_id,done_at) values($1,$2,$3,now())", [todo.id, id, animal.id]);
   check("reviewed legacy fixture has no conflicts before upgrade", (await conflicts()).length === 0);
-  for (const migration of migrationFiles.slice(step)) await old.exec(readFileSync(migration, "utf8"));
+  for (const migration of migrationFiles.slice(step)) await applyMigration(old, migration);
   const kept = await old.query(
     `select count(*) filter(where id=$1 and weight_kg=42 and deleted_at is null)::integer as active,
     count(*) filter(where id=$2 and weight_kg=43 and deleted_at is not null)::integer as history from public.sheep_weight_records`,
@@ -2548,7 +2583,7 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
     "the populated project asks one question in the older form and has one settled event",
     open.review !== null && open.review.id === undefined && open.due === "2026-12-28" && open.until === "2027-01-05" && settled.review === null,
   );
-  await old.exec(readFileSync(migrationFiles[step], "utf8"));
+  await applyMigration(old, migrationFiles[step]);
   const identified = await stored(events[0]);
   const { id: question, ...dates } = identified.review;
   check(
@@ -2628,7 +2663,7 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
     "the populated project has one open question and one answered, neither naming a care",
     before[0].review?.wasKind === undefined && before[0].until === "2027-01-05" && before[1].review === null && before[1].until === "2026-12-22",
   );
-  await old.exec(readFileSync(migrationFiles[step], "utf8"));
+  await applyMigration(old, migrationFiles[step]);
   check(
     "the upgrade rewrites no event: questions, dates and moments are as they were",
     JSON.stringify([await stored(open), await stored(settled)]) === JSON.stringify(before),
@@ -2708,7 +2743,7 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
     before[0].title === "Vaccine B" && before[0].review?.wasTitle === "Vaccine A" && before[1].review === null && (await careDue()) === 0,
     JSON.stringify(before),
   );
-  await old.exec(readFileSync(migrationFiles[step], "utf8"));
+  await applyMigration(old, migrationFiles[step]);
   check("the upgrade rewrites no event", JSON.stringify([await stored(planned.id), await stored(plain.id)]) === JSON.stringify(before));
   check("and the vaccine is due again while that care is still to be checked", (await careDue()) === 1);
   await asOwner(applySql, [plain.request(today)]);
@@ -2797,7 +2832,7 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
     return JSON.stringify(rows);
   };
   const before = await everything();
-  await old.exec(readFileSync(migrationFiles[step], "utf8"));
+  await applyMigration(old, migrationFiles[step]);
   check("the upgrade rewrites no farm, animal, task, tick or event", (await everything()) === before);
   const [allowed] = (
     await old.query(
@@ -2904,7 +2939,7 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   const before = await registered();
   check("before the upgrade, one phone holds the registrations of two people and gets both reminders", before.length === 2 && (await reminded()) === 2);
 
-  await old.exec(step < 0 ? "" : readFileSync(migrationFiles[step], "utf8"));
+  if (step >= 0) await applyMigration(old, migrationFiles[step]);
   check("the upgrade removes no registration", JSON.stringify(await registered()) === JSON.stringify(before));
 
   await register(userB, farms[0], "shared", "one-phone");
@@ -2974,7 +3009,7 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   const before = await written();
   check("before the upgrade, both feeds that are out are reminded of", (await feedDue()) === 2);
 
-  await old.exec(step < 0 ? "" : readFileSync(migrationFiles[step], "utf8"));
+  if (step >= 0) await applyMigration(old, migrationFiles[step]);
   check("the upgrade changes no feed and no movement, not even the moment they changed", (await written()) === before);
   check("every feed is still in use after it", (await feedDue()) === 2);
 

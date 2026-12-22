@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import path from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { createDatabase, listMigrationFiles, projectDefaults, userA, userB } from "../../../supabase/tests/server-database.mjs";
+import { applyMigration, createDatabase, listMigrationFiles, projectDefaults, userA, userB } from "../../../supabase/tests/server-database.mjs";
 import { correctHealth, readHealth, readHealthEntry, undoHealthChange } from "../../features/sheep/health-records.ts";
 import { readSheepProfile, putBackInFlock, recordLeaving as recordExit } from "../../features/sheep/sheep-records.ts";
 import { reviewConflict } from "./conflicts.ts";
@@ -117,7 +117,7 @@ async function interrupted(t, acknowledged, otherFirst, single = false, changed 
   assert.deepEqual((await server.query(audit)).rows, []);
   for (const p of [a, b]) p.connection.close();
   if (changed) await server.query("update public.sheep_health_records set notes='Batch verified' where id=$1", [a.generated]);
-  for (const migration of files.slice(11, 13)) await server.exec(readFileSync(migration, "utf8"));
+  for (const migration of files.slice(11, 13)) await applyMigration(server, migration);
   for (const p of [a, b]) {
     const { driver, connection } = openNodeDatabase(p.file);
     t.after(() => {
@@ -130,7 +130,7 @@ async function interrupted(t, acknowledged, otherFirst, single = false, changed 
     assert.equal((await p.db.first("select health_record_id from farm_task_animals where id=?", [item])).health_record_id, p.generated);
     await migrate(p.db, localSchema);
   }
-  for (const migration of files.slice(13)) await server.exec(readFileSync(migration, "utf8"));
+  for (const migration of files.slice(13)) await applyMigration(server, migration);
   const ordered = otherFirst ? [b, a] : [a, b];
   const sync = async () => {
     for (const p of [...ordered, ...ordered, ...ordered]) assert.deepEqual(await syncAccount(p.db, p.api, p.user), { ok: true });
@@ -240,7 +240,7 @@ test("preflight reports an active tick whose exact event was deleted and never r
   const before = await snapshot();
   for (let i = 0; i < 2; i++) assert.deepEqual((await server.query(audit)).rows, [{ issue: "deleted_check_event", farm_id: farm, record_id: item }]);
   assert.deepEqual(await snapshot(), before);
-  await assert.rejects(server.exec(readFileSync(files[13], "utf8")), /deleted_check_event/);
+  await assert.rejects(applyMigration(server, files[13]), /deleted_check_event/);
   assert.deepEqual(await snapshot(), before);
 });
 test("v9 conflicting history: do not retire a dose edited on the server", (t) => interrupted(t, false, true, false, true));
@@ -262,7 +262,7 @@ test("v9 pending sale price with no decision id: preserve the proposal on upgrad
   } finally {
     original.connection.close();
   }
-  for (const migration of files.slice(11)) await server.exec(readFileSync(migration, "utf8"));
+  for (const migration of files.slice(11)) await applyMigration(server, migration);
   for (let attempt = 0; attempt < 2; attempt++) {
     const { connection, driver } = openNodeDatabase(file);
     try {
@@ -382,7 +382,7 @@ test("a care question asked before 0016: named by the upgrade, and an older colu
   assert.deepEqual(await answer(unnamed, long), { ok: false, error: "review" });
   assert.deepEqual(await countWaiting(a.db, userA), { waiting: 0, refused: 0 });
 
-  await server.exec(readFileSync(files[step], "utf8"));
+  await applyMigration(server, files[step]);
   const named = await stored();
   const { id: question, ...dates } = JSON.parse(named.plan_review);
   assert.match(question, /^[0-9a-f-]{36}$/);

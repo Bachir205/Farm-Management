@@ -1,3 +1,5 @@
+begin;
+
 -- Stop for a human decision about any already broken links. The preflight
 -- reports the farm/item ids, never guesses which half should be restored.
 lock table public.farm_tasks, public.farm_task_animals, public.sheep_health_records in share row exclusive mode;
@@ -210,3 +212,5 @@ begin
 end $$;
 revoke execute on function public.apply_task_check(jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.apply_task_check(jsonb) to authenticated;
+
+commit;
