@@ -52,7 +52,17 @@ npx supabase db push --remote --dry-run
 npx supabase db push --remote
 ```
 
-The dry run lists the files that would be applied. During development, turn off "Confirm email" in the project (Authentication, Sign In / Providers, Email), so a new account can sign in at once.
+The dry run lists the files that would be applied.
+
+Rules for a new migration:
+
+- **It is a new numbered file.** One that has been applied is never edited.
+- **It starts with `begin;` and ends with `commit;`.** `supabase db push` puts no transaction around a file: without them, a file that fails halfway leaves its first half on the server, and `lock table` is refused. The files before `0012` were applied without them and stay as they are.
+- **What PostgreSQL refuses inside a transaction**, such as `create index concurrently`, goes alone in a file of its own, named as an exception in the check below.
+- **`npm run test:db` passes before the dry run.** It applies the files one statement at a time, as `supabase db push` does, and fails when a file since `0012` is not one whole transaction.
+- **On a project with real data**, first run `supabase/tests/stabilization-preflight.sql` when the change touches what it checks, and save a copy of the data. After applying it, run `npm run db:types`.
+
+During development, turn off "Confirm email" in the project (Authentication, Sign In / Providers, Email), so a new account can sign in at once.
 
 ## Database on the phone
 
