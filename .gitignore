@@ -36,8 +36,18 @@ GoogleService-Info.plist
 supabase/.temp/
 supabase/.branches/
 
-# Tests
+# Copies of farm data: never in the repository
+.backups/
+*.dump
+
+# Tests, previews and temporary work
 coverage/
+.preview/
+.scratch-*/
+
+# Presentation files kept beside the project
+/Farm-Management-*.pdf
+/Farm-Management-*.pptx
 
 # Editors and system files
 .vscode/
