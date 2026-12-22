@@ -1,6 +1,6 @@
 # Farm Management — offline data integrity review
 
-**Local changes only.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`. Do not release this client against the old database. It requires migrations 0012–0019 and SQLite v13. No remote data was inspected, reset or repaired. No hosted schema, function, job, notification, user account, release or Git remote was changed. There are no new packages or native modules.
+**Local changes only.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`. Do not release this client against the old database. It requires migrations 0012–0020 and SQLite v13. No remote data was inspected, reset or repaired. No hosted schema, function, job, notification, user account, release or Git remote was changed. There are no new packages or native modules.
 
 ## Results through `37e80d1`
 
@@ -31,6 +31,76 @@ Convergence checks compare the relevant SQLite rows to the server, verify waitin
 - The follow-up adds 29 database checks and 33 application cases, including 11 upgrade, interruption and restart cases in the [upgrade suite](../src/lib/sync/upgrade.test.mjs). The [two-phone suite](../src/lib/sync/reliability.test.mjs) still exercises duplicate ticks on upgraded devices, independent purchase/sale merging in both orders and removal after reinvitation. Earlier full runs timed out as the same test users accumulated every previous farm. Cases now have distinct test accounts; each pair of phones still uses the real access rules and sync. No test was skipped to meet the timeout.
 - On a locally exported web app at 360 by 680 CSS pixels, 84 checks covered the new paths for both roles in both languages, plus 36 existing Health checks per language. Screens were inspected visually. This exposed overlapping care labels, an initially scrolled-off safety notice and a misleading confirmation label. After correction, labels fit their controls, both date sets were in view on entry, Health led to the checked animal's task, and owner review offered explicit keep/discard choices. The worker sale form had no amounts. One existing English Health pass was restarted after Edge stopped answering. Only completed runs were counted; they reported no console errors. This was not a rerun of all 532 earlier browser checks.
 - The three local exports wrote their bundles and exited successfully; Expo reported forcing the shutdown of a lingering process after output. No APK was made. No emulator, physical device, real PostgreSQL connection pair or private data clone was used. The existing device and deployment gates below still apply.
+
+## Second audit follow-up at `fb8d1ea`
+
+An audit of what the care-decision work had not covered (animals, weights, breeding, feed, pictures, requests, reminders and large text) reproduced eight more faults. Each has a check that failed before its fix. They are fixed locally in `339b264` (the reminders and the rule on the server), `ed352db` (the requests), `dfc2d6a` (the texts) and `51c2a68` (the forms, births, feed and pictures). Issue 24 is **LOCALLY FIXED — MIGRATION NOT DEPLOYED** and needs migration 0020; issue 22 is fixed locally and needs the function to be deployed. The others are in the app alone. The phone's database stays at SQLite v13.
+
+| Check                                          |      At `fb8d1ea` | After the follow-up |
+| ---------------------------------------------- | ----------------: | ------------------: |
+| Database (`npm.cmd run test:db`)               |        664 passed |          673 passed |
+| Application (`npm.cmd run test:local`)         |        632 passed |          649 passed |
+| TypeScript, `npm.cmd run lint`, Prettier       |            Passed |              Passed |
+| ESLint on `src` and `supabase`, tests included |        0 warnings |          0 warnings |
+| Local Expo exports                             | Android, iOS, web |   Android, iOS, web |
+| Browser, English and French                    |         92 checks |        1,370 checks |
+
+No existing test was removed or weakened.
+
+### 18. A form left open wrote back what someone had corrected
+
+- **Reproduction.** The form of an animal, a weight, a mating, a feed or a feed entry is open while a sync brings another person's correction. Saving sent every field as the form had been opened, so the correction was undone without a word. Issue 16 had closed this for health and tasks only.
+- **Change and evidence.** Only what the person changed is written, so corrections of different things both stay. When both changed the same thing, the form says so and saves nothing. A weight that the server refused no longer takes the day of an accepted one.
+
+### 19. A birth could be taken back or entered twice
+
+- **Reproduction.** The form of a mating, open while the birth was recorded on another phone, put the mating back to pregnant. A birth form left open the same way entered the lambs a second time.
+- **Change and evidence.** The mating keeps its birth, and the second birth form says that the birth is already recorded.
+
+### 20. A picture could wait for ever
+
+- **Reproduction.** A picture taken for an animal that the farm deleted, or on a farm that the person has left, stayed in the queue, and the phone kept saying that something was not sent. A picture taken while another phone removed the previous one was uploaded, but no phone showed it.
+- **Change and evidence.** A waiting picture is dropped once the farm's deletion of its animal is settled, not while the deletion is only this phone's or was refused. Pictures of a farm that is left go with its other rows. A new picture becomes the animal's again.
+
+### 21. A request without an answer could hold the whole sync
+
+- **Reproduction.** Sign-in, pictures and functions had no time limit. With a server that takes the request and never answers, an upload never ended, and the sync waited with it.
+- **Change and evidence.** Every request ends: after 15 seconds, or 120 for a picture going up. The change stays on the phone and is sent again. The tests use the real client and a local server that never answers.
+
+### 22. One failed batch stopped the reminders of every phone after it
+
+- **Reproduction.** Reminders leave in batches of 100. An error in one batch, or in the removal of one dead registration, ended the run.
+- **Change and evidence.** The others still go, and what did not go is counted as failed. The notification service was mocked.
+
+### 23. Giving up a refused feed could stop half way
+
+- **Reproduction.** Discarding a refused feed or purchase removed its entries and costs in separate steps. An interruption between two of them left part of it.
+- **Change and evidence.** It is one local transaction: all of it goes, or nothing does.
+
+### 24. Reminders followed the previous user of a phone
+
+- **Reproduction.** Someone signs out without a connection, and another person signs in on the same phone. The first registration stayed on the server, so the phone got the reminders of both farms.
+- **Change and evidence.** With 0020, a token that is registered leaves the registrations of any other account. One person keeps every farm and every phone. The upgrade removes no existing registration.
+
+### 25. Words were cut at large text sizes
+
+- **Reproduction.** With texts twice as large, "Save and add another" and its French version were cut, and so were the lines under the closed parts of the animal form.
+- **Change and evidence.** They now go to the next line. Checked in the browser in both languages.
+
+### What the browser checks covered
+
+Nine scenarios ran on the export of `51c2a68`, in English and in French: the flock, its weights and its prices (624 checks), feed (136), open forms (128), breeding (108), refused changes (92), the task board (92), health (74), several farms (72) and the parts of a phone that a browser lacks (44). Open forms, refused changes and the parts of a phone ran for the owner and for a worker. Each used a stand-in for the server with made-up data, and none reached the hosted project.
+
+Five of these scenarios had not been run since the first stabilization and expected its older behavior: the way a sale is sent, the words of the mating check, the dashboard on Home and the confirmation before a group health action. They were brought up to date with `docs/SPEC.md`. No fault of the app was found that way.
+
+### Limits
+
+- Two phones that both record the same birth without a connection, with different tag numbers, still give two sets of lambs. They show in the flock and one set has to be deleted by hand.
+- If nobody signs in again on a phone whose user signed out without a connection, its reminders go on until that registration is removed.
+- The picture files kept on a phone for a farm that is left stay there until sign-out. This was not checked on a device.
+- Deleting a kind of feed removes its entries from the history. That is the documented rule.
+- No physical phone was used.
+- The notes below say that the database rules never ran on separate PostgreSQL connections. Issues 9 and 10 later passed on a native PostgreSQL 18.3 on this computer, with separate connections and synthetic data, at `c93a85c`. The rules of 0019 and 0020 and the other simultaneous writes have not been run that way.
 
 ## Care-decision follow-up at `c93a85c`
 
@@ -381,8 +451,9 @@ Statuses refer to this local version. “Verified” means the named fixtures pa
 6. Apply **0017** in its own transaction. It locks health events, widens the check on what a question may hold, and replaces the trigger that guards a care under a question and the checklist transaction. It rewrites no row and adds no table, column or function: nothing new appears in a pull and the generated public types do not change. Entries that 0016 recorded without a care or a day keep their meaning. From then on a report whose product or kind is not the task's is written with a question where it was refused, and the kind, the product and the day of a care under a question are refused to any app that changes them outside a whole answer, v9 included.
 7. Apply **0018** in its own transaction. It locks health events and replaces three functions: the trigger that guards a care under a question, the checklist transaction and the SQL calculation of the daily reminders. It rewrites no row and adds no table, column or function: nothing new appears in a pull and the generated public types do not change. From then on the event of a tick says what was reported, a report of the same care on another day is kept beside the event, and the daily count of care no longer drops for an event whose care is still to be checked; a vaccine with several events counts once. An event written by 0017 keeps its product and its question. The grants are restated: the checklist transaction for signed-in members, the daily calculation for the server's job only. No Cron, push function or notification credential changes.
 8. Apply **0019** in its own transaction. It replaces one function, the checklist transaction. It rewrites no row and adds no table, column or function: nothing new appears in a pull and the generated public types do not change. From then on a removed task still takes reports of care already given, with a question, and an undo that names a care is refused if that care was corrected since. An undo from an earlier build names none and is taken as before. The grant is restated for signed-in members only.
-9. The repository's `db:types` script targets the remote schema. The local public type definitions include the proposed RPC, foreign key, care review and sale identifiers; they were checked by TypeScript and the database fixtures, **not** regenerated from the hosted project. After explicit approval and migration, regenerate and diff the public types, verify the API schema cache, grants, worker denial of financial reads and writes, cross-farm isolation, security advisors and trigger behavior. Only then release the matching client.
-10. Upgrade every writer together. SQLite v10 adds durable request metadata, v11 links pending checklist events to decisions, v12 recovers interrupted links and stores observed plans, and v13 binds prices to sale ids and puts unbound pending sale proposals into owner review. No prior SQLite migration was edited. Keep each installation's data in place, sync a pilot pair, and inspect refusals, event links, active prices, task counts and uploads. A legacy phone can still write an event and check separately; mixed-version writing is not equivalent to the atomic protocol. Resolve uncertain old deliveries and historical duplicates explicitly. Do not assume the old server can accept the new RPC. The answer to a question about a care needs no new SQLite step, but it needs 0016 and 0017: an older server refuses it and the answer stays on the phone to be undone or sent later. What the phone sends for a tick is unchanged by 0018; on a server without it the day of a second report is still dropped and the daily count still falls. Without 0019, care ticked on a removed task is refused and an undo can still remove a care that someone extended.
+9. Apply **0020** in its own transaction. It adds one index and one trigger on `push_tokens`, with a private function that runs with its owner's rights and that nobody can call. It rewrites and removes no row, and the generated public types do not change. From then on a token that is registered leaves the registrations of any other account. The app registers a phone each time it is opened, so an old double registration goes the next time its phone is used. The `send-reminders` function of issue 22 is deployed separately, with its own approval, and does not depend on 0020.
+10. The repository's `db:types` script targets the remote schema. The local public type definitions include the proposed RPC, foreign key, care review and sale identifiers; they were checked by TypeScript and the database fixtures, **not** regenerated from the hosted project. After explicit approval and migration, regenerate and diff the public types, verify the API schema cache, grants, worker denial of financial reads and writes, cross-farm isolation, security advisors and trigger behavior. Only then release the matching client.
+11. Upgrade every writer together. SQLite v10 adds durable request metadata, v11 links pending checklist events to decisions, v12 recovers interrupted links and stores observed plans, and v13 binds prices to sale ids and puts unbound pending sale proposals into owner review. No prior SQLite migration was edited. Keep each installation's data in place, sync a pilot pair, and inspect refusals, event links, active prices, task counts and uploads. A legacy phone can still write an event and check separately; mixed-version writing is not equivalent to the atomic protocol. Resolve uncertain old deliveries and historical duplicates explicitly. Do not assume the old server can accept the new RPC. The answer to a question about a care needs no new SQLite step, but it needs 0016 and 0017: an older server refuses it and the answer stays on the phone to be undone or sent later. What the phone sends for a tick is unchanged by 0018; on a server without it the day of a second report is still dropped and the daily count still falls. Without 0019, care ticked on a removed task is refused and an undo can still remove a care that someone extended.
 
 ### Stop or recover
 
@@ -420,7 +491,11 @@ Paths below are relative to the repository root and link to the reviewed version
 
 ### `src/features/farm/feed`
 
+- [`src/features/farm/feed/feed-item-form-screen.tsx`](../src/features/farm/feed/feed-item-form-screen.tsx)
+- [`src/features/farm/feed/feed-movement-form-screen.tsx`](../src/features/farm/feed/feed-movement-form-screen.tsx)
+- [`src/features/farm/feed/feed-records.test.mjs`](../src/features/farm/feed/feed-records.test.mjs)
 - [`src/features/farm/feed/feed-records.ts`](../src/features/farm/feed/feed-records.ts)
+- [`src/features/farm/feed/use-feed.ts`](../src/features/farm/feed/use-feed.ts)
 
 ### `src/features/farm/home`
 
@@ -441,10 +516,13 @@ Paths below are relative to the repository root and link to the reviewed version
 ### `src/features/sheep`
 
 - [`src/features/sheep/animals-screen.tsx`](../src/features/sheep/animals-screen.tsx)
+- [`src/features/sheep/birth-form-screen.tsx`](../src/features/sheep/birth-form-screen.tsx)
+- [`src/features/sheep/breeding-records.ts`](../src/features/sheep/breeding-records.ts)
 - [`src/features/sheep/family-records.ts`](../src/features/sheep/family-records.ts)
 - [`src/features/sheep/health-form-screen.tsx`](../src/features/sheep/health-form-screen.tsx)
 - [`src/features/sheep/health-records.test.mjs`](../src/features/sheep/health-records.test.mjs)
 - [`src/features/sheep/health-records.ts`](../src/features/sheep/health-records.ts)
+- [`src/features/sheep/mating-form-screen.tsx`](../src/features/sheep/mating-form-screen.tsx)
 - [`src/features/sheep/photo-storage.ts`](../src/features/sheep/photo-storage.ts)
 - [`src/features/sheep/refused-animal.tsx`](../src/features/sheep/refused-animal.tsx)
 - [`src/features/sheep/sheep-camera-modal.tsx`](../src/features/sheep/sheep-camera-modal.tsx)
@@ -456,7 +534,9 @@ Paths below are relative to the repository root and link to the reviewed version
 - [`src/features/sheep/sheep-records.test.mjs`](../src/features/sheep/sheep-records.test.mjs)
 - [`src/features/sheep/sheep-records.ts`](../src/features/sheep/sheep-records.ts)
 - [`src/features/sheep/sheep-status-screen.tsx`](../src/features/sheep/sheep-status-screen.tsx)
+- [`src/features/sheep/use-breeding.ts`](../src/features/sheep/use-breeding.ts)
 - [`src/features/sheep/use-flock.ts`](../src/features/sheep/use-flock.ts)
+- [`src/features/sheep/use-weights.ts`](../src/features/sheep/use-weights.ts)
 - [`src/features/sheep/weight-form-screen.tsx`](../src/features/sheep/weight-form-screen.tsx)
 - [`src/features/sheep/weight-records.ts`](../src/features/sheep/weight-records.ts)
 
@@ -497,7 +577,10 @@ Paths below are relative to the repository root and link to the reviewed version
 
 ### `src/lib/supabase`
 
+- [`src/lib/supabase/client.ts`](../src/lib/supabase/client.ts)
 - [`src/lib/supabase/database.types.ts`](../src/lib/supabase/database.types.ts)
+- [`src/lib/supabase/request-tools.test.mjs`](../src/lib/supabase/request-tools.test.mjs)
+- [`src/lib/supabase/request-tools.ts`](../src/lib/supabase/request-tools.ts)
 
 ### `src/lib/sync`
 
@@ -522,7 +605,13 @@ Paths below are relative to the repository root and link to the reviewed version
 
 ### `src/lib/ui`
 
+- [`src/lib/ui/button.tsx`](../src/lib/ui/button.tsx)
+- [`src/lib/ui/disclosure.tsx`](../src/lib/ui/disclosure.tsx)
 - [`src/lib/ui/segmented-control.tsx`](../src/lib/ui/segmented-control.tsx)
+
+### `supabase/functions/send-reminders`
+
+- [`supabase/functions/send-reminders/delivery.ts`](../supabase/functions/send-reminders/delivery.ts)
 
 ### `supabase/migrations`
 
@@ -534,6 +623,7 @@ Paths below are relative to the repository root and link to the reviewed version
 - [`supabase/migrations/0017_care_reports.sql`](../supabase/migrations/0017_care_reports.sql)
 - [`supabase/migrations/0018_reported_care.sql`](../supabase/migrations/0018_reported_care.sql)
 - [`supabase/migrations/0019_removed_care.sql`](../supabase/migrations/0019_removed_care.sql)
+- [`supabase/migrations/0020_push_token_owner.sql`](../supabase/migrations/0020_push_token_owner.sql)
 
 ### `supabase/tests`
 
@@ -575,3 +665,8 @@ Paths below are relative to the repository root and link to the reviewed version
 - `e48aa3b` Show this phone's version beside the farm's and let refused care stay on the health card
 - `25f1ee9` Record the care-decision evidence for both sync orders and the 0019 upgrade step
 - `20fe7fd` Count a tick and the event it writes as one change
+- `fb8d1ea` Record that one tick counts as one change
+- `339b264` Release a phone's token from its previous user and isolate failed reminder batches
+- `ed352db` Give up requests that never get an answer so that they cannot hold the sync
+- `dfc2d6a` Let button and section texts wrap at large text sizes
+- `51c2a68` Keep what others corrected while a form was open and settle pictures left waiting
