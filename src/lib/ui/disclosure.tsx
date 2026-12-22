@@ -10,7 +10,7 @@ import type { IconName } from "./icon-shapes";
 export type DisclosureProps = {
   icon: IconName;
   title: string;
-  // What the part holds, in one line under its title: what was filled in, or what it is for.
+  // What the part holds, under its title: what was filled in, or what it is for.
   description?: string;
   open: boolean;
   onToggle: () => void;
@@ -33,7 +33,7 @@ export function Disclosure({ icon, title, description, open, onToggle, children 
         <View className="flex-1">
           <AppText variant="strong">{title}</AppText>
           {description ? (
-            <AppText variant="description" color="muted" numberOfLines={1}>
+            <AppText variant="description" color="muted" numberOfLines={3}>
               {description}
             </AppText>
           ) : null}

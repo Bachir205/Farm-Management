@@ -14,8 +14,8 @@ const variantStyles = {
 } as const;
 
 const sizeStyles = {
-  large: { container: "min-h-[52px] px-5", text: "text-input" },
-  small: { container: "min-h-11 px-4", text: "text-description" },
+  large: { container: "min-h-[52px] px-5 py-2", text: "text-input" },
+  small: { container: "min-h-11 px-4 py-2", text: "text-description" },
 } as const;
 
 export type ButtonProps = {
@@ -51,9 +51,8 @@ export function Button({ label, onPress, variant = "primary", size = "large", ic
       {/* The spinner is for the eyes: a screen reader already hears that the button is busy. */}
       {loading ? <ActivityIndicator color={variantStyle.iconColor} accessible={false} importantForAccessibility="no" /> : null}
       {icon && !loading ? <Icon name={icon} size={20} color={variantStyle.iconColor} /> : null}
-      <Text className={`font-semibold ${sizeStyle.text} ${variantStyle.text}`} numberOfLines={1}>
-        {label}
-      </Text>
+      {/* A long label goes on to a second line, never cut: the phone may show texts twice as large. */}
+      <Text className={`shrink text-center font-semibold ${sizeStyle.text} ${variantStyle.text}`}>{label}</Text>
     </Pressable>
   );
 }
