@@ -5,7 +5,7 @@
 ## What the session needs
 
 - **Two Android phones** with the development build installed and USB debugging on. The owner's phone runs in English and the worker's in French. No new APK is expected, because no native module changed since that build; this is confirmed when the phone loads the bundle.
-- **An isolated backend** holding migrations 0001 through 0021 in order and nothing but test rows. The hosted project stays at 0011 and is never the target.
+- **An isolated backend** holding migrations 0001 through 0021 in order and nothing but test rows. The hosted project holds real farm data and is never the target.
 - **This PC** serving the app's code with the two Supabase values of the isolated backend, started with `EXPO_NO_DOTENV=1` so that `.env` is not read. A development server started any other way must not be used for this session.
 - **A relay on this PC** between the phones and the backend, able to withhold one chosen reply after the backend has committed. This is how a lost reply is produced on purpose.
 - **adb** (already on this PC) for screenshots, logs and stopping the app.

@@ -1,6 +1,16 @@
 # Farm Management — offline data integrity review
 
-**Local changes only.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`. Do not release this client against the old database. It requires migrations 0012–0021 and SQLite v14. No remote data was inspected, reset or repaired. No hosted schema, function, job, notification, user account, release or Git remote was changed. There are no new packages or native modules.
+**The server is up to date; the app is not released.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`. The app needs migrations 0012–0021, which are on the hosted project since 2026-12-22, and SQLite v14. There are no new packages or native modules.
+
+## Deployment of 2026-12-22
+
+Migrations 0012–0021 and the `send-reminders` function are on the hosted project, with the owner's approval. No version of the app was built or published, and no notification was sent.
+
+- **Before.** The read-only preflight found nothing to settle. Supabase keeps no backup of this project, so the farm tables (without the push registrations) were copied to a file on the owner's PC and read back. The copy was compared with the server again just before the upgrade: no difference. Pictures were not copied; no migration touches them. There was no rehearsal on a private copy and no maintenance window; nobody had changed an animal since 16 December.
+- **A first attempt stopped at the first statement of 0012 and changed nothing.** `supabase db push` puts no transaction around a file, and `lock table` needs one. The tests had sent each file in one piece, which is a transaction by itself, so they could not see it. The tests now apply a migration statement by statement, as the tool does. They failed with the same error (`25P01`), and passed once each of the ten files had its own `begin` and `commit`; nothing else in the files changed. Two checks were added: 688 database checks and 659 application tests pass.
+- **After.** Every record is still there. Only the update moments of three completed checklists changed, as step 2 below foresees, and the new columns are empty. The functions, tables, columns, constraints, indexes, triggers, policies and access rights are the same as in the tested database; the one extra function, `rls_auto_enable`, comes with the project. The preflight finds nothing. The security advisor has no errors and no new warnings; it notes the four private tables without a policy, which is intended, as no API role reaches them. The public types were generated again: `sale_id` may be left out of a new animal, and nothing else differs.
+- **Reminders.** Version 3 of `send-reminders` is active and refuses a call without credentials. The daily job at 07:00 UTC is unchanged.
+- **Still open.** Physical phones, two real PostgreSQL connections at once, and the release of the app. The versions already installed show a stopped feed as still in use and do not ask the questions about care dates.
 
 ## Results through `37e80d1`
 
@@ -34,7 +44,7 @@ Convergence checks compare the relevant SQLite rows to the server, verify waitin
 
 ## A feed no longer in use, at `3a7fb14`
 
-Until now the only way to take a feed out of the stock was to delete it, which also took its purchases, its feedings and their cost out of the history. A feed can now be stopped, and used again. Status: **LOCALLY FIXED — MIGRATION NOT DEPLOYED**. It needs migration 0021 and SQLite v14, in `a8393c6` (the rule on the server, the sync and the tests) and `21ac93a` (the screens).
+Until now the only way to take a feed out of the stock was to delete it, which also took its purchases, its feedings and their cost out of the history. A feed can now be stopped, and used again. Status: **FIXED — MIGRATION DEPLOYED 2026-12-22**. It needs migration 0021 and SQLite v14, in `a8393c6` (the rule on the server, the sync and the tests) and `21ac93a` (the screens).
 
 | Check                                          |      At `3a7fb14` |             After |
 | ---------------------------------------------- | ----------------: | ----------------: |
@@ -52,7 +62,7 @@ Until now the only way to take a feed out of the stock was to delete it, which a
 
 ## Second audit follow-up at `fb8d1ea`
 
-An audit of what the care-decision work had not covered (animals, weights, breeding, feed, pictures, requests, reminders and large text) reproduced eight more faults. Each has a check that failed before its fix. They are fixed locally in `339b264` (the reminders and the rule on the server), `ed352db` (the requests), `dfc2d6a` (the texts) and `51c2a68` (the forms, births, feed and pictures). Issue 24 is **LOCALLY FIXED — MIGRATION NOT DEPLOYED** and needs migration 0020; issue 22 is fixed locally and needs the function to be deployed. The others are in the app alone. The phone's database stays at SQLite v13.
+An audit of what the care-decision work had not covered (animals, weights, breeding, feed, pictures, requests, reminders and large text) reproduced eight more faults. Each has a check that failed before its fix. They are fixed locally in `339b264` (the reminders and the rule on the server), `ed352db` (the requests), `dfc2d6a` (the texts) and `51c2a68` (the forms, births, feed and pictures). Issue 24 is **FIXED — MIGRATION DEPLOYED 2026-12-22** and needs migration 0020; issue 22 is fixed locally and needs the function to be deployed. The others are in the app alone. The phone's database stays at SQLite v13.
 
 | Check                                          |      At `fb8d1ea` | After the follow-up |
 | ---------------------------------------------- | ----------------: | ------------------: |
@@ -122,7 +132,7 @@ Five of these scenarios had not been run since the first stabilization and expec
 
 ## Care-decision follow-up at `c93a85c`
 
-An audit of `c93a85c` reproduced five more faults on separate SQLite phones with the real sync and the real migrations in disposable PostgreSQL (PGlite). A sixth came up while they were being fixed. All are fixed locally in `da55e7c` (the rule on the server), `b7289aa` (the sync, what the phone counts and the tests) and `e48aa3b` (the screens). They are **LOCALLY FIXED — MIGRATION NOT DEPLOYED**. The fix needs migration 0019 on the server. The phone's database stays at SQLite v13.
+An audit of `c93a85c` reproduced five more faults on separate SQLite phones with the real sync and the real migrations in disposable PostgreSQL (PGlite). A sixth came up while they were being fixed. All are fixed locally in `da55e7c` (the rule on the server), `b7289aa` (the sync, what the phone counts and the tests) and `e48aa3b` (the screens). They are **FIXED — MIGRATION DEPLOYED 2026-12-22**. The fix needs migration 0019 on the server. The phone's database stays at SQLite v13.
 
 | Check                                          |      At `c93a85c` |                                                   After the follow-up |
 | ---------------------------------------------- | ----------------: | --------------------------------------------------------------------: |
@@ -185,7 +195,7 @@ The exported web app ran against all 19 migrations in memory while another membe
 
 ## Reported-care follow-up at `472b75e`
 
-Two more faults were reproduced against `472b75e` on separate SQLite phones with the real sync and the real migrations in disposable PostgreSQL (PGlite), then fixed locally in `8ce0ebb` (the rule on the server, what the phone counts as due and the tests) and `a6640ff` (the words of the screens). Both are **LOCALLY FIXED — MIGRATION NOT DEPLOYED**. The fix needs migration 0018 on the server. The phone's database stays at SQLite v13.
+Two more faults were reproduced against `472b75e` on separate SQLite phones with the real sync and the real migrations in disposable PostgreSQL (PGlite), then fixed locally in `8ce0ebb` (the rule on the server, what the phone counts as due and the tests) and `a6640ff` (the words of the screens). Both are **FIXED — MIGRATION DEPLOYED 2026-12-22**. The fix needs migration 0018 on the server. The phone's database stays at SQLite v13.
 
 | Check                                              |      At `472b75e` |                                    After the follow-up |
 | -------------------------------------------------- | ----------------: | -----------------------------------------------------: |
@@ -245,7 +255,7 @@ Eleven application cases were written before any change. Nine failed against `47
 
 ## Checklist-report follow-up at `4523bda`
 
-Two more faults were reproduced against `4523bda` on separate SQLite phones with the real sync and the real migrations in disposable PostgreSQL (PGlite), then fixed locally in `e418c8b` (the rule on the server, the sync and the tests) and `094d923` (the words of the screens). Both are **LOCALLY FIXED — MIGRATION NOT DEPLOYED**. The fix needs migration 0017 on the server. The phone's database stays at SQLite v13.
+Two more faults were reproduced against `4523bda` on separate SQLite phones with the real sync and the real migrations in disposable PostgreSQL (PGlite), then fixed locally in `e418c8b` (the rule on the server, the sync and the tests) and `094d923` (the words of the screens). Both are **FIXED — MIGRATION DEPLOYED 2026-12-22**. The fix needs migration 0017 on the server. The phone's database stays at SQLite v13.
 
 | Check                                              | At `4523bda` |                                   After the follow-up |
 | -------------------------------------------------- | -----------: | ----------------------------------------------------: |
@@ -291,7 +301,7 @@ Twelve application cases were written before any change: ten failed against `452
 
 ## Treatment-date follow-up at `c6f6c36`
 
-Two further faults in the dates of a checklist treatment were reproduced against `c6f6c36` with the real sync on separate SQLite phones and the real migrations in disposable PostgreSQL (PGlite), then fixed locally in `00c6246` (the rule on the server, the sync and the tests) and `6f0d477` (the words of the screens). Both are **LOCALLY FIXED — MIGRATION NOT DEPLOYED**. The fix needs migration 0016 on the server. The phone's database stays at SQLite v13.
+Two further faults in the dates of a checklist treatment were reproduced against `c6f6c36` with the real sync on separate SQLite phones and the real migrations in disposable PostgreSQL (PGlite), then fixed locally in `00c6246` (the rule on the server, the sync and the tests) and `6f0d477` (the words of the screens). Both are **FIXED — MIGRATION DEPLOYED 2026-12-22**. The fix needs migration 0016 on the server. The phone's database stays at SQLite v13.
 
 | Check                                              |               At `c6f6c36` |                                     After the follow-up |
 | -------------------------------------------------- | -------------------------: | ------------------------------------------------------: |
@@ -343,7 +353,7 @@ Thirty-one application cases were written before any change. Twenty-four failed 
 
 ## Follow-up: four release blockers at `37e80d1`
 
-All four were reproduced against the local baseline before the fixes. All four are **LOCALLY FIXED — MIGRATION NOT DEPLOYED**. This is evidence about the tested data, not an audit of any live farm. The tests use the real migrations in disposable PostgreSQL (PGlite), separate SQLite installations, real sync functions and synthetic accounts. No fixtures call Supabase, Storage or a notification service on the network.
+All four were reproduced against the local baseline before the fixes. All four are **FIXED — MIGRATION DEPLOYED 2026-12-22**. This is evidence about the tested data, not an audit of any live farm. The tests use the real migrations in disposable PostgreSQL (PGlite), separate SQLite installations, real sync functions and synthetic accounts. No fixtures call Supabase, Storage or a notification service on the network.
 
 ### 1. An interrupted older vaccination could create a second dose
 
@@ -372,11 +382,11 @@ All four were reproduced against the local baseline before the fixes. All four a
 
 ## Findings and fixes from the original stabilization
 
-Statuses refer to this local version. “Verified” means the named fixtures passed, not deployment or device certification. “Migration not deployed” means server enforcement was tested on the real migration SQL in memory only.
+“Verified” means the named fixtures passed, not device certification. “Migration deployed” means the rule is on the hosted project; its behavior was tested on the real migration SQL in memory, not with farm data.
 
 ### 01 — A double checklist tick created an orphan dose
 
-**LOCALLY FIXED — MIGRATION NOT DEPLOYED.** Reproduced in both sync orders. The two phones generated different health ids and sent the event and checklist link separately. The last link won, leaving the earlier dose active. SQLite now records which event belongs to a pending check. A membership-checked, security-invoker transaction locks the animal, task and checklist item, returns the canonical event on a second tick and retires the exact linked event on undo. A composite foreign key checks animal and farm, and each event has at most one checklist link. Independent health entries are not matched by product or date. Tested duplicate tick, undo, re-tick, lost response, an edited provisional event, a previously delivered exact event from an older phone and independent care on the same date.
+**FIXED — MIGRATION DEPLOYED 2026-12-22.** Reproduced in both sync orders. The two phones generated different health ids and sent the event and checklist link separately. The last link won, leaving the earlier dose active. SQLite now records which event belongs to a pending check. A membership-checked, security-invoker transaction locks the animal, task and checklist item, returns the canonical event on a second tick and retires the exact linked event on undo. A composite foreign key checks animal and farm, and each event has at most one checklist link. Independent health entries are not matched by product or date. Tested duplicate tick, undo, re-tick, lost response, an edited provisional event, a previously delivered exact event from an older phone and independent care on the same date.
 
 ### 02 — Independent prices disappeared
 
@@ -384,19 +394,19 @@ Statuses refer to this local version. “Verified” means the named fixtures pa
 
 ### 03 — Duplicate animal identities
 
-**LOCALLY FIXED — MIGRATION NOT DEPLOYED.** Reproduced with `SN-55` and `sn-55`. Phone and server had different comparisons. They now trim the same surrounding whitespace and compare Unicode simple lowercase keys. A partial unique index covers all non-deleted sheep in one farm, including sold and dead animals. Different farms can reuse a tag; deleting an erroneous entry releases it. The losing animal remains marked for correction or explicit local discard. Tested case, accented tags, whitespace, conflicts, correction and an upgrade with conflicting records. No identity was automatically merged or removed.
+**FIXED — MIGRATION DEPLOYED 2026-12-22.** Reproduced with `SN-55` and `sn-55`. Phone and server had different comparisons. They now trim the same surrounding whitespace and compare Unicode simple lowercase keys. A partial unique index covers all non-deleted sheep in one farm, including sold and dead animals. Different farms can reuse a tag; deleting an erroneous entry releases it. The losing animal remains marked for correction or explicit local discard. Tested case, accented tags, whitespace, conflicts, correction and an upgrade with conflicting records. No identity was automatically merged or removed.
 
 ### 04 — Two active weights on the same day
 
-**LOCALLY FIXED — MIGRATION NOT DEPLOYED.** Reproduced independent 42 kg and 43 kg entries. The prior check only covered records already on that phone. One active measurement per animal and day is now enforced on the server. The first accepted value stands; the other proposal is retained for review. Correct the accepted value deliberately or withdraw the rejected proposal. A refused correction preserves the server measurement for the curve, flock and session count. Tests include initial collision, interleaving, a pull before first send, retry, correction, deletion and reuse of a day.
+**FIXED — MIGRATION DEPLOYED 2026-12-22.** Reproduced independent 42 kg and 43 kg entries. The prior check only covered records already on that phone. One active measurement per animal and day is now enforced on the server. The first accepted value stands; the other proposal is retained for review. Correct the accepted value deliberately or withdraw the rejected proposal. A refused correction preserves the server measurement for the curve, flock and session count. Tests include initial collision, interleaving, a pull before first send, retry, correction, deletion and reuse of a day.
 
 ### 05 — Circular ancestry
 
-**LOCALLY FIXED — MIGRATION NOT DEPLOYED.** Reproduced with two individually valid edits assigning each ram as the other's sire. Parent role and farm checks did not reject a longer cycle. A deferred server trigger serializes pedigree changes on a private farm revision row and walks the entire ancestry using a terminating recursive query. The phone still limits the mating display to three generations. Self-parent, cross-farm, two-phone, deep and multi-row cases are covered. Simultaneous independent PostgreSQL transactions remain a release check.
+**FIXED — MIGRATION DEPLOYED 2026-12-22.** Reproduced with two individually valid edits assigning each ram as the other's sire. Parent role and farm checks did not reject a longer cycle. A deferred server trigger serializes pedigree changes on a private farm revision row and walks the entire ancestry using a terminating recursive query. The phone still limits the mating display to three generations. Self-parent, cross-farm, two-phone, deep and multi-row cases are covered. Simultaneous independent PostgreSQL transactions remain a release check.
 
 ### 06 — Incompatible exits and sale amounts
 
-**LOCALLY FIXED — MIGRATION NOT DEPLOYED.** Reproduced sold versus dead in both orders, plus an edit entered during a pull. Independent column patches mixed status and dates. Status, sale day and death day are now one decision. Alive allows neither day, sold requires only the sale day, dead only the death day. Competing exits remain disputed; a price for a refused sale cannot attach to a different sale. The server validates active sale amounts and privately records the withdrawn amount on leaving sold status. Purchase prices survive. Tested returning to the flock, a competing sale day, a stale pull, and the absence of active sale prices for non-sold animals.
+**FIXED — MIGRATION DEPLOYED 2026-12-22.** Reproduced sold versus dead in both orders, plus an edit entered during a pull. Independent column patches mixed status and dates. Status, sale day and death day are now one decision. Alive allows neither day, sold requires only the sale day, dead only the death day. Competing exits remain disputed; a price for a refused sale cannot attach to a different sale. The server validates active sale amounts and privately records the withdrawn amount on leaving sold status. Purchase prices survive. Tested returning to the flock, a competing sale day, a stale pull, and the absence of active sale prices for non-sold animals.
 
 ### 07 — Committed writes retried after losing the reply
 
@@ -408,11 +418,11 @@ Statuses refer to this local version. “Verified” means the named fixtures pa
 
 ### 09 — Completed checklist still in To do
 
-**LOCALLY FIXED — MIGRATION NOT DEPLOYED.** Reproduced split completion: neither phone locally saw the last tick. Completion now comes from the actual checklist on the phone and is reconciled under a task lock on the server, including a populated upgrade. Separate ticks move the task to Done; undo reopens it. Verified entries, board counts, badge source and repeated synchronization.
+**FIXED — MIGRATION DEPLOYED 2026-12-22.** Reproduced split completion: neither phone locally saw the last tick. Completion now comes from the actual checklist on the phone and is reconciled under a task lock on the server, including a populated upgrade. Separate ticks move the task to Done; undo reopens it. Verified entries, board counts, badge source and repeated synchronization.
 
 ### 10 — Animals which have left the flock
 
-**LOCALLY FIXED — MIGRATION NOT DEPLOYED.** Reproduced stale ticks and inconsistent totals. The list, totals, bulk selection and completion use one eligibility rule. Preserve finished history, exclude unfinished sold, dead and deleted animals and show a no-eligible-animals state when appropriate. The phone validates the entire selection before any local writes, asks before recording several care events and the server rejects stale new completions. An eligible unfinished animal returning to the flock reopens its task.
+**FIXED — MIGRATION DEPLOYED 2026-12-22.** Reproduced stale ticks and inconsistent totals. The list, totals, bulk selection and completion use one eligibility rule. Preserve finished history, exclude unfinished sold, dead and deleted animals and show a no-eligible-animals state when appropriate. The phone validates the entire selection before any local writes, asks before recording several care events and the server rejects stale new completions. An eligible unfinished animal returning to the flock reopens its task.
 
 ### 11 — Stranded dependent records
 
@@ -424,7 +434,7 @@ Statuses refer to this local version. “Verified” means the named fixtures pa
 
 ### 13 — Stale health reminders
 
-**LOCALLY FIXED — MIGRATION NOT DEPLOYED.** Reproduced a newer vaccination without a next date clearing the profile and tasks but not the list. The old query filtered out the resolving entry too early. Group by animal, kind and trimmed case-normalized product. Pick latest recorded day, then creation time and id descending, before considering the next date. Withdrawal is calculated separately and wins. Verified same-day events, soft-deleted latest care and independent products/kinds. Local list warning: seven days; board lambings: fourteen days. The server calculation retains overdue events and inclusive windows of three days for care and seven for lambings. Its delivery list remains service-only.
+**FIXED — MIGRATION DEPLOYED 2026-12-22.** Reproduced a newer vaccination without a next date clearing the profile and tasks but not the list. The old query filtered out the resolving entry too early. Group by animal, kind and trimmed case-normalized product. Pick latest recorded day, then creation time and id descending, before considering the next date. Withdrawal is calculated separately and wins. Verified same-day events, soft-deleted latest care and independent products/kinds. Local list warning: seven days; board lambings: fourteen days. The server calculation retains overdue events and inclusive windows of three days for care and seven for lambings. Its delivery list remains service-only.
 
 ### 14 — Misleading mating label
 
@@ -450,7 +460,7 @@ Statuses refer to this local version. “Verified” means the named fixtures pa
 - Notification tests use a fake registration store and a stubbed transport. They cover device opt-in and opt-out, a delayed in-flight registration, farm and language changes, account separation, token rotation and failed removal. Registration writes are now serialized. No real push, Edge Function deployment, or change to authentication was made. A dashboard call to `send-reminders` without an authenticated application user is still expected to return 401.
 - No approved isolated Android emulator was attached. No physical Android or iOS test was run in this pass. Earlier Android results in the feature tracker concern older code. A new standalone APK is needed to deliver this version to installed Android users unless a compatible, separately approved update channel is used. An existing compatible development client can load the changed JavaScript for testing. There is no new native package, permission or application id.
 
-## Deployment and recovery — approval required
+## Deployment and recovery — plan followed on 2026-12-22
 
 ### Before changing a database
 
