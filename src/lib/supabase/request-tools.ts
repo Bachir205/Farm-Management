@@ -25,3 +25,21 @@ export const requestFailure = (status: number): RequestFailure => ({
   ok: false,
   error: status === 0 ? "offline" : "unknown",
 });
+
+// The `fetch` of the client of the server: every request it sends is given up
+// after a time, the reading of its answer included. A phone can hold a request
+// on a connection that is no longer there, and without this the screen, or the
+// whole sync, waits with it. A picture going up has longer. A request that
+// brings its own signal keeps it. The limit is left running once the answer is
+// read: ending a request that is over does nothing.
+export const fetchWithPatience =
+  (limits = { usual: patience, upload: 120000 }): typeof fetch =>
+  (input, init) => {
+    if (init?.signal) {
+      return fetch(input, init);
+    }
+    const controller = new AbortController();
+    const isUpload = init?.body !== undefined && init.body !== null && typeof init.body !== "string";
+    setTimeout(() => controller.abort(), isUpload ? limits.upload : limits.usual);
+    return fetch(input, { ...init, signal: controller.signal });
+  };

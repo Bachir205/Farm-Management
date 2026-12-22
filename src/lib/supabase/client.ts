@@ -8,6 +8,7 @@ import { createClient } from "@supabase/supabase-js";
 // The tables and functions of the database, as TypeScript sees them. The file is
 // remade from the hosted project with `npm run db:types` after each migration.
 import type { Database } from "./database.types";
+import { fetchWithPatience } from "./request-tools";
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const publishableKey = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -25,4 +26,5 @@ export const supabase = createClient<Database>(url, publishableKey, {
     // Signing in never comes back to the app through a web address.
     detectSessionInUrl: false,
   },
+  global: { fetch: fetchWithPatience() },
 });
