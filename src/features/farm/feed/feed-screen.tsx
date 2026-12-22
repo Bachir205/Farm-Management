@@ -10,15 +10,17 @@ import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayOf } from "@/lib/calendar-date";
 import { formatMoney, formatNearDay, formatNumber } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
-import { ActionBar, AppText, BackHeader, Badge, Button, Card, Chip, EmptyState, ProgressBar, Row, Screen, type ChipProps } from "@/lib/ui";
+import colors from "@/lib/theme/colors.json";
+import { ActionBar, AppText, BackHeader, Badge, Button, Card, Chip, EmptyState, Icon, ProgressBar, Row, Screen, type ChipProps } from "@/lib/ui";
 
-import { fedTodayOf, monthlyCostOf, stocksFor, type FeedOverview, type FeedStock, type RefusedFeed } from "./feed-records";
+import { fedTodayOf, monthlyCostOf, stocksFor, stoppedFor, type FeedOverview, type FeedStock, type RefusedFeed } from "./feed-records";
 import { useFeedOverview, useFeedWriter } from "./use-feed";
 
 // The feed of the farm: each kind with what is left, what is used a day and
 // how long it lasts, what was given today, and on the owner's phone what the
 // purchases of this month cost. From here a feeding or a purchase is
 // recorded, a kind of feed is added or corrected, and the history is opened.
+// The feed the farm no longer uses is under the rest, to be found again.
 export function FeedScreen() {
   const { t } = useTranslation("feed");
   const { t: tCommon } = useTranslation("common");
@@ -33,6 +35,7 @@ export function FeedScreen() {
   const { giveUpItem } = useFeedWriter();
 
   const stocks = overview ? stocksFor(overview, species) : [];
+  const stopped = overview ? stoppedFor(overview, species) : [];
   const fedToday = overview ? fedTodayOf(overview, species) : [];
   const openItem = (itemId?: string) => router.push(itemId ? { pathname: "/farm/feed/item", params: { id: itemId } } : "/farm/feed/item");
   const record = (kind: "usage" | "purchase") => router.push({ pathname: "/farm/feed/movement", params: { kind } });
@@ -46,8 +49,8 @@ export function FeedScreen() {
           <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
             <RefusedChanges inFeed />
             <SpeciesSwitcher includeAll />
-            {/* Money is the owner's: a worker's phone holds no cost, and shows no card. */}
-            {isOwner && overview.stocks.length > 0 ? <CostCard overview={overview} /> : null}
+            {/* Money is the owner's: a worker's phone holds no cost, and shows no card. What is no longer used was paid for all the same. */}
+            {isOwner && overview.stocks.length + overview.stopped.length > 0 ? <CostCard overview={overview} /> : null}
             <View className="flex-row items-center justify-between gap-2">
               <AppText variant="subtitle" accessibilityRole="header">
                 {t("inStock")}
@@ -79,6 +82,7 @@ export function FeedScreen() {
               </View>
             )}
             {fedToday.length > 0 ? <FedToday stocks={fedToday} /> : null}
+            {stopped.length > 0 ? <NoLongerUsed stocks={stopped} today={today} onOpen={openItem} /> : null}
           </ScrollView>
           {overview.stocks.length > 0 ? (
             <ActionBar>
@@ -189,6 +193,29 @@ function FedToday({ stocks }: { stocks: FeedStock[] }) {
         .map((stock) => `${stock.item.name} ${t("quantity", { quantity: formatNumber(stock.fedToday, i18n.language, 2), unit: stock.item.unit })}`)
         .join(" · ")}
     />
+  );
+}
+
+// The kinds of feed the farm stopped using, each with its day. A press opens one, to be used again or corrected.
+function NoLongerUsed({ stocks, today, onOpen }: { stocks: FeedStock[]; today: string; onOpen: (itemId: string) => void }) {
+  const { t, i18n } = useTranslation("feed");
+
+  return (
+    <View className="gap-2.5 pt-2" testID="feed-stopped">
+      <AppText variant="subtitle" accessibilityRole="header">
+        {t("noLongerUsed")}
+      </AppText>
+      {stocks.map(({ item }) => (
+        <Row
+          key={item.id}
+          leading={<Badge tone="neutral" icon="sack" />}
+          title={item.name}
+          description={t("stoppedSince", { date: formatNearDay(item.stoppedOn ?? today, i18n.language, today) })}
+          trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+          onPress={() => onOpen(item.id)}
+        />
+      ))}
+    </View>
   );
 }
 

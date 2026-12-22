@@ -17,14 +17,16 @@ type QuestionAtEndProps = {
   // What to say when it could not be done.
   failed: string;
   icon: IconName;
+  // "warn" for what can be taken back later: it is asked all the same, and not in red.
+  tone?: "danger" | "warn";
   // Does it. False when it could not be done: the button is then back, with `failed` above it.
   onConfirm: () => Promise<boolean>;
 };
 
-// What takes something away for good, at the very end of the form that
+// What takes something away, most often for good, at the very end of the form that
 // corrects it: far from every other press, and never in one. The question
 // opens in the place of the button.
-export function QuestionAtEnd({ action, hint, question, text, keep, confirm, failed, icon, onConfirm }: QuestionAtEndProps) {
+export function QuestionAtEnd({ action, hint, question, text, keep, confirm, failed, icon, tone = "danger", onConfirm }: QuestionAtEndProps) {
   const [asking, setAsking] = useState(false);
   const [working, setWorking] = useState(false);
   const [hasFailed, setHasFailed] = useState(false);
@@ -69,7 +71,7 @@ export function QuestionAtEnd({ action, hint, question, text, keep, confirm, fai
     <BroughtIntoView className={endOfForm}>
       <Card className="gap-3">
         <View className="flex-row items-center gap-3">
-          <Badge tone="danger" icon={icon} />
+          <Badge tone={tone} icon={icon} />
           <View className="flex-1">
             <AppText variant="strong">{question}</AppText>
             <AppText variant="description" color="muted">
@@ -79,7 +81,7 @@ export function QuestionAtEnd({ action, hint, question, text, keep, confirm, fai
         </View>
         <View className="flex-row flex-wrap gap-2.5">
           <Button className="grow" variant="soft" label={keep} disabled={working} onPress={() => setAsking(false)} />
-          <Button className="grow" variant="danger" label={confirm} loading={working} onPress={confirmed} />
+          <Button className="grow" variant={tone === "danger" ? "danger" : "primary"} label={confirm} loading={working} onPress={confirmed} />
         </View>
       </Card>
     </BroughtIntoView>

@@ -283,6 +283,9 @@ export const en = {
     fedToday: "Fed today",
     feeding: "Feeding",
     purchase: "Purchase",
+    // The kinds of feed the farm stopped using, under the stock: "Not used since Dec 23".
+    noLongerUsed: "No longer used",
+    stoppedSince: "Not used since {{date}}",
     // On the Farm tab.
     tile: {
       none: "No feed yet",
@@ -324,13 +327,31 @@ export const en = {
         changed: "Someone changed this feed while it was open. Nothing was saved. Go back and open it again.",
         unknown: "Something went wrong. Try again.",
       },
+      // A feed the farm no longer keeps: what was bought and given of it stays. The owner is also told of the cost.
+      stop: {
+        action: "Stop using this feed",
+        hint: "For a feed the farm no longer keeps. You can use it again later.",
+        question: "Stop using {{name}}?",
+        text: "It leaves the stock and the reminders on every phone of the farm. Its purchases and feedings stay in the history.",
+        ownerText:
+          "It leaves the stock and the reminders on every phone of the farm. Its purchases and feedings stay in the history, and still count in your feed cost.",
+        keep: "Keep using it",
+        confirm: "Stop using it",
+        failed: "The feed could not be changed. Try again.",
+      },
+      stopped: {
+        text: "It is not in the stock, and nobody is reminded of it.",
+        action: "Use this feed again",
+        failed: "The feed could not be changed. Try again.",
+      },
+      // A feed that should never have been there: its entries go with it.
       remove: {
         action: "Delete this feed",
-        hint: "For a feed the farm no longer keeps, or that was entered by mistake.",
+        hint: "Only for a feed entered by mistake.",
         question: "Delete {{name}}?",
-        text_zero: "It leaves the stock on every phone of the farm.",
-        text_one: "It leaves the stock on every phone of the farm, with the one purchase or feeding recorded for it.",
-        text_other: "It leaves the stock on every phone of the farm, with its {{count}} purchases and feedings.",
+        text_zero: "It leaves every phone of the farm.",
+        text_one: "It leaves every phone of the farm, with the one purchase or feeding recorded for it. That entry leaves the history too.",
+        text_other: "It leaves every phone of the farm, with its {{count}} purchases and feedings. They leave the history too.",
         keep: "Keep",
         confirm: "Delete",
         failed: "The feed could not be deleted. Try again.",

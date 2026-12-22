@@ -7,15 +7,17 @@ import { useFarm } from "@/features/farm/farm-context";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayOf } from "@/lib/calendar-date";
-import { formatNumber } from "@/lib/i18n/format";
+import { formatNearDay, formatNumber } from "@/lib/i18n/format";
 import { useGoBack } from "@/lib/navigation";
 import {
   AboveKeyboard,
   AppText,
   BackHeader,
+  Badge,
   Banner,
   BroughtIntoView,
   Button,
+  Card,
   Disclosure,
   EmptyState,
   FieldGroup,
@@ -74,7 +76,9 @@ const costDigits = String(highestCost).length;
 // A kind of feed: a new one, or one that is corrected, with its id in the
 // address. Its name, how it is counted, which animals it is for, the days of
 // stock under which the app warns, and notes. A new one can start with the
-// stock there is, which is written as a purchase of today.
+// stock there is, which is written as a purchase of today. The form that
+// corrects one is also where the farm stops using it, or uses it again, and
+// where one entered by mistake is deleted.
 export function FeedItemFormScreen() {
   const { t } = useTranslation("feed");
   const { t: tCommon } = useTranslation("common");
@@ -127,7 +131,7 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
   const { farm } = useFarm();
   // What the stock cost is the owner's: a worker neither sees nor types it.
   const isOwner = farm?.role === "owner";
-  const { createItem, correctItem, removeItem } = useFeedWriter();
+  const { createItem, correctItem, stopItem, removeItem } = useFeedWriter();
 
   // As this form was opened with it: only what the person changed from here is theirs to write.
   const [opened] = useState(editing);
@@ -230,6 +234,7 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
   return (
     <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
       <AboveKeyboard className="gap-3">
+        {editing?.stoppedOn ? <NoLongerUsed itemId={editing.id} since={editing.stoppedOn} onResumed={onDone} /> : null}
         {/* The fields that can be wrong: a message that appears under one of them is scrolled into view with them. */}
         <BroughtIntoView className="gap-3">
           <TextField
@@ -365,6 +370,26 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
           <Button label={t("item.save")} loading={saving} onPress={() => void save()} />
         </View>
       </AboveKeyboard>
+      {editing && editing.stoppedOn === null ? (
+        <QuestionAtEnd
+          action={t("item.stop.action")}
+          hint={t("item.stop.hint")}
+          question={t("item.stop.question", { name: editing.name })}
+          text={t(isOwner ? "item.stop.ownerText" : "item.stop.text")}
+          keep={t("item.stop.keep")}
+          confirm={t("item.stop.confirm")}
+          failed={t("item.stop.failed")}
+          icon="sack"
+          tone="warn"
+          onConfirm={async () => {
+            const { ok } = await stopItem(editing.id);
+            if (ok) {
+              onDone();
+            }
+            return ok;
+          }}
+        />
+      ) : null}
       {editing ? (
         <QuestionAtEnd
           action={t("item.remove.action")}
@@ -387,5 +412,47 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
         />
       ) : null}
     </FormScrollView>
+  );
+}
+
+// Over the form of a kind of feed the farm no longer uses: since when, and the way back into the stock.
+function NoLongerUsed({ itemId, since, onResumed }: { itemId: string; since: string; onResumed: () => void }) {
+  const { t, i18n } = useTranslation("feed");
+  const { resumeItem } = useFeedWriter();
+  const [working, setWorking] = useState(false);
+  const [hasFailed, setHasFailed] = useState(false);
+  // A second press that comes before the screen has drawn the first one must not count.
+  const inFlight = useRef(false);
+
+  const resume = async () => {
+    if (inFlight.current) {
+      return;
+    }
+    inFlight.current = true;
+    setHasFailed(false);
+    setWorking(true);
+    if ((await resumeItem(itemId)).ok) {
+      onResumed();
+      return;
+    }
+    inFlight.current = false;
+    setWorking(false);
+    setHasFailed(true);
+  };
+
+  return (
+    <Card className="gap-3" testID="feed-item-stopped">
+      <View className="flex-row items-center gap-3">
+        <Badge tone="neutral" icon="sack" />
+        <View className="flex-1">
+          <AppText variant="strong">{t("stoppedSince", { date: formatNearDay(since, i18n.language, dayOf(new Date())) })}</AppText>
+          <AppText variant="description" color="muted">
+            {t("item.stopped.text")}
+          </AppText>
+        </View>
+      </View>
+      {hasFailed ? <Banner tone="danger" icon="alert" text={t("item.stopped.failed")} /> : null}
+      <Button variant="soft" label={t("item.stopped.action")} loading={working} onPress={() => void resume()} />
+    </Card>
   );
 }

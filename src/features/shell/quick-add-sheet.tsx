@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Modal, Pressable, View } from "react-native";
 
 import { useFarm, type Species } from "@/features/farm/farm-context";
-import { useHasFeedItems } from "@/features/farm/feed/use-feed";
+import { useFeedItems } from "@/features/farm/feed/use-feed";
 import colors from "@/lib/theme/colors.json";
 import { AppText, Badge, Icon, IconButton, useNavigationBarInset, type IconName } from "@/lib/ui";
 
@@ -83,8 +83,9 @@ export function QuickAddPanel({ onClose }: { onClose: () => void }) {
   const { species } = useFarm();
   // With "All" selected the sheet offers the first species: sheep.
   const currentSpecies: Species = species === "all" ? "sheep" : species;
-  // Without a kind of feed, "Feeding" opens the Feed screen, which asks for one first.
-  const hasFeed = useHasFeedItems() ?? true;
+  // Without a kind of feed in use, "Feeding" opens the Feed screen, which asks for one first.
+  const feedItems = useFeedItems();
+  const hasFeed = feedItems === undefined || feedItems.length > 0;
   const actionsForTheFarm = farmActions.map((action) => (action.key === "feeding" && !hasFeed ? { ...action, href: feedingWithoutFeed } : action));
 
   return (

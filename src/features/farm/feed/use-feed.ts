@@ -1,6 +1,7 @@
 import { useAuth } from "@/features/auth/auth-context";
 import { useFarm } from "@/features/farm/farm-context";
 import { useSync } from "@/features/sync/sync-context";
+import { dayOf } from "@/lib/calendar-date";
 import { useDatabase } from "@/lib/db/database-context";
 import { newId } from "@/lib/db/new-id";
 import { useLocalQuery } from "@/lib/db/use-local-query";
@@ -20,6 +21,8 @@ import {
   recordMovement,
   removeFeedItem,
   removeMovement,
+  resumeFeedItem,
+  stopFeedItem,
   undoFeedItemChange,
   undoMovementChange,
   type FeedItemValues,
@@ -57,7 +60,7 @@ export function useRefusedFeedCount(): number {
   return useLocalQuery(feedTables, (local) => (farmId ? countRefusedFeed(local, farmId) : Promise.resolve(0)), farmId ?? "no farm").data ?? 0;
 }
 
-// The kinds of feed a movement can be of, by name.
+// The kinds of feed a new movement can be of, by name: those the farm uses.
 export function useFeedItems() {
   const { farm } = useFarm();
   const farmId = farm?.id ?? null;
@@ -144,6 +147,9 @@ export function useFeedWriter() {
     // Corrects an item, or a movement, from what the form was opened with.
     correctItem: (itemId: string, values: FeedItemValues & { opened: FeedItemValues }) =>
       written((farmId) => correctFeedItem(database, farmId, itemId, values)),
+    // The farm no longer uses it, from today on: what was bought and given of it stays. Or uses it again.
+    stopItem: (itemId: string) => written((farmId) => stopFeedItem(database, farmId, itemId, dayOf(new Date()))),
+    resumeItem: (itemId: string) => written((farmId) => resumeFeedItem(database, farmId, itemId)),
     removeItem: (itemId: string) => written((farmId) => removeFeedItem(database, farmId, itemId)),
     // Gives up what the server refused of an item: a change is taken back, and an item the server never had leaves the phone.
     giveUpItem: (itemId: string) => undoFeedItemChange(database, itemId),
