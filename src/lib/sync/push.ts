@@ -15,7 +15,20 @@ import { checkFor, settleCheck, type TaskCheck } from "./task-checks.ts";
 import { attempted, remember, acknowledge, type Attempt } from "./attempts.ts";
 import { answerIn } from "./care-answers.ts";
 import { belongsTo, ownsFarm } from "../db/account.ts";
-import { coupledColumns, isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
+import {
+  bothRemoved,
+  coupledColumns,
+  decidedAlike,
+  decidedWith,
+  isMadeHere,
+  keyOf,
+  readChanges,
+  sameValue,
+  takeServerRow,
+  toRow,
+  whereKey,
+  type ServerRow,
+} from "./rows.ts";
 import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
 export type ChangeRequest = {
@@ -172,8 +185,13 @@ async function sendChangedColumns(
   previous: Attempt | null,
   derivedCompletion: boolean,
 ): Promise<Outcome> {
-  const values = pick(row, changed);
-  const original = { ...values, ...readChanges(row.local_changes, table) };
+  const own = readChanges(row.local_changes, table);
+  // The rest of a care is compared with the server's, never written: only an
+  // answer changes the question about it (see care-answers.ts).
+  const decision = decidedWith(tableName, Object.keys(own));
+  const seen = pick(row, changed);
+  const values = decision.length > 0 ? pick(row, Object.keys(own)) : seen;
+  const original: Record<string, SqlValue> = { ...seen, ...own };
   const request = { table: tableName, key: keyFor(table, row), columns: table.columns };
   const key = keyOf(table, row);
   const sent = { values, revision: row.local_revision };
@@ -216,11 +234,12 @@ async function sendChangedColumns(
     ) {
       return { refusal: { code: "saleChanged", message: "Sale changed." }, current };
     }
-    const same = (name: string, value: SqlValue) =>
-      current[name] === value || (name.endsWith("_at") && typeof value === "string" && Date.parse(String(current[name])) === Date.parse(value));
+    const same = (name: string, value: SqlValue) => sameValue(name, current[name], value);
+    // Someone else removed it too, or decided the same of it.
+    if (bothRemoved(tableName, row, current) || decidedAlike(tableName, Object.keys(own), row, current)) return { serverRow: current, sent };
     // v9 sent the summary too. Once another phone has checked the item,
     // its server timestamp is authoritative, not a competing manual edit.
-    if (changed.every((name) => (derivedCompletion && name === "completed_at") || same(name, values[name]))) return { serverRow: current, sent };
+    if (changed.every((name) => (derivedCompletion && name === "completed_at") || same(name, seen[name]))) return { serverRow: current, sent };
     // A membership key can be used again. A previous removal, even if the
     // name is unchanged, never authorizes removal of a newer membership.
     if (tableName === "farm_members" && changed.includes("deleted_at") && previous && previous.revision === row.local_revision) {
@@ -231,7 +250,7 @@ async function sendChangedColumns(
       changed.some(
         (name) =>
           !(derivedCompletion && name === "completed_at") &&
-          !same(name, values[name]) &&
+          !same(name, seen[name]) &&
           !same(name, original[name]) &&
           !(previous && previous.revision !== row.local_revision && same(name, previous.values[name])),
       );
@@ -244,7 +263,16 @@ async function sendChangedColumns(
         previous.revision !== row.local_revision &&
         ["status", "sale_date", "death_date", "sale_id"].every((name) => same(name, previous.values[name]))
       );
-    if (conflicts || competingExit || (tableName === "farm_members" && changed.includes("deleted_at") && !current.deleted_at)) {
+    // Two corrections of one care are two decisions, also when each changed
+    // another part of it. What this phone sent before counts as its own.
+    const competingCare =
+      decision.some((name) => !same(name, original[name])) &&
+      !(
+        previous &&
+        previous.revision !== row.local_revision &&
+        decision.every((name) => same(name, name in previous.values ? previous.values[name] : original[name]))
+      );
+    if (conflicts || competingExit || competingCare || (tableName === "farm_members" && changed.includes("deleted_at") && !current.deleted_at)) {
       return { refusal: { code: "conflict", message: "Another device changed this value." }, current };
     }
     // Rebase disjoint changes once. A second collision waits for the next run.
@@ -490,8 +518,9 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           const source = !settled.sent && !previous ? "collision" : "reply";
           return takeServerRow(transaction, tableName, table, settled.serverRow, settled.sent, source);
         }
-        if (settled.current)
-          await takeServerRow(transaction, tableName, table, settled.current, undefined, settled.refusal.code === "saleChanged" ? "saleChanged" : "reply");
+        const taken =
+          !!settled.current &&
+          (await takeServerRow(transaction, tableName, table, settled.current, undefined, settled.refusal.code === "saleChanged" ? "saleChanged" : "conflict"));
         if (check?.event) {
           await transaction.run("update sheep_health_records set local_state='refused',local_error=? where id=? and local_revision=?", [
             JSON.stringify(settled.refusal),
@@ -500,13 +529,22 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           ]);
           transaction.changed(["sheep_health_records"]);
         }
+        // An undo that was refused leaves the event with the farm: what it
+        // says of the animal has to show on this phone again.
+        if (check?.removed && check.removedRevision !== null) {
+          await transaction.run(
+            "update sheep_health_records set local_state='refused',local_error=? where id=? and local_revision=? and local_state='pending' and updated_at is not null",
+            [JSON.stringify(settled.refusal), check.removed, check.removedRevision],
+          );
+          transaction.changed(["sheep_health_records"]);
+        }
         await acknowledge(transaction, tableName, key);
         const marked = await transaction.run(`update ${tableName} set local_state = 'refused', local_error = ? ${ifUnchanged}`, [
           JSON.stringify(settled.refusal),
           ...key,
           revision,
         ]);
-        return marked > 0;
+        return taken || marked > 0;
       });
       if (!noted) {
         return stopped;

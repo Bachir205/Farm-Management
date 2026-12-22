@@ -418,3 +418,80 @@ describe("a health event entered on this phone", () => {
     await server.close();
   });
 });
+
+describe("an event whose correction the server refused", () => {
+  const farmCare = { kind: "vaccination", title: "Sheep pox", day: "2026-06-14", nextDueOn: null, withdrawalUntil: null };
+  const refusedCorrection = { isNew: false, removal: false };
+
+  test("holds the animal back until the later of the two days, and gives the farm's care and reminder", () => {
+    const shorter = record({
+      title: "Mine",
+      withdrawalUntil: "2026-12-20",
+      nextDueOn: "2027-03-01",
+      refused: refusedCorrection,
+      accepted: { ...farmCare, title: "Farm's", withdrawalUntil: "2027-01-05", nextDueOn: "2026-12-12" },
+    });
+    const longer = { ...shorter, withdrawalUntil: "2027-01-20" };
+    const cleared = { ...shorter, withdrawalUntil: null };
+    assert.equal(withdrawalOf([shorter], today).until, "2027-01-05");
+    assert.equal(withdrawalOf([longer], today).until, "2027-01-20");
+    assert.equal(withdrawalOf([cleared], today).until, "2027-01-05");
+    const due = nextDueOf([shorter], today);
+    assert.deepEqual([due.record.title, due.day], ["Farm's", "2026-12-12"]);
+  });
+
+  test("still holds the animal back when the farm has no withdrawal and this phone has one", () => {
+    const mine = record({ withdrawalUntil: "2026-12-20", refused: refusedCorrection, accepted: farmCare });
+    assert.equal(withdrawalOf([mine], today).until, "2026-12-20");
+  });
+
+  test("counts as the farm has it while the removal typed here is refused", () => {
+    const removedHere = record({ refused: { isNew: false, removal: true }, accepted: { ...farmCare, withdrawalUntil: "2026-12-20" } });
+    assert.equal(withdrawalOf([removedHere], today).until, "2026-12-20");
+  });
+
+  test("holds the animal back when the farm removed it, and settles no reminder", () => {
+    const older = record({ day: "2026-01-10", nextDueOn: "2026-12-10" });
+    const corrected = record({ day: "2026-06-14", withdrawalUntil: "2026-12-20", refused: refusedCorrection, accepted: "removed" });
+    assert.equal(withdrawalOf([corrected, older], today).until, "2026-12-20");
+    assert.equal(nextDueOf([corrected, older], today).record.id, older.id);
+  });
+
+  test("is read with the farm's version beside this phone's, and only then", async () => {
+    const database = await phoneWithFarm();
+    const sheepId = await fromServer(database, {});
+    const corrected = await cared(database, sheepId, {
+      withdrawal_until: "2026-12-20",
+      local_state: "refused",
+      local_changes: JSON.stringify({ withdrawal_until: "2027-01-05" }),
+    });
+    const removedByFarm = await cared(database, sheepId, {
+      recorded_on: "2026-05-01",
+      notes: "Mine",
+      local_state: "refused",
+      local_changes: JSON.stringify({ notes: null, deleted_at: noon }),
+    });
+    const plain = await cared(database, sheepId, { recorded_on: "2026-04-01" });
+    const byId = new Map((await readHealth(database, baobab, sheepId)).map((one) => [one.id, one]));
+    assert.deepEqual(byId.get(corrected).accepted, { ...farmCare, withdrawalUntil: "2027-01-05" });
+    assert.equal(byId.get(corrected).withdrawalUntil, "2026-12-20");
+    assert.equal(byId.get(removedByFarm).accepted, "removed");
+    assert.equal("accepted" in byId.get(plain), false);
+    assert.deepEqual(await readHealthFlags(database, baobab, today), { [sheepId]: { kind: "withdrawal", until: "2027-01-05" } });
+  });
+
+  test("is not written over by a form that was opened before the event changed", async () => {
+    const database = await phoneWithFarm();
+    const sheepId = await fromServer(database, {});
+    const id = await cared(database, sheepId, {});
+    const opened = await readHealthEntry(database, baobab, id);
+    const entry = { kind: "vaccination", title: "Sheep pox", day: "2026-06-14", nextDueOn: null, withdrawalUntil: null, notes: "Left side" };
+    await database.run("update sheep_health_records set withdrawal_until = '2027-01-05' where id = ?", [id]);
+    assert.deepEqual(await correctHealth(database, baobab, id, { ...entry, opened }), { ok: false, error: "changed" });
+    const kept = await healthRow(database, id);
+    assert.deepEqual([kept.withdrawal_until, kept.notes, kept.local_state], ["2027-01-05", null, "synced"]);
+    const reopened = await readHealthEntry(database, baobab, id);
+    assert.deepEqual(await correctHealth(database, baobab, id, { ...entry, withdrawalUntil: "2027-01-05", opened: reopened }), { ok: true });
+    assert.equal((await healthRow(database, id)).notes, "Left side");
+  });
+});

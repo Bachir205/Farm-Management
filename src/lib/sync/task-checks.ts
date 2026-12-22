@@ -1,14 +1,21 @@
 // A group decision owns its new dose until Postgres accepts both. Ordinary
 // independent health entries never go through this path.
 import type { DatabaseCalls } from "../db/local-database";
-import { readChanges, takeServerRow, toRow, type ServerRow } from "./rows.ts";
+import { dropChangesIn, tryAgainIn } from "./local-changes.ts";
+import { has, readChanges, takeServerRow, toRow, type ServerRow } from "./rows.ts";
 import { syncedTables } from "./tables.ts";
+
+// What the farm had of an event when this phone removed it by unticking its
+// animal, with the id of the question it carried. The server takes the undo
+// only of that care: one that someone corrected since is theirs to keep.
+export type RemovedCare = { kind: string; title: string; day: string; due: string | null; until: string | null; review: string | null };
 
 export type TaskCheck = {
   item: ServerRow;
   event: ServerRow | null;
   generatedId: string | null;
-  observedPlan: { due: string | null; until: string | null } | null;
+  // The dates the task planned when the animal was ticked, and what an undo removed.
+  observedPlan: { due?: string | null; until?: string | null; removed?: RemovedCare } | null;
   removed: string | null;
   removedRevision: number | null;
 };
@@ -103,4 +110,47 @@ export async function settleCheck(tx: DatabaseCalls, check: TaskCheck, answer: u
     await tx.run("delete from task_checks where item_id=?", [check.item.id]);
   }
   tx.changed(["sheep_health_records"]);
+}
+
+export type ReportedCare = { itemId: string; healthId: string; kind: string; title: string; day: string };
+
+// The care of a tick that the server refused, when it can still be recorded on
+// the animal by itself: the animal has left the flock, or its task has changed
+// under the tick. Not when the server has this event, or when someone else's
+// tick of the same animal stands: that would be a second dose.
+export async function reportedCare(tx: DatabaseCalls, farmId: string, of: { item: string } | { health: string }): Promise<ReportedCare | null> {
+  const [column, id] = "item" in of ? ["item_id", of.item] : ["health_id", of.health];
+  const found = await tx.first<ReportedCare & { updated_at: string | null; done_at: string | null; local_changes: string | null }>(
+    `select c.item_id as itemId, h.id as healthId, h.kind, h.title, h.recorded_on as day, a.updated_at, a.done_at, a.local_changes
+     from task_checks c join farm_task_animals a on a.id = c.item_id and a.farm_id = c.farm_id
+       join sheep_health_records h on h.id = c.health_id and h.farm_id = c.farm_id
+       join sheep s on s.id = h.sheep_id and s.farm_id = h.farm_id
+     where c.${column} = ? and c.farm_id = ? and a.local_state = 'refused'
+       and h.updated_at is null and h.deleted_at is null and s.deleted_at is null`,
+    [id, farmId],
+  );
+  if (!found || found.updated_at === null) {
+    return null;
+  }
+  const before = readChanges(found.local_changes, syncedTables.farm_task_animals);
+  const doneOnTheFarm = has(before, "done_at") ? before.done_at : found.done_at;
+  const { itemId, healthId, kind, title, day } = found;
+  return doneOnTheFarm === null ? { itemId, healthId, kind, title, day } : null;
+}
+
+// Lets that care go on its own: the event is sent like one entered by hand,
+// and the animal's row of the task is again as the farm has it.
+export async function releaseCare(tx: DatabaseCalls, farmId: string, of: { item: string } | { health: string }): Promise<boolean> {
+  const care = await reportedCare(tx, farmId, of);
+  if (!care) {
+    return false;
+  }
+  const link = await tx.first<{ removed_id: string | null }>("select removed_id from task_checks where item_id = ?", [care.itemId]);
+  await tx.run("delete from task_checks where item_id = ?", [care.itemId]);
+  if (link?.removed_id) {
+    await dropChangesIn(tx, "sheep_health_records", { id: link.removed_id });
+  }
+  await dropChangesIn(tx, "farm_task_animals", { id: care.itemId });
+  await tryAgainIn(tx, "sheep_health_records", { id: care.healthId });
+  return true;
 }

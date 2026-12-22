@@ -3,6 +3,7 @@
 import type { DatabaseCalls, LocalDatabase } from "../db/local-database";
 import { acknowledge } from "./attempts.ts";
 import { dropChangesIn } from "./local-changes.ts";
+import { releaseCare, reportedCare } from "./task-checks.ts";
 
 export type Conflict = {
   type: "check" | "price" | "feed" | "weight" | "health" | "mating" | "task";
@@ -14,6 +15,8 @@ export type Conflict = {
   amount?: number | null;
   serverAmount?: number | null;
   sheep?: string;
+  // The care this phone recorded with a tick the server refused, when it can be kept on the animal's card.
+  care?: { kind: string; title: string; day: string };
 };
 
 export const conflictTables = [
@@ -31,7 +34,10 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
   const first = (query: string) => db.first<Conflict>(query + " order by 2 limit 1", [farm]);
   const check = await first(`select 'check' as type,a.id,t.title||' · #'||s.tag_number as label,a.local_revision as revision from farm_task_animals a
     join farm_tasks t on t.id=a.task_id join sheep s on s.id=a.sheep_id where a.farm_id=? and a.local_state='refused'`);
-  if (check) return check;
+  if (check) {
+    const reported = await reportedCare(db, farm, { item: check.id });
+    return reported ? { ...check, care: { kind: reported.kind, title: reported.title, day: reported.day } } : check;
+  }
   if (owner) {
     const price = await first(`select 'price' as type,p.sheep_id as id,'#'||s.tag_number as label,p.local_revision as revision,
       json_extract(p.local_error,'$.code')='saleChanged' as saleChanged, s.sale_id as currentSale,
@@ -61,15 +67,30 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
   );
 }
 
+// The conflict is still the one the person saw.
+async function stillThere(tx: DatabaseCalls, farm: string, conflict: Conflict) {
+  const owner = await tx.first(
+    `select 1 from farm_members where farm_id=? and role='owner' and deleted_at is null
+    and user_id=(select value from local_meta where key='account')`,
+    [farm],
+  );
+  const current = await reviewConflict(tx, farm, !!owner);
+  return current && JSON.stringify(current) === JSON.stringify(conflict) ? current : null;
+}
+
+// Keeps a treatment that was given although its tick cannot be recorded: it
+// goes on the animal's health card, and the checklist stays as the farm has it.
+export async function keepReportedCare(db: LocalDatabase, farm: string, conflict: Conflict) {
+  return db.inOneTransaction(async (tx) => {
+    const current = await stillThere(tx, farm, conflict);
+    return !!current?.care && current.type === "check" && (await releaseCare(tx, farm, { item: current.id }));
+  });
+}
+
 export async function restoreConflict(db: LocalDatabase, farm: string, conflict: Conflict) {
   return db.inOneTransaction(async (tx) => {
-    const owner = await tx.first(
-      `select 1 from farm_members where farm_id=? and role='owner' and deleted_at is null
-      and user_id=(select value from local_meta where key='account')`,
-      [farm],
-    );
-    const current = await reviewConflict(tx, farm, !!owner);
-    if (!current || JSON.stringify(current) !== JSON.stringify(conflict)) return false;
+    const current = await stillThere(tx, farm, conflict);
+    if (!current) return false;
     const { id, type } = conflict;
     if (type === "price" && current.saleChanged) {
       // Confirming this refusal discards only the stale sale. Preserve an

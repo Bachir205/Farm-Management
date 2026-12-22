@@ -11,12 +11,22 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayAfter, dayFromParts, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
-import { addRow, changeRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
-import { isMadeHere } from "../../lib/sync/rows.ts";
+import { addRow, changeRow, changeRowIn, dropChanges, tryAgainIn } from "../../lib/sync/local-changes.ts";
+import { isMadeHere, readChanges } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
+import type { RemovedCare } from "../../lib/sync/task-checks.ts";
 import { readFeedOverview, type FeedSpecies } from "../farm/feed/feed-records.ts";
 import { gestationOf, lambingSoonDays } from "../sheep/breeding-records.ts";
-import { careKey, latestOfEachCare, reviewIn, type HealthKind, type HealthRecord } from "../sheep/health-records.ts";
+import {
+  careKey,
+  countingRows,
+  healthColumnsOf,
+  latestOfEachCare,
+  recordOf,
+  type HealthKind,
+  type HealthRecord,
+  type HealthRow,
+} from "../sheep/health-records.ts";
 import { compareTags, type SheepSex } from "../sheep/sheep-records.ts";
 
 // The tables the tasks depend on: read them again when one changes. The
@@ -73,6 +83,8 @@ export type Task = {
   animals: { total: number; done: number };
   noEligibleAnimals?: boolean;
   refused: RefusedTask | null;
+  // What the farm has of a task whose correction or removal was refused.
+  accepted?: Pick<Task, "title" | "dueOn" | "health"> | "removed";
 };
 
 type TaskRow = {
@@ -90,6 +102,7 @@ type TaskRow = {
   updated_at: string | null;
   deleted_at: string | null;
   local_state: string;
+  local_changes: string | null;
   animals_total: number;
   assigned: number;
   last_tick: string | null;
@@ -99,12 +112,28 @@ type TaskRow = {
 
 const eligible = "(a.done_at is not null or (s.status='alive' and s.deleted_at is null))";
 const taskSelect = `select t.id,t.created_at, t.title, t.kind, t.species, t.due_on, t.completed_at, t.health_kind, t.health_title, t.health_next_due_on,
-    t.health_withdrawal_until, t.notes, t.updated_at, t.deleted_at, t.local_state,
+    t.health_withdrawal_until, t.notes, t.updated_at, t.deleted_at, t.local_state, t.local_changes,
     (select count(*) from farm_task_animals a where a.task_id=t.id and a.deleted_at is null) as assigned,
     (select max(a.done_at) from farm_task_animals a where a.task_id=t.id and a.deleted_at is null) as last_tick,
     (select count(*) from farm_task_animals a join sheep s on s.id=a.sheep_id and s.farm_id=t.farm_id where a.task_id=t.id and a.deleted_at is null and ${eligible}) as animals_total,
     (select count(*) from farm_task_animals a where a.task_id = t.id and a.deleted_at is null and a.done_at is not null) as animals_done
   from farm_tasks t`;
+
+type Planned = Pick<TaskRow, "health_kind" | "health_title" | "health_next_due_on" | "health_withdrawal_until">;
+const healthIn = (row: Planned): TaskHealth | null =>
+  row.health_kind !== null && row.health_title !== null
+    ? { kind: row.health_kind as HealthKind, title: row.health_title, nextDueOn: row.health_next_due_on, withdrawalUntil: row.health_withdrawal_until }
+    : null;
+
+// The farm's version of a task, kept beside what this phone said of it.
+function acceptedOf(row: TaskRow): Task["accepted"] {
+  const before = readChanges(row.local_changes, syncedTables.farm_tasks);
+  if (row.local_state !== "refused" || row.updated_at === null || Object.keys(before).length === 0) {
+    return undefined;
+  }
+  const farms = { ...row, ...before } as TaskRow;
+  return farms.deleted_at !== null ? "removed" : { title: farms.title, dueOn: farms.due_on, health: healthIn(farms) };
+}
 
 const taskOf = (row: TaskRow): Task => ({
   id: row.id,
@@ -114,13 +143,11 @@ const taskOf = (row: TaskRow): Task => ({
   dueOn: row.due_on,
   completedAt: !row.assigned ? row.completed_at : row.animals_done === row.animals_total ? (row.last_tick ?? row.completed_at ?? row.created_at) : null,
   ...(row.assigned && row.animals_total === 0 ? { noEligibleAnimals: true } : {}),
-  health:
-    row.health_kind !== null && row.health_title !== null
-      ? { kind: row.health_kind as HealthKind, title: row.health_title, nextDueOn: row.health_next_due_on, withdrawalUntil: row.health_withdrawal_until }
-      : null,
+  health: healthIn(row),
   notes: row.notes,
   animals: { total: row.animals_total, done: row.animals_done },
   refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.farm_tasks, row), removal: row.deleted_at !== null } : null,
+  ...(acceptedOf(row) ? { accepted: acceptedOf(row) } : {}),
 });
 
 // The tasks of the farm, the soonest first: those still to do and those done.
@@ -226,21 +253,8 @@ export type Reminder =
       day: string;
     };
 
-type DueRow = {
-  id: string;
-  sheep_id: string;
-  tag_number: string;
-  name: string | null;
-  kind: string;
-  title: string;
-  recorded_on: string;
-  next_due_on: string | null;
-  withdrawal_until: string | null;
-  notes: string | null;
-  plan_review: string | null;
-  local_state: string;
-  deleted_at: string | null;
-};
+type DueRow = HealthRow & { tag_number: string; name: string | null };
+const comesAgain: readonly HealthKind[] = ["vaccination", "deworming"];
 
 // The vaccines and the dewormings due, grouped: one reminder per vaccine or
 // product and day, with the living animals it is due for. Only the latest
@@ -248,37 +262,23 @@ type DueRow = {
 // still to be checked ends no reminder (see latestOfEachCare).
 async function readHealthReminders(database: LocalDatabase, farmId: string): Promise<Reminder[]> {
   const rows = await database.all<DueRow>(
-    `select h.id, h.sheep_id, s.tag_number, s.name, h.kind, h.title, h.recorded_on, h.next_due_on, h.withdrawal_until, h.notes, h.plan_review, h.local_state, h.deleted_at
+    `select ${healthColumnsOf("h")}, s.tag_number, s.name
      from sheep_health_records h join sheep s on s.id = h.sheep_id
-     where h.farm_id = ? and h.deleted_at is null and s.deleted_at is null and s.status = 'alive'
-       and h.kind in ('vaccination', 'deworming')
-       and case when json_valid(h.local_error) then json_extract(h.local_error,'$.code') is not 'otherDose' else 1 end
-       and s.id in (select sheep_id from sheep_health_records where farm_id = ? and deleted_at is null and next_due_on is not null)
+     where h.farm_id = ? and ${countingRows("h")} and s.deleted_at is null and s.status = 'alive'
+       and s.id in (select sheep_id from sheep_health_records where farm_id = ? and (local_state = 'refused' or (deleted_at is null and next_due_on is not null)))
      order by s.tag_number,h.recorded_on desc,h.created_at desc,h.id desc`,
     [farmId, farmId],
   );
   const bySheep = new Map<string, { tag: string; name: string | null; records: HealthRecord[] }>();
   for (const row of rows) {
     const animal = bySheep.get(row.sheep_id) ?? { tag: row.tag_number, name: row.name, records: [] };
-    const review = reviewIn(row.plan_review);
-    animal.records.push({
-      ...(review ? { review } : {}),
-      id: row.id,
-      sheepId: row.sheep_id,
-      kind: row.kind as HealthKind,
-      title: row.title,
-      day: row.recorded_on,
-      nextDueOn: row.next_due_on,
-      withdrawalUntil: row.withdrawal_until,
-      notes: row.notes,
-      refused: null,
-    });
+    animal.records.push(recordOf(row));
     bySheep.set(row.sheep_id, animal);
   }
   const groups = new Map<string, Extract<Reminder, { source: "health" }>>();
   for (const [sheepId, animal] of bySheep) {
     for (const record of latestOfEachCare(animal.records)) {
-      if (record.nextDueOn === null) {
+      if (record.nextDueOn === null || !comesAgain.includes(record.kind)) {
         continue;
       }
       const key = `${careKey(record)}\n${record.nextDueOn}`;
@@ -403,7 +403,8 @@ export const countToDo = (board: Board) => board.late.length + board.today.lengt
 
 // notHere         the phone's database is no longer this person's, they are no
 //                 longer in this farm, or the phone has no such task or animal
-export type TaskResult = { ok: true } | { ok: false; error: "notHere" };
+// changed  the task is no longer what the form was opened with
+export type TaskResult = { ok: true } | { ok: false; error: "notHere" | "changed" };
 
 export type TaskValues = {
   title: string;
@@ -514,13 +515,33 @@ export async function createTask(database: LocalDatabase, task: NewTask): Promis
   });
 }
 
-// Corrects a task that was entered. Its animals stay as they are.
-export async function correctTask(database: LocalDatabase, farmId: string, taskId: string, values: TaskValues): Promise<TaskResult> {
+// What a person has in view of a task when they open it, the farm's version of it included.
+const inViewOf = ({ title, kind, species, dueOn, health, notes, accepted }: Task) =>
+  JSON.stringify([title, kind, species, dueOn, health, notes, accepted ?? null]);
+
+// Corrects a task that was entered. Its animals stay as they are. `opened` is
+// the task as the form showed it: a version that came since is not written over.
+export async function correctTask(
+  database: LocalDatabase,
+  farmId: string,
+  taskId: string,
+  { opened, ...values }: TaskValues & { opened?: Task },
+): Promise<TaskResult> {
   checkedTask(values);
-  if ((await database.first("select 1 as found from farm_tasks where id = ? and farm_id = ? and deleted_at is null", [taskId, farmId])) === null) {
-    return { ok: false, error: "notHere" };
-  }
-  return (await changeRow(database, "farm_tasks", { id: taskId }, columnsOf(values))) ? { ok: true } : { ok: false, error: "notHere" };
+  return database.inOneTransaction(async (transaction): Promise<TaskResult> => {
+    const found = await transaction.first<TaskRow>(`${taskSelect} where t.id = ? and t.farm_id = ? and t.deleted_at is null`, [taskId, farmId]);
+    if (!found) {
+      return { ok: false, error: "notHere" };
+    }
+    if (opened && inViewOf(opened) !== inViewOf(taskOf(found))) {
+      return { ok: false, error: "changed" };
+    }
+    if (!(await changeRowIn(transaction, "farm_tasks", { id: taskId }, columnsOf(values)))) {
+      return { ok: false, error: "notHere" };
+    }
+    await tryAgainIn(transaction, "farm_tasks", { id: taskId });
+    return { ok: true };
+  });
 }
 
 // Removes a task that was entered by mistake, or is no longer wanted. The
@@ -622,14 +643,44 @@ export async function tickAnimals(database: LocalDatabase, tick: Tick): Promise<
         });
       }
       await changeRowIn(transaction, "farm_task_animals", { id: rowId }, { done_at: at, health_record_id: healthRecordId });
+      // An undo that waits under this tick keeps the care it was for.
+      const removed = await removedCareOf(transaction, rowId);
+      const observed = {
+        ...(healthRecordId ? { due: task.health_next_due_on, until: task.health_withdrawal_until } : {}),
+        ...(removed ? { removed } : {}),
+      };
       await transaction.run(
         `insert into task_checks(item_id,farm_id,health_id,observed_plan) values(?,?,?,?)
         on conflict(item_id) do update set health_id=excluded.health_id,observed_plan=excluded.observed_plan`,
-        [rowId, tick.farmId, healthRecordId, healthRecordId ? JSON.stringify({ due: task.health_next_due_on, until: task.health_withdrawal_until }) : null],
+        [rowId, tick.farmId, healthRecordId, Object.keys(observed).length > 0 ? JSON.stringify(observed) : null],
       );
     }
     return { ok: true };
   });
+}
+
+async function removedCareOf(transaction: DatabaseCalls, rowId: string): Promise<RemovedCare | undefined> {
+  const check = await transaction.first<{ observed_plan: string | null }>("select observed_plan from task_checks where item_id = ?", [rowId]);
+  return check?.observed_plan ? (JSON.parse(check.observed_plan) as { removed?: RemovedCare }).removed : undefined;
+}
+
+// The care of an event as the farm last gave it to this phone: what a person
+// who undoes its tick has seen. Null for an event the farm never had.
+async function careOnTheFarm(transaction: DatabaseCalls, recordId: string): Promise<RemovedCare | null> {
+  const row = await transaction.first<HealthRow>(`select ${healthColumnsOf("h")} from sheep_health_records h where h.id = ?`, [recordId]);
+  if (!row || row.updated_at === null) {
+    return null;
+  }
+  const farms = { ...row, ...readChanges(row.local_changes, syncedTables.sheep_health_records) } as HealthRow;
+  const review = farms.plan_review === null ? null : (JSON.parse(farms.plan_review) as { id?: string }).id;
+  return {
+    kind: farms.kind,
+    title: farms.title,
+    day: farms.recorded_on,
+    due: farms.next_due_on,
+    until: farms.withdrawal_until,
+    review: review ?? null,
+  };
 }
 
 // Unticks an animal of a task: the row loses its moment, the health event the
@@ -647,6 +698,8 @@ export async function untickAnimal(database: LocalDatabase, farmId: string, rowI
     if (row.done_at === null) {
       return { ok: true };
     }
+    const removed =
+      (await removedCareOf(transaction, rowId)) ?? (row.health_record_id === null ? null : await careOnTheFarm(transaction, row.health_record_id));
     if (row.health_record_id !== null) {
       await changeRowIn(transaction, "sheep_health_records", { id: row.health_record_id }, { deleted_at: at });
     }
@@ -657,9 +710,9 @@ export async function untickAnimal(database: LocalDatabase, farmId: string, rowI
       await transaction.run("delete from task_checks where item_id=?", [rowId]);
     } else {
       await transaction.run(
-        `insert into task_checks(item_id,farm_id,removed_id) values(?,?,?)
-        on conflict(item_id) do update set health_id=null,removed_id=coalesce(task_checks.removed_id,excluded.removed_id)`,
-        [rowId, farmId, row.health_record_id],
+        `insert into task_checks(item_id,farm_id,removed_id,observed_plan) values(?,?,?,?)
+        on conflict(item_id) do update set health_id=null,removed_id=coalesce(task_checks.removed_id,excluded.removed_id),observed_plan=excluded.observed_plan`,
+        [rowId, farmId, row.health_record_id, removed ? JSON.stringify({ removed }) : null],
       );
     }
     return { ok: true };

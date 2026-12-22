@@ -10,9 +10,10 @@ import type { LocalDatabase } from "@/lib/db/local-database";
 import { dayFromParts, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
 import { answerIn, answerText } from "../../lib/sync/care-answers.ts";
-import { addRow, changeRowIn, dropChanges } from "../../lib/sync/local-changes.ts";
-import { has, isMadeHere } from "../../lib/sync/rows.ts";
+import { addRow, changeRowIn, dropChanges, tryAgainIn } from "../../lib/sync/local-changes.ts";
+import { has, isMadeHere, readChanges } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
+import { releaseCare } from "../../lib/sync/task-checks.ts";
 
 // The tables the health of an animal depends on: read them again when one changes.
 export const healthTables = ["sheep", "sheep_health_records", "farm_tasks", "farm_task_animals"] as const;
@@ -77,9 +78,14 @@ export type HealthRecord = {
   notes: string | null;
   // Set when the server refused what this phone said of this event.
   refused: RefusedHealth | null;
+  // What the farm has of an event whose correction or removal was refused:
+  // someone else's version, for the person who chooses.
+  accepted?: AcceptedCare | "removed";
 };
 
-type HealthRow = {
+export type AcceptedCare = Pick<HealthRecord, "kind" | "title" | "day" | "nextDueOn" | "withdrawalUntil" | "review">;
+
+export type HealthRow = {
   checklist_id?: string | null;
   plan_review: string | null;
   id: string;
@@ -93,11 +99,22 @@ type HealthRow = {
   updated_at: string | null;
   deleted_at: string | null;
   local_state: string;
+  local_changes: string | null;
   other_dose: number;
 };
 
-const healthColumns =
-  "id, sheep_id, kind, title, recorded_on, next_due_on, withdrawal_until, plan_review, notes, updated_at, deleted_at, local_state, case when json_valid(local_error) then json_extract(local_error,'$.code')='otherDose' else 0 end as other_dose";
+// What a reading asks of the events, under the name it gives their table.
+export const healthColumnsOf = (name: string) =>
+  [
+    ...["id", "sheep_id", "kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "plan_review", "notes"],
+    ...["updated_at", "deleted_at", "local_state", "local_changes"],
+  ]
+    .map((column) => `${name}.${column}`)
+    .join(", ") + `, case when json_valid(${name}.local_error) then json_extract(${name}.local_error,'$.code')='otherDose' else 0 end as other_dose`;
+const healthColumns = healthColumnsOf("sheep_health_records");
+// The events that say something of an animal: those it has, and those the
+// farm keeps although this phone removed them (see standingCare).
+export const countingRows = (name: string) => `(${name}.deleted_at is null or (${name}.local_state = 'refused' and ${name}.updated_at is not null))`;
 
 // The question the server asks about an event, with the id it gave it. None
 // while this phone's answer waits for the server: the person has answered.
@@ -130,9 +147,6 @@ function questionIn(text: string | null): { id: string | null; review: PlanRevie
     },
   };
 }
-
-// What a stored question says, for a reading that only needs its sides.
-export const reviewIn = (text: string | null): PlanReview | undefined => questionIn(text)?.review;
 
 // What kind of question an event carries, which decides the words around it.
 //   plan     the event says what was reported, and the task plans something
@@ -172,8 +186,33 @@ const sameQuestion = (first: PlanReview, second: PlanReview) => {
   return parts(first) === parts(second);
 };
 
-const recordOf = (row: HealthRow): HealthRecord => {
+// The farm's version of an event, kept beside what this phone said of it.
+function acceptedOf(row: HealthRow): AcceptedCare | "removed" | undefined {
+  if (row.local_state !== "refused" || row.updated_at === null) {
+    return undefined;
+  }
+  const before = readChanges(row.local_changes, syncedTables.sheep_health_records);
+  if (Object.keys(before).length === 0) {
+    return undefined;
+  }
+  const said = <Column extends keyof HealthRow>(column: Column) => (has(before, column) ? before[column] : row[column]) as HealthRow[Column];
+  if (said("deleted_at") !== null) {
+    return "removed";
+  }
+  const review = questionIn(said("plan_review"))?.review;
+  return {
+    kind: said("kind") as HealthKind,
+    title: said("title"),
+    day: said("recorded_on"),
+    nextDueOn: said("next_due_on"),
+    withdrawalUntil: said("withdrawal_until"),
+    ...(review ? { review } : {}),
+  };
+}
+
+export const recordOf = (row: HealthRow): HealthRecord => {
   const review = questionIn(row.plan_review)?.review;
+  const accepted = acceptedOf(row);
   return {
     ...(row.checklist_id ? { checklistId: row.checklist_id } : {}),
     ...(review ? { review } : {}),
@@ -189,6 +228,7 @@ const recordOf = (row: HealthRow): HealthRecord => {
       row.local_state === "refused"
         ? { isNew: isMadeHere(syncedTables.sheep_health_records, row), removal: row.deleted_at !== null, ...(row.other_dose ? { otherDose: true } : {}) }
         : null,
+    ...(accepted ? { accepted } : {}),
   };
 };
 
@@ -224,8 +264,35 @@ export async function readHealthEntry(database: LocalDatabase, farmId: string, r
 
 // --- What the events say of the animal ---------------------------------------------------------
 
-// The events that count: not those the server refused as removed, which are shown to be dealt with.
-const standing = (records: readonly HealthRecord[]) => records.filter((record) => !record.refused?.removal && !record.refused?.otherDose);
+type StandingCare = HealthRecord & { farmRemoved?: true };
+
+// The events as they count for the animal, whatever waits for a decision.
+//
+// While this phone's version of an event is refused, the farm's version is
+// what the other phones go by: its care and its reminder count here too. The
+// animal is held back until the later day of the two, as nobody has decided
+// that the earlier one is right. An event the farm removed while this phone
+// corrected it still holds the animal back, and settles no reminder.
+export function standingCare(records: readonly HealthRecord[]): StandingCare[] {
+  const standing: StandingCare[] = [];
+  for (const record of records) {
+    if (record.refused?.otherDose) {
+      continue;
+    }
+    const { accepted } = record;
+    if (accepted === "removed") {
+      standing.push({ ...record, farmRemoved: true });
+    } else if (accepted) {
+      const { review: _own, ...rest } = record;
+      const own = record.refused?.removal ? null : record.withdrawalUntil;
+      const theirs = accepted.withdrawalUntil;
+      standing.push({ ...rest, ...accepted, withdrawalUntil: own !== null && (theirs === null || own > theirs) ? own : theirs });
+    } else if (!record.refused?.removal) {
+      standing.push(record);
+    }
+  }
+  return standing;
+}
 
 export type Withdrawal = {
   // Until when the animal must not be sold.
@@ -239,7 +306,7 @@ export type Withdrawal = {
 // with the treatment it comes from. Null when it may be sold.
 export function withdrawalOf(records: readonly HealthRecord[], today: string): Withdrawal | null {
   let found: Withdrawal | null = null;
-  for (const record of standing(records)) {
+  for (const record of standingCare(records)) {
     // Days written this way compare as texts.
     if (record.withdrawalUntil !== null && record.withdrawalUntil >= today && (found === null || record.withdrawalUntil > found.until)) {
       found = { until: record.withdrawalUntil, day: record.day, title: record.title };
@@ -266,13 +333,13 @@ export const careToCheck = (record: Pick<HealthRecord, "review">) => record.revi
 export function latestOfEachCare(records: readonly HealthRecord[]): HealthRecord[] {
   const settled = new Set<string>();
   const latest: HealthRecord[] = [];
-  for (const record of [...standing(records)].sort((first, second) => second.day.localeCompare(first.day))) {
+  for (const record of standingCare(records).sort((first, second) => second.day.localeCompare(first.day))) {
     const key = careKey(record);
     if (settled.has(key)) {
       continue;
     }
     latest.push(record);
-    if (!careToCheck(record)) {
+    if (!careToCheck(record) && !record.farmRemoved) {
       settled.add(key);
     }
   }
@@ -302,7 +369,8 @@ const dueOf = (record: HealthRecord, today: string): Due | null => {
 // says so and plans a next one. Null for the others: an older event of a
 // vaccine given again since has nothing due any more.
 export function dueStatusOf(record: HealthRecord, records: readonly HealthRecord[], today: string): Due | null {
-  return latestOfEachCare(records).some((candidate) => candidate.id === record.id) ? dueOf(record, today) : null;
+  const latest = latestOfEachCare(records).find((candidate) => candidate.id === record.id);
+  return latest ? dueOf(latest, today) : null;
 }
 
 // The next thing due for the animal: the soonest next due day among the
@@ -334,7 +402,7 @@ export function healthFlagOf(records: readonly HealthRecord[], today: string): H
   if (withdrawal) {
     return { kind: "withdrawal", until: withdrawal.until };
   }
-  if (standing(records).some(disputedWithdrawal)) return { kind: "review" };
+  if (standingCare(records).some(disputedWithdrawal)) return { kind: "review" };
   const due = nextDueOf(records, today);
   return due && due.status !== "upToDate" ? { kind: "due", care: due.record.kind, day: due.day, daysLeft: due.daysLeft } : null;
 }
@@ -345,7 +413,7 @@ export function healthFlagOf(records: readonly HealthRecord[], today: string): H
 export async function readHealthFlags(database: LocalDatabase, farmId: string, today: string): Promise<Record<string, HealthFlag>> {
   const rows = await database.all<HealthRow>(
     `select ${healthColumns} from sheep_health_records
-     where farm_id = ? and deleted_at is null
+     where farm_id = ? and ${countingRows("sheep_health_records")}
      order by sheep_id, recorded_on desc, created_at desc, id desc`,
     [farmId],
   );
@@ -383,10 +451,14 @@ export function groupHealth(records: readonly HealthRecord[]): Record<HealthGrou
 // dayBeforeBirth  the day of the event is before the birth of the animal
 // notHere         the phone's database is no longer this person's, they are no
 //                 longer in this farm, or the phone has no such animal or event
-export type HealthResult = { ok: true } | { ok: false; error: "dayBeforeBirth" | "notHere" | "checklist" | "review" };
+// changed         the event is no longer what the form was opened with
+export type HealthResult = { ok: true } | { ok: false; error: "dayBeforeBirth" | "notHere" | "checklist" | "review" | "changed" };
 
 export type HealthEntry = {
   confirmReview?: PlanReview;
+  // The event as the form showed it when it was opened. The form writes all it
+  // holds: a sync that brought another version meanwhile is not written over.
+  opened?: HealthRecord;
   kind: HealthKind;
   title: string;
   // In the server's words ("2026-12-14"), see dayFromParts.
@@ -479,14 +551,18 @@ export async function recordHealth(database: LocalDatabase, event: NewHealth): P
   });
 }
 
+// What a person has in view of an event when they open it, the farm's version of it included.
+const inViewOf = ({ kind, title, day, nextDueOn, withdrawalUntil, notes, accepted }: HealthRecord) =>
+  JSON.stringify([kind, title, day, nextDueOn, withdrawalUntil, notes, accepted ?? null]);
+
 // Corrects an event that was recorded. One the server refused gets another
 // try with its new values.
 export async function correctHealth(database: LocalDatabase, farmId: string, recordId: string, entry: HealthEntry): Promise<HealthResult> {
   checked(entry);
 
   return database.inOneTransaction(async (transaction): Promise<HealthResult> => {
-    const found = await transaction.first<{ birth_date: string | null; plan_review: string | null }>(
-      `select s.birth_date,h.plan_review from sheep_health_records h join sheep s on s.id = h.sheep_id
+    const found = await transaction.first<HealthRow & { birth_date: string | null }>(
+      `select ${healthColumnsOf("h")}, s.birth_date from sheep_health_records h join sheep s on s.id = h.sheep_id
        where h.id = ? and h.farm_id = ? and h.deleted_at is null
          and case when json_valid(h.local_error) then json_extract(h.local_error,'$.code') is not 'otherDose' else 1 end`,
       [recordId, farmId],
@@ -503,6 +579,9 @@ export async function correctHealth(database: LocalDatabase, farmId: string, rec
     if (question || entry.confirmReview) {
       if (!question?.id || !entry.confirmReview || !sameQuestion(question.review, entry.confirmReview)) return { ok: false, error: "review" };
     }
+    if (entry.opened && inViewOf(entry.opened) !== inViewOf(recordOf(found))) {
+      return { ok: false, error: "changed" };
+    }
     // The answer is the question this person saw and the whole care they
     // confirm, as one value: what was given, its day and its two dates. Two
     // answers are never merged part by part, and one sent twice is written
@@ -512,7 +591,17 @@ export async function correctHealth(database: LocalDatabase, farmId: string, rec
     const asked = question?.id ?? answerIn(found.plan_review)?.answer;
     const care = { kind: values.kind, title: values.title, day: values.recorded_on, due: values.next_due_on, until: values.withdrawal_until };
     const answered = asked ? { ...values, plan_review: answerText(asked, care) } : values;
-    return (await changeRowIn(transaction, "sheep_health_records", { id: recordId }, answered)) ? { ok: true } : { ok: false, error: "notHere" };
+    // The event of a tick the server would not take goes by itself from here on.
+    if (found.updated_at === null) {
+      await releaseCare(transaction, farmId, { health: recordId });
+    }
+    if (!(await changeRowIn(transaction, "sheep_health_records", { id: recordId }, answered))) {
+      return { ok: false, error: "notHere" };
+    }
+    if (!(await transaction.first("select 1 from task_checks where health_id = ?", [recordId]))) {
+      await tryAgainIn(transaction, "sheep_health_records", { id: recordId });
+    }
+    return { ok: true };
   });
 }
 

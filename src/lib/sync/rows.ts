@@ -8,19 +8,52 @@ import { answerIn, careColumns } from "./care-answers.ts";
 import { serverTimeInMilliseconds } from "./server-time.ts";
 import type { SyncedTable } from "./tables.ts";
 
-// A row with the columns of the server.
+// What was given to an animal, its day, its two dates and any question about
+// them are one care: a correction of one part was made with the others in
+// view, and so was a removal. What a task plans is one care in the same way.
+const healthCare: readonly string[] = [...careColumns, "deleted_at"];
+const plannedCare: readonly string[] = ["health_kind", "health_title", "health_next_due_on", "health_withdrawal_until", "deleted_at"];
+
+// The columns that hold only together with these ones. Two people who each
+// changed some of them made two decisions: a person chooses between them, no
+// merge does. A note on an event says nothing of its care, but needs the event.
+export function decidedWith(table: string, fields: readonly string[]): readonly string[] {
+  if (table === "sheep_health_records") {
+    return fields.some((field) => healthCare.includes(field)) ? healthCare : fields.length > 0 ? ["deleted_at"] : [];
+  }
+  return table === "farm_tasks" && fields.some((field) => plannedCare.includes(field)) ? plannedCare : [];
+}
+
+// Rows that two people can remove by the same decision, each at a moment of their own.
+const removedAlike = ["sheep_weight_records", "sheep_health_records", "sheep_matings", "feed_items", "feed_movements", "farm_tasks"];
+export const bothRemoved = (table: string, mine: ServerRow, theirs: ServerRow) =>
+  removedAlike.includes(table) && mine.deleted_at !== null && theirs.deleted_at !== null;
+
+// The same value, or the same moment written by the phone and by the server.
+export const sameValue = (column: string, first: SqlValue | undefined, second: SqlValue | undefined) =>
+  first === second || (column.endsWith("_at") && typeof first === "string" && typeof second === "string" && Date.parse(first) === Date.parse(second));
+
+// True when these own changes of a care are what the server's row says
+// already: someone else decided the same, and there is nothing left to ask.
+export const decidedAlike = (table: string, own: readonly string[], mine: ServerRow, theirs: ServerRow) =>
+  decidedWith(table, own).length > 0 &&
+  (mine.deleted_at === null) === (theirs.deleted_at === null) &&
+  own.every((column) => sameValue(column, mine[column], theirs[column]));
+
 // The outcome and both dates are one decision, never independent patches.
 export function coupledColumns(table: string, fields: string[]) {
   if (table === "sheep_prices" && (fields.includes("sale_id") || fields.includes("sale_price"))) {
     return [...new Set([...fields, "sale_price", "sale_id"])];
   }
-  // The answer to a question about a care is the question and the whole care.
-  if (table === "sheep_health_records" && fields.includes("plan_review")) {
-    return [...new Set([...fields, ...careColumns])];
+  const together = decidedWith(table, fields);
+  if (together.length > 0) {
+    return [...new Set([...fields, ...together])];
   }
   const exit = ["status", "sale_date", "death_date", "sale_id"];
   return table === "sheep" && fields.some((field) => exit.includes(field)) ? [...new Set([...fields, ...exit])] : fields;
 }
+
+// A row with the columns of the server.
 export type ServerRow = Record<string, SqlValue>;
 
 // The columns of a row that the phone has changed, each with the value the
@@ -150,6 +183,12 @@ async function careInFlight(tx: DatabaseCalls, row: ServerRow) {
 // time: the last thing the user did is what counts, also when it was to put a
 // value back.
 //
+// A care is the exception (see decidedWith): when the server's row brings
+// another care than the one the person had in view, what the phone says of it
+// is kept whole and refused, whichever way the server's row came. Someone sees
+// both before either takes the other's place. "conflict" is the row the server
+// had when it was found to disagree with a request that this phone sent.
+//
 // A row this phone made (see isMadeHere) has no list of changes: the server
 // had nothing. When the server's row meets it, as the answer to its sending
 // or in a reading (the row got there in a request whose answer was lost),
@@ -160,7 +199,7 @@ export async function takeServerRow(
   table: SyncedTable,
   serverRow: ServerRow,
   sent?: { values: Record<string, SqlValue>; revision: number },
-  source: "pull" | "collision" | "reply" | "saleChanged" = "pull",
+  source: "pull" | "collision" | "reply" | "conflict" | "saleChanged" = "pull",
 ): Promise<boolean> {
   const key = keyOf(table, serverRow);
   const phoneRow = await transaction.first<PhoneRow>(
@@ -219,14 +258,53 @@ export async function takeServerRow(
   // Do not silently refresh the timestamp under a competing proposal: the
   // next push would then match, although the user never saw this decision.
   const beforeFirstSend = source === "pull" && !flight && !sent && !first && phoneRow.local_state === "pending";
-  const protectProposal = beforeFirstSend && ["sheep", "sheep_weight_records", "sheep_prices", "feed_purchase_costs"].includes(tableName);
+  // The same goes for one typed while a request was being refused. The event
+  // of a tick waits for the server's ruling on the tick, and a task's day of
+  // completion follows its animals (see push.ts).
+  const ticked =
+    tableName === "sheep_health_records" &&
+    source === "pull" &&
+    !!(await transaction.first("select 1 from task_checks where health_id=? or removed_id=?", [...key, ...key]));
+  const protectProposal = (beforeFirstSend || source === "conflict") && !ticked && !["farms", "farm_members", "farm_task_animals"].includes(tableName);
+  // What this phone says of a care, beside what the server's row was when the
+  // person said it: the row they had in view, or the one this phone sent.
+  const known = sent?.values ?? (first ? flight?.values : undefined);
+  const own = answering
+    ? []
+    : !first
+      ? Object.keys(before)
+      : known
+        ? table.changeable.filter((column) => has(known, column) && phoneRow[column] !== known[column])
+        : [];
+  const decision = decidedWith(tableName, own);
+  const alike = decidedAlike(tableName, own, phoneRow, serverRow) || bothRemoved(tableName, phoneRow, serverRow);
+  const inView = (column: string): SqlValue => {
+    if (known && has(known, column)) return known[column];
+    return first ? null : has(before, column) ? before[column] : phoneRow[column];
+  };
+  const moved = decision.some((column) => !sameValue(column, serverRow[column], inView(column)));
+  // After a request without an answer, the server's row may also be what was sent then.
+  const arrived =
+    !first && !!flight && decision.every((column) => sameValue(column, serverRow[column], has(flight.values, column) ? flight.values[column] : inView(column)));
+  const competing =
+    moved &&
+    !arrived &&
+    (protectProposal || !!uncertain || !!known) &&
+    decision.some((column) => column !== "plan_review" && !sameValue(column, serverRow[column], phoneRow[column]));
   let overwritten = !!(beforeFirstSend && tableName === "farm_members" && has(before, "deleted_at") && !serverRow.deleted_at);
-  if (!sent || phoneRow.local_revision !== sent.revision || answering) {
+  if (!alike && (!sent || phoneRow.local_revision !== sent.revision || answering)) {
+    if (competing) overwritten = true;
     const columns = first ? table.changeable : new Set(coupledColumns(tableName, [...Object.keys(before), ...Object.keys(sent?.values ?? {})]));
     for (const column of columns) {
       if (phoneRow[column] === serverRow[column]) continue;
       if (answering && careColumns.includes(column)) {
         if (!ruled) stillChanged[column] = serverRow[column];
+        continue;
+      }
+      // The question is the server's to ask: the phone always shows the one that stands.
+      if (column === "plan_review") continue;
+      if (competing && decision.includes(column)) {
+        stillChanged[column] = serverRow[column];
         continue;
       }
       // The checklist transaction can lengthen the withdrawal period and
@@ -235,7 +313,8 @@ export async function takeServerRow(
       const recorded = sent?.values ?? provisional;
       if (recorded && tableName === "sheep_health_records" && has(recorded, column) && phoneRow[column] === recorded[column]) continue;
       if (newMembership && column === "deleted_at" && phoneRow[column] === flight.values[column]) continue;
-      if (protectProposal && (!has(before, column) || before[column] !== serverRow[column])) overwritten = true;
+      const follows = tableName === "farm_tasks" && column === "completed_at";
+      if (protectProposal && !follows && (!has(before, column) || before[column] !== serverRow[column])) overwritten = true;
       if (
         uncertain &&
         has(flight.values, column) &&
@@ -298,7 +377,7 @@ export async function takeServerRow(
         (serverRow[column] !== null || (source !== "collision" && flight && serverRow.created_at !== serverRow.updated_at)) &&
         serverRow[column] !== flight?.values[column],
     );
-  const refused = waits && !sent && (phoneRow.local_state === "refused" || amountConflict || overwritten || replaced);
+  const refused = waits && (overwritten || (!sent && (phoneRow.local_state === "refused" || amountConflict || replaced)));
   const others = table.columns.filter((column) => !table.key.includes(column));
 
   await transaction.run(
@@ -307,13 +386,13 @@ export async function takeServerRow(
     [
       ...others.map((column) => (has(stillChanged, column) ? phoneRow[column] : serverRow[column])),
       !waits ? "synced" : refused ? "refused" : "pending",
-      replaced
-        ? JSON.stringify({ code: "saleChanged", message: "Sale changed." })
-        : amountConflict || overwritten
-          ? JSON.stringify({ code: "conflict", message: "Another device changed this value." })
-          : refused
-            ? phoneRow.local_error
-            : null,
+      !refused
+        ? null
+        : replaced
+          ? JSON.stringify({ code: "saleChanged", message: "Sale changed." })
+          : amountConflict || overwritten
+            ? JSON.stringify({ code: "conflict", message: "Another device changed this value." })
+            : phoneRow.local_error,
       waits ? JSON.stringify(stillChanged) : null,
       ...key,
     ],

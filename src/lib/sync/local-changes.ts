@@ -146,6 +146,21 @@ export async function changeRowIn(
   return true;
 }
 
+// Gives a row the server refused another try as it stands. Someone who opens
+// it with the farm's version in view and saves it unchanged has decided:
+// changeRow finds nothing to write there, and it must not wait for ever.
+export async function tryAgainIn(transaction: DatabaseCalls, tableName: SyncedTableName, key: Record<string, string>): Promise<void> {
+  const table: SyncedTable = syncedTables[tableName];
+  const again = await transaction.run(
+    `update ${tableName} set local_state = 'pending', local_error = null, local_revision = local_revision + 1
+     where ${whereKey(table)} and local_state = 'refused' and (updated_at is null or local_changes is not null)`,
+    keyOf(table, key),
+  );
+  if (again > 0) {
+    transaction.changed([tableName]);
+  }
+}
+
 // Takes back every change of a row that the server has not accepted: the row
 // is again as the server last gave it. For a change the server has refused and
 // that the user gives up. A row this phone made and the server never took was
