@@ -1,6 +1,6 @@
 # Farm Management — offline data integrity review
 
-**Local changes only.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `e48aa3b`. Do not release this client against the old database. It requires migrations 0012–0019 and SQLite v13. No remote data was inspected, reset or repaired. No hosted schema, function, job, notification, user account, release or Git remote was changed. There are no new packages or native modules.
+**Local changes only.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`. Do not release this client against the old database. It requires migrations 0012–0019 and SQLite v13. No remote data was inspected, reset or repaired. No hosted schema, function, job, notification, user account, release or Git remote was changed. There are no new packages or native modules.
 
 ## Results through `37e80d1`
 
@@ -39,7 +39,7 @@ An audit of `c93a85c` reproduced five more faults on separate SQLite phones with
 | Check                                          |      At `c93a85c` |                                                   After the follow-up |
 | ---------------------------------------------- | ----------------: | --------------------------------------------------------------------: |
 | Database (`npm.cmd run test:db`)               |        648 passed |                                                            664 passed |
-| Application (`npm.cmd run test:local`)         |        581 passed |                                       627 passed, 0 failed, 0 skipped |
+| Application (`npm.cmd run test:local`)         |        581 passed |                                       632 passed, 0 failed, 0 skipped |
 | TypeScript, `npm.cmd run lint`, Prettier       |            Passed |                                                                Passed |
 | ESLint on `src` and `supabase`, tests included |        0 warnings |                                                            0 warnings |
 | Local Expo exports                             | Android, iOS, web |                                                     Android, iOS, web |
@@ -78,13 +78,19 @@ The first 38 two-phone cases were written before any change. 25 failed against `
 - **Reproduction.** A health or task form is open while a sync brings another person's correction. Saving the form sent what it had been opened with.
 - **Change and evidence.** The form says that the entry changed while it was open and saves nothing. Opened again, it shows the current version.
 
+### 17. One refused tick was announced as two changes
+
+- **Reproduction.** An animal was ticked offline and sold on another phone meanwhile. Home said "2 changes were refused" for one care. A tick waiting to be sent, and an undone one, counted twice as well, also in the question at sign-out.
+- **Cause.** The phone counted rows. A tick is the checklist's row and the event it writes or removes.
+- **Change and evidence.** The two count as one while both wait, or both are refused. An event whose checklist row is sent, or is in another state, still counts by itself, so the count cannot reach zero while work is unsent. Entries made on the health card by hand count separately. Five cases failed before the change and cover both states, two animals, an undo and a new tick, a restart, and every combination of the two rows. The sign-out question uses the same count. No migration and no new SQLite step.
+
 ### What the browser checks covered
 
 The exported web app ran against all 19 migrations in memory while another member acted on the same server. For each role and language, 23 checks covered the open form, a refused correction, an event removed elsewhere, two plans of one task, and care ticked for an animal sold meanwhile. The server's rows were read after each choice. The screens were looked at in both languages, no button had its words cut, and the browser console showed no error.
 
 ### Limits
 
-- A tick and the event it creates are two refused rows, so Home says "2 changes were refused" for one care. One answer settles both.
+- An animal that leaves with a sale price is still two changes, the animal and its price. A refused sale can therefore say "2 changes were refused".
 - Removing an event by hand and removing its task on the same phone before a sync can end in a refusal of the first, because health rows are sent before tasks. It is shown with a way out and nothing is lost.
 - An earlier build does not name the care it undoes. The server takes its undo as before, so the protection of issue 13 needs the matching client.
 - These rules are decided under row locks that one in-memory connection cannot contend for. No physical phone was used.
@@ -567,3 +573,5 @@ Paths below are relative to the repository root and link to the reviewed version
 - `da55e7c` Take reports of care on a removed task and stop an undo of care someone corrected since
 - `b7289aa` Keep a care as one decision and never let a refused correction hide a withdrawal
 - `e48aa3b` Show this phone's version beside the farm's and let refused care stay on the health card
+- `25f1ee9` Record the care-decision evidence for both sync orders and the 0019 upgrade step
+- `20fe7fd` Count a tick and the event it writes as one change
