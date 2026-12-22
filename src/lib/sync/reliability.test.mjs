@@ -28,7 +28,7 @@ import { migrate } from "../db/migrate.ts";
 import { localSchema } from "../db/schema.ts";
 import { openNodeDatabase } from "../db/testing/node-sqlite.mjs";
 import * as conflicts from "./conflicts.ts";
-import { changeRow, countWaiting } from "./local-changes.ts";
+import { changeRow, checkBeforeSignOut, countWaiting } from "./local-changes.ts";
 import { syncAccount } from "./sync.ts";
 import {
   addSheep,
@@ -2969,4 +2969,104 @@ test("a task form open while the plan changes does not write the old plan back",
   assert.deepEqual(await correctTask(b.db, farm, task, { ...treatment(short, null), notes: "Gate 2", opened }), { ok: false, error: "changed" });
   await converge("farm_tasks");
   assert.equal((await rows("farm_tasks"))[0].health_withdrawal_until, long);
+});
+
+// A tick is two rows on the phone: the checklist's and the event it writes.
+// The person did one thing, and is told of one.
+const unsent = async () => assert.fail("nothing answers");
+const askedAtSignOut = (phone) => checkBeforeSignOut(phone.db, phone.user, unsent);
+
+test("a tick and the event it writes wait as one change, for each animal", async () => {
+  const { a, b, farm, ewe, items, rows, converge } = await fixture({ checklist: true });
+  assert.ok((await a.tick([items[0]])).ok);
+  assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 });
+  assert.equal(await askedAtSignOut(a), 1);
+  assert.ok((await a.tick([items[1]])).ok);
+  assert.deepEqual(await a.waiting(), { waiting: 2, refused: 0 });
+  // An event written on the health card by hand is a change of its own.
+  const byHand = {
+    farmId: farm,
+    sheepId: ewe,
+    userId: userA,
+    kind: "vaccination",
+    title: "PPR",
+    day,
+    nextDueOn: null,
+    withdrawalUntil: null,
+    notes: null,
+    id: uuid(),
+  };
+  assert.ok((await recordHealth(a.db, byHand)).ok);
+  assert.deepEqual(await a.waiting(), { waiting: 3, refused: 0 });
+  assert.equal(await askedAtSignOut(a), 3);
+  // The answer is lost: everything the phone cannot be sure of still counts.
+  await loseReply(a, "farm_task_animals");
+  assert.ok((await a.waiting()).waiting >= 1);
+  await converge(...care);
+  assert.equal((await rows("sheep_health_records")).length, 3);
+  assert.deepEqual(await b.waiting(), clear);
+});
+
+test("undoing a tick, and ticking again, wait as one change", async () => {
+  const { a, farm, items, rows, converge } = await fixture({ checklist: true });
+  await a.tick([items[0]]);
+  await converge(...care);
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 });
+  assert.ok((await a.tick([items[0]])).ok);
+  assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 }, "the event removed, the new one and the checklist's row");
+  assert.equal(await askedAtSignOut(a), 1);
+  await converge(...care);
+  assert.equal((await rows("sheep_health_records")).filter((row) => !row.deleted_at).length, 1);
+});
+
+for (const kind of ["sold", "dead"]) {
+  test(`a refused tick is one refused change, animal ${kind}`, async () => {
+    const { a, b, farm, ewe, items } = await fixture({ checklist: true, onDisk: true });
+    assert.ok((await b.tick([items[0]])).ok);
+    assert.ok((await recordLeaving(a.db, farm, ewe, { kind, day })).ok);
+    await a.connect();
+    await b.connect();
+    assert.deepEqual(await b.waiting(), refusedOne);
+    assert.equal(await askedAtSignOut(b), 1);
+    const again = await b.restart();
+    await again.connect();
+    assert.deepEqual(await again.waiting(), refusedOne);
+    assert.ok(await keepReportedCare(again.db, farm, await reviewConflict(again.db, farm, false)));
+    assert.deepEqual(await again.waiting(), { waiting: 1, refused: 0 }, "the care that is kept");
+    await again.connect();
+    assert.deepEqual(await again.waiting(), clear);
+  });
+}
+
+// The event is left out only where the checklist's row stands for it. In any
+// other state it is work of its own, and no count may hide it.
+test("an event still counts when its checklist row does not wait with it", async () => {
+  const { a, farm, items, converge } = await fixture({ checklist: true });
+  await a.tick([items[0]]);
+  await converge(...care);
+  const id = (await a.entry()).list[0].healthRecordId;
+  assert.ok((await correctHealth(a.db, farm, id, { ...(await readHealthEntry(a.db, farm, id)), notes: "Batch 7" })).ok);
+  assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 }, "a note on an event whose tick the farm has");
+  assert.equal(await askedAtSignOut(a), 1);
+  await converge(...care);
+
+  assert.ok((await a.tick([items[1]])).ok);
+  const states = (item, event) =>
+    a.db.inOneTransaction(async (transaction) => {
+      await transaction.run("update farm_task_animals set local_state = ? where id = ?", [item, items[1]]);
+      await transaction.run("update sheep_health_records set local_state = ? where updated_at is null", [event]);
+    });
+  for (const [item, event, expected] of [
+    ["pending", "pending", { waiting: 1, refused: 0 }],
+    ["refused", "refused", refusedOne],
+    ["refused", "pending", { waiting: 1, refused: 1 }],
+    ["pending", "refused", { waiting: 1, refused: 1 }],
+    ["synced", "pending", { waiting: 1, refused: 0 }],
+    ["synced", "refused", refusedOne],
+    ["pending", "synced", { waiting: 1, refused: 0 }],
+  ]) {
+    await states(item, event);
+    assert.deepEqual(await a.waiting(), expected, `checklist ${item}, event ${event}`);
+  }
 });

@@ -204,13 +204,24 @@ export async function dropChangesIn(transaction: DatabaseCalls, tableName: Synce
 export const waitingTables: readonly string[] = [...pushedTables, "pending_photo_uploads"];
 
 export type Waiting = {
-  // Rows changed on this phone that the server has not received yet.
+  // Changes made on this phone that the server has not received yet.
   waiting: number;
-  // Rows whose change the server has refused: they wait for the user.
+  // Changes the server has refused: they wait for the user.
   refused: number;
 };
 
-// How many rows of this account have a change that is only on this phone.
+// A tick of an animal is two rows, the checklist's and the event it writes or
+// removes, but one thing the person did and one question if it is refused. The
+// checklist's row stands for both. The event is left out only while that row
+// is itself in the count, in the same state: otherwise it is work of its own
+// (a note on care the farm has) and the count must not fall to zero over it.
+const countedWithItsTick = `exists (
+  select 1 from task_checks c join farm_task_animals a on a.id = c.item_id and a.farm_id = c.farm_id
+  where (c.health_id = sheep_health_records.id or c.removed_id = sheep_health_records.id)
+    and c.farm_id = sheep_health_records.farm_id and a.local_state = sheep_health_records.local_state)`;
+
+// How many changes of this account are only on this phone: a row each, except
+// a tick and its event, which are one.
 export async function countWaiting(database: LocalDatabase, userId: string): Promise<Waiting> {
   return database.inOneTransaction(async (transaction) => {
     const counts: Waiting = { waiting: 0, refused: 0 };
@@ -220,7 +231,8 @@ export async function countWaiting(database: LocalDatabase, userId: string): Pro
     }
     for (const tableName of pushedTables) {
       const states = await transaction.all<{ local_state: string; rows: number }>(
-        `select local_state, count(*) as rows from ${tableName} where local_state <> 'synced' group by local_state`,
+        `select local_state, count(*) as rows from ${tableName} where local_state <> 'synced'
+         ${tableName === "sheep_health_records" ? `and not ${countedWithItsTick}` : ""} group by local_state`,
       );
       for (const state of states) {
         if (state.local_state === "refused") {
