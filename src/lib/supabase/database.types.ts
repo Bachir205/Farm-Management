@@ -497,7 +497,7 @@ export type Database = {
           photo_path?: string | null
           purchase_date?: string | null
           sale_date?: string | null
-          sale_id: string | null
+          sale_id?: string | null
           sex: Database["public"]["Enums"]["sheep_sex"]
           sire_id?: string | null
           status?: Database["public"]["Enums"]["sheep_status"]
