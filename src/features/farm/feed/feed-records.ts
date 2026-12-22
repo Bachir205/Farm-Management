@@ -97,6 +97,8 @@ export type FeedItem = {
   species: FeedSpecies | null;
   lowStockDays: number;
   notes: string | null;
+  // The day the farm stopped using it, in the server's words. Null while it is in use.
+  stoppedOn: string | null;
   // Set when the server refused what this phone said of this item.
   refused: RefusedFeed | null;
 };
@@ -155,8 +157,11 @@ export type FeedStock = {
 };
 
 export type FeedOverview = {
-  // The items of the farm by name, those the server refused first.
+  // The items the farm uses by name, those the server refused first.
   stocks: FeedStock[];
+  // Those it no longer uses, by name. They are not in stock and nobody is
+  // warned of them, but what was bought and given of them still counts.
+  stopped: FeedStock[];
   // The animals of the flock, which the cost of the feed is also given per head of.
   livingSheep: number;
 };
@@ -168,12 +173,13 @@ type ItemRow = {
   species: string | null;
   low_stock_days: number;
   notes: string | null;
+  stopped_on: string | null;
   updated_at: string | null;
   deleted_at: string | null;
   local_state: string;
 };
 
-const itemColumns = "id, name, unit, species, low_stock_days, notes, updated_at, deleted_at, local_state";
+const itemColumns = "id, name, unit, species, low_stock_days, notes, stopped_on, updated_at, deleted_at, local_state";
 
 const speciesOf = (species: string | null): FeedSpecies | null => (species === "sheep" || species === "poultry" ? species : null);
 
@@ -184,6 +190,7 @@ const feedItemOf = (row: ItemRow): FeedItem => ({
   species: speciesOf(row.species),
   lowStockDays: row.low_stock_days,
   notes: row.notes,
+  stoppedOn: row.stopped_on,
   refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.feed_items, row), removal: row.deleted_at !== null } : null,
 });
 
@@ -201,8 +208,9 @@ function monthAround(day: string): { first: string; next: string } {
 // The feed of the farm as the Feed screen shows it, on `today` (in the
 // server's words, see dayOf): every item that is not deleted, with its stock,
 // its daily usage and where that leaves it, what was given of it today, and
-// what its purchases of this month cost. An item the server refused is there
-// too, first, to be put right or given up.
+// what its purchases of this month cost. An item the farm no longer uses is
+// apart from the others. One the server refused is among them whatever it
+// says, first, to be put right or given up.
 export async function readFeedOverview(database: LocalDatabase, farmId: string, today: string): Promise<FeedOverview> {
   const windowStart = dayAfter(today, -(usageWindowDays - 1)) ?? today;
   const month = monthAround(today);
@@ -224,7 +232,7 @@ export async function readFeedOverview(database: LocalDatabase, farmId: string, 
      where i.farm_id = ? and (i.deleted_at is null or i.local_state = 'refused')`,
     [today, windowStart, today, today, month.first, month.next, farmId],
   );
-  const stocks = rows
+  const items = rows
     .map((row): FeedStock => {
       const item = feedItemOf(row);
       const stock = toHundredths(row.stock);
@@ -246,24 +254,29 @@ export async function readFeedOverview(database: LocalDatabase, farmId: string, 
   const flock = await database.first<{ living: number }>("select count(*) as living from sheep where farm_id = ? and deleted_at is null and status = 'alive'", [
     farmId,
   ]);
-  return { stocks, livingSheep: flock?.living ?? 0 };
+  const isStopped = (stock: FeedStock) => stock.item.stoppedOn !== null && stock.item.refused === null;
+  return { stocks: items.filter((stock) => !isStopped(stock)), stopped: items.filter(isStopped), livingSheep: flock?.living ?? 0 };
 }
 
-// The stocks a screen shows under one choice of species.
+// The stocks a screen shows under one choice of species, and the items no longer in use.
 export const stocksFor = (overview: FeedOverview, filter: FeedFilter) => overview.stocks.filter((stock) => inSpecies(stock.item.species, filter));
+export const stoppedFor = (overview: FeedOverview, filter: FeedFilter) => overview.stopped.filter((stock) => inSpecies(stock.item.species, filter));
+
+// All that was bought and given under one choice of species, also of an item that is no longer in use.
+const everyStockFor = (overview: FeedOverview, filter: FeedFilter) => [...stocksFor(overview, filter), ...stoppedFor(overview, filter)];
 
 // What the feed of this month cost under one choice of species, and per head
 // of the flock when the choice includes the sheep and there are some. For the
 // owner's phone: a worker's holds no cost.
 export function monthlyCostOf(overview: FeedOverview, filter: FeedFilter): { total: number; perSheep: number | null } {
-  const total = toHundredths(stocksFor(overview, filter).reduce((sum, stock) => sum + stock.costThisMonth, 0));
+  const total = toHundredths(everyStockFor(overview, filter).reduce((sum, stock) => sum + stock.costThisMonth, 0));
   const perSheep = filter !== "poultry" && overview.livingSheep > 0 ? Math.round(total / overview.livingSheep) : null;
   return { total, perSheep };
 }
 
 // The stocks of the day's feedings, under one choice of species: what the
 // "Fed today" line says.
-export const fedTodayOf = (overview: FeedOverview, filter: FeedFilter) => stocksFor(overview, filter).filter((stock) => stock.fedToday > 0);
+export const fedTodayOf = (overview: FeedOverview, filter: FeedFilter) => everyStockFor(overview, filter).filter((stock) => stock.fedToday > 0);
 
 // The stock the Farm tab speaks of: the one that runs out first, else nothing.
 export function soonestOut(overview: FeedOverview): FeedStock | null {
@@ -273,17 +286,18 @@ export function soonestOut(overview: FeedOverview): FeedStock | null {
   return ordered[0] ?? null;
 }
 
-// True once the farm has a kind of feed, whatever happened to its stock since.
+// True once the farm has a kind of feed, whatever happened to its stock since, also when it is no longer in use.
 export async function hasFeedItems(database: LocalDatabase, farmId: string): Promise<boolean> {
   return (await database.first("select 1 as found from feed_items where farm_id = ? and deleted_at is null limit 1", [farmId])) !== null;
 }
 
-// The items a movement can be of: those that are not deleted and that the
-// server did not refuse, by name.
+// The items a new movement can be of: those the farm uses and that the server
+// did not refuse, by name.
 export async function readFeedItems(database: LocalDatabase, farmId: string): Promise<FeedItem[]> {
-  const rows = await database.all<ItemRow>(`select ${itemColumns} from feed_items where farm_id = ? and deleted_at is null and local_state <> 'refused'`, [
-    farmId,
-  ]);
+  const rows = await database.all<ItemRow>(
+    `select ${itemColumns} from feed_items where farm_id = ? and deleted_at is null and stopped_on is null and local_state <> 'refused'`,
+    [farmId],
+  );
   return rows.map(feedItemOf).sort((one, other) => compareNames(one.name, other.name));
 }
 
@@ -427,6 +441,7 @@ export async function createFeedItem(database: LocalDatabase, item: NewFeedItem)
       species: values.species,
       low_stock_days: values.lowStockDays,
       notes: values.notes,
+      stopped_on: null,
       created_at: at,
       deleted_at: null,
     });
@@ -487,8 +502,38 @@ export async function correctFeedItem(
   });
 }
 
-// Removes a kind of feed the farm no longer keeps, or that was entered by
-// mistake. It leaves the Feed screen of this phone at once, and of the others
+// Notes that the farm no longer uses a kind of feed, from that day on. It
+// leaves the stock, the warnings and the choice of a new entry; what was bought
+// and given of it stays in the history, and in what the feed cost. It is there
+// to be used again. One that is stopped already keeps its first day.
+export async function stopFeedItem(database: LocalDatabase, farmId: string, itemId: string, day: string): Promise<FeedResult> {
+  if (dayFromParts(partsOfDay(day)) !== day) {
+    throw new Error("The day is not a day of the calendar, written as the server writes one.");
+  }
+  return setStopped(database, farmId, itemId, day);
+}
+
+// Takes a kind of feed back into use, as it was.
+export const resumeFeedItem = (database: LocalDatabase, farmId: string, itemId: string): Promise<FeedResult> => setStopped(database, farmId, itemId, null);
+
+function setStopped(database: LocalDatabase, farmId: string, itemId: string, stoppedOn: string | null): Promise<FeedResult> {
+  return database.inOneTransaction(async (transaction): Promise<FeedResult> => {
+    const item = await transaction.first<{ stopped_on: string | null }>(
+      "select stopped_on from feed_items where id = ? and farm_id = ? and deleted_at is null",
+      [itemId, farmId],
+    );
+    if (!item) {
+      return { ok: false, error: "notHere" };
+    }
+    if ((item.stopped_on === null) !== (stoppedOn === null)) {
+      await changeRowIn(transaction, "feed_items", { id: itemId }, { stopped_on: stoppedOn });
+    }
+    return { ok: true };
+  });
+}
+
+// Removes a kind of feed that was entered by mistake (one the farm no longer
+// uses is stopped, see stopFeedItem). It leaves the Feed screen of this phone at once, and of the others
 // when the sync has sent it: the server keeps the row, marked as deleted, and
 // its purchases and feedings with it, which no longer count anywhere. One this
 // phone made and has not sent yet goes the same way: its sending may be on its way.

@@ -24,6 +24,7 @@ import {
   keyOf,
   readChanges,
   sameValue,
+  stoppedAlike,
   takeServerRow,
   toRow,
   whereKey,
@@ -234,7 +235,8 @@ async function sendChangedColumns(
     ) {
       return { refusal: { code: "saleChanged", message: "Sale changed." }, current };
     }
-    const same = (name: string, value: SqlValue) => sameValue(name, current[name], value);
+    const same = (name: string, value: SqlValue) =>
+      sameValue(name, current[name], value) || (value === seen[name] && stoppedAlike(tableName, name, value, current[name], original[name]));
     // Someone else removed it too, or decided the same of it.
     if (bothRemoved(tableName, row, current) || decidedAlike(tableName, Object.keys(own), row, current)) return { serverRow: current, sent };
     // v9 sent the summary too. Once another phone has checked the item,
@@ -274,6 +276,11 @@ async function sendChangedColumns(
       );
     if (conflicts || competingExit || competingCare || (tableName === "farm_members" && changed.includes("deleted_at") && !current.deleted_at)) {
       return { refusal: { code: "conflict", message: "Another device changed this value." }, current };
+    }
+    // The day someone else stopped using the feed stands: only the rest is sent.
+    if (stoppedAlike(tableName, "stopped_on", values.stopped_on, current.stopped_on, original.stopped_on)) {
+      sent.values = { ...values };
+      delete values.stopped_on;
     }
     // Rebase disjoint changes once. A second collision waits for the next run.
     answer = await patch(String(current.updated_at));

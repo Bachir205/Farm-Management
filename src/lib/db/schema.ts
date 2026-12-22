@@ -428,4 +428,8 @@ export const localSchema: readonly string[] = [
     where local_state='pending' and ((updated_at is null and sale_price is not null)
       or case when json_valid(local_changes) then json_type(local_changes,'$.sale_price') is not null end);
   `,
+  // Version 14: a feed the farm no longer uses, which keeps its history.
+  `
+  alter table feed_items add column stopped_on text;
+  `,
 ];

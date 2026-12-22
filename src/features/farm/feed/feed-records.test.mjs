@@ -45,8 +45,10 @@ import {
   recordMovement,
   removeFeedItem,
   removeMovement,
+  resumeFeedItem,
   soonestOut,
   stockStateOf,
+  stopFeedItem,
   stocksFor,
   toHundredths,
   undoFeedItemChange,
@@ -227,7 +229,16 @@ describe("the feed as the Feed screen shows it", () => {
       "Hay 408 kg, 46.05 per day, low, 8 days left, out on 2026-12-23",
       "mineral blocks 12 blocks, no usage, noUsage",
     ]);
-    assert.deepEqual(overview.stocks[1].item, { id: hay, name: "Hay", unit: "kg", species: null, lowStockDays: 14, notes: null, refused: null });
+    assert.deepEqual(overview.stocks[1].item, {
+      id: hay,
+      name: "Hay",
+      unit: "kg",
+      species: null,
+      lowStockDays: 14,
+      notes: null,
+      stoppedOn: null,
+      refused: null,
+    });
     assert.deepEqual(
       overview.stocks.map((stock) => stock.fedToday),
       [0, 46.05, 0],
@@ -569,6 +580,87 @@ describe("what the forms write", () => {
     assert.equal((await rowsOf(database, "feed_items"))[0].deleted_at, "2026-12-15T10:00:00.000Z");
   });
 
+  test("a kind of feed the farm stops using leaves the stock and the warnings, and keeps its history and what it cost", async () => {
+    const database = await phoneWithFarm();
+    const hay = await itemFromServer(database, { name: "Hay" });
+    const bran = await itemFromServer(database, { name: "Bran" });
+    const bought = await movementFromServer(database, bran, { kind: "purchase", quantity: 20, recorded_on: "2026-12-02" });
+    await costFromServer(database, bought, 15000);
+    await movementFromServer(database, bran, { quantity: 20, recorded_on: today });
+    await movementFromServer(database, hay, { kind: "purchase", quantity: 100, recorded_on: "2026-12-02" });
+    assert.equal(soonestOut(await readFeedOverview(database, baobab, today))?.item.name, "Bran");
+
+    assert.deepEqual(await stopFeedItem(database, baobab, bran, today), { ok: true });
+
+    const overview = await readFeedOverview(database, baobab, today);
+    const names = (stocks) => stocks.map((stock) => stock.item.name);
+    assert.deepEqual(names(overview.stocks), ["Hay"]);
+    assert.deepEqual(names(overview.stopped), ["Bran"]);
+    assert.equal(overview.stopped[0].item.stoppedOn, today);
+    assert.deepEqual(names(stocksFor(overview, "all")), ["Hay"]);
+    assert.equal(soonestOut(overview), null, "it no longer warns");
+    assert.deepEqual(monthlyCostOf(overview, "all"), { total: 15000, perSheep: null }, "it was paid for this month all the same");
+    assert.deepEqual(names(fedTodayOf(overview, "all")), ["Bran"], "and the animals did eat it today");
+    assert.deepEqual(
+      (await readFeedItems(database, baobab)).map((item) => item.name),
+      ["Hay"],
+      "it is not offered for a new entry",
+    );
+    assert.deepEqual(
+      (await readFeedMovements(database, baobab)).filter((movement) => movement.itemId === bran).map((movement) => [movement.kind, movement.cost]),
+      [
+        ["usage", null],
+        ["purchase", 15000],
+      ],
+    );
+    assert.equal((await readFeedMovement(database, baobab, bought))?.itemName, "Bran", "an entry of it can still be corrected");
+    assert.equal((await readFeedItem(database, baobab, bran))?.stoppedOn, today);
+    assert.equal(await hasFeedItems(database, baobab), true);
+
+    // What was sent is that day and nothing else of the feed.
+    const row = (await rowsOf(database, "feed_items")).find((item) => item.id === bran);
+    assert.deepEqual([row.stopped_on, row.deleted_at, JSON.parse(row.local_changes)], [today, null, { stopped_on: null }]);
+
+    // Pressed twice, or from a form left open: the first day stands.
+    assert.deepEqual(await stopFeedItem(database, baobab, bran, "2026-12-16"), { ok: true });
+    assert.equal((await readFeedItem(database, baobab, bran))?.stoppedOn, today);
+
+    assert.deepEqual(await resumeFeedItem(database, baobab, bran), { ok: true });
+    const again = await readFeedOverview(database, baobab, today);
+    assert.deepEqual([names(again.stocks), names(again.stopped)], [["Bran", "Hay"], []]);
+    assert.equal(soonestOut(again)?.item.name, "Bran", "its warning is back with it");
+    assert.deepEqual(await countWaiting(database, awa), { waiting: 0, refused: 0 }, "nothing is left to send");
+  });
+
+  test("a feed that is not in use can still be deleted, and one that is gone can neither be stopped nor used again", async () => {
+    const database = await phoneWithFarm();
+    const bran = await itemFromServer(database, { name: "Bran" });
+    await movementFromServer(database, bran, { kind: "purchase", quantity: 20, recorded_on: today });
+    await stopFeedItem(database, baobab, bran, today);
+
+    assert.deepEqual(await removeFeedItem(database, baobab, bran), { ok: true });
+
+    const overview = await readFeedOverview(database, baobab, today);
+    assert.deepEqual([overview.stocks, overview.stopped, await readFeedMovements(database, baobab)], [[], [], []]);
+    assert.deepEqual(await stopFeedItem(database, baobab, bran, today), { ok: false, error: "notHere" });
+    assert.deepEqual(await resumeFeedItem(database, baobab, bran), { ok: false, error: "notHere" });
+    await assert.rejects(stopFeedItem(database, baobab, bran, "2026-02-30"), /day/);
+  });
+
+  test("one the server refused is among the stocks, to be dealt with, whether it is in use or not", async () => {
+    const database = await phoneWithFarm();
+    await itemFromServer(database, {
+      name: "Bran",
+      stopped_on: today,
+      local_state: "refused",
+      local_error: '{"code":"conflict"}',
+      local_changes: '{"stopped_on":null}',
+      local_revision: 1,
+    });
+    const overview = await readFeedOverview(database, baobab, today);
+    assert.deepEqual([overview.stocks.length, overview.stopped.length], [1, 0]);
+  });
+
   const newMovement = (itemId, values) => ({
     id: nextId(),
     farmId: baobab,
@@ -824,6 +916,180 @@ describe("with the server", () => {
     const onOwnersPhone = await readFeedOverview(owner.database, farmId, today);
     assert.equal(inWords(onOwnersPhone.stocks[0]), "Hay 90 kg, 10 per day, low, 9 days left, out on 2026-12-24");
     assert.deepEqual(monthlyCostOf(onOwnersPhone, "sheep"), { total: 30000, perSheep: null });
+    assert.deepEqual(await countWaiting(worker.database, userB), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  // A feed both phones have, bought this month, and the two of them without a connection.
+  async function withBran() {
+    const phones = await twoPhones();
+    const { server, farmId, owner, worker } = phones;
+    const bran = await addFeedItem(server, userA, farmId, { name: "Bran" });
+    const bought = await addFeedMovement(server, userA, farmId, bran, { kind: "purchase", quantity: 20, recorded_on: "2026-12-02" });
+    await setFeedCost(server, userA, farmId, bought, 15000);
+    await syncAccount(owner.database, owner.calls, userA);
+    await syncAccount(worker.database, worker.calls, userB);
+    return { ...phones, bran };
+  }
+  const itemOf = async (phone, farmId, itemId) => {
+    const item = await readFeedItem(phone.database, farmId, itemId);
+    return item && [item.name, item.stoppedOn, item.refused];
+  };
+
+  test("a feed the worker stops leaves the owner's stock too, and what it cost stays the owner's to see", async () => {
+    const { server, farmId, owner, worker, bran } = await withBran();
+    assert.deepEqual(await stopFeedItem(worker.database, farmId, bran, today), { ok: true });
+    assert.deepEqual(await syncAccount(worker.database, worker.calls, userB), { ok: true });
+    assert.deepEqual(await syncAccount(owner.database, owner.calls, userA), { ok: true });
+
+    const [row] = await serverRows(server, "feed_items");
+    assert.deepEqual([row.stopped_on, row.deleted_at], [today, null]);
+    const onOwnersPhone = await readFeedOverview(owner.database, farmId, today);
+    assert.deepEqual([onOwnersPhone.stocks.length, onOwnersPhone.stopped.map((stock) => stock.item.name)], [0, ["Bran"]]);
+    assert.equal(monthlyCostOf(onOwnersPhone, "all").total, 15000);
+    assert.equal(monthlyCostOf(await readFeedOverview(worker.database, farmId, today), "all").total, 0);
+    assert.equal((await readFeedMovements(owner.database, farmId))[0].cost, 15000);
+
+    // Used again on the owner's phone: it is back on both.
+    assert.deepEqual(await resumeFeedItem(owner.database, farmId, bran), { ok: true });
+    await syncAccount(owner.database, owner.calls, userA);
+    await syncAccount(worker.database, worker.calls, userB);
+    assert.deepEqual(await itemOf(worker, farmId, bran), ["Bran", null, null]);
+    assert.equal((await serverRows(server, "feed_items"))[0].stopped_on, null);
+    await server.close();
+  });
+
+  for (const ownerFirst of [true, false]) {
+    test(`both people stop the same feed without a connection, each on a day of their own (${ownerFirst ? "owner" : "worker"} first): one decision, nothing to settle`, async () => {
+      const { server, farmId, owner, worker, bran } = await withBran();
+      await stopFeedItem(owner.database, farmId, bran, "2026-12-14");
+      await stopFeedItem(worker.database, farmId, bran, "2026-12-15");
+      // The one who sends last also corrected the name.
+      const [first, last] = ownerFirst
+        ? [
+            { ...owner, id: userA },
+            { ...worker, id: userB },
+          ]
+        : [
+            { ...worker, id: userB },
+            { ...owner, id: userA },
+          ];
+      await correctFeedItem(last.database, farmId, bran, { name: "Wheat bran", unit: "kg", species: null, lowStockDays: 14, notes: null });
+
+      for (const phone of [first, last, first, last]) {
+        assert.deepEqual(await syncAccount(phone.database, phone.calls, phone.id), { ok: true });
+      }
+
+      const day = ownerFirst ? "2026-12-14" : "2026-12-15";
+      const [row] = await serverRows(server, "feed_items");
+      assert.deepEqual([row.name, row.stopped_on], ["Wheat bran", day], "the day that came first stands, and the name is kept");
+      for (const phone of [first, last]) {
+        assert.deepEqual(await itemOf(phone, farmId, bran), ["Wheat bran", day, null]);
+        assert.deepEqual(await countWaiting(phone.database, phone.id), { waiting: 0, refused: 0 });
+      }
+      await server.close();
+    });
+  }
+
+  test("the other phone's day read before this one was sent settles it too", async () => {
+    const { server, farmId, owner, worker, bran } = await withBran();
+    await stopFeedItem(owner.database, farmId, bran, "2026-12-14");
+    await syncAccount(owner.database, owner.calls, userA);
+    // The worker stops it between the sending and the reading of one sync: the reading brings the owner's day first.
+    let stopped = false;
+    const calls = {
+      ...worker.calls,
+      fetchPage: async (request) => {
+        if (!stopped) {
+          stopped = true;
+          await stopFeedItem(worker.database, farmId, bran, "2026-12-15");
+        }
+        return worker.calls.fetchPage(request);
+      },
+    };
+    await syncAccount(worker.database, calls, userB);
+    await syncAccount(worker.database, worker.calls, userB);
+
+    assert.deepEqual(await itemOf(worker, farmId, bran), ["Bran", "2026-12-14", null]);
+    assert.deepEqual(await countWaiting(worker.database, userB), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("a purchase noted on one phone while the other stops the feed is kept, with its cost", async () => {
+    const { server, farmId, owner, worker, bran } = await withBran();
+    await stopFeedItem(worker.database, farmId, bran, today);
+    await recordMovement(owner.database, {
+      id: nextId(),
+      farmId,
+      itemId: bran,
+      kind: "purchase",
+      userId: userA,
+      quantity: 5,
+      day: "2026-12-14",
+      species: null,
+      notes: null,
+      cost: 4000,
+    });
+    await syncAccount(worker.database, worker.calls, userB);
+    await syncAccount(owner.database, owner.calls, userA);
+    await syncAccount(worker.database, worker.calls, userB);
+
+    const overview = await readFeedOverview(owner.database, farmId, today);
+    assert.deepEqual([overview.stocks.length, overview.stopped[0].stock, monthlyCostOf(overview, "all").total], [0, 25, 19000]);
+    assert.equal((await readFeedMovements(worker.database, farmId)).length, 2);
+    assert.deepEqual(await countWaiting(owner.database, userA), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("a feed deleted on one phone and stopped on the other is deleted, whichever is sent first", async () => {
+    for (const deletedFirst of [true, false]) {
+      const { server, farmId, owner, worker, bran } = await withBran();
+      await removeFeedItem(owner.database, farmId, bran);
+      await stopFeedItem(worker.database, farmId, bran, today);
+      const order = deletedFirst ? ["owner", "worker", "owner", "worker"] : ["worker", "owner", "worker", "owner"];
+      for (const who of order) {
+        const [phone, id] = who === "owner" ? [owner, userA] : [worker, userB];
+        await syncAccount(phone.database, phone.calls, id);
+      }
+      for (const [phone, id] of [
+        [owner, userA],
+        [worker, userB],
+      ]) {
+        const overview = await readFeedOverview(phone.database, farmId, today);
+        assert.deepEqual([overview.stocks, overview.stopped], [[], []]);
+        assert.deepEqual(await countWaiting(phone.database, id), { waiting: 0, refused: 0 });
+      }
+      await server.close();
+    }
+  });
+
+  test("a stop whose answer was lost does not stop again a feed the other person has taken back into use", async () => {
+    const { server, farmId, owner, worker, bran } = await withBran();
+    await stopFeedItem(worker.database, farmId, bran, today);
+    let lost = false;
+    const losing = {
+      ...worker.calls,
+      sendChange: async (request) => {
+        const answer = await worker.calls.sendChange(request);
+        if (request.table === "feed_items" && !lost) {
+          lost = true;
+          return { ok: false, error: "offline" };
+        }
+        return answer;
+      },
+    };
+    assert.equal((await syncAccount(worker.database, losing, userB)).ok, false);
+    assert.equal((await serverRows(server, "feed_items"))[0].stopped_on, today, "it had arrived");
+
+    await syncAccount(owner.database, owner.calls, userA);
+    await resumeFeedItem(owner.database, farmId, bran);
+    await syncAccount(owner.database, owner.calls, userA);
+    await syncAccount(worker.database, worker.calls, userB);
+
+    assert.equal((await serverRows(server, "feed_items"))[0].stopped_on, null, "the later decision stands");
+    // The worker is told, and can take the farm's answer.
+    await undoFeedItemChange(worker.database, bran);
+    assert.deepEqual(await itemOf(worker, farmId, bran), ["Bran", null, null]);
     assert.deepEqual(await countWaiting(worker.database, userB), { waiting: 0, refused: 0 });
     await server.close();
   });

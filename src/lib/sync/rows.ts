@@ -29,6 +29,13 @@ const removedAlike = ["sheep_weight_records", "sheep_health_records", "sheep_mat
 export const bothRemoved = (table: string, mine: ServerRow, theirs: ServerRow) =>
   removedAlike.includes(table) && mine.deleted_at !== null && theirs.deleted_at !== null;
 
+// Two people who stopped using the same feed, each on a day of their own, took
+// one decision: the day the server has stands. `before` is what this phone had
+// in view: a feed that was stopped already, and that only this phone stopped
+// anew, is another matter.
+export const stoppedAlike = (table: string, column: string, mine: SqlValue | undefined, theirs: SqlValue | undefined, before: SqlValue | undefined) =>
+  table === "feed_items" && column === "stopped_on" && mine != null && theirs != null && theirs !== before;
+
 // The same value, or the same moment written by the phone and by the server.
 export const sameValue = (column: string, first: SqlValue | undefined, second: SqlValue | undefined) =>
   first === second || (column.endsWith("_at") && typeof first === "string" && typeof second === "string" && Date.parse(first) === Date.parse(second));
@@ -301,6 +308,7 @@ export async function takeServerRow(
         if (!ruled) stillChanged[column] = serverRow[column];
         continue;
       }
+      if (!first && stoppedAlike(tableName, column, phoneRow[column], serverRow[column], before[column])) continue;
       // The question is the server's to ask: the phone always shows the one that stands.
       if (column === "plan_review") continue;
       if (competing && decision.includes(column)) {

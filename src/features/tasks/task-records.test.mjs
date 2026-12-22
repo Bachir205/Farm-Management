@@ -270,6 +270,9 @@ describe("the board of the farm", () => {
     const salt = await feedItem(database, { name: "Salt" });
     await feedMovement(database, salt, { kind: "purchase", quantity: 1000, recorded_on: "2026-12-01" });
     await feedMovement(database, salt, { quantity: 1, recorded_on: today });
+    // A feed the farm no longer uses: it is out, and nobody has to buy it.
+    const bran = await feedItem(database, { name: "Bran", stopped_on: "2026-12-05" });
+    await feedMovement(database, bran, { quantity: 1, recorded_on: "2026-12-04" });
 
     const board = await readBoard(database, baobab, today);
 

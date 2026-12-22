@@ -976,6 +976,14 @@ const outsiderChangesItem = expectOk(
   await asUser(db, userC, () => db.query("update public.feed_items set name = 'Hacked' where id = $1", [hay.id])),
 );
 check("outsider cannot change a feed item", outsiderChangesItem.affectedRows === 0);
+// A feed the farm no longer uses, which is not a deleted one: any member says so, or takes it back.
+const stopSql = "update public.feed_items set stopped_on = $2 where id = $1 returning stopped_on::text, deleted_at";
+const stoppedItem = expectOk("worker stops using a feed", await asUser(db, userB, () => db.query(stopSql, [hay.id, "2026-12-15"])));
+check("the day is kept, and the feed is not deleted", stoppedItem?.rows[0]?.stopped_on === "2026-12-15" && stoppedItem.rows[0].deleted_at === null);
+const outsiderStops = expectOk("outsider stop request does not fail", await asUser(db, userC, () => db.query(stopSql, [hay.id, null])));
+check("outsider cannot stop a feed or take it back", outsiderStops?.rows.length === 0);
+const usedAgain = expectOk("owner uses it again", await asUser(db, userA, () => db.query(stopSql, [hay.id, null])));
+check("the feed is in use again", usedAgain?.rows[0]?.stopped_on === null);
 const pulledFeed = expectOk(
   "another device pulls the feed changed after its last sync",
   await asUser(db, userB, () =>
@@ -2924,6 +2932,64 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   check(
     "someone who is not of the farm registers nothing and removes nothing",
     !outsider.ok && (await registered()).filter((row) => row.endsWith("owner-phone")).length === 2,
+  );
+  await old.close();
+}
+// A project on 0020 with a feed that is out and that the farm has not bought for
+// months: once it can say so, nobody is reminded to buy it any more.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0021_"));
+  const old = await createDatabase(step < 0 ? migrationFiles : migrationFiles.slice(0, step), projectDefaults.current);
+  const asOwner = async (sql, values = []) => {
+    const outcome = await asUser(old, userA, () => old.query(sql, values));
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.result;
+  };
+  const farmId = (await asOwner("insert into public.farms(name) values ('North') returning id")).rows[0].id;
+  const items = [];
+  for (const name of ["Bran", "Straw"]) {
+    items.push((await asOwner("insert into public.feed_items(farm_id,name,unit) values ($1,$2,'kg') returning id", [farmId, name])).rows[0].id);
+  }
+  for (const [kind, quantity] of [
+    ["purchase", 20],
+    ["usage", 20],
+  ]) {
+    await asOwner("insert into public.feed_movements(farm_id,feed_item_id,kind,quantity,recorded_on) values ($1,$2,$3,$4,current_date-60)", [
+      farmId,
+      items[0],
+      kind,
+      quantity,
+    ]);
+  }
+  await asOwner("insert into public.push_tokens(user_id,farm_id,device_id,token,platform) values ($1,$2,'own','owner-phone','android')", [userA, farmId]);
+  const written = async () =>
+    JSON.stringify([
+      (await old.query("select id,name,unit,low_stock_days,created_at,updated_at,deleted_at from public.feed_items order by id")).rows,
+      (await old.query("select * from public.feed_movements order by id")).rows,
+    ]);
+  const feedDue = async () => {
+    const outcome = await asRole(old, "service_role", null, () => old.query("select feed from public.daily_reminders()"));
+    return outcome.ok ? Number(outcome.result.rows[0]?.feed ?? 0) : outcome.error;
+  };
+  const before = await written();
+  check("before the upgrade, both feeds that are out are reminded of", (await feedDue()) === 2);
+
+  await old.exec(step < 0 ? "" : readFileSync(migrationFiles[step], "utf8"));
+  check("the upgrade changes no feed and no movement, not even the moment they changed", (await written()) === before);
+  check("every feed is still in use after it", (await feedDue()) === 2);
+
+  const stopped = await asUser(old, userA, () => old.query("update public.feed_items set stopped_on=current_date where id=$1", [items[0]]));
+  check("a feed the farm no longer uses is not reminded of", stopped.ok && (await feedDue()) === 1, stopped.error ?? String(await feedDue()));
+  check(
+    "its purchases and feedings stay",
+    (await asOwner("select 1 from public.feed_movements where feed_item_id=$1 and deleted_at is null", [items[0]])).rows.length === 2,
+  );
+  const resumed = await asUser(old, userA, () => old.query("update public.feed_items set stopped_on=null where id=$1", [items[0]]));
+  check("used again, it is reminded of again", resumed.ok && (await feedDue()) === 2);
+  expectError(
+    "a member still cannot ask for the reminders",
+    await asUser(old, userA, () => old.query("select * from public.daily_reminders()")),
+    "permission denied",
   );
   await old.close();
 }

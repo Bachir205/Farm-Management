@@ -265,6 +265,7 @@ export type Database = {
           name: string
           notes: string | null
           species: string | null
+          stopped_on: string | null
           unit: string
           updated_at: string
         }
@@ -278,6 +279,7 @@ export type Database = {
           name: string
           notes?: string | null
           species?: string | null
+          stopped_on?: string | null
           unit: string
           updated_at?: string
         }
@@ -290,6 +292,7 @@ export type Database = {
           name?: string
           notes?: string | null
           species?: string | null
+          stopped_on?: string | null
           unit?: string
           updated_at?: string
         }

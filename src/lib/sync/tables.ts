@@ -134,12 +134,12 @@ export const syncedTables = {
     changeable: ["purchase_price", "sale_price", "sale_id", "deleted_at"],
   },
   feed_items: {
-    columns: ["id", "farm_id", "name", "unit", "species", "low_stock_days", "notes", "created_at", "updated_at", "deleted_at"],
+    columns: ["id", "farm_id", "name", "unit", "species", "low_stock_days", "notes", "stopped_on", "created_at", "updated_at", "deleted_at"],
     key: ["id"],
     // A kind of feed is entered on the phone of whoever keeps the stock, owner or worker.
-    creatable: ["id", "farm_id", "name", "unit", "species", "low_stock_days", "notes", "deleted_at"],
+    creatable: ["id", "farm_id", "name", "unit", "species", "low_stock_days", "notes", "stopped_on", "deleted_at"],
     // Everything said of it can be corrected. It never changes farm.
-    changeable: ["name", "unit", "species", "low_stock_days", "notes", "deleted_at"],
+    changeable: ["name", "unit", "species", "low_stock_days", "notes", "stopped_on", "deleted_at"],
   },
   feed_movements: {
     columns: ["id", "farm_id", "feed_item_id", "kind", "quantity", "recorded_on", "species", "notes", "created_at", "updated_at", "deleted_at"],
