@@ -10,7 +10,8 @@ import { createClient } from "@supabase/supabase-js";
 import { toAuthErrorCode } from "../../features/auth/auth-errors.ts";
 import { fetchWithPatience } from "./request-tools.ts";
 
-const limits = { usual: 150, upload: 600 };
+// Long enough for a busy computer to open the connection before the limit: the server has to see each request.
+const limits = { usual: 1500, upload: 4000 };
 const taken = [];
 let server;
 let supabase;
@@ -36,7 +37,7 @@ async function ended(request) {
   const start = Date.now();
   let timer;
   const forEver = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error("still waiting")), 3000);
+    timer = setTimeout(() => reject(new Error("still waiting")), 12000);
   });
   try {
     return { answer: await Promise.race([request, forEver]), after: Date.now() - start };
@@ -65,7 +66,7 @@ test("a picture on its way has longer than the rest, and ends too: it does not h
 });
 
 test("a request with a limit of its own keeps it", async () => {
-  const { answer, after: waited } = await ended(supabase.from("farms").select("id").abortSignal(AbortSignal.timeout(400)).retry(false));
+  const { answer, after: waited } = await ended(supabase.from("farms").select("id").abortSignal(AbortSignal.timeout(2500)).retry(false));
   assert.equal(answer.status, 0);
-  assert.ok(waited >= 350, `${waited} ms`);
+  assert.ok(waited >= 2450, `${waited} ms`);
 });
