@@ -2716,6 +2716,149 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   );
   await old.close();
 }
+// A project on 0018 with completed checklists: a task removed after its tick,
+// and events corrected since. What a report or an undo does there from 0019 on.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0019_"));
+  const old = await createDatabase(migrationFiles.slice(0, step), projectDefaults.current);
+  const asOwner = async (sql, values = []) => {
+    const outcome = await asUser(old, userA, () => old.query(sql, values));
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.result.rows;
+  };
+  const [{ id: farm }] = await asOwner("insert into public.farms(name) values ('Removed') returning id");
+  const applySql = "select public.apply_task_check($1::jsonb) as answer";
+  const apply = async (request) => (await asOwner(applySql, [request]))[0].answer;
+  const attempt = (request) => asUser(old, userA, () => old.query(applySql, [request]));
+  const planned = { due: "2027-01-12", until: "2027-01-05" };
+  const given = { title: "Care", kind: "treatment", recorded_on: "2026-12-15", next_due_on: planned.due, withdrawal_until: planned.until };
+  // One task with one animal, and the item as the phones have read it.
+  const prepared = async (tag) => {
+    const [animal] = await asOwner("insert into public.sheep(farm_id,tag_number,sex) values ($1,$2,'female') returning id", [farm, tag]);
+    const [task] = await asOwner(
+      `insert into public.farm_tasks(farm_id,title,kind,due_on,health_kind,health_title,health_next_due_on,health_withdrawal_until)
+       values ($1,'Treat','health','2026-12-15','treatment','Care',$2,$3) returning id`,
+      [farm, planned.due, planned.until],
+    );
+    const [item] = await asOwner("insert into public.farm_task_animals(task_id,sheep_id,farm_id) values($1,$2,$3) returning *", [task.id, animal.id, farm]);
+    const report = (event = {}) => ({
+      ...item,
+      done_at: new Date().toISOString(),
+      health_record_id: randomUUID(),
+      observed_plan: planned,
+      event: { ...given, ...event },
+    });
+    return { animal: animal.id, task: task.id, item, report };
+  };
+  const removeTask = (task) => asOwner("update public.farm_tasks set deleted_at=now() where id=$1", [task]);
+  const events = async (animal) =>
+    (
+      await old.query(
+        `select id, title, recorded_on::text as day, next_due_on::text as due, withdrawal_until::text as until, plan_review::jsonb as review, deleted_at is not null as removed
+         from public.sheep_health_records where sheep_id=$1 order by created_at, id`,
+        [animal],
+      )
+    ).rows;
+  const itemNow = async (id) => (await old.query("select *, done_at is not null as done from public.farm_task_animals where id=$1", [id])).rows[0];
+  const undo = (item, removed) => ({
+    ...item,
+    done_at: null,
+    health_record_id: null,
+    removed_id: item.health_record_id,
+    ...(removed ? { observed_plan: { removed } } : {}),
+  });
+  const careOf = (event) => ({ kind: "treatment", title: event.title, day: event.day, due: event.due, until: event.until, review: event.review?.id ?? null });
+
+  // The project before the upgrade: ticked, ticked then removed, and ticked then extended.
+  const reported = await prepared("R-1");
+  const ticked = await prepared("R-2");
+  const extended = await prepared("R-3");
+  const kept = await prepared("R-4");
+  for (const one of [ticked, extended, kept]) await apply(one.report());
+  await removeTask(reported.task);
+  await removeTask(ticked.task);
+  const refusedReport = await attempt(reported.report());
+  check("before the upgrade, care given on a removed task is refused", !refusedReport.ok && /task not available/.test(refusedReport.error));
+
+  const tables = ["farms", "sheep", "farm_tasks", "farm_task_animals", "sheep_health_records"];
+  const everything = async () => {
+    const rows = {};
+    for (const table of tables) rows[table] = (await old.query(`select to_jsonb(t)::text as row from public.${table} t order by id`)).rows;
+    return JSON.stringify(rows);
+  };
+  const before = await everything();
+  await old.exec(readFileSync(migrationFiles[step], "utf8"));
+  check("the upgrade rewrites no farm, animal, task, tick or event", (await everything()) === before);
+  const [allowed] = (
+    await old.query(
+      `select has_function_privilege('authenticated',$1,'execute') as app, has_function_privilege('anon',$1,'execute') as visitor,
+              has_function_privilege('service_role',$1,'execute') as service`,
+      ["public.apply_task_check(jsonb)"],
+    )
+  ).rows;
+  check("the replaced function is still for signed-in people only", allowed.app && !allowed.visitor && !allowed.service, JSON.stringify(allowed));
+
+  // Care given on a task that someone removed.
+  const late = reported.report();
+  await apply(late);
+  const [written, ...none] = await events(reported.animal);
+  check(
+    "care given on a removed task is on the animal, with its withdrawal and a question",
+    none.length === 0 && written.id === late.health_record_id && written.until === planned.until && written.due === planned.due && !written.removed,
+    JSON.stringify(written),
+  );
+  check(
+    "the question says that no task plans that care now",
+    written.review?.wasTitle === "Care" && written.review.nowTitle === null && written.review.nowKind === null && written.review.nowUntil === null,
+    JSON.stringify(written.review),
+  );
+  check(
+    "the task stays removed and its item is tied to the event",
+    (await old.query("select deleted_at is not null as removed from public.farm_tasks where id=$1", [reported.task])).rows[0].removed &&
+      (await itemNow(reported.item.id)).health_record_id === written.id,
+  );
+  await apply(late);
+  check("the same report sent again writes nothing more", JSON.stringify(await events(reported.animal)) === JSON.stringify([written]));
+  const stranger = await asUser(old, userB, () => old.query(applySql, [reported.report()]));
+  check("someone outside the farm still cannot report on it", !stranger.ok);
+
+  // The first event of a removed task's tick was removed by itself.
+  const [first] = await events(ticked.animal);
+  await asOwner("update public.sheep_health_records set deleted_at=now() where id=$1", [first.id]);
+  const second = ticked.report();
+  await apply(second);
+  const afterSecond = await events(ticked.animal);
+  const standing = afterSecond.filter((event) => !event.removed);
+  check(
+    "a second report after the first event was removed is the one event of the item",
+    afterSecond.length === 2 && standing.length === 1 && standing[0].id === second.health_record_id && standing[0].until === planned.until,
+    JSON.stringify(afterSecond),
+  );
+  const tied = await itemNow(ticked.item.id);
+  check("and the item, still done, is tied to it", tied.done && tied.health_record_id === second.health_record_id);
+  await apply(second);
+  check("sent again, it is still one event", JSON.stringify(await events(ticked.animal)) === JSON.stringify(afterSecond));
+
+  // An undo names the care it removes.
+  const [seen] = await events(extended.animal);
+  await asOwner("update public.sheep_health_records set withdrawal_until='2027-01-20' where id=$1", [seen.id]);
+  const stale = await attempt(undo(await itemNow(extended.item.id), careOf(seen)));
+  check("an undo of care that someone extended since is refused", !stale.ok && /corrected since/.test(stale.error), stale.error);
+  const [longer] = await events(extended.animal);
+  check("the extended withdrawal stands and the item stays done", !longer.removed && longer.until === "2027-01-20" && (await itemNow(extended.item.id)).done);
+  const undone = undo(await itemNow(extended.item.id), careOf(longer));
+  await apply(undone);
+  const [gone] = await events(extended.animal);
+  check("an undo of the care as it stands is taken", gone.removed && !(await itemNow(extended.item.id)).done);
+  await apply(undone);
+  check("the same undo sent again changes nothing", JSON.stringify(await events(extended.animal)) === JSON.stringify([gone]));
+
+  // An app from before says nothing of what it removes.
+  await asOwner("update public.sheep_health_records set withdrawal_until='2027-01-20' where sheep_id=$1", [kept.animal]);
+  await apply(undo(await itemNow(kept.item.id)));
+  check("an undo from an earlier app, which names no care, is taken as before", (await events(kept.animal))[0].removed && !(await itemNow(kept.item.id)).done);
+  await old.close();
+}
 await db.close();
 console.log(`\n${failures === 0 ? "ALL CHECKS PASSED" : `${failures} CHECK(S) FAILED`}`);
 process.exit(failures === 0 ? 0 : 1);
