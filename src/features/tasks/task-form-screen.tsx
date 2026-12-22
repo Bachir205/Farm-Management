@@ -56,7 +56,7 @@ type Problems = {
   healthTitle?: "healthTitleRequired";
   healthNextDueOn?: "nextInvalid";
   healthWithdrawalUntil?: "withdrawalInvalid";
-  form?: "unknown";
+  form?: "unknown" | "changed";
 };
 
 type Group = "lambs" | "ewes" | "rams";
@@ -131,6 +131,8 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
   const { t: tSpecies } = useTranslation("species");
   const router = useRouter();
   const { create, correct, remove } = useTaskWriter();
+  // The task as this form was opened with it: what the person has in view.
+  const [opened] = useState(editing);
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
   // The animals a reminder is for: read from the board, which groups them.
@@ -255,12 +257,12 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
       health: writesHealth ? { kind: typed.healthKind, title: typed.healthTitle, nextDueOn, withdrawalUntil } : null,
       notes: typed.notes.trim() === "" ? null : typed.notes.trim(),
     };
-    const result = editing ? await correct(editing.id, values) : await create(values, typed.animals);
+    const result = editing ? await correct(editing.id, { ...values, opened }) : await create(values, typed.animals);
     inFlight.current = false;
     setSaving(false);
     if (!result.ok) {
       Keyboard.dismiss();
-      setProblems({ form: "unknown" });
+      setProblems({ form: result.error === "changed" ? "changed" : "unknown" });
       return;
     }
     if (editing) {

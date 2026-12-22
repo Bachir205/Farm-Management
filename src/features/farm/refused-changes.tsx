@@ -5,11 +5,12 @@ import { View } from "react-native";
 
 import { useRefusedFeedCount } from "@/features/farm/feed/use-feed";
 import { useRefusedSheepCount } from "@/features/sheep/use-flock";
+import { useCareWords } from "@/features/sheep/sheep-health";
 import { useSync } from "@/features/sync/sync-context";
 import { useDatabase } from "@/lib/db/database-context";
 import { useLocalQuery } from "@/lib/db/use-local-query";
-import { formatMoney } from "@/lib/i18n/format";
-import { conflictTables, reviewConflict, restoreConflict, type Conflict } from "@/lib/sync/conflicts";
+import { formatCalendarDay, formatMoney } from "@/lib/i18n/format";
+import { conflictTables, keepReportedCare, reviewConflict, restoreConflict, type Conflict } from "@/lib/sync/conflicts";
 import { AppText, Badge, Banner, Button, Card } from "@/lib/ui";
 
 import { useFarm } from "./farm-context";
@@ -147,8 +148,10 @@ function RefusedFarm({ name, title }: { name: string; title: string }) {
 function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Conflict; title: string }) {
   const { t, i18n } = useTranslation("sync");
   const db = useDatabase();
+  const { syncAfterChange } = useSync();
+  const careWords = useCareWords();
   const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"restore" | "keep" | null>(null);
   const [failed, setFailed] = useState(false);
   const money = (value?: number | null) => (value == null ? "—" : formatMoney(value, i18n.language));
   const text =
@@ -162,26 +165,45 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
           })
         : t("amountConflict", { entry: conflict.label, phone: money(conflict.amount), farm: money(conflict.serverAmount) });
   if (!asking) return <Banner tone="danger" icon="alert" title={title} text={text} onPress={() => setAsking(true)} />;
-  const resolve = async () => {
+  const resolve = async (choice: "restore" | "keep") => {
     if (busy) return;
-    setBusy(true);
-    setFailed(!(await restoreConflict(db, farmId, conflict).catch(() => false)));
-    setBusy(false);
+    setBusy(choice);
+    const done = await (choice === "keep" ? keepReportedCare : restoreConflict)(db, farmId, conflict).catch(() => false);
+    setFailed(!done);
+    setBusy(null);
+    if (done) void syncAfterChange();
   };
+  // Care that was given stays true whatever became of its checklist: the
+  // person can keep it on the animal's card instead of losing it.
+  const { care } = conflict;
   return (
     <Card className="gap-2">
       <AppText variant="strong">{text}</AppText>
-      <AppText>{t(conflict.saleChanged ? "confirmSaleRestore" : "confirmRestore")}</AppText>
-      {failed ? <Banner tone="danger" text={t("errorEmpty")} icon="alert" /> : null}
+      <AppText>
+        {care
+          ? t("careConflict", { care: careWords(care.kind, care.title), date: formatCalendarDay(care.day, i18n.language) })
+          : t(conflict.saleChanged ? "confirmSaleRestore" : "confirmRestore")}
+      </AppText>
+      {failed ? <Banner tone="danger" text={t("notResolved")} icon="alert" /> : null}
       <View className="flex-row flex-wrap gap-2">
+        {care ? (
+          <Button className="grow" label={t("keepCare")} loading={busy === "keep"} disabled={busy === "restore"} onPress={() => void resolve("keep")} />
+        ) : null}
         <Button
           className="grow"
           variant="soft"
-          label={t(conflict.saleChanged ? "keepProposal" : "farm.keep")}
-          disabled={busy}
+          label={t(conflict.saleChanged ? "keepProposal" : "notNow")}
+          disabled={busy !== null}
           onPress={() => setAsking(false)}
         />
-        <Button className="grow" variant="danger" label={t(conflict.saleChanged ? "discardProposal" : "restore")} loading={busy} onPress={resolve} />
+        <Button
+          className="grow"
+          variant="danger"
+          label={t(conflict.saleChanged ? "discardProposal" : care ? "discardCare" : "restore")}
+          loading={busy === "restore"}
+          disabled={busy === "keep"}
+          onPress={() => void resolve("restore")}
+        />
       </View>
     </Card>
   );

@@ -133,6 +133,12 @@ export const en = {
     amountConflict: "{{entry}} · This phone: {{phone}}. Farm: {{farm}}. Tap to review.",
     confirmRestore: "Discard this refused change on this phone? Keep a note of it if you want to re-enter it.",
     restore: "Use farm version",
+    // A tick refused after its care was given: the animal has left the flock, for example.
+    careConflict: "{{care}}, given on {{date}}, is only on this phone. The checklist cannot take it. Keep it on the animal's health card, or discard it?",
+    keepCare: "Keep on health card",
+    discardCare: "Discard this care",
+    notNow: "Not now",
+    notResolved: "Nothing was changed. Try again.",
     reviewFeedBelow: "Review the entries marked in red below.",
     notAccepted: "Only this phone has the changes marked in red.",
     farm: {
@@ -850,6 +856,7 @@ export const en = {
         nextBeforeDay: "The next due day cannot be before the day of the event.",
         withdrawalInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
         withdrawalBeforeDay: "The withdrawal period cannot end before the day of the treatment.",
+        changed: "Someone changed this event while it was open. Nothing was saved. Go back and open it again.",
         unknown: "Something went wrong. Try again.",
       },
       remove: {
@@ -865,6 +872,14 @@ export const en = {
         otherDose: "Already recorded on another phone. Copy any notes you need to the saved event before removing this draft.",
         notSaved: "The server did not accept this event.",
         removal: "The server did not accept that this event was removed.",
+        // Beside the farm's version, when it has one.
+        removedByFarm: "This event was removed on another phone.",
+        thisPhone: "This phone",
+        farm: "Farm",
+        noWithdrawal: "No withdrawal date",
+        keepMine: "To keep this phone's version, tap Correct, then Save.",
+        useFarm: "Use farm version",
+        removeHere: "Remove here too",
       },
       gone: { title: "Event not found", text: "It may have been removed on another phone." },
       // The list to pick one animal from, for a health event.
@@ -1135,6 +1150,13 @@ export const en = {
     refused: {
       notSaved: "The server did not accept this task.",
       removal: "The server did not accept that this task was removed.",
+      // Beside the farm's version, when it has one.
+      removedByFarm: "This task was removed on another phone.",
+      thisPhone: "This phone",
+      farm: "Farm",
+      keepMine: "To keep this phone's version, tap Correct, then Save.",
+      useFarm: "Use farm version",
+      removeHere: "Remove here too",
       correct: "Correct",
       undo: "Undo this change",
       remove: "Remove from this phone",
@@ -1200,6 +1222,7 @@ export const en = {
         healthTitleRequired: "Say which vaccine or product.",
         nextInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
         withdrawalInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
+        changed: "Someone changed this task while it was open. Nothing was saved. Go back and open it again.",
         unknown: "Something went wrong. Try again.",
       },
       remove: {

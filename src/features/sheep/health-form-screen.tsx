@@ -48,7 +48,7 @@ type Problems = {
   day?: "dayRequired" | "dayInvalid" | "dayInFuture" | "dayBeforeBirth";
   nextDueOn?: "nextInvalid" | "nextBeforeDay";
   withdrawalUntil?: "withdrawalInvalid" | "withdrawalBeforeDay";
-  form?: "unknown" | "review";
+  form?: "unknown" | "review" | "changed";
 };
 
 // A health event of an animal: a new one, with the animal's id in the address,
@@ -111,7 +111,9 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
   const { t, i18n } = useTranslation("sheep");
   const router = useRouter();
   const checklistId = editing?.checklistId;
-  const [openedReview] = useState(editing?.review);
+  // The event as this form was opened with it: what the person has in view.
+  const [opened] = useState(editing);
+  const openedReview = opened?.review;
   const review = editing?.review;
   const date = (day: string | null) => (day ? formatCalendarDay(day, i18n.language) : t("health.notSet"));
   const careWords = useCareWords();
@@ -220,7 +222,7 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
     inFlight.current = true;
     setSaving(andAnother ? "another" : "one");
     const values = { kind: typed.kind, title, day, nextDueOn, withdrawalUntil, notes: typed.notes.trim() === "" ? null : typed.notes.trim() };
-    const result = editing ? await correct(editing.id, { ...values, confirmReview: openedReview }) : await record(profile.id, values);
+    const result = editing ? await correct(editing.id, { ...values, confirmReview: openedReview, opened }) : await record(profile.id, values);
     inFlight.current = false;
     setSaving(null);
 
@@ -229,7 +231,7 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
         Keyboard.dismiss();
         setProblems({ day: result.error });
       } else {
-        setProblems({ form: result.error === "review" ? "review" : "unknown" });
+        setProblems({ form: result.error === "review" || result.error === "changed" ? result.error : "unknown" });
       }
       return;
     }
@@ -335,7 +337,9 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
             multiline
             autoCapitalize="sentences"
           />
-          {problems.form ? <Banner tone="danger" icon="alert" text={t(problems.form === "review" ? "health.reviewChanged" : "health.errors.unknown")} /> : null}
+          {problems.form ? (
+            <Banner tone="danger" icon="alert" text={t(problems.form === "review" ? "health.reviewChanged" : `health.errors.${problems.form}`)} />
+          ) : null}
           <View className="gap-1 pt-1">
             <Button
               label={t(!review ? "health.save" : otherCare ? "health.confirmCare" : "health.confirmDates")}

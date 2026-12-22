@@ -12,7 +12,9 @@ import {
   healthKinds,
   nextDueOf,
   questionKindOf,
+  standingCare,
   withdrawalOf,
+  type AcceptedCare,
   type Due,
   type HealthFlag,
   type HealthGroup,
@@ -63,7 +65,7 @@ export function useHealthChips() {
 export function WithdrawalBanner({ records, today, onOpen }: { records: readonly HealthRecord[]; today: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation("sheep");
   const withdrawal = withdrawalOf(records, today);
-  if (records.some(disputedWithdrawal)) {
+  if (standingCare(records).some(disputedWithdrawal)) {
     return (
       <Banner
         tone="danger"
@@ -98,7 +100,7 @@ export function HealthRow({ records, today, onOpen }: { records: readonly Health
   let chip: ChipProps | undefined;
   if (records) {
     const due = nextDueOf(records, today);
-    if (records.some((record) => record.review)) {
+    if (standingCare(records).some((record) => record.review)) {
       description = t("health.reviewTitle");
     } else if (due) {
       description = t("health.entryDue", { title: due.record.title, date: formatNearDay(due.day, i18n.language, today) });
@@ -234,8 +236,29 @@ function HealthEvent({ record, records, today, onOpen }: { record: HealthRecord;
   );
 }
 
+// One version of a care, whole: what was given, its day and its two dates.
+function CareVersion({ from, care }: { from: string; care: AcceptedCare }) {
+  const { t, i18n } = useTranslation("sheep");
+  const careWords = useCareWords();
+  const day = (value: string) => formatCalendarDay(value, i18n.language);
+  const parts = [careWords(care.kind, care.title), day(care.day)];
+  if (care.nextDueOn !== null) {
+    parts.push(t("health.next", { date: day(care.nextDueOn) }));
+  }
+  parts.push(care.withdrawalUntil !== null ? t("health.doNotSellBefore", { date: day(care.withdrawalUntil) }) : t("health.refused.noWithdrawal"));
+  return (
+    <View>
+      <AppText variant="description" color="muted">
+        {from}
+      </AppText>
+      <AppText>{parts.join(" · ")}</AppText>
+    </View>
+  );
+}
+
 // An event the server would not take as this phone has it: the card says so,
-// in red, and offers to correct it or to give it up.
+// in red, and offers to correct it or to give it up. When the farm has a
+// version of it, someone else's as a rule, both are there to compare.
 function RefusedHealthCard({
   record,
   refused,
@@ -248,6 +271,15 @@ function RefusedHealthCard({
   onGiveUp: () => void;
 }) {
   const { t, i18n } = useTranslation("sheep");
+  const { accepted } = record;
+  const reason = refused.otherDose
+    ? "health.refused.otherDose"
+    : accepted === "removed"
+      ? "health.refused.removedByFarm"
+      : refused.removal
+        ? "health.refused.removal"
+        : "health.refused.notSaved";
+  const giveUp = refused.isNew ? "refused.remove" : accepted === "removed" ? "health.refused.removeHere" : accepted ? "health.refused.useFarm" : "refused.undo";
 
   return (
     <Card className="gap-3">
@@ -256,23 +288,28 @@ function RefusedHealthCard({
         <View className="flex-1">
           <AppText variant="strong">{`${record.title} · ${formatCalendarDay(record.day, i18n.language)}`}</AppText>
           <AppText variant="description" color="danger">
-            {t(refused.otherDose ? "health.refused.otherDose" : refused.removal ? "health.refused.removal" : "health.refused.notSaved")}
+            {t(reason)}
           </AppText>
           {refused.otherDose && record.notes ? <AppText selectable>{record.notes}</AppText> : null}
         </View>
       </View>
+      {accepted ? (
+        <View className="gap-2">
+          {refused.removal ? null : <CareVersion from={t("health.refused.thisPhone")} care={record} />}
+          {accepted === "removed" ? null : <CareVersion from={t("health.refused.farm")} care={accepted} />}
+          {refused.removal ? null : (
+            <AppText variant="description" color="muted">
+              {t("health.refused.keepMine")}
+            </AppText>
+          )}
+        </View>
+      ) : null}
       {/* Side by side while both labels fit, one under the other when they do not. */}
       <View className="flex-row flex-wrap gap-2.5">
         {refused.removal || refused.otherDose ? null : (
           <Button className="grow" variant="soft" size="small" icon="edit" label={t("refused.correct")} onPress={onCorrect} />
         )}
-        <Button
-          className="grow"
-          variant={refused.removal ? "soft" : "ghost"}
-          size="small"
-          label={t(refused.isNew ? "refused.remove" : "refused.undo")}
-          onPress={onGiveUp}
-        />
+        <Button className="grow" variant={refused.removal ? "soft" : "ghost"} size="small" label={t(giveUp)} onPress={onGiveUp} />
       </View>
     </Card>
   );

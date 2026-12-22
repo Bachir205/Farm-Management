@@ -5,10 +5,11 @@ import { RefreshControl, ScrollView, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
+import { useCareWords } from "@/features/sheep/sheep-health";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
 import { dayOf } from "@/lib/calendar-date";
-import { formatNearDay } from "@/lib/i18n/format";
+import { formatCalendarDay, formatNearDay } from "@/lib/i18n/format";
 import { useOnScreenFocus, useCloseAboveWhenChanged } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { AppText, Badge, Button, Card, Chip, EmptyState, Icon, IconButton, Row, Screen, ScreenHeader, Tabs, type ChipProps, type IconName } from "@/lib/ui";
@@ -369,14 +370,42 @@ function DoneRow({ task, today, onOpen, onToDoAgain }: { task: Task; today: stri
   );
 }
 
+// One version of a task: its title, its day and the care it plans, whole.
+function PlanVersion({ from, plan }: { from: string; plan: Pick<Task, "title" | "dueOn" | "health"> }) {
+  const { t: tSheep, i18n } = useTranslation("sheep");
+  const careWords = useCareWords();
+  const day = (value: string) => formatCalendarDay(value, i18n.language);
+  const { health } = plan;
+  const parts = [plan.title, day(plan.dueOn)];
+  if (health) {
+    parts.push(careWords(health.kind, health.title));
+    if (health.nextDueOn !== null) {
+      parts.push(tSheep("health.next", { date: day(health.nextDueOn) }));
+    }
+    parts.push(
+      health.withdrawalUntil !== null ? tSheep("health.doNotSellBefore", { date: day(health.withdrawalUntil) }) : tSheep("health.refused.noWithdrawal"),
+    );
+  }
+  return (
+    <View>
+      <AppText variant="description" color="muted">
+        {from}
+      </AppText>
+      <AppText>{parts.join(" · ")}</AppText>
+    </View>
+  );
+}
+
 // A task the server would not take as this phone has it: the card says so,
-// in red, and offers to correct it or to give it up.
+// in red, and offers to correct it or to give it up. When the farm has a
+// version of it, someone else's as a rule, both are there to compare.
 function RefusedTaskCard({ task, onCorrect, onGiveUp }: { task: Task; onCorrect: () => void; onGiveUp: () => void }) {
   const { t } = useTranslation("tasks");
-  const refused = task.refused;
+  const { refused, accepted } = task;
   if (!refused) {
     return null;
   }
+  const giveUp = refused.isNew ? "refused.remove" : accepted === "removed" ? "refused.removeHere" : accepted ? "refused.useFarm" : "refused.undo";
 
   return (
     <Card className="gap-3">
@@ -385,19 +414,24 @@ function RefusedTaskCard({ task, onCorrect, onGiveUp }: { task: Task; onCorrect:
         <View className="flex-1">
           <AppText variant="strong">{task.title}</AppText>
           <AppText variant="description" color="danger">
-            {t(refused.removal ? "refused.removal" : "refused.notSaved")}
+            {t(accepted === "removed" ? "refused.removedByFarm" : refused.removal ? "refused.removal" : "refused.notSaved")}
           </AppText>
         </View>
       </View>
+      {accepted ? (
+        <View className="gap-2">
+          {refused.removal ? null : <PlanVersion from={t("refused.thisPhone")} plan={task} />}
+          {accepted === "removed" ? null : <PlanVersion from={t("refused.farm")} plan={accepted} />}
+          {refused.removal ? null : (
+            <AppText variant="description" color="muted">
+              {t("refused.keepMine")}
+            </AppText>
+          )}
+        </View>
+      ) : null}
       <View className="flex-row flex-wrap gap-2.5">
         {refused.removal ? null : <Button className="grow" variant="soft" size="small" icon="edit" label={t("refused.correct")} onPress={onCorrect} />}
-        <Button
-          className="grow"
-          variant={refused.removal ? "soft" : "ghost"}
-          size="small"
-          label={t(refused.isNew ? "refused.remove" : "refused.undo")}
-          onPress={onGiveUp}
-        />
+        <Button className="grow" variant={refused.removal ? "soft" : "ghost"} size="small" label={t(giveUp)} onPress={onGiveUp} />
       </View>
     </Card>
   );

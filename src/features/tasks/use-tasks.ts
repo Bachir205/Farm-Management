@@ -21,6 +21,7 @@ import {
   untickAnimal,
   type Board,
   type NewTask,
+  type Task,
   type TaskResult,
   type TaskValues,
 } from "./task-records";
@@ -148,7 +149,7 @@ export function useTaskWriter() {
         return createTask(database, task);
       }),
     // Corrects a task that was entered.
-    correct: (taskId: string, values: TaskValues) => written((farmId) => correctTask(database, farmId, taskId, values)),
+    correct: (taskId: string, values: TaskValues & { opened?: Task }) => written((farmId) => correctTask(database, farmId, taskId, values)),
     // Removes a task that was entered by mistake, or is no longer wanted.
     remove: (taskId: string) => written((farmId) => removeTask(database, farmId, taskId)),
     // Marks one thing to do done, or to do again.
