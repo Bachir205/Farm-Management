@@ -1703,6 +1703,10 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
   check("every migration since 0012 is one transaction of its own", later.length >= 10 && later.every(isWhole));
 }
 
+// The moment its transaction began. Asked twice, a little apart, it stays the same
+// only when a transaction was left open.
+const openedAt = async (database) => (await database.query("select now()::text as at from pg_sleep(0.005)")).rows[0].at;
+
 // A legacy conflict stops the upgrade, leaving both records available for review.
 {
   const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0012_"));
@@ -1728,7 +1732,7 @@ check("farm soft delete changes one row", farmRemoval.affectedRows === 1);
     "a refused upgrade leaves nothing of itself behind and no transaction open",
     (await old.query("select 1 from pg_constraint where conname='sheep_tag_present'")).rows.length === 0 &&
       (await old.query("select 1 from pg_namespace n join pg_class c on c.relnamespace=n.oid where n.nspname='private' and c.relkind='r'")).rows.length === 0 &&
-      (await old.query("select now()=statement_timestamp() as alone")).rows[0].alone,
+      (await openedAt(old)) !== (await openedAt(old)),
   );
   // Simulate a reviewed correction on a populated pre-upgrade fixture.
   await old.query("update public.sheep set tag_number='reviewed' where id=$1", [other.id]);
