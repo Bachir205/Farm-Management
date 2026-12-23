@@ -35,11 +35,14 @@ Then scan the QR code with the Expo Go app (Android or iOS), or press `w` for th
 | `npm run typecheck` | Check the types |
 | `npm run format` | Write the code the way Prettier does (`npm run format:check` only says whether it is written so) |
 | `npm test` | Run the checks of the two databases: the server's schema (`npm run test:db`), then the phone's own and the sync between the two (`npm run test:local`) |
+| `npm run test:concurrency` | Let two people save at the same moment, with made-up animals, on a whole Supabase server on this computer. It needs Docker, and `npm test` does not run it. `ROUNDS=50` lets the two meet 50 times in each situation, instead of 3 |
 | `npm run db:types` | Remake the database types from the linked Supabase project, after a migration |
 
 Copy `.env.example` to `.env` and fill in the two Supabase values. The comments in the file say where to find them. The app does not start without them.
 
 The tests need Node 22.18 or newer: they run the TypeScript files as they are and use Node's own SQLite.
+
+`npm run test:concurrency` starts its server itself, in `.preview/local-server`, which git ignores and which is not linked to any project. The first start downloads it. It stays on afterwards: `npx supabase stop --workdir .preview/local-server` turns it off.
 
 ## Backend
 
@@ -60,6 +63,7 @@ Rules for a new migration:
 - **It starts with `begin;` and ends with `commit;`.** `supabase db push` puts no transaction around a file: without them, a file that fails halfway leaves its first half on the server, and `lock table` is refused. The files before `0012` were applied without them and stay as they are.
 - **What PostgreSQL refuses inside a transaction**, such as `create index concurrently`, goes alone in a file of its own, named as an exception in the check below.
 - **`npm run test:db` passes before the dry run.** It applies the files one statement at a time, as `supabase db push` does, and fails when a file since `0012` is not one whole transaction.
+- **A rule that two people can meet at the same moment** also gets a situation in `supabase/tests/concurrency.test.mjs`. The database of `npm run test:db` finishes one transaction before it begins the next, so it cannot show what happens when two of them wait for each other.
 - **On a project with real data**, first run `supabase/tests/stabilization-preflight.sql` when the change touches what it checks, and save a copy of the data. After applying it, run `npm run db:types`.
 
 During development, turn off "Confirm email" in the project (Authentication, Sign In / Providers, Email), so a new account can sign in at once.
@@ -75,7 +79,7 @@ The app keeps its data in a SQLite database on the phone and opens it before it 
 
 The server's rows come to the phone with the pull, in `src/lib/sync/`. It asks for one set of rows at a time (the memberships of the person, then each farm, its people, its animals and their weights, and their prices on the owner's phone only), in pages ordered by `(updated_at, id)`, and keeps the last row it received as its place, in the server's own words. Each pull starts half a minute before that place, for the rows that show up late. The phone holds the data of one account: signing out empties it.
 
-What is changed on the phone goes the other way with the push. A screen writes a change with `changeRow`, which also notes which columns changed and what the server had in them: the row shows its new values at once and waits. The push sends each waiting row with only those columns, and the phone takes the row the server answers with. A change the server refuses stays on the phone as refused, with the reason, and the next rows are sent all the same. A failure that is not about the row (no connection, a server error) refuses nothing: the row waits.
+What is changed on the phone goes the other way with the push. A screen writes a change with `changeRow`, which also notes which columns changed and what the server had in them: the row shows its new values at once and waits. The push sends each waiting row with only those columns, and the phone takes the row the server answers with. A change the server refuses stays on the phone as refused, with the reason, and the next rows are sent all the same. A failure that is not about the row (no connection, a server error) refuses nothing: the row waits. When a request got no answer, the phone keeps what it had sent: if the server turns out to have it, that is this person's own change and no conflict, and only what someone else wrote in the meantime is weighed against it (`merge.ts`).
 
 A row that is made on the phone is written with `addRow`, under an id made there. It goes whole, in one request that writes nothing if the row is already on the server: when an answer is lost and the row is sent again, the server keeps the one it has and the phone reads it, so nothing is created twice. The first row made this way is the farm itself. The server adds the owner to the people of a new farm, and the phone writes that membership ahead of it (`addExpectedRow`), so that the farm opens and lists its owner before the server has answered. An animal is made the same way, by the owner or by a worker. One that was entered by mistake is deleted like any other change: the phone marks the row and the server keeps it, marked too, so that every phone learns it.
 
