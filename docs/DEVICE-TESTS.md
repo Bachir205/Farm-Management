@@ -1,11 +1,11 @@
 # Device test plan — reported care and reports on two days
 
-**Planned, not run.** This is the session on physical phones for the two faults fixed locally in `8ce0ebb` and `a6640ff` (issues 9 and 10 of the [local verification report](STABILIZATION.md)). It uses synthetic data on an isolated backend. Nothing in it reaches the hosted project, sends a notification or publishes a build.
+**Planned, not run.** This is the session on physical phones for the two faults fixed locally in `8ce0ebb` and `a6640ff` (issues 9 and 10 of the [local verification report](STABILIZATION.md)). Two optional parts at the end of day 2 follow later issues of the same report. It uses synthetic data on an isolated backend. Nothing in it reaches the hosted project, sends a notification or publishes a build.
 
 ## What the session needs
 
 - **Two Android phones** with the development build installed and USB debugging on. The owner's phone runs in English and the worker's in French. No new APK is expected, because no native module changed since that build; this is confirmed when the phone loads the bundle.
-- **An isolated backend** holding migrations 0001 through 0021 in order and nothing but test rows. The hosted project holds real farm data and is never the target.
+- **An isolated backend** holding migrations 0001 through 0022 in order and nothing but test rows. The local server of `npm run test:concurrency`, emptied first, can serve. The hosted project holds real farm data and is never the target.
 - **This PC** serving the app's code with the two Supabase values of the isolated backend, started with `EXPO_NO_DOTENV=1` so that `.env` is not read. A development server started any other way must not be used for this session.
 - **A relay on this PC** between the phones and the backend, able to withhold one chosen reply after the backend has committed. This is how a lost reply is produced on purpose.
 - **adb** (already on this PC) for screenshots, logs and stopping the app.
@@ -64,6 +64,18 @@ These follow issues 11, 13 and 15 of the report, on the three animals already us
 | 10 | Reads | Presses "Use farm version" | Both phones have the owner's day and nothing is refused |
 | 11 | Creates a treatment checklist for T004. Once the worker's phone has it, removes the task | Reads it, goes offline before the removal, ticks T004, then back online | One new event on T004 with its withdrawal, and a question that says no task plans that care |
 
+## If time is left after that — an undo beside another report (about 20 minutes)
+
+These follow issues 26, 27 and 30 of the report, on a new checklist: nothing else holds T001 and T002 back from a sale.
+
+| Step | Owner's phone | Worker's phone | Expected |
+| --- | --- | --- | --- |
+| 12 | Creates a treatment checklist for T001 and T002, product "Ivermectin", not to be sold until 10 days later. Once the worker's phone has it, airplane mode | Reads it, then airplane mode | Each phone has the checklist, with nothing ticked |
+| 13 | Ticks T001 and T002, goes back online, then into airplane mode again | Still offline: ticks both, moves "Do not sell until" 5 days later on the event of T002, and corrects the breed of T003 | Server: one event each for T001 and T002, nothing to check yet |
+| 14 | Still offline: unticks T001 and corrects the name of T003 | Back online | Worker: nothing to check for T001. T002 asks to check the two "Do not sell until" days, shows both and is held until the later one |
+| 15 | Back online | Reads | Owner: Home says that T001 was not undone, because someone else also ticked it. T001 and T002 are not to be sold on both phones. T003 has its new name and its new breed on both, and nothing asks about it |
+| 16 | Presses "Use farm version" for T001, then unticks it again | Reads | The event of T001 is gone from both phones and the server, T001 may be sold again, and the task is back in "To do" |
+
 ## What is recorded
 
 - A screenshot of each phone at every step with an expected result, in both languages.
@@ -73,6 +85,6 @@ These follow issues 11, 13 and 15 of the report, on the three animals already us
 
 ## What this session does not cover
 
-- Two writers contending for the same row at the same instant. That needs two separate database sessions; the isolated database of this plan can serve for it afterwards.
+- Two writers contending for the same row at the same instant. `npm run test:concurrency` does that on this PC, without a phone.
 - iOS, real delivery of a notification, and the phones of a real farm.
 - The remaining device checks of the task list: keyboard and large text, sign-out with unsent work, photos and permissions.

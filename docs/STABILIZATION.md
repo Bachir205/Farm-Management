@@ -1,6 +1,6 @@
 # Farm Management — offline data integrity review
 
-**The server is up to date; the app is not released.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`. The app needs migrations 0012–0021, which are on the hosted project since 2026-12-22, and SQLite v14. There are no new packages or native modules.
+**The app is not released, and migration 0022 is not on the hosted project.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`. The app needs migrations 0012–0022 and SQLite v14. The hosted project has 0012–0021 since 2026-12-22. There are no new packages or native modules.
 
 ## Deployment of 2026-12-22
 
@@ -10,7 +10,102 @@ Migrations 0012–0021 and the `send-reminders` function are on the hosted proje
 - **A first attempt stopped at the first statement of 0012 and changed nothing.** `supabase db push` puts no transaction around a file, and `lock table` needs one. The tests had sent each file in one piece, which is a transaction by itself, so they could not see it. The tests now apply a migration statement by statement, as the tool does. They failed with the same error (`25P01`), and passed once each of the ten files had its own `begin` and `commit`; nothing else in the files changed. Two checks were added: 688 database checks and 659 application tests pass.
 - **After.** Every record is still there. Only the update moments of three completed checklists changed, as step 2 below foresees, and the new columns are empty. The functions, tables, columns, constraints, indexes, triggers, policies and access rights are the same as in the tested database; the one extra function, `rls_auto_enable`, comes with the project. The preflight finds nothing. The security advisor has no errors and no new warnings; it notes the four private tables without a policy, which is intended, as no API role reaches them. The public types were generated again: `sale_id` may be left out of a new animal, and nothing else differs.
 - **Reminders.** Version 3 of `send-reminders` is active and refuses a call without credentials. The daily job at 07:00 UTC is unchanged.
-- **Still open.** Physical phones, two real PostgreSQL connections at once, and the release of the app. The versions already installed show a stopped feed as still in use and do not ask the questions about care dates.
+- **Still open.** Physical phones and the release of the app. Two people who save at the same moment on a real PostgreSQL have since been tested on this computer, not on the hosted project (see the next section). The versions already installed show a stopped feed as still in use and do not ask the questions about care dates.
+
+## Two people at the same moment, at `cda7eb8`
+
+Until now nearly all the rules of the server had run only on a database in memory, which finishes one person's change before it begins the next. They now also run on a whole server on this computer (Supabase in Docker, with PostgreSQL 17.12 and PostgREST 16.7), with made-up animals and no link to the hosted project. Two phones save at the same moment there, and requests fail on purpose. This showed nine faults. Most of them need no second person at that very moment: a lost reply, or a day without a connection, is enough. A tenth, issue 35, was seen in the pictures of the browser checks.
+
+Issues 26 to 28 are **LOCALLY FIXED — MIGRATION NOT DEPLOYED**: they need migration 0022 and the app that goes with it. Issues 29 to 35 are in the app alone and are **FIXED AND VERIFIED** on simulated phones. They are in `394fe86` (the rule on the server, the sync, the screens and the tests), `2ca46db` (the sex of an animal), `d9ba4c3` (the workers), `df42957` (the rows of choices) and `5584a3c` (the tests on the server). The phone's database stays at SQLite v14.
+
+| Check                                               |        At `cda7eb8` |               After |
+| --------------------------------------------------- | ------------------: | ------------------: |
+| Database (`npm.cmd run test:db`)                    |          688 passed |          747 passed |
+| Application (`npm.cmd run test:local`)              |          659 passed |          973 passed |
+| Two people at once (`npm.cmd run test:concurrency`) | 62 of 74 situations | 74 of 74 situations |
+| TypeScript, `npm.cmd run lint`, Prettier            |              Passed |              Passed |
+| ESLint on `src` and `supabase`, tests included      |          0 warnings |          0 warnings |
+| Local Expo exports                                  |   Android, iOS, web |   Android, iOS, web |
+| Browser, English and French                         |        1,396 checks |        1,766 checks |
+
+Of the 314 new application tests, 304 can run on the code of `cda7eb8`: 229 fail there, and the other 75 pass and stay as controls. The other ten test a part that did not exist. The test with two people at once did not exist either; played on that code, it goes wrong in 12 situations: the price of a sale (3), a checklist (1), two reports (1), an answer (1), a care taken away (4) and a bad connection (2). 59 database checks are new. No existing test was removed or weakened. One database check asked the clock whether a transaction was left open and could fail by chance; it now asks the database.
+
+### 26. An undo could take away what someone else had reported
+
+- **Reproduction.** Two people tick the same animal for the same care while offline. That is one care, so the second report agreed with the first and left no trace. The first person then unticks the animal, or removes the care on its card once the task is gone, on a phone that has not read the farm since. The event went, with the other person's report and the "Do not sell" warning, on the server and on both phones, and nothing was waiting or refused. On the real server it also happened when a report and a removal arrived together. An undo that was sent again after a lost reply could also remove a care that someone had corrected or kept meanwhile, and ticking again after a refused undo could give a second event.
+- **Change and evidence.** 0022 notes each report that an event already holds, in a private table that no app can read, and gives the line of the checklist a new version, which every phone then reads again. An undo or a removal decided on an older version is refused, and the person is told that someone else also ticked the animal or changed its care. Decided with both reports in view, it removes the care for everyone. A report now holds the event before it is compared with it. An undo that follows a tick without a reply reads the line first.
+- **Limit.** An app from before this version does not say what it had in view: its undo of a care that two people reported is refused, and nothing is lost. Two people who tick a task without care leave no trace of the second tick.
+
+### 27. Dates typed on the card before the tick was sent were not that person's report
+
+- **Reproduction.** Two people tick the same animal offline, and one of them changes "Do not sell until" to a later day on its card. Sent second, that day never reached the farm: the event kept the day of the plan, the phone dropped its own version, and nobody was asked. When only one person had ticked the animal, the app asked that person to confirm their own date.
+- **Change and evidence.** These dates are now what the person reports. By themselves they ask nothing. Beside another report, or a plan that changed meanwhile, a difference is a question whichever phone syncs first, with the later withdrawal and the earlier next care in the meantime. Tested with a later withdrawal, an earlier one, none, and another next care, with and without a lost reply. A note typed on the card of the second report stays on its phone, to be copied.
+- **Limit.** When someone has corrected the care on its card after the first tick was synced, that correction stands: a second tick that only repeats the plan asks nothing.
+
+### 28. A checklist made for an animal that was just leaving stayed open on the farm
+
+- **Reproduction.** On the real server, one person makes a checklist for an animal while another marks that animal as sold. Neither request saw the other, and the farm's row of the task stayed open with nothing left to do on it. The phones work out by themselves when a checklist is finished, so no screen showed it.
+- **Change and evidence.** A new line of a checklist now holds its animal until it is written: one of the two requests waits for the other, and both orders end the same way.
+
+### 29. Amounts and corrections were lost without a word after a bad connection
+
+- **Reproduction.** The reply to a change is lost, someone else changes the same thing, then the first person changes it again. The phone took the other person's value as the base of its own new change and wrote over it, with nothing refused. A new weight, a new animal and a second detail typed later behaved the same way. A cost that one owner corrected and the other cleared lost one of the two, in both orders. A purchase price could land on the row that the farm had put away with a sale taken back on another phone, and was gone from every screen.
+- **Change and evidence.** What the farm had, what this phone sent and what someone else wrote are now kept apart, with all the rules in one place, [`merge.ts`](../src/lib/sync/merge.ts). What this phone sent is its own change and no conflict. What someone else wrote on the same thing is for a person to settle, with both values kept. A cleared amount is a decision like any other.
+
+### 30. The app asked about things that nobody else had changed
+
+- **Reproduction.** One person corrects the same weight again and again on a bad connection, records a new sale or takes one back with its price, or changes a task right after ticking an animal on it: the app said that another device had changed the value. The same happened when two people had changed different things and the second try failed, when a change was tried without any connection (common in the field), when something was typed while the app was sending, when two people made the same decision (removing an animal or a worker, marking a task done, clearing a cost), and when the database gave a request up.
+- **Change and evidence.** The rules of issue 29 know what is this phone's own. A change whose animal or task still has an unsent change waits for it. The same decision by two people is one decision. When nothing was heard from the server for five seconds, a small reading goes ahead of the change ([`connection-check.ts`](../src/lib/sync/connection-check.ts)): without an answer to it the change is not sent, and the phone knows that it did not arrive. A request that the database gave up changed nothing.
+- **Limit.** If a request was really on its way when the connection dropped, and someone else changed the same record meanwhile, the phone cannot know whether its own change arrived, and asks.
+
+### 31. A tick, its undo and its care went wrong after a lost reply
+
+- **Reproduction.** The care of a removed task, taken off the card, came back at the next sync. A correction by someone else was hidden, or undone, while a tick had no answer. Several taps in a row on one animal were called someone else's change. Taking a tick back while a correction of its care was on its way was refused, and so was removing a care right after its task. A late answer to a question brought back a care that someone had removed.
+- **Change and evidence.** A line of a checklist has at most one request without an answer: the phone reads the line before it sends the next one. The removal of a care waits for the removal of its task. An answer never changes a removal.
+
+### 32. One undone tick counted as two changes
+
+- **Reproduction.** A tick taken back before anything was sent, or an undo whose reply was lost followed by more taps, was counted as two changes.
+- **Change and evidence.** A tick taken back before it was sent leaves nothing to send, and an undo counts once with the taps after it.
+
+### 33. What depends on an animal stayed refused after the animal was settled
+
+- **Reproduction.** The server refuses an animal (its tag number is taken), and with it the price of its sale, a mating, a lamb's sire or a tick. Once the animal was corrected, or the farm's version taken, the others stayed refused, each to be settled by hand.
+- **Change and evidence.** They follow by themselves once the animal is settled, and no question remains about a price when neither side has a sale any more. An animal that a recorded mating names now keeps its sex, as one with offspring does, and the form says so.
+- **Limit.** The server checks the sex when a mating arrives, not when a sex is changed after it. A sex corrected on a phone that does not know of the mating yet is accepted beside it, and the form lets the sex be put right.
+
+### 34. A worker who joined during a sync was missing from the number on the Farm tab
+
+- **Reproduction.** A worker types the code while the owner's app is reading the farm. That reading had already passed the members, and none followed. The change of issue 17 that lets screens share a sync had reopened this.
+- **Change and evidence.** When a code on the screen has been used, another sync follows. Checked in the browser in both languages.
+
+### 35. Three rows of choices started at the very edge of the screen
+
+- **Reproduction.** On the form of a purchase or a feeding, on the form of a task and in the history of the feed, the row of choices started at the left edge of the screen and not with the page, and its arrow was half cut off. In the card of a task that writes on the health cards, the row stuck out of the card. All of it is older than this work.
+- **Change and evidence.** The rows start with the page. The four kinds of care of a task are all in view inside the card, as on the form of a health event. Measured and looked at in the browser in both languages.
+
+### What ran on the server on this computer
+
+- **The situations.** [`concurrency.test.mjs`](../supabase/tests/concurrency.test.mjs) starts its server itself and plays 74 situations: the family tree (4), an animal (7), breeding (7), a sale and its price (9), feed (5), a checklist (10), two reports of the same care (5), the answer to a question about a care (3), a care taken away (5), an older version of the app (2), a bad connection (15) and an invitation (2). In 56 of them two people save at the same moment. The other 18 are about a request that arrives late or twice, or a code that is used twice.
+- **How the 56 are played.** Always on a new farm. First one person after the other, in both orders: this gives the two results that are allowed. Then, in 54 of them, a third connection holds a row that both need until both requests wait for it, in both orders. Then at once, again and again. However close the two were, the farm must end like one of the two orders. Both phones then show what the server holds, nothing waits, what is refused is shown to the person, and another round of syncs changes nothing.
+- **The result.** With `ROUNDS=50` all 294 results passed. The 56 pairs met 50 times each, 2,800 times in all, and no reading had to be repeated.
+- **An earlier long run** had failed in three situations. In two of them, about the price of a sale that is taken back and made again on the same day (issue 30), the fault showed only after many repetitions. In the third the connection between the test and Docker had dropped once in about 300,000 requests, which is not a fault of the app: the test now repeats such a reading and says so.
+- **Requests that fail on purpose.** In 55 situations, each request in turn got no answer, lost its answer, or was given up by the database while the other phone synced: 983 runs, nothing lost without a word, and 38 questions where the phone truly cannot know. On the database in memory, 2,292 runs in which each request in turn failed and 4,880 random sequences for one and two people ended without a fault. These explorations are not kept as tests; each fault they found has one.
+- **The other suites.** On a PostgreSQL 17.12 of its own, without Supabase, the 747 database checks and the 599 application tests of the sync passed. Through the real API of the local server, 825 application tests passed; they read 82,879 pages and sent 2,808 changes.
+
+### Limits
+
+- No physical phone was used, and neither 0022 nor this version of the app is released.
+- **To decide by the owner of the farm.** An animal is ticked and synced, and then someone makes the "Do not sell" date of the task longer. The care of that animal keeps the shorter date and nobody is asked, because a changed plan applies to the animals that are not ticked yet. In the other order, a tick made without knowing of the longer date, the app asks.
+- A purchase recorded on another phone for a feed that is being removed leaves the screens with that feed, and nobody is told. The row stays in the tables. In the same way, a price typed on one phone for a sale that another phone takes back, or puts on another day, is put away with that sale: the farm keeps the amount, but no screen shows it.
+- A tick that is taken back while its first request is still on its way is refused as if someone else had reported the care. The care and its warning stay; after "Use farm version" the animal can be unticked again.
+- When one phone has this version and the other an earlier one, two ticks at the same moment can leave two active cares. All phones have to be updated together.
+- Two people who record the same sale on the same day are asked, although they agree; "Use farm version" also gives up a price typed on that phone.
+- When a purchase and a sale amount wait together and only the purchase is in conflict, the review shows the sale amount as well.
+- A worker's removal that never reached the farm is given up without a word if the owner's other phone renames that worker meanwhile.
+- An answer to a question about a care that the same person changes after its reply was lost can come back as a question.
+- A sync counts as under way while its pictures go up, which can take two minutes for a slow one.
+- The rule of 0020, two accounts registering one phone at the same moment, was not played this way.
 
 ## Results through `37e80d1`
 
@@ -126,9 +221,9 @@ Five of these scenarios had not been run since the first stabilization and expec
 - Two phones that both record the same birth without a connection, with different tag numbers, still give two sets of lambs. They show in the flock and one set has to be deleted by hand.
 - If nobody signs in again on a phone whose user signed out without a connection, its reminders go on until that registration is removed.
 - The picture files kept on a phone for a farm that is left stay there until sign-out. This was not checked on a device.
-- Deleting a kind of feed removes its entries from the history. A feed the farm no longer keeps can now be stopped instead (see below).
+- Deleting a kind of feed removes its entries from the history. A feed the farm no longer keeps can now be stopped instead (see above).
 - No physical phone was used.
-- The notes below say that the database rules never ran on separate PostgreSQL connections. Issues 9 and 10 later passed on a native PostgreSQL 18.3 on this computer, with separate connections and synthetic data, at `c93a85c`. The rules of 0019 and 0020 and the other simultaneous writes have not been run that way.
+- The notes below say that the database rules never ran on separate PostgreSQL connections. Issues 9 and 10 later passed on a native PostgreSQL 18.3 on this computer, with separate connections and synthetic data, at `c93a85c`. The rule of 0019 and the other simultaneous writes have since run that way too (see the section on two people at the same moment); the rule of 0020 has not.
 
 ## Care-decision follow-up at `c93a85c`
 
@@ -189,9 +284,9 @@ The exported web app ran against all 19 migrations in memory while another membe
 ### Limits
 
 - An animal that leaves with a sale price is still two changes, the animal and its price. A refused sale can therefore say "2 changes were refused".
-- Removing an event by hand and removing its task on the same phone before a sync can end in a refusal of the first, because health rows are sent before tasks. It is shown with a way out and nothing is lost.
+- Removing an event by hand and removing its task on the same phone before a sync can end in a refusal of the first, because health rows are sent before tasks. It is shown with a way out and nothing is lost. Issue 31 has since closed this: the removal of the event waits for that of the task.
 - An earlier build does not name the care it undoes. The server takes its undo as before, so the protection of issue 13 needs the matching client.
-- These rules are decided under row locks that one in-memory connection cannot contend for. No physical phone was used.
+- These rules are decided under row locks that one in-memory connection cannot contend for. They have since run on a server on this computer. No physical phone was used.
 
 ## Reported-care follow-up at `472b75e`
 
@@ -349,7 +444,7 @@ Thirty-one application cases were written before any change. Twenty-four failed 
   When the person whose answer came first then takes the other pair, the server and both phones have exactly that pair, nothing to check, the warning that pair implies, and four more syncs change nothing, not even the moment of the row. One event stays linked to the one checked item throughout. The same was run with one person clearing both dates, and with one adding a next care while the other clears the withdrawal. With the reply to the accepted answer lost, or the reply to the disputed one, with and without a reading afterwards, the phone stopped and opened again, and the retry sent before or after the decision, the retry changes nothing on the server and the phone ends on what the server holds. A note saved with an answer survives the second answer and the decision in both orders.
 
 - **Upgrade.** 0016 gives each question written by 0014 an identity and records both of its pairs; its four dates and the dates in force are unchanged, and its row gets a new moment so phones read the identity. An event settled before the upgrade is untouched. On a server populated before 0016 a phone cannot answer a question it cannot name and queues nothing; a column-by-column answer queued by the previous local build is refused after the upgrade, changes nothing and can be undone on that phone.
-- **Limit.** The conservative dates that apply between two answers are themselves a pair nobody chose; they are marked for a decision and never presented as settled. If a person changes their own answer while its request is away, the second is treated like another person's and asks for a decision. PGlite runs one statement at a time: the row lock that orders two answers was not exercised with two real connections.
+- **Limit.** The conservative dates that apply between two answers are themselves a pair nobody chose; they are marked for a decision and never presented as settled. If a person changes their own answer while its request is away, the second is treated like another person's and asks for a decision. PGlite runs one statement at a time: the row lock that orders two answers was not exercised with two real connections. It has been since, on a server on this computer.
 
 ## Follow-up: four release blockers at `37e80d1`
 
@@ -366,7 +461,7 @@ All four were reproduced against the local baseline before the fixes. All four a
 
 - **Reproduction.** Before the first sync, Health reported success but the atomic checklist delivery brought the event back. After sync, a direct removal left a completed checklist with a deleted event. The old preflight missed it.
 - **Change and evidence.** Health now links to the exact checklist instead of offering direct removal. The SQLite writer rechecks the active link inside the write transaction, including for stale forms. Both before and after sync a direct attempt returns `checklist` without changing the queue. Unticking via the checklist reopens the parent and removes exactly its linked dose. Independent care can still be deleted normally. Deferred server checks allow atomic undo but reject a broken active pair. The preflight returns `deleted_check_event` with just the farm and item ids. Two reads and an attempted 0014 upgrade on the broken fixture leave the original rows unchanged; the migration stops.
-- **Limit.** Existing contradictions must be reviewed with the farmer before deployment. The audit does not decide whether a treatment took place or write repairs. Rehearse concurrent removal and completion in separate authorized database sessions.
+- **Limit.** Existing contradictions must be reviewed with the farmer before deployment. The audit does not decide whether a treatment took place or write repairs. A removal and a completion at the same moment have since been tested on a server on this computer.
 
 ### 3. A stale offline treatment could shorten withdrawal
 
@@ -378,7 +473,7 @@ All four were reproduced against the local baseline before the fixes. All four a
 
 - **Reproduction.** An amount was identified only by the sheep, and an animal sold again still satisfied the sold-state check. A 45,000 FCFA proposal for December 12 attached to a December 19 replacement or even a different sale on December 12. A stale clear could erase the second price. A date or the animal's general update timestamp is not a sale identity.
 - **Change and evidence.** Each sale decision has a unique id, also for a return and resale in one offline patch. The status form pins the id it opened. A private registry prevents id reuse. Owner-only amounts and explicit clears carry the original decision through SQLite, merge and server validation. An unmatched proposal stays on the originating owner device (zero waiting, one refused); the server and both profiles have no price for the replacement unless it has its own amount. When the replacement has 62,000 FCFA, that value stays visible beside the separately reviewable 45,000 FCFA proposal. Keep or discard the proposal explicitly on Home. A return cannot discard it. After checking, enter the amount anew only if appropriate. Workers neither request nor see the price. Tests include both orderings, a lost price receipt, stale forms, replacement during a send, a restart with both pending and refused work, an older unbound proposal, explicit clears, an independent purchase, and valid resales with and without a purchase. The original 35,000 FCFA purchase and 60,000 FCFA sale merge in either order.
-- **Limit.** Backfilling a current decision does not establish the history of an old unsent price or correct amounts already attached incorrectly. Review those against the owner's records. Do not permit legacy writers during rollout: an old partial update may omit the decision field altogether. Real concurrent lock ordering remains to be rehearsed.
+- **Limit.** Backfilling a current decision does not establish the history of an old unsent price or correct amounts already attached incorrectly. Review those against the owner's records. Do not permit legacy writers during rollout: an old partial update may omit the decision field altogether. A price and a return or a new sale at the same moment have since been tested on a server on this computer.
 
 ## Findings and fixes from the original stabilization
 
@@ -402,7 +497,7 @@ All four were reproduced against the local baseline before the fixes. All four a
 
 ### 05 — Circular ancestry
 
-**FIXED — MIGRATION DEPLOYED 2026-12-22.** Reproduced with two individually valid edits assigning each ram as the other's sire. Parent role and farm checks did not reject a longer cycle. A deferred server trigger serializes pedigree changes on a private farm revision row and walks the entire ancestry using a terminating recursive query. The phone still limits the mating display to three generations. Self-parent, cross-farm, two-phone, deep and multi-row cases are covered. Simultaneous independent PostgreSQL transactions remain a release check.
+**FIXED — MIGRATION DEPLOYED 2026-12-22.** Reproduced with two individually valid edits assigning each ram as the other's sire. Parent role and farm checks did not reject a longer cycle. A deferred server trigger serializes pedigree changes on a private farm revision row and walks the entire ancestry using a terminating recursive query. The phone still limits the mating display to three generations. Self-parent, cross-farm, two-phone, deep and multi-row cases are covered. Two such edits at the same moment have since been tested on a server on this computer.
 
 ### 06 — Incompatible exits and sale amounts
 
@@ -410,7 +505,7 @@ All four were reproduced against the local baseline before the fixes. All four a
 
 ### 07 — Committed writes retried after losing the reply
 
-**FIXED AND VERIFIED.** Reproduced stale renames, a second removal after re-invitation, and a removed photo link reappearing. Previously there was no durable distinction between a pending edit and a sent request. A per-row SQLite journal retains the attempted revision, sent values and original server timestamp. Updates use version matching, a fresh read and at most one disjoint rebase. Reverts made during uncertainty still need acknowledgement. A fresh worker rename retains its previous arrival-order policy; a replay cannot override a newer decision. Tests cover a lost answer after commit, ambiguous failure followed by a successful pull, changes back to the original value, a process restart and repeated sync.
+**FIXED AND VERIFIED.** Reproduced stale renames, a second removal after re-invitation, and a removed photo link reappearing. Previously there was no durable distinction between a pending edit and a sent request. A per-row SQLite journal retains the attempted revision, sent values and original server timestamp. Updates use version matching, a fresh read and at most one disjoint rebase; issues 29 and 30 have since rewritten how the two sides are weighed. Reverts made during uncertainty still need acknowledgement. A fresh worker rename retains its previous arrival-order policy; a replay cannot override a newer decision. Tests cover a lost answer after commit, ambiguous failure followed by a successful pull, changes back to the original value, a process restart and repeated sync.
 
 ### 08 — Unsent work on sign-out
 
@@ -467,7 +562,7 @@ All four were reproduced against the local baseline before the fixes. All four a
 1. Obtain approval for the environment, a maintenance window and a backup. Keep a recoverable database snapshot, a copy of the referenced private photos and an inventory of each phone's pending, refused and uploading work. Rehearse a restore to an isolated instance. Never uninstall, reset, force sign-out or clear a queue as a migration step. Keep old writers from submitting further offline decisions during cutover.
 2. Confirm PostgreSQL 17 or newer, UTF8 and availability of `pg_catalog.pg_c_utf8` before the audit. Use an approved private clone with full visibility to run the read-only script [stabilization preflight](../supabase/tests/stabilization-preflight.sql). It returns issue labels and internal IDs rather than names or amounts. Protect that output. No conclusion about existing hosted conflicts can be drawn from synthetic fixtures.
 3. Resolve every blocking finding under owner supervision, preserving original rows and a decision trail. For empty or equivalent tags check the physical animal, farm and parent links; distinguish different animals by a confirmed corrected tag. For duplicate days compare the original readings and notes; retain the agreed measurement and archive or soft-delete a mistaken entry only after review. For circular pedigrees correct the documented parent link, never the family by inference. For inconsistent exits and active sale amounts reconcile the actual sale, death or return with the owner's records. Check every invalid or reused health link against its farm, animal and task. For `deleted_check_event` document whether the farmer intended to undo the tick or preserve the treatment, and verify both halves after any separately approved correction. Possible duplicate doses are review prompts, not proof: never erase an independent treatment by matching its name or date. Recheck the audit and record counts after corrections.
-4. The populated migration test starts with 0011 data, detects conflicting identities, checks that a blocked upgrade keeps the animals and then rehearses reviewed corrections. It also checks weight history, cycle members, prices and checklist completion. It is not evidence of a clean production database. Run concurrent write tests in two **separate** database sessions on the private instance before approving rollout: crossed parents, two ticks, a tick racing a departure, a withdrawal edit racing an offline tick, two completions of one item under different dates, different care or different days, a completion racing a change of the task's product, a completion without care racing one with care, two answers to one care-date question, an answer racing a correction of the day, a removal or an untick racing an extended withdrawal, a tick racing the removal of its task, removal racing a link, a price change or clear racing a same-day resale, simultaneous exits and prices, and duplicate weights and tags. Use both commit orders. Verify rollback/retry on lock contention and compare stored rows, counts and permissions.
+4. The populated migration test starts with 0011 data, detects conflicting identities, checks that a blocked upgrade keeps the animals and then rehearses reviewed corrections. It also checks weight history, cycle members, prices and checklist completion. It is not evidence of a clean production database. Run concurrent write tests in two **separate** database sessions on the private instance before approving rollout: crossed parents, two ticks, a tick racing a departure, a withdrawal edit racing an offline tick, two completions of one item under different dates, different care or different days, a completion racing a change of the task's product, a completion without care racing one with care, two answers to one care-date question, an answer racing a correction of the day, a removal or an untick racing an extended withdrawal, a tick racing the removal of its task, removal racing a link, a price change or clear racing a same-day resale, simultaneous exits and prices, and duplicate weights and tags. Use both commit orders. Verify rollback/retry on lock contention and compare stored rows, counts and permissions. These situations now run with made-up data on a server on this computer (`npm run test:concurrency`); a corrected day is part of an answer and is not played by itself.
 
 ### Ordered rollout and impact
 
@@ -481,8 +576,9 @@ All four were reproduced against the local baseline before the fixes. All four a
 8. Apply **0019** in its own transaction. It replaces one function, the checklist transaction. It rewrites no row and adds no table, column or function: nothing new appears in a pull and the generated public types do not change. From then on a removed task still takes reports of care already given, with a question, and an undo that names a care is refused if that care was corrected since. An undo from an earlier build names none and is taken as before. The grant is restated for signed-in members only.
 9. Apply **0020** in its own transaction. It adds one index and one trigger on `push_tokens`, with a private function that runs with its owner's rights and that nobody can call. It rewrites and removes no row, and the generated public types do not change. From then on a token that is registered leaves the registrations of any other account. The app registers a phone each time it is opened, so an old double registration goes the next time its phone is used. The `send-reminders` function of issue 22 is deployed separately, with its own approval, and does not depend on 0020.
 10. Apply **0021** in its own transaction. It adds one empty column, `feed_items.stopped_on`, and replaces the SQL calculation of the daily reminders so that a stopped feed is not one to buy. It rewrites no row: nothing new appears in a pull. The generated public types gain the column. The app of this version reads that column, so against a server without it no sync goes through.
-11. The repository's `db:types` script targets the remote schema. The local public type definitions include the proposed RPC, foreign key, care review and sale identifiers; they were checked by TypeScript and the database fixtures, **not** regenerated from the hosted project. After explicit approval and migration, regenerate and diff the public types, verify the API schema cache, grants, worker denial of financial reads and writes, cross-farm isolation, security advisors and trigger behavior. Only then release the matching client.
-12. Upgrade every writer together. SQLite v10 adds durable request metadata, v11 links pending checklist events to decisions, v12 recovers interrupted links and stores observed plans, v13 binds prices to sale ids and puts unbound pending sale proposals into owner review, and v14 adds the day a feed was stopped. No prior SQLite migration was edited. Keep each installation's data in place, sync a pilot pair, and inspect refusals, event links, active prices, task counts and uploads. A legacy phone can still write an event and check separately; mixed-version writing is not equivalent to the atomic protocol. Resolve uncertain old deliveries and historical duplicates explicitly. Do not assume the old server can accept the new RPC. The answer to a question about a care needs no new SQLite step, but it needs 0016 and 0017: an older server refuses it and the answer stays on the phone to be undone or sent later. What the phone sends for a tick is unchanged by 0018; on a server without it the day of a second report is still dropped and the daily count still falls. Without 0019, care ticked on a removed task is refused and an undo can still remove a care that someone extended.
+11. Apply **0022** in its own transaction (not applied yet; it needs a new approval). It locks health events, adds a private table for the reports that an event already holds (RLS-enabled, no API grant) with a trigger that runs with its owner's rights, and replaces the checklist transaction and the function that keeps the completion of a task. It rewrites no row and adds no public table, column or function: nothing new appears in a pull and the generated public types do not change. From then on a second report of the same care gives its line a new version, and an undo decided on an older one, or by an earlier app that names none, is refused. The grant is restated for signed-in members only.
+12. The repository's `db:types` script targets the remote schema. The local public type definitions include the proposed RPC, foreign key, care review and sale identifiers; they were checked by TypeScript and the database fixtures, **not** regenerated from the hosted project. After explicit approval and migration, regenerate and diff the public types, verify the API schema cache, grants, worker denial of financial reads and writes, cross-farm isolation, security advisors and trigger behavior. Only then release the matching client.
+13. Upgrade every writer together. SQLite v10 adds durable request metadata, v11 links pending checklist events to decisions, v12 recovers interrupted links and stores observed plans, v13 binds prices to sale ids and puts unbound pending sale proposals into owner review, and v14 adds the day a feed was stopped. No prior SQLite migration was edited. Keep each installation's data in place, sync a pilot pair, and inspect refusals, event links, active prices, task counts and uploads. A legacy phone can still write an event and check separately; mixed-version writing is not equivalent to the atomic protocol. Resolve uncertain old deliveries and historical duplicates explicitly. Do not assume the old server can accept the new RPC. The answer to a question about a care needs no new SQLite step, but it needs 0016 and 0017: an older server refuses it and the answer stays on the phone to be undone or sent later. What the phone sends for a tick is unchanged by 0018; on a server without it the day of a second report is still dropped and the daily count still falls. Without 0019, care ticked on a removed task is refused and an undo can still remove a care that someone extended. Without 0022 a second report still leaves no trace, so an undo can take it away unseen, and a person is still asked about the dates they typed themselves.
 
 ### Stop or recover
 
@@ -490,7 +586,7 @@ If a migration fails, roll back its transaction, keep writers paused, inspect th
 
 ### Limitations to carry forward
 
-- Database locking and network behavior were simulated locally, not load-tested on hosted PostgreSQL or PostgREST. That includes the order of two answers to one care-date question, of two completions of one item and of two reports of one tick on different days: each is decided under the row lock of the event, which one in-memory connection cannot contend for. A first worker rename still follows the existing arrival-order rule; retries are guarded. Identical local values are not a universal operation ledger for arbitrarily old third-party clients.
+- Database locking was tested with two people at a time on a server on this computer, and network failures were simulated there. Nothing was load-tested, and nothing ran on the hosted PostgreSQL or PostgREST. A first worker rename still follows the existing arrival-order rule; retries are guarded. Identical local values are not a universal operation ledger for arbitrarily old third-party clients.
 - Leaving a farm is not the same as session expiry. The existing membership revocation rule purges farm data on pull to protect the owner. A worker should finish sending changes before removal whenever possible. Agree an authorized recovery procedure for unsent work on revoked devices; do not make that farm readable to the removed worker. An upload for a farm without membership must not be transmitted.
 - Photos still share a stable Storage object path. Generation checks protect in-flight local replacement, not two phones simultaneously uploading different bytes to the same key. A removed reference does not imply deletion of a private remote object. Check native capture, gallery, zoom, cached files, an offline restart and eventual delivery on the intended devices.
 - Before release test the small Android keyboard, bottom insets, large system fonts, rapid taps, real session expiry and renewal, role switching and native notification permissions with isolated data. Keep device delivery tests separate from automated checks. No published build, push, cloud migration or remote repository update has been authorized by this review.
@@ -499,12 +595,22 @@ If a migration fails, roll back its transaction, keep writers paused, inspect th
 
 Paths below are relative to the repository root and link to the reviewed version of each file. Unrelated presentation material was not changed.
 
+### The root of the repository
+
+- [`.gitignore`](../.gitignore)
+- [`README.md`](../README.md)
+- [`package.json`](../package.json)
+
 ### `docs`
 
 - [`docs/DEVICE-TESTS.md`](../docs/DEVICE-TESTS.md)
 - [`docs/SPEC.md`](../docs/SPEC.md)
 - [`docs/STABILIZATION.md`](../docs/STABILIZATION.md)
 - [`docs/TASKS.md`](../docs/TASKS.md)
+
+### `docs/design`
+
+- [`docs/design/README.md`](../docs/design/README.md)
 
 ### `src/features/auth`
 
@@ -520,16 +626,22 @@ Paths below are relative to the repository root and link to the reviewed version
 
 ### `src/features/farm/feed`
 
+- [`src/features/farm/feed/feed-history-screen.tsx`](../src/features/farm/feed/feed-history-screen.tsx)
 - [`src/features/farm/feed/feed-item-form-screen.tsx`](../src/features/farm/feed/feed-item-form-screen.tsx)
 - [`src/features/farm/feed/feed-movement-form-screen.tsx`](../src/features/farm/feed/feed-movement-form-screen.tsx)
 - [`src/features/farm/feed/feed-records.test.mjs`](../src/features/farm/feed/feed-records.test.mjs)
 - [`src/features/farm/feed/feed-records.ts`](../src/features/farm/feed/feed-records.ts)
+- [`src/features/farm/feed/feed-screen.tsx`](../src/features/farm/feed/feed-screen.tsx)
 - [`src/features/farm/feed/use-feed.ts`](../src/features/farm/feed/use-feed.ts)
 
 ### `src/features/farm/home`
 
 - [`src/features/farm/home/home-dashboard.tsx`](../src/features/farm/home/home-dashboard.tsx)
 - [`src/features/farm/home/home-screen.tsx`](../src/features/farm/home/home-screen.tsx)
+
+### `src/features/farm/members`
+
+- [`src/features/farm/members/members-context.tsx`](../src/features/farm/members/members-context.tsx)
 
 ### `src/features/farm/setup`
 
@@ -553,8 +665,10 @@ Paths below are relative to the repository root and link to the reviewed version
 - [`src/features/sheep/health-records.ts`](../src/features/sheep/health-records.ts)
 - [`src/features/sheep/mating-form-screen.tsx`](../src/features/sheep/mating-form-screen.tsx)
 - [`src/features/sheep/photo-storage.ts`](../src/features/sheep/photo-storage.ts)
+- [`src/features/sheep/question-at-end.tsx`](../src/features/sheep/question-at-end.tsx)
 - [`src/features/sheep/refused-animal.tsx`](../src/features/sheep/refused-animal.tsx)
 - [`src/features/sheep/sheep-camera-modal.tsx`](../src/features/sheep/sheep-camera-modal.tsx)
+- [`src/features/sheep/sheep-details.test.mjs`](../src/features/sheep/sheep-details.test.mjs)
 - [`src/features/sheep/sheep-family.tsx`](../src/features/sheep/sheep-family.tsx)
 - [`src/features/sheep/sheep-form-screen.tsx`](../src/features/sheep/sheep-form-screen.tsx)
 - [`src/features/sheep/sheep-health.tsx`](../src/features/sheep/sheep-health.tsx)
@@ -571,6 +685,7 @@ Paths below are relative to the repository root and link to the reviewed version
 
 ### `src/features/shell`
 
+- [`src/features/shell/quick-add-sheet.tsx`](../src/features/shell/quick-add-sheet.tsx)
 - [`src/features/shell/tab-bar.tsx`](../src/features/shell/tab-bar.tsx)
 
 ### `src/features/sync`
@@ -583,6 +698,7 @@ Paths below are relative to the repository root and link to the reviewed version
 
 - [`src/features/tasks/task-batch-screen.tsx`](../src/features/tasks/task-batch-screen.tsx)
 - [`src/features/tasks/task-form-screen.tsx`](../src/features/tasks/task-form-screen.tsx)
+- [`src/features/tasks/task-records.test.mjs`](../src/features/tasks/task-records.test.mjs)
 - [`src/features/tasks/task-records.ts`](../src/features/tasks/task-records.ts)
 - [`src/features/tasks/tasks-screen.tsx`](../src/features/tasks/tasks-screen.tsx)
 - [`src/features/tasks/use-tasks.ts`](../src/features/tasks/use-tasks.ts)
@@ -616,9 +732,13 @@ Paths below are relative to the repository root and link to the reviewed version
 - [`src/lib/sync/attempts.ts`](../src/lib/sync/attempts.ts)
 - [`src/lib/sync/care-answers.ts`](../src/lib/sync/care-answers.ts)
 - [`src/lib/sync/conflicts.ts`](../src/lib/sync/conflicts.ts)
+- [`src/lib/sync/connection-check.test.mjs`](../src/lib/sync/connection-check.test.mjs)
+- [`src/lib/sync/connection-check.ts`](../src/lib/sync/connection-check.ts)
 - [`src/lib/sync/local-changes.ts`](../src/lib/sync/local-changes.ts)
+- [`src/lib/sync/merge.ts`](../src/lib/sync/merge.ts)
 - [`src/lib/sync/pull.test.mjs`](../src/lib/sync/pull.test.mjs)
 - [`src/lib/sync/pull.ts`](../src/lib/sync/pull.ts)
+- [`src/lib/sync/push.test.mjs`](../src/lib/sync/push.test.mjs)
 - [`src/lib/sync/push.ts`](../src/lib/sync/push.ts)
 - [`src/lib/sync/reliability.test.mjs`](../src/lib/sync/reliability.test.mjs)
 - [`src/lib/sync/rows.ts`](../src/lib/sync/rows.ts)
@@ -637,6 +757,7 @@ Paths below are relative to the repository root and link to the reviewed version
 - [`src/lib/ui/button.tsx`](../src/lib/ui/button.tsx)
 - [`src/lib/ui/disclosure.tsx`](../src/lib/ui/disclosure.tsx)
 - [`src/lib/ui/segmented-control.tsx`](../src/lib/ui/segmented-control.tsx)
+- [`src/lib/ui/sideways-row.tsx`](../src/lib/ui/sideways-row.tsx)
 
 ### `supabase/functions/send-reminders`
 
@@ -654,10 +775,14 @@ Paths below are relative to the repository root and link to the reviewed version
 - [`supabase/migrations/0019_removed_care.sql`](../supabase/migrations/0019_removed_care.sql)
 - [`supabase/migrations/0020_push_token_owner.sql`](../supabase/migrations/0020_push_token_owner.sql)
 - [`supabase/migrations/0021_feed_stopped.sql`](../supabase/migrations/0021_feed_stopped.sql)
+- [`supabase/migrations/0022_undone_care.sql`](../supabase/migrations/0022_undone_care.sql)
 
 ### `supabase/tests`
 
+- [`supabase/tests/concurrency.test.mjs`](../supabase/tests/concurrency.test.mjs)
+- [`supabase/tests/local-server.mjs`](../supabase/tests/local-server.mjs)
 - [`supabase/tests/migrations.test.mjs`](../supabase/tests/migrations.test.mjs)
+- [`supabase/tests/server-database.mjs`](../supabase/tests/server-database.mjs)
 - [`supabase/tests/stabilization-preflight.sql`](../supabase/tests/stabilization-preflight.sql)
 
 ## Local implementation history
@@ -703,3 +828,15 @@ Paths below are relative to the repository root and link to the reviewed version
 - `3a7fb14` Record the second audit's evidence and the 0020 upgrade step
 - `a8393c6` Let a farm stop using a feed and keep its history, its cost and one decision between phones
 - `21ac93a` Offer to stop using a feed, list what is no longer used and take it back
+- `7c90204` Record the stopped-feed evidence and the 0021 upgrade step
+- `9029c76` Give each migration since 0012 its own transaction and apply them in the tests as the hosted project does
+- `0deef2c` Read the database types again after the upgrade to 0021
+- `04de8b5` Record the upgrade of the hosted project to 0021
+- `8093471` Ignore farm data copies, previews, temporary work and presentation files
+- `cda7eb8` Say in the README how a new migration is written and checked
+- `247eeff` Check for an open transaction after a refused upgrade without depending on the clock
+- `394fe86` Keep a report that an undo or a lost reply would have taken away
+- `2ca46db` Keep the sex of an animal that a mating names
+- `d9ba4c3` Count a worker who joins while a sync is under way
+- `df42957` Line up the rows of choices with the page on the feed and task screens
+- `5584a3c` Let two people save at the same moment on a real server in the tests
