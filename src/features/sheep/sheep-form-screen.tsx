@@ -136,7 +136,7 @@ const parentOf = (id: string | null, named: SheepParent | null): ParentTyped | n
 
 const typedOf = (entry: Editing, decimalSign: string): Typed => ({
   tag: entry.tag,
-  // An animal that is a sire or a dam has the sex that says so, whatever was typed since.
+  // An animal that has to keep its sex shows that one, whatever was typed since (see sexToKeep).
   sex: entry.sexFixed ?? entry.sex,
   birth: partsOfDay(entry.birthDay),
   breed: entry.breed ?? "",

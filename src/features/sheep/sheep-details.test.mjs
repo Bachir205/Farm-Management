@@ -11,6 +11,7 @@ import { claimFor } from "../../lib/db/account.ts";
 import { countWaiting } from "../../lib/sync/local-changes.ts";
 import { syncAccount } from "../../lib/sync/sync.ts";
 import { addSheep, changesFor, createFarm, join, newServer, openPhone, pagesFor, serverRows } from "../../lib/sync/testing/phone-and-server.mjs";
+import { removeMating } from "./breeding-records.ts";
 import {
   correctSheep,
   createSheep,
@@ -361,6 +362,52 @@ describe("the sex of an animal", () => {
     // The lamb was entered by mistake and deleted: its mother has no offspring left.
     await database.run("update sheep set deleted_at = ? where id = ?", [noon, lamb]);
     assert.deepEqual(await correctSheep(database, baobab, ewe, { tag: "0094", sex: "male" }), { ok: true });
+  });
+
+  // A mating as the server gave it.
+  async function matingFromServer(database, ewe, ram) {
+    const id = nextId();
+    await database.run(
+      `insert into sheep_matings (id, farm_id, ewe_id, ram_id, mated_on, expected_lambing_on, status, stillborn_count, created_at, updated_at)
+       values (?, ?, ?, ?, '2026-12-01', '2027-04-30', 'mated', 0, ?, ?)`,
+      [id, baobab, ewe, ram, noon, noon],
+    );
+    return id;
+  }
+  const sexesFixed = async (database, ...animals) => {
+    const read = [];
+    for (const id of animals) read.push((await readSheepEntry(database, baobab, id)).sexFixed);
+    return read;
+  };
+
+  test("cannot change while a mating is recorded for it, as the ewe or as the ram", async () => {
+    const database = await phoneWithFarm();
+    const ram = await fromServer(database, { tag_number: "0108", sex: "male" });
+    const ewe = await fromServer(database, { tag_number: "0094" });
+    const mating = await matingFromServer(database, ewe, ram);
+
+    assert.deepEqual(await sexesFixed(database, ram, ewe), ["male", "female"], "the form says so before anything is typed");
+    assert.deepEqual(await correctSheep(database, baobab, ram, { tag: "0108", sex: "female" }), { ok: false, error: "sexFixed" });
+    assert.deepEqual(await correctSheep(database, baobab, ewe, { tag: "0094", sex: "male" }), { ok: false, error: "sexFixed" });
+    assert.deepEqual([(await sheepRow(database, ram)).sex, (await sheepRow(database, ewe)).sex], ["male", "female"]);
+    // Everything else of it is corrected.
+    assert.deepEqual(await correctSheep(database, baobab, ewe, { tag: "0094", sex: "female", name: "Coumba" }), { ok: true });
+
+    // The mating was recorded by mistake: without it, the sex of both can be corrected.
+    assert.deepEqual(await removeMating(database, baobab, mating), { ok: true });
+    assert.deepEqual(await sexesFixed(database, ram, ewe), [null, null]);
+    assert.deepEqual(await correctSheep(database, baobab, ewe, { tag: "0094", sex: "male" }), { ok: true });
+  });
+
+  test("can be put right when the mating of another phone says the other one", async () => {
+    // One phone recorded her mating while another, without a connection, made her a ram.
+    const database = await phoneWithFarm();
+    const ewe = await fromServer(database, { tag_number: "0094", sex: "male" });
+    await matingFromServer(database, ewe, null);
+
+    assert.deepEqual(await sexesFixed(database, ewe), [null]);
+    assert.deepEqual(await correctSheep(database, baobab, ewe, { tag: "0094", sex: "female" }), { ok: true });
+    assert.deepEqual(await sexesFixed(database, ewe), ["female"]);
   });
 });
 

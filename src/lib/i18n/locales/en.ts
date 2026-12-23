@@ -1061,8 +1061,8 @@ export const en = {
       breedPlaceholder: "For example Ladoum",
       name: "Name",
       namePlaceholder: "For example Awa",
-      // Under the sex of an animal that is the sire or the dam of another.
-      sexFixed: "It has offspring, so its sex cannot change.",
+      // Under the sex of an animal that is the sire or the dam of another, or that a mating names.
+      sexFixed: "It has offspring or a recorded mating, so its sex cannot change.",
       // The parts of the form that stay closed until they are opened. Under
       // each title: what was filled in, or these words for what it is for.
       sections: {
@@ -1115,7 +1115,7 @@ export const en = {
         tagRequired: "Enter the tag number.",
         tagTaken: "Another animal of the farm already has this tag number.",
         sexRequired: "Choose ewe or ram.",
-        sexFixed: "It has offspring, so its sex cannot change.",
+        sexFixed: "It has offspring or a recorded mating, so its sex cannot change.",
         dateInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
         dateInFuture: "The birth date cannot be after today.",
         sireUnfit: "This animal can no longer be its sire. Choose another one, or none.",

@@ -320,7 +320,7 @@ export type NewSheep = SheepEntry & {
 
 // tagTaken        another animal of the farm, on this phone, has this tag number
 // hasOffspring    the animal has a lamb on this phone: it cannot be deleted
-// sexFixed        the animal has a lamb on this phone: its sex cannot change
+// sexFixed        the animal has a lamb or a mating on this phone: its sex cannot change
 // sireUnfit       the sire that was chosen cannot be one: it is no longer in the
 // damUnfit        farm, is not of the right sex, or descends from the animal
 //                 itself (the same for the dam)
@@ -567,15 +567,28 @@ export async function createSheepIn(
 const hasOffspring = async (calls: Pick<LocalDatabase, "first">, sheepId: string) =>
   (await calls.first("select 1 as found from sheep where deleted_at is null and (sire_id = ? or dam_id = ?) limit 1", [sheepId, sheepId])) !== null;
 
-// The sex an animal must have because a lamb names it as its sire or as its
-// dam, or null when the phone knows no lamb of it. The server keeps the sex of
-// such an animal, so the phone does too: also for one whose sex was changed
-// here before its lamb arrived, which can only be put back.
-async function sexAsParent(calls: Pick<LocalDatabase, "first">, sheepId: string): Promise<SheepSex | null> {
-  if ((await calls.first("select 1 as found from sheep where deleted_at is null and sire_id = ? limit 1", [sheepId])) !== null) {
+// The sex an animal has to keep, or null when it can be corrected.
+//
+// A lamb that names it as its sire or as its dam says what it is. The server
+// keeps the sex of such an animal, so the phone does too: also for one whose sex
+// was changed here before its lamb arrived, which can only be put back.
+//
+// A mating keeps the sex the animal has: else a ram would be shown as pregnant.
+// Where the two disagree, because one phone recorded the mating while another
+// changed the sex, the animal can still be put right.
+async function sexToKeep(calls: Pick<LocalDatabase, "first">, sheepId: string, sex: string): Promise<SheepSex | null> {
+  const isNamed = async (table: "sheep" | "sheep_matings", column: string) =>
+    (await calls.first(`select 1 as found from ${table} where deleted_at is null and ${column} = ? limit 1`, [sheepId])) !== null;
+  if (await isNamed("sheep", "sire_id")) {
     return "male";
   }
-  return (await calls.first("select 1 as found from sheep where deleted_at is null and dam_id = ? limit 1", [sheepId])) !== null ? "female" : null;
+  if (await isNamed("sheep", "dam_id")) {
+    return "female";
+  }
+  if (sex === "male") {
+    return (await isNamed("sheep_matings", "ram_id")) ? "male" : null;
+  }
+  return (await isNamed("sheep_matings", "ewe_id")) ? "female" : null;
 }
 
 // One parent of an animal as the screens name it, when the phone has it and it is not deleted.
@@ -603,11 +616,11 @@ const sectionColumns = "sire_id, dam_id, colors, traits, height_cm, body_length_
 
 // What the form shows of an animal that is corrected: what was entered, why
 // the server refused it if it did, and whether it has offspring (the form then
-// does not offer to delete it). `sexFixed` is the sex its offspring give it,
-// which the form does not let change. `sire` and `dam` are the parents the
-// phone can name: `sireId` and `damId` are what the animal says, also when
-// the phone does not have that parent (yet). The price is the owner's: a
-// worker's phone holds none. Null when the farm has no such animal.
+// does not offer to delete it). `sexFixed` is the sex it has to keep, which the
+// form does not let change. `sire` and `dam` are the parents the phone can
+// name: `sireId` and `damId` are what the animal says, also when the phone does
+// not have that parent (yet). The price is the owner's: a worker's phone holds
+// none. Null when the farm has no such animal.
 export type SheepEntryRead = Required<SheepEntry> & {
   photoPath?: string;
   sire: SheepParent | null;
@@ -661,7 +674,7 @@ export async function readSheepEntry(database: LocalDatabase, farmId: string, sh
     purchasePrice: price?.purchase_price ?? null,
     refused: refusalOf(row),
     hasOffspring: await hasOffspring(database, sheepId),
-    sexFixed: await sexAsParent(database, sheepId),
+    sexFixed: await sexToKeep(database, sheepId, row.sex),
   };
 }
 
@@ -940,8 +953,7 @@ export async function correctSheep(
     if (await tagIsTaken(transaction, farmId, mine.tag_number ?? animal.tag_number, sheepId)) {
       return { ok: false, error: "tagTaken" };
     }
-    // The server keeps the sex of an animal that is the sire or the dam of another.
-    const fixed = await sexAsParent(transaction, sheepId);
+    const fixed = await sexToKeep(transaction, sheepId, animal.sex);
     if (fixed !== null && (mine.sex ?? animal.sex) !== fixed) {
       return { ok: false, error: "sexFixed" };
     }

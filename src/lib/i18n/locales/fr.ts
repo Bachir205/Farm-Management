@@ -984,7 +984,7 @@ export const fr: Translations = {
       breedPlaceholder: "Par exemple Ladoum",
       name: "Nom",
       namePlaceholder: "Par exemple Awa",
-      sexFixed: "Cet animal a une descendance : son sexe ne peut pas changer.",
+      sexFixed: "Cet animal a une descendance ou une saillie notée : son sexe ne peut pas changer.",
       sections: {
         parents: "Parents",
         parentsHint: "Père et mère",
@@ -1029,7 +1029,7 @@ export const fr: Translations = {
         tagRequired: "Saisissez le numéro de boucle.",
         tagTaken: "Un autre animal de la ferme a déjà ce numéro de boucle.",
         sexRequired: "Choisissez brebis ou bélier.",
-        sexFixed: "Cet animal a une descendance : son sexe ne peut pas changer.",
+        sexFixed: "Cet animal a une descendance ou une saillie notée : son sexe ne peut pas changer.",
         dateInvalid: "Cette date n'existe pas. Saisissez le jour, le mois et les 4 chiffres de l'année.",
         dateInFuture: "La date de naissance ne peut pas être après aujourd'hui.",
         sireUnfit: "Cet animal ne peut plus être son père. Choisissez-en un autre, ou aucun.",
