@@ -14,7 +14,7 @@ import { belongsTo } from "../../lib/db/account.ts";
 import { addRow, changeRow, changeRowIn, dropChanges, tryAgainIn } from "../../lib/sync/local-changes.ts";
 import { isMadeHere, readChanges } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
-import type { RemovedCare } from "../../lib/sync/task-checks.ts";
+import { removedCareOf, tickedAgain, undoTick, type ChecklistRow } from "../../lib/sync/task-checks.ts";
 import { readFeedOverview, type FeedSpecies } from "../farm/feed/feed-records.ts";
 import { gestationOf, lambingSoonDays } from "../sheep/breeding-records.ts";
 import {
@@ -621,22 +621,29 @@ export async function tickAnimals(database: LocalDatabase, tick: Tick): Promise<
       if (!row) return { ok: false, error: "notHere" };
       if (!row.done_at) selected.set(rowId, row.sheep_id);
     }
+    // What the task plans next is kept when it is still to come: the server
+    // refuses a next due day or a withdrawal day before the day of the event.
+    const later = (day: string | null) => (day !== null && day >= tick.today ? day : null);
+    const care =
+      task.health_kind !== null && task.health_title !== null
+        ? {
+            kind: task.health_kind,
+            title: task.health_title,
+            recorded_on: tick.today,
+            next_due_on: later(task.health_next_due_on),
+            withdrawal_until: later(task.health_withdrawal_until),
+          }
+        : null;
     for (const [rowId, sheepId] of selected) {
+      if (await tickedAgain(transaction, rowId, care)) continue;
       let healthRecordId: string | null = null;
-      if (task.health_kind !== null && task.health_title !== null) {
+      if (care) {
         healthRecordId = tick.newId();
-        // What the task plans next is kept when it is still to come: the server
-        // refuses a next due day or a withdrawal day before the day of the event.
-        const later = (day: string | null) => (day !== null && day >= tick.today ? day : null);
         await addRow(transaction, "sheep_health_records", {
           id: healthRecordId,
           farm_id: tick.farmId,
           sheep_id: sheepId,
-          kind: task.health_kind,
-          title: task.health_title,
-          recorded_on: tick.today,
-          next_due_on: later(task.health_next_due_on),
-          withdrawal_until: later(task.health_withdrawal_until),
+          ...care,
           notes: null,
           created_at: at,
           deleted_at: null,
@@ -659,61 +666,20 @@ export async function tickAnimals(database: LocalDatabase, tick: Tick): Promise<
   });
 }
 
-async function removedCareOf(transaction: DatabaseCalls, rowId: string): Promise<RemovedCare | undefined> {
-  const check = await transaction.first<{ observed_plan: string | null }>("select observed_plan from task_checks where item_id = ?", [rowId]);
-  return check?.observed_plan ? (JSON.parse(check.observed_plan) as { removed?: RemovedCare }).removed : undefined;
-}
-
-// The care of an event as the farm last gave it to this phone: what a person
-// who undoes its tick has seen. Null for an event the farm never had.
-async function careOnTheFarm(transaction: DatabaseCalls, recordId: string): Promise<RemovedCare | null> {
-  const row = await transaction.first<HealthRow>(`select ${healthColumnsOf("h")} from sheep_health_records h where h.id = ?`, [recordId]);
-  if (!row || row.updated_at === null) {
-    return null;
-  }
-  const farms = { ...row, ...readChanges(row.local_changes, syncedTables.sheep_health_records) } as HealthRow;
-  const review = farms.plan_review === null ? null : (JSON.parse(farms.plan_review) as { id?: string }).id;
-  return {
-    kind: farms.kind,
-    title: farms.title,
-    day: farms.recorded_on,
-    due: farms.next_due_on,
-    until: farms.withdrawal_until,
-    review: review ?? null,
-  };
-}
-
 // Unticks an animal of a task: the row loses its moment, the health event the
 // tick wrote leaves the animal (the server keeps it, marked as deleted), and
 // the task is to do again.
 export async function untickAnimal(database: LocalDatabase, farmId: string, rowId: string, at: string = new Date().toISOString()): Promise<TaskResult> {
   return database.inOneTransaction(async (transaction): Promise<TaskResult> => {
-    const row = await transaction.first<{ task_id: string; done_at: string | null; health_record_id: string | null }>(
-      "select task_id, done_at, health_record_id from farm_task_animals where id = ? and farm_id = ? and deleted_at is null",
+    const row = await transaction.first<ChecklistRow & { done_at: string | null }>(
+      "select id, done_at, health_record_id, updated_at from farm_task_animals where id = ? and farm_id = ? and deleted_at is null",
       [rowId, farmId],
     );
     if (!row) {
       return { ok: false, error: "notHere" };
     }
-    if (row.done_at === null) {
-      return { ok: true };
-    }
-    const removed =
-      (await removedCareOf(transaction, rowId)) ?? (row.health_record_id === null ? null : await careOnTheFarm(transaction, row.health_record_id));
-    if (row.health_record_id !== null) {
-      await changeRowIn(transaction, "sheep_health_records", { id: row.health_record_id }, { deleted_at: at });
-    }
-    await changeRowIn(transaction, "farm_task_animals", { id: rowId }, { done_at: null, health_record_id: null });
-    const changed = await transaction.first<{ local_state: string }>("select local_state from farm_task_animals where id=?", [rowId]);
-    if (changed?.local_state === "synced") {
-      // A tick withdrawn before its first request never leaves the phone.
-      await transaction.run("delete from task_checks where item_id=?", [rowId]);
-    } else {
-      await transaction.run(
-        `insert into task_checks(item_id,farm_id,removed_id,observed_plan) values(?,?,?,?)
-        on conflict(item_id) do update set health_id=null,removed_id=coalesce(task_checks.removed_id,excluded.removed_id),observed_plan=excluded.observed_plan`,
-        [rowId, farmId, row.health_record_id, removed ? JSON.stringify({ removed }) : null],
-      );
+    if (row.done_at !== null) {
+      await undoTick(transaction, farmId, row, at);
     }
     return { ok: true };
   });

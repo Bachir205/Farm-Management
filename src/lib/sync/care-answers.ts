@@ -35,22 +35,41 @@ export const careColumns: readonly string[] = ["kind", "title", "recorded_on", "
 export const answerText = (question: string, care: ConfirmedCare) =>
   JSON.stringify({ answer: question, kind: care.kind, title: care.title, day: care.day, due: care.due, until: care.until } satisfies CareAnswer);
 
-// The answer a row of the phone holds while it waits for the server. Null for
-// a row with a question still open, or with nothing to check.
-export function answerIn(text: SqlValue | undefined): CareAnswer | null {
+// The care of an answer, column by column, as far as it says one.
+export const confirmedIn = ({ kind, title, day, due, until }: CareAnswer): Record<string, SqlValue> => ({
+  ...(kind === undefined ? {} : { kind }),
+  ...(title === undefined ? {} : { title }),
+  ...(day === undefined ? {} : { recorded_on: day }),
+  next_due_on: due,
+  withdrawal_until: until,
+});
+
+// The removal of an event that a checklist gave says, in the same column,
+// which version of the checklist's line this phone had in view: null when the
+// server had not given it one. The server reads it there and never keeps it.
+// When someone else reported the same care since, it refuses the removal (see
+// private.hear_care_report in the migrations).
+export const undoneText = (version: string | null) => JSON.stringify({ undone: version });
+
+// What the column holds, whoever wrote it. Null for a text that is not an object.
+function stored(text: SqlValue | undefined): Record<string, unknown> | null {
   if (typeof text !== "string") {
     return null;
   }
-  let stored: unknown;
   try {
-    stored = JSON.parse(text);
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
   } catch {
     return null;
   }
-  if (typeof stored !== "object" || stored === null) {
-    return null;
-  }
-  const { answer, due, until, day, kind, title } = stored as Record<string, unknown>;
+}
+
+export const saysUndone = (text: SqlValue | undefined) => stored(text)?.undone !== undefined;
+
+// The answer a row of the phone holds while it waits for the server. Null for
+// a row with a question still open, or with nothing to check.
+export function answerIn(text: SqlValue | undefined): CareAnswer | null {
+  const { answer, due, until, day, kind, title } = stored(text) ?? {};
   if (typeof answer !== "string") {
     return null;
   }

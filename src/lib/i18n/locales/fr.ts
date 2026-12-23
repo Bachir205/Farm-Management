@@ -124,6 +124,7 @@ export const fr: Translations = {
     reviewFeed: "Ouvrez Aliments pour voir les saisies en rouge.",
     reviewEntry: "Vérifiez {{entry}}. Touchez pour corriger ou annuler.",
     checkConflict: "Pointage refusé : {{entry}}. Touchez pour vérifier.",
+    undoConflict: "Non annulé : {{entry}}. Quelqu'un d'autre a aussi coché cet animal, ou a modifié ce soin depuis. Touchez pour vérifier.",
     saleConflict:
       "Vente à vérifier pour {{entry}}. Proposition du téléphone : {{phone}}. Prix actuel : {{farm}}. La vente a changé ou n’a pas pu être identifiée. Touchez pour vérifier.",
     keepProposal: "Garder la proposition",
@@ -132,7 +133,9 @@ export const fr: Translations = {
     confirmSaleRestore:
       "Abandonner seulement cette proposition ? Notez-la d’abord. Si elle concerne la vente actuelle, rouvrez la fiche de l’animal et saisissez le prix après vérification.",
     amountConflict: "{{entry}} · Téléphone : {{phone}}. Ferme : {{farm}}. Touchez pour vérifier.",
+    noAmount: "aucun montant",
     confirmRestore: "Abandonner cette modification refusée sur ce téléphone ? Notez-la avant si vous voulez la ressaisir.",
+    confirmUndoRestore: "Pour la ferme, cet animal reste coché. Pour l'annuler quand même, prenez la version de la ferme, puis décochez-le à nouveau.",
     restore: "Version de la ferme",
     careConflict:
       "{{care}}, fait le {{date}}, n'est que sur ce téléphone. La liste ne peut pas le prendre. Le garder sur la fiche santé de l'animal, ou l'abandonner ?",
@@ -756,7 +759,7 @@ export const fr: Translations = {
       reviewEntryReports: "Une autre personne a noté {{other}} pour la même coche. Ouvrez le soin pour vérifier ce qui a été fait.",
       reviewEntryDay: "Une autre personne a noté ce soin le {{date}}. Ouvrez le soin pour choisir le jour.",
       reviewHold: "Ne pas vendre avant vérification des délais d’attente.",
-      reviewDates: "Au moment du soin → planning mis à jour",
+      reviewDates: "Tel que noté → tel que prévu ou déjà noté",
       reviewChoices: "Première confirmation → autre confirmation",
       reviewReported: "Noté → sur la tâche maintenant",
       reviewOtherReport: "Saisie d’une autre personne → ce soin",
@@ -832,10 +835,13 @@ export const fr: Translations = {
         otherDose: "Déjà noté sur un autre téléphone. Copiez les notes utiles dans le soin enregistré avant de supprimer ce brouillon.",
         notSaved: "Le serveur n'a pas accepté ce soin.",
         removal: "Le serveur n'a pas accepté que ce soin soit retiré.",
+        reported:
+          "Non retiré : quelqu'un d'autre a aussi noté ou modifié ce soin depuis. Pour le retirer quand même, prenez la version de la ferme, puis retirez-le à nouveau.",
         removedByFarm: "Ce soin a été retiré sur un autre téléphone.",
         thisPhone: "Ce téléphone",
         farm: "Ferme",
         noWithdrawal: "Aucun délai d'attente",
+        notes: "Notes : {{notes}}",
         keepMine: "Pour garder la version de ce téléphone, touchez Corriger, puis Enregistrer.",
         useFarm: "Version de la ferme",
         removeHere: "Retirer ici aussi",

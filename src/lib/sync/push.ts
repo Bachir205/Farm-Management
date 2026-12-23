@@ -10,26 +10,13 @@
 // handed a function that sends one request about one row. The app gives it
 // Supabase (server-requests.ts), the tests a Postgres in memory.
 import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-database";
-import { checkFor, settleCheck, type TaskCheck } from "./task-checks.ts";
+import { checkFor, hearLine, refuseCheck, settleCheck, type StandingCheck, type TaskCheck } from "./task-checks.ts";
 
-import { attempted, remember, acknowledge, type Attempt } from "./attempts.ts";
+import { attempted, remember, acknowledge, eventsOfChecks, forget, unanswered, type Attempt } from "./attempts.ts";
 import { answerIn } from "./care-answers.ts";
 import { belongsTo, ownsFarm } from "../db/account.ts";
-import {
-  bothRemoved,
-  coupledColumns,
-  decidedAlike,
-  decidedWith,
-  isMadeHere,
-  keyOf,
-  readChanges,
-  sameValue,
-  stoppedAlike,
-  takeServerRow,
-  toRow,
-  whereKey,
-  type ServerRow,
-} from "./rows.ts";
+import { coupledColumns, decidedWith, saleFirst, saysNoSale, type Sent } from "./merge.ts";
+import { isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
 import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
 export type ChangeRequest = {
@@ -38,7 +25,8 @@ export type ChangeRequest = {
   //   add     make the row, which this phone made. If a row with this key is
   //           already there, nothing is written and no row comes back: this
   //           phone sent it before and never had the answer
-  //   read    change nothing and give the row, after an "add" that found it there
+  //   read    change nothing and give the row, when a request found it there
+  //           or was refused
   action: "change" | "add" | "read";
   check?: TaskCheck;
   // Compare in Postgres, with the original microsecond precision, not the phone's clock.
@@ -70,7 +58,10 @@ export type ChangeAnswer =
   | { ok: true; rows: unknown }
   // The server refuses this change, and would refuse it again.
   | { ok: false; refused: Refusal }
-  | { ok: false; error: PushError };
+  // `nothingDone` when the request certainly changed nothing: it never left
+  // this phone (see connection-check.ts), or the database gave it up.
+  // Otherwise it may have arrived all the same.
+  | { ok: false; error: PushError; nothingDone?: true };
 
 export type SendChange = (request: ChangeRequest) => Promise<ChangeAnswer>;
 
@@ -84,6 +75,16 @@ export const noSuchRow = "noRow";
 // The codes of the database's own rules are five letters and digits.
 const databaseCode = /^[0-9A-Z]{5}$/;
 
+// The codes of a request that the database gave up, and took back whole: it
+// stood in another one's way (40, but for 40003, where the database does not
+// know itself), it took too long (55P03, 57014), or there was no room or no
+// connection left for it (53, PGRST003).
+const givenUp = /^(?:40(?!003)[0-9A-Z]{3}|53[0-9A-Z]{3}|55P03|57014|PGRST003)$/;
+
+// Why the server keeps a care that this phone took back: someone else reported
+// or corrected the same care since, and that would have gone with it.
+const careReported = ["someone else recorded this care", "the event was corrected since", "a newer completion needs review"];
+
 // What a request that failed means, from the status of its answer and the
 // code that came with it.
 //   * No answer at all (status 0): no connection.
@@ -95,7 +96,8 @@ const databaseCode = /^[0-9A-Z]{5}$/;
 //     (401), the server is busy or down (408, 429, 5xx), the API does not know
 //     the table yet (its own codes start with "PGRST"), or the answer is not
 //     the API's at all (the sign-in page of a Wi-Fi). The row stays as it is,
-//     to be sent again later.
+//     to be sent again later. Whether the request did its work is known only
+//     when the database says that it gave it up.
 export function answerOfFailure(status: number, error: { code?: unknown; message?: unknown } | null): ChangeAnswer {
   if (status === 0) {
     return { ok: false, error: "offline" };
@@ -103,11 +105,14 @@ export function answerOfFailure(status: number, error: { code?: unknown; message
   const code = typeof error?.code === "string" ? error.code : "";
   const aboutTheRow = status >= 400 && status < 500 && ![401, 408, 429].includes(status) && databaseCode.test(code);
   if (!aboutTheRow) {
-    return { ok: false, error: "unknown" };
+    return status >= 500 && givenUp.test(code) ? { ok: false, error: "unknown", nothingDone: true } : { ok: false, error: "unknown" };
   }
   const message = typeof error?.message === "string" ? error.message : "";
   if (code === "23514" && (message.startsWith("sale changed:") || message === "sale requires a sold animal")) {
     return { ok: false, refused: { code: "saleChanged", message } };
+  }
+  if (code === "23514" && careReported.includes(message)) {
+    return { ok: false, refused: { code: "careReported", message } };
   }
   return { ok: false, refused: { code, message } };
 }
@@ -116,11 +121,11 @@ type WaitingRow = ServerRow & { place: number; local_state: string; local_revisi
 
 // How one request about a row ended: the server gives the row as it now is,
 // it gives no row, it refuses, or nothing can be said yet.
-type Settled = { serverRow: ServerRow } | { noRow: true } | { refusal: Refusal } | { error: PushError };
+type Settled = { serverRow: ServerRow } | { noRow: true } | { refusal: Refusal } | { error: PushError; nothingDone?: true };
 
 function settle(answer: ChangeAnswer, table: SyncedTable, key: SqlValue[]): Settled {
   if (!answer.ok) {
-    return "error" in answer ? { error: answer.error } : { refusal: answer.refused };
+    return "error" in answer ? { error: answer.error, nothingDone: answer.nothingDone } : { refusal: answer.refused };
   }
   if (!Array.isArray(answer.rows) || answer.rows.length > 1) {
     return { error: "unknown" };
@@ -136,14 +141,22 @@ function settle(answer: ChangeAnswer, table: SyncedTable, key: SqlValue[]): Sett
   return { serverRow };
 }
 
-// How the sending of one row ended. `sent` is what the server's row answers:
-// without it the row is taken as a reading, and what the phone says otherwise
-// goes on waiting.
+// How the sending of one row ended. The server took what was sent and gives
+// the row as it now is, or the request changed nothing and `newer` is what
+// stands there, or the server refuses. The refusal of a tick or an undo comes
+// with what the server has instead: the line (`current`) and, for an undo, the
+// event it was to remove (`kept`).
 type Outcome =
-  { serverRow: ServerRow; sent?: { values: Record<string, SqlValue>; revision: number } } | { refusal: Refusal; current?: ServerRow } | { error: PushError };
+  { serverRow: ServerRow; sent: Sent } | { newer: ServerRow } | { refusal: Refusal; current?: ServerRow; kept?: ServerRow | null } | { error: PushError };
+
+// Sends one request about the row whose turn it is.
+type Ask = (action: ChangeRequest["action"], values: ServerRow, version?: string) => Promise<Settled>;
 
 const pick = (row: Record<string, SqlValue>, columns: readonly string[]): Record<string, SqlValue> =>
   Object.fromEntries(columns.map((column) => [column, row[column]]));
+
+// The farm of a row, which is the row itself for a farm.
+const farmOf = (row: ServerRow) => String(row.farm_id ?? row.id);
 
 // The key of a row, as it goes into a request.
 const keyFor = (table: SyncedTable, row: Record<string, SqlValue>): Record<string, string> =>
@@ -151,147 +164,109 @@ const keyFor = (table: SyncedTable, row: Record<string, SqlValue>): Record<strin
 
 const stopped: PushResult = { ok: false, error: "stopped" };
 
-// Sends a row this phone made, whole. The server makes it unless a row with
-// its key is already there: then an earlier sending arrived and only its
-// answer was lost (or, which a random id rules out in practice, the key is
-// someone else's). The row is read instead, and what the phone has changed in
-// it since goes at the next run.
-async function sendNewRow(sendChange: SendChange, tableName: SyncedTableName, table: SyncedTable, row: WaitingRow): Promise<Outcome> {
-  const key = keyOf(table, row);
-  const request = { table: tableName, key: keyFor(table, row), columns: table.columns };
-  const values = pick(row, table.creatable);
+// A row as the server has it. Null when it has none that this account may read.
+async function readRow(sendChange: SendChange, tableName: SyncedTableName, id: SqlValue): Promise<{ row: ServerRow | null } | { error: PushError }> {
+  const table: SyncedTable = syncedTables[tableName];
+  const request: ChangeRequest = { table: tableName, key: keyFor(table, { id }), columns: table.columns, action: "read", values: {} };
+  const found = settle(await sendChange(request), table, [id]);
+  return "error" in found ? found : { row: "serverRow" in found ? found.serverRow : null };
+}
 
-  const added = settle(await sendChange({ ...request, action: "add", values }), table, key);
+// The line of an animal on a checklist as the server has it, and the event
+// that a request about it was to remove, if it was to remove one.
+async function readCheck(sendChange: SendChange, item: SqlValue, removed: string | null): Promise<StandingCheck | { error: PushError }> {
+  const line = await readRow(sendChange, "farm_task_animals", item);
+  if ("error" in line) return line;
+  const event = removed === null ? { row: null } : await readRow(sendChange, "sheep_health_records", removed);
+  return "error" in event ? event : { line: line.row, removed: event.row };
+}
+
+// What stands on the server where it refused a tick or an undo. A reading of
+// this phone leaves the line of a checklist alone while a request about it is
+// on its way, and does not come back to it: without this one the phone would
+// go on deciding on a line the farm has long changed.
+async function refusedCheck(sendChange: SendChange, check: TaskCheck, refusal: Refusal): Promise<Outcome> {
+  const stands = await readCheck(sendChange, check.item.id, check.removed);
+  return "error" in stands ? stands : { refusal, current: stands.line ?? undefined, kept: stands.removed };
+}
+
+// Sends a row this phone made, whole. The server makes it unless a row with
+// its key is already there: an earlier sending arrived and only its answer was
+// lost, or another phone of the owner made it too (the amounts of an animal,
+// the cost of a purchase), or, which a random id rules out in practice, the
+// key is someone else's. The row is read instead, and what the phone says
+// otherwise goes at the next run.
+async function sendNewRow(ask: Ask, table: SyncedTable, row: WaitingRow): Promise<Outcome> {
+  const values = pick(row, table.creatable);
+  const added = await ask("add", values);
   if ("serverRow" in added) {
     return { serverRow: added.serverRow, sent: { values, revision: row.local_revision } };
   }
   if (!("noRow" in added)) {
     return added;
   }
-  const found = settle(await sendChange({ ...request, action: "read", values: {} }), table, key);
+  const found = await ask("read", {});
   if ("noRow" in found) {
     return { refusal: { code: noSuchRow, message: "The server has a row with this key that this account cannot read." } };
   }
-  return found;
+  return "serverRow" in found ? { newer: found.serverRow } : found;
 }
 
-// A successful update changes updated_at. A retry of the same request can
-// therefore never apply twice, even if the first answer never arrived.
+// The server has no row to change here, or none that this account may change.
+const noRowChanged = { refusal: { code: noSuchRow, message: "The server changed no row." } };
+
+// Reads the row where the phone knows that the server has another version of
+// it than its own.
+async function readNewer(ask: Ask): Promise<Outcome> {
+  const found = await ask("read", {});
+  return "serverRow" in found ? { newer: found.serverRow } : "noRow" in found ? noRowChanged : found;
+}
+
+// Sends the columns this phone changed, for the version of the row that the
+// person had in view. A successful update changes updated_at: sent again, the
+// same request can never apply twice, even if the first answer never arrived.
+// When the server has another version the row is read. merge.ts says what
+// becomes of the two sides, and what still waits then goes once more, for that
+// version: `shown` is what the phone showed before. A second collision waits
+// for the next run.
 async function sendChangedColumns(
-  sendChange: SendChange,
+  ask: Ask,
   tableName: SyncedTableName,
   table: SyncedTable,
   row: WaitingRow,
   changed: string[],
   previous: Attempt | null,
-  derivedCompletion: boolean,
+  shown: ServerRow | undefined,
 ): Promise<Outcome> {
-  const own = readChanges(row.local_changes, table);
+  const own = Object.keys(readChanges(row.local_changes, table));
   // The rest of a care is compared with the server's, never written: only an
-  // answer changes the question about it (see care-answers.ts).
-  const decision = decidedWith(tableName, Object.keys(own));
-  const seen = pick(row, changed);
-  const values = decision.length > 0 ? pick(row, Object.keys(own)) : seen;
-  const original: Record<string, SqlValue> = { ...seen, ...own };
-  const request = { table: tableName, key: keyFor(table, row), columns: table.columns };
-  const key = keyOf(table, row);
-  const sent = { values, revision: row.local_revision };
-  const patch = async (version: string) => settle(await sendChange({ ...request, action: "change", values, version }), table, key);
+  // answer changes the question about it, and the removal of an event that a
+  // checklist gave says something in its place (see care-answers.ts).
+  const values = pick(row, decidedWith(tableName, own).length > 0 ? own : changed);
   const version = previous?.version ?? String(row.updated_at);
   // An ordinary new rename is last-writer-wins; a replay is not.
-  const freshRename = tableName === "farm_members" && !previous && !changed.includes("deleted_at");
-  let answer = freshRename ? settle(await sendChange({ ...request, action: "change", values }), table, key) : await patch(version);
-  if (freshRename && "noRow" in answer) return { refusal: { code: noSuchRow, message: "The server changed no row." } };
-  if ("noRow" in answer) {
-    const read = settle(await sendChange({ ...request, action: "read", values: {} }), table, key);
-    if ("error" in read || "refusal" in read) return read;
-    if ("noRow" in read || read.serverRow.updated_at === version) {
-      return { refusal: { code: noSuchRow, message: "The server changed no row." } };
-    }
-    const current = read.serverRow;
-    // A return and resale can arrive in one animal patch. Its trigger has
-    // just archived the preceding price (or cleared only the sale half of a
-    // purchase). The new sale must explicitly reopen that companion. The
-    // CAS and the server's decision check still apply to the second patch.
-    const replacingSale =
-      tableName === "sheep_prices" && changed.includes("sale_price") && row.sale_id != null && original.sale_id != null && row.sale_id !== original.sale_id;
-    if (replacingSale && current.deleted_at && current.sale_id === original.sale_id && current.sale_price === original.sale_price) {
-      values.deleted_at = null;
-    }
-    if (replacingSale && !current.deleted_at && current.sale_id === null && current.sale_price === null) {
-      original.sale_id = null;
-      original.sale_price = null;
-    }
-
-    // A price correction (even a clear) cannot be rebased onto a different
-    // sale. An unchanged base id can be an archived preceding sale while
-    // this same phone records its replacement.
-    if (
-      tableName === "sheep_prices" &&
-      changed.includes("sale_price") &&
-      current.sale_id !== row.sale_id &&
-      current.sale_id !== original.sale_id &&
-      current.sale_id !== null
-    ) {
-      return { refusal: { code: "saleChanged", message: "Sale changed." }, current };
-    }
-    const same = (name: string, value: SqlValue) =>
-      sameValue(name, current[name], value) || (value === seen[name] && stoppedAlike(tableName, name, value, current[name], original[name]));
-    // Someone else removed it too, or decided the same of it.
-    if (bothRemoved(tableName, row, current) || decidedAlike(tableName, Object.keys(own), row, current)) return { serverRow: current, sent };
-    // v9 sent the summary too. Once another phone has checked the item,
-    // its server timestamp is authoritative, not a competing manual edit.
-    if (changed.every((name) => (derivedCompletion && name === "completed_at") || same(name, seen[name]))) return { serverRow: current, sent };
-    // A membership key can be used again. A previous removal, even if the
-    // name is unchanged, never authorizes removal of a newer membership.
-    if (tableName === "farm_members" && changed.includes("deleted_at") && previous && previous.revision === row.local_revision) {
-      return { serverRow: current, sent };
-    }
-    const conflicts =
-      previous?.revision === row.local_revision ||
-      changed.some(
-        (name) =>
-          !(derivedCompletion && name === "completed_at") &&
-          !same(name, seen[name]) &&
-          !same(name, original[name]) &&
-          !(previous && previous.revision !== row.local_revision && same(name, previous.values[name])),
-      );
-    const competingExit =
-      tableName === "sheep" &&
-      changed.includes("status") &&
-      ["status", "sale_date", "death_date", "sale_id"].some((name) => !same(name, original[name])) &&
-      !(
-        previous &&
-        previous.revision !== row.local_revision &&
-        ["status", "sale_date", "death_date", "sale_id"].every((name) => same(name, previous.values[name]))
-      );
-    // Two corrections of one care are two decisions, also when each changed
-    // another part of it. What this phone sent before counts as its own.
-    const competingCare =
-      decision.some((name) => !same(name, original[name])) &&
-      !(
-        previous &&
-        previous.revision !== row.local_revision &&
-        decision.every((name) => same(name, name in previous.values ? previous.values[name] : original[name]))
-      );
-    if (conflicts || competingExit || competingCare || (tableName === "farm_members" && changed.includes("deleted_at") && !current.deleted_at)) {
-      return { refusal: { code: "conflict", message: "Another device changed this value." }, current };
-    }
-    // The day someone else stopped using the feed stands: only the rest is sent.
-    if (stoppedAlike(tableName, "stopped_on", values.stopped_on, current.stopped_on, original.stopped_on)) {
-      sent.values = { ...values };
-      delete values.stopped_on;
-    }
-    // Rebase disjoint changes once. A second collision waits for the next run.
-    answer = await patch(String(current.updated_at));
+  const freshRename = tableName === "farm_members" && !previous && !shown && !own.includes("deleted_at");
+  const patched = await (freshRename ? ask("change", values) : ask("change", values, version));
+  if ("serverRow" in patched) {
+    return { serverRow: patched.serverRow, sent: { values, revision: row.local_revision, shown } };
   }
-  if ("serverRow" in answer) return { serverRow: answer.serverRow, sent };
-  return "noRow" in answer ? { error: "unknown" } : answer;
+  if (!("noRow" in patched)) {
+    return patched;
+  }
+  if (shown) {
+    return { error: "unknown" };
+  }
+  const found = freshRename ? noRowChanged : await readNewer(ask);
+  return "newer" in found && found.newer.updated_at === version ? noRowChanged : found;
 }
 
 // A user may add records while a request is away. If this run has already
 // passed the table of a new dependency, leave the child pending for the next
-// run. Missing or refused parents are not a reason to spin indefinitely.
+// run. The same when an animal or a task was changed: the server weighs a row
+// against the sale, the sex or the plan it has at that moment. Missing or
+// refused parents are not a reason to spin indefinitely. The removal of care
+// that a checklist gave waits in the same way for that of its task: the server
+// refuses it while the task is there.
 async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: WaitingRow, orderedSheep?: Set<number>) {
   const dependencies: [SyncedTableName, SqlValue][] = [];
   if (row.farm_id && table !== "farm_members") dependencies.push(["farms", row.farm_id]);
@@ -302,7 +277,16 @@ async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: 
   if (row.movement_id) dependencies.push(["feed_movements", row.movement_id]);
   if (row.task_id) dependencies.push(["farm_tasks", row.task_id]);
   for (const [parent, id] of dependencies) {
-    if (await tx.first(`select 1 from ${parent} where id=? and updated_at is null and local_state='pending'`, [id])) return true;
+    const unknown = parent === "sheep" || parent === "farm_tasks" ? "" : "and updated_at is null";
+    if (await tx.first(`select 1 from ${parent} where id=? ${unknown} and local_state='pending'`, [id])) return true;
+  }
+  if (table === "sheep_health_records" && row.deleted_at) {
+    const task = await tx.first(
+      `select 1 from farm_task_animals a join farm_tasks t on t.id = a.task_id
+       where a.health_record_id = ? and t.deleted_at is not null and t.local_state = 'pending'`,
+      [row.id],
+    );
+    if (task) return true;
   }
   if (orderedSheep && (row.sire_id || row.dam_id)) {
     const added = await tx.all<{ place: number }>("select rowid as place from sheep where id in (?,?) and local_state='pending' and updated_at is null", [
@@ -346,10 +330,19 @@ async function parentOrder(calls: DatabaseCalls) {
 // reached, or answers with an error that is not about the row, the run ends
 // there: the rows that are left stay 'pending'.
 //
+// What is sent is noted first (see attempts.ts). An answer settles the note,
+// and a request that certainly changed nothing leaves none. What stays without
+// an answer may be on the server or not, and the next reading of the row says.
+//
+// Health events that had to wait for another row (see waitingForParent) get a
+// second turn when every table has had its own: care that is removed together
+// with its task goes in the same run, after it.
+//
 // The network is never waited for inside a transaction: the screens read and
 // write the phone's database while a request is on its way.
 export async function pushChanges(database: LocalDatabase, sendChange: SendChange, userId: string): Promise<PushResult> {
-  for (const tableName of pushedTables) {
+  const turns = [...pushedTables];
+  for (const tableName of turns) {
     const table: SyncedTable = syncedTables[tableName];
 
     // Runs the work if the phone's database is still this account's: null when it is not.
@@ -367,6 +360,9 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
     const animals = tableName === "sheep" ? (await whileMine(parentOrder))?.result : undefined;
     if (tableName === "sheep" && !animals) return stopped;
     const orderedSheep = animals ? new Set(animals) : undefined;
+    // The rows that were read and go once more, for the version the server
+    // has: each as the phone showed it before.
+    const merged = new Map<number, ServerRow>();
     let lastPlace = 0;
     for (let position = 0; !animals || position < animals.length; position++) {
       // "<> 'synced'" says nothing more than "= 'pending'": those are the
@@ -376,7 +372,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         const row = await transaction.first<WaitingRow>(
           `select rowid as place, ${table.columns.join(", ")}, local_state, local_revision, local_changes
            from ${tableName} ${animals ? "indexed by sheep_waiting_idx" : ""} where local_state <> 'synced' and local_state = 'pending' and rowid ${animals ? "=" : ">"} ?
-           ${tableName === "sheep_health_records" ? "and not exists (select 1 from task_checks c where c.health_id=sheep_health_records.id or c.removed_id=sheep_health_records.id)" : ""}
+           ${tableName === "sheep_health_records" ? `and not exists (select 1 from ${eventsOfChecks} e where e.event_id = sheep_health_records.id)` : ""}
            order by rowid limit 1`,
           [animals?.[position] ?? lastPlace],
         );
@@ -385,57 +381,81 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         const forbidden = (tableName === "sheep_prices" || tableName === "feed_purchase_costs") && !(await ownsFarm(transaction, String(row.farm_id)));
         const key = keyOf(table, row);
         const previous = await attempted(transaction, tableName, key);
-        const changed = coupledColumns(tableName, Object.keys(readChanges(row.local_changes, table)));
+        const own = readChanges(row.local_changes, table);
+        const changed = coupledColumns(tableName, Object.keys(own));
         const fields = isMadeHere(table, row) ? table.creatable : changed;
+        // The row still says what it said in the last request.
+        const again = previous?.revision === row.local_revision;
         // Retry the very same tick even if a pull already delivered the
         // retired dose or the server changed the dates for safety.
-        const retry = previous?.revision === row.local_revision ? previous.check : undefined;
+        const retry = again ? previous.check : undefined;
         const check = tableName === "farm_task_animals" ? (retry ?? (await checkFor(transaction, row))) : null;
+        // No answer came to the last request about this line, and the person has
+        // ticked or unticked the animal again since: first what the farm made of
+        // that request, then the new decision.
+        if (check && previous && !again) return { unheard: row, removed: previous.check?.removed ?? null };
+        // The same for a change of the event it takes back: whether the farm has
+        // it says which care the undo is of.
+        if (check?.removed && !retry && (await attempted(transaction, "sheep_health_records", [check.removed]))?.version) {
+          return { unsettled: check.removed, before: row.place };
+        }
         // The answer to a question about the care of an event goes first
         // and alone, as the one value it is (see care-answers.ts). The day
         // and what was given are inside it, never columns beside it: sent
         // twice, a column would be written twice.
         const answer = tableName === "sheep_health_records" && row.updated_at !== null && answerIn(row.plan_review) ? pick(row, ["plan_review"]) : null;
-        if ((!previous || (check && !retry)) && fields.length && (row.updated_at !== null || table.creatable.length)) {
-          await remember(transaction, tableName, key, String(row.farm_id ?? row.id), {
+        // A tick gives its task a new version over there, and so does an animal
+        // that is put on it. When a line is newer than the task, or a request
+        // about one has no answer, the farm's version of the task is read
+        // before anything is sent for the one the phone has.
+        const outdated =
+          tableName === "farm_tasks" &&
+          row.updated_at !== null &&
+          !merged.has(row.place) &&
+          (await transaction.first(
+            `select 1 from farm_task_animals a where a.task_id = ? and (a.updated_at > ?
+             or exists (select 1 from sync_attempts t where t.table_name = 'farm_task_animals' and t.row_key = json_array(a.id)))`,
+            [row.id, row.updated_at],
+          )) !== null;
+        if ((!again || (check && !retry)) && !outdated && fields.length && (row.updated_at !== null || table.creatable.length)) {
+          await remember(transaction, tableName, key, farmOf(row), {
             revision: row.local_revision,
             version: row.updated_at === null ? null : String(row.updated_at),
             values: answer ?? pick(row, fields),
-            ...(check ? { check } : {}),
+            ...(check ? { check } : previous ? { earlier: unanswered(previous) } : {}),
           });
         }
-        const blockedSale =
+        // What is said of a price for a sale, or that the sale and its price are no more.
+        const aboutSale =
           tableName === "sheep_prices" &&
           fields.includes("sale_price") &&
-          row.sale_price !== null &&
+          (row.sale_price !== null || row.sale_id !== null || changed.includes("sale_price")) &&
+          !saysNoSale(row, own);
+        const blockedSale =
+          aboutSale &&
           (await transaction.first(
             `select 1 from sheep where id=? and farm_id=? and local_state='refused'
            and (json_type(local_changes,'$.status') is not null or json_type(local_changes,'$.sale_date') is not null or json_type(local_changes,'$.sale_id') is not null)`,
             [row.sheep_id, row.farm_id],
           ));
         const wrongSale =
-          tableName === "sheep_prices" &&
-          fields.includes("sale_price") &&
-          (row.sale_price !== null || row.sale_id !== null || changed.includes("sale_price")) &&
+          aboutSale &&
           (await transaction.first(
             `select 1 from sheep where id=? and farm_id=? and
             (sale_id is not ? or (status='sold' and sale_id is null))`,
             [row.sheep_id, row.farm_id, row.sale_id],
           ));
-        const derivedCompletion =
-          tableName === "farm_tasks" &&
-          changed.includes("completed_at") &&
-          !!(await transaction.first("select 1 from farm_task_animals where task_id=? and farm_id=? and deleted_at is null", [row.id, row.farm_id]));
         return {
           row,
           previous,
+          again,
           changed,
           forbidden,
           blockedSale,
           wrongSale,
-          derivedCompletion,
           check,
           answer,
+          outdated,
         };
       });
       if (!next) return stopped;
@@ -444,14 +464,60 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         break;
       }
       if (next.result.defer !== undefined) {
+        if (tableName === "sheep_health_records" && turns.length === pushedTables.length) turns.push(tableName);
         lastPlace = next.result.defer;
         continue;
       }
-      const { row, previous, changed, check } = next.result;
+      if (next.result.unheard !== undefined) {
+        const { id, place } = next.result.unheard;
+        const stands = await readCheck(sendChange, id, next.result.removed);
+        if ("error" in stands) return { ok: false, error: stands.error };
+        const heard = await write(async (transaction) => {
+          await hearLine(transaction, String(id), stands);
+          return true;
+        });
+        if (!heard) return stopped;
+        // The same row again: nothing about it is without an answer now.
+        lastPlace = place - 1;
+        continue;
+      }
+      if (next.result.unsettled !== undefined) {
+        const { unsettled, before } = next.result;
+        const stands = await readRow(sendChange, "sheep_health_records", unsettled);
+        if ("error" in stands) return { ok: false, error: stands.error };
+        const heard = await write(async (transaction) => {
+          if (stands.row) await takeServerRow(transaction, "sheep_health_records", syncedTables.sheep_health_records, stands.row);
+          await acknowledge(transaction, "sheep_health_records", [unsettled]);
+          transaction.changed(["sheep_health_records"]);
+          return true;
+        });
+        if (!heard) return stopped;
+        lastPlace = before - 1;
+        continue;
+      }
+      const { row, previous, again, changed, check } = next.result;
       lastPlace = row.place;
 
       const key = keyOf(table, row);
       const revision = row.local_revision;
+      const madeHere = isMadeHere(table, row);
+      // Only what this request adds to the note goes when it changed nothing.
+      // The same request sent before may have arrived then: its note stays.
+      const changedNothing = async () => {
+        if (!again) {
+          await write(async (transaction) => {
+            await forget(transaction, tableName, key, farmOf(row), revision, previous);
+            return false;
+          });
+        }
+      };
+      const request = { table: tableName, key: keyFor(table, row), columns: table.columns };
+      const ask: Ask = async (action, values, version) => {
+        const ended = settle(await sendChange({ ...request, action, values, ...(version === undefined ? {} : { version }) }), table, key);
+        // No row for an answer about a care says that the server has it already.
+        if (action !== "read" && ("noRow" in ended ? !next.result?.answer : "error" in ended && ended.nothingDone)) await changedNothing();
+        return ended;
+      };
       // Changes the row only if it is still the one that was read: one that has
       // changed since waits with its new values, and gets its own answer.
       const ifUnchanged = `where ${whereKey(table)} and local_state = 'pending' and local_revision = ?`;
@@ -461,39 +527,33 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       if (next.result.forbidden) {
         outcome = { refusal: { code: "42501", message: "Only the farm owner can send an amount." } };
       } else if (next.result.blockedSale) {
-        outcome = { refusal: { code: "conflict", message: "Resolve the animal's sale before setting its price." } };
+        outcome = { refusal: saleFirst };
       } else if (next.result.wrongSale) {
         outcome = { refusal: { code: "saleChanged", message: "Sale changed." } };
       } else if (check) {
         const values = pick(row, table.changeable);
-        const answer = await sendChange({
-          table: tableName,
-          key: keyFor(table, row),
-          columns: table.columns,
-          action: row.updated_at === null ? "add" : "change",
-          values,
-          check,
-        });
-        const accepted = settle(answer, table, key);
-        if ("noRow" in accepted) return { ok: false, error: "unknown" };
+        const answer = await sendChange({ ...request, action: row.updated_at === null ? "add" : "change", values, check });
+        const ruling = settle(answer, table, key);
+        if ("noRow" in ruling) return { ok: false, error: "unknown" };
+        if ("error" in ruling && ruling.nothingDone) await changedNothing();
         if (answer.ok && Array.isArray(answer.rows)) checkAnswer = answer.rows[0];
-        outcome = "serverRow" in accepted ? { ...accepted, sent: { revision, values } } : accepted;
+        outcome =
+          "serverRow" in ruling
+            ? { ...ruling, sent: { revision, values } }
+            : "refusal" in ruling
+              ? await refusedCheck(sendChange, check, ruling.refusal)
+              : ruling;
       } else if (next.result.answer) {
         // No version and no merge: the server rules on the whole answer
         // against the question as it stands there at that moment.
         const values = next.result.answer;
-        const request = { table: tableName, key: keyFor(table, row), columns: table.columns };
-        let ruling = settle(await sendChange({ ...request, action: "change", values }), table, key);
+        let ruling = await ask("change", values);
         // It writes nothing for an answer it already has: the row is as it stands.
-        if ("noRow" in ruling) ruling = settle(await sendChange({ ...request, action: "read", values: {} }), table, key);
-        outcome =
-          "serverRow" in ruling
-            ? { serverRow: ruling.serverRow, sent: { values, revision } }
-            : "noRow" in ruling
-              ? { refusal: { code: noSuchRow, message: "The server changed no row." } }
-              : ruling;
-      } else if (isMadeHere(table, row)) {
-        outcome = await sendNewRow(sendChange, tableName, table, row);
+        const known = "noRow" in ruling;
+        if (known) ruling = await ask("read", {});
+        outcome = "serverRow" in ruling ? { serverRow: ruling.serverRow, sent: { values, revision, known } } : "noRow" in ruling ? noRowChanged : ruling;
+      } else if (madeHere) {
+        outcome = await sendNewRow(ask, table, row);
       } else {
         if (changed.length === 0) {
           // Marked as waiting with nothing to send.
@@ -511,41 +571,32 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           // waits for the server's row, which a reading brings.
           continue;
         }
-        outcome = await sendChangedColumns(sendChange, tableName, table, row, changed, previous, next.result.derivedCompletion);
+        outcome = next.result.outdated ? await readNewer(ask) : await sendChangedColumns(ask, tableName, table, row, changed, previous, merged.get(row.place));
       }
       if ("error" in outcome) {
         return { ok: false, error: outcome.error };
       }
 
       const settled = outcome;
+      let onceMore = "newer" in settled && !madeHere;
       const noted = await write(async (transaction) => {
+        if ("newer" in settled) {
+          return takeServerRow(transaction, tableName, table, settled.newer, undefined, "found");
+        }
         if ("serverRow" in settled) {
-          if (check && checkAnswer) await settleCheck(transaction, check, checkAnswer, revision);
-          // An immediate insert collision is not a replay after a lost reply.
-          const source = !settled.sent && !previous ? "collision" : "reply";
-          return takeServerRow(transaction, tableName, table, settled.serverRow, settled.sent, source);
+          if (check && checkAnswer && (await settleCheck(transaction, check, checkAnswer, revision))) {
+            // The tick still waits, for the version of the line that the farm has now.
+            await takeServerRow(transaction, tableName, table, settled.serverRow, undefined, "conflict");
+            await acknowledge(transaction, tableName, key);
+            onceMore = true;
+            return true;
+          }
+          return takeServerRow(transaction, tableName, table, settled.serverRow, settled.sent);
         }
-        const taken =
-          !!settled.current &&
-          (await takeServerRow(transaction, tableName, table, settled.current, undefined, settled.refusal.code === "saleChanged" ? "saleChanged" : "conflict"));
-        if (check?.event) {
-          await transaction.run("update sheep_health_records set local_state='refused',local_error=? where id=? and local_revision=?", [
-            JSON.stringify(settled.refusal),
-            check.event.id,
-            check.event.local_revision,
-          ]);
-          transaction.changed(["sheep_health_records"]);
-        }
-        // An undo that was refused leaves the event with the farm: what it
-        // says of the animal has to show on this phone again.
-        if (check?.removed && check.removedRevision !== null) {
-          await transaction.run(
-            "update sheep_health_records set local_state='refused',local_error=? where id=? and local_revision=? and local_state='pending' and updated_at is not null",
-            [JSON.stringify(settled.refusal), check.removed, check.removedRevision],
-          );
-          transaction.changed(["sheep_health_records"]);
-        }
-        await acknowledge(transaction, tableName, key);
+        const taken = !!settled.current && (await takeServerRow(transaction, tableName, table, settled.current, undefined, "conflict"));
+        if (check) await refuseCheck(transaction, check, settled.refusal, settled.kept ?? null, revision);
+        // A request sent before this one may still be on the server, unheard.
+        await forget(transaction, tableName, key, farmOf(row), revision, again ? null : previous);
         const marked = await transaction.run(`update ${tableName} set local_state = 'refused', local_error = ? ${ifUnchanged}`, [
           JSON.stringify(settled.refusal),
           ...key,
@@ -555,6 +606,12 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       });
       if (!noted) {
         return stopped;
+      }
+      if (onceMore) {
+        // The same row again, if something of it still waits.
+        merged.set(row.place, row);
+        if (animals) position -= 1;
+        else lastPlace = row.place - 1;
       }
     }
   }

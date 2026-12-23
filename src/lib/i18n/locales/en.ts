@@ -123,6 +123,8 @@ export const en = {
     reviewFeed: "Open Feed to review the entries marked in red.",
     reviewEntry: "Review {{entry}}. Tap to correct or undo.",
     checkConflict: "Checklist not accepted: {{entry}}. Tap to review.",
+    // An animal that was unticked, while someone else ticked it too or corrected its care.
+    undoConflict: "Not undone: {{entry}}. Someone else also ticked this animal, or changed its care since. Tap to review.",
     saleConflict:
       "Sale to check for {{entry}}. This phone proposed: {{phone}}. Current price: {{farm}}. The sale changed or could not be identified. Tap to review.",
     keepProposal: "Keep proposal",
@@ -131,7 +133,9 @@ export const en = {
     confirmSaleRestore:
       "Discard only this proposal? Keep a note of it first. If it belongs to the current sale, reopen the animal and enter the price after checking the sale.",
     amountConflict: "{{entry}} · This phone: {{phone}}. Farm: {{farm}}. Tap to review.",
+    noAmount: "no amount",
     confirmRestore: "Discard this refused change on this phone? Keep a note of it if you want to re-enter it.",
+    confirmUndoRestore: "The farm keeps this animal ticked. To undo it all the same, use the farm version, then untick it again.",
     restore: "Use farm version",
     // A tick refused after its care was given: the animal has left the flock, for example.
     careConflict: "{{care}}, given on {{date}}, is only on this phone. The checklist cannot take it. Keep it on the animal's health card, or discard it?",
@@ -816,7 +820,8 @@ export const en = {
       reviewEntryReports: "Another person reported {{other}} for the same tick. Open the event to check what was given.",
       reviewEntryDay: "Another person recorded this care on {{date}}. Open the event to choose the day.",
       reviewHold: "Do not sell until the withdrawal dates have been checked.",
-      reviewDates: "At the time of care → updated plan",
+      // What was noted at the tick, and the dates it met: those of the task by then, or of someone else's report.
+      reviewDates: "As reported → as planned or already recorded",
       reviewChoices: "First confirmation → other confirmation",
       // The two sides of the other questions: a report beside the task, and two reports of one tick.
       reviewReported: "Reported → on the task now",
@@ -896,11 +901,14 @@ export const en = {
         otherDose: "Already recorded on another phone. Copy any notes you need to the saved event before removing this draft.",
         notSaved: "The server did not accept this event.",
         removal: "The server did not accept that this event was removed.",
+        reported: "Not removed: someone else also recorded or changed this care since. To remove it all the same, use the farm version, then remove it again.",
         // Beside the farm's version, when it has one.
         removedByFarm: "This event was removed on another phone.",
         thisPhone: "This phone",
         farm: "Farm",
         noWithdrawal: "No withdrawal date",
+        // Only when the notes are what differs.
+        notes: "Notes: {{notes}}",
         keepMine: "To keep this phone's version, tap Correct, then Save.",
         useFarm: "Use farm version",
         removeHere: "Remove here too",

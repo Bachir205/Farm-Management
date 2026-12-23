@@ -153,10 +153,15 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState<"restore" | "keep" | null>(null);
   const [failed, setFailed] = useState(false);
-  const money = (value?: number | null) => (value == null ? "—" : formatMoney(value, i18n.language));
+  // Care that was given stays true whatever became of its checklist: the
+  // person can keep it on the animal's card instead of losing it.
+  const { care } = conflict;
+  // An undo that would have taken away what someone else said since.
+  const undo = !care && Boolean(conflict.reported);
+  const money = (value?: number | null) => (value == null ? t("noAmount") : formatMoney(value, i18n.language));
   const text =
     conflict.type === "check"
-      ? t("checkConflict", { entry: conflict.label })
+      ? t(undo ? "undoConflict" : "checkConflict", { entry: conflict.label })
       : conflict.saleChanged
         ? t("saleConflict", {
             entry: conflict.label,
@@ -173,16 +178,13 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
     setBusy(null);
     if (done) void syncAfterChange();
   };
-  // Care that was given stays true whatever became of its checklist: the
-  // person can keep it on the animal's card instead of losing it.
-  const { care } = conflict;
   return (
     <Card className="gap-2">
       <AppText variant="strong">{text}</AppText>
       <AppText>
         {care
           ? t("careConflict", { care: careWords(care.kind, care.title), date: formatCalendarDay(care.day, i18n.language) })
-          : t(conflict.saleChanged ? "confirmSaleRestore" : "confirmRestore")}
+          : t(conflict.saleChanged ? "confirmSaleRestore" : undo ? "confirmUndoRestore" : "confirmRestore")}
       </AppText>
       {failed ? <Banner tone="danger" text={t("notResolved")} icon="alert" /> : null}
       <View className="flex-row flex-wrap gap-2">

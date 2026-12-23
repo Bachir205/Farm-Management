@@ -29,10 +29,21 @@ import {
   undoHealthChange,
 } from "../../features/sheep/health-records.ts";
 import { noteWeight, readWeighing, readWeight, readWeights, undoWeightChange, correctWeight, removeWeight } from "../../features/sheep/weight-records.ts";
-import { tickAnimals, untickAnimal, readTaskEntry, readBoard, countToDo, correctTask, removeTask } from "../../features/tasks/task-records.ts";
+import {
+  createTask,
+  completeTask,
+  tickAnimals,
+  untickAnimal,
+  readTaskEntry,
+  readBoard,
+  countToDo,
+  correctTask,
+  removeTask,
+} from "../../features/tasks/task-records.ts";
 import { saveSheepPhotoLocally, uploadWaitingPhotos } from "../../features/sheep/sheep-photos.ts";
-import { correctMating, readMatingEntry, recordBirth } from "../../features/sheep/breeding-records.ts";
+import { correctMating, readMatingEntry, recordBirth, recordMating } from "../../features/sheep/breeding-records.ts";
 import { correctFeedItem, correctMovement, readFeedItem, readFeedMovement } from "../../features/farm/feed/feed-records.ts";
+import * as members from "../../features/farm/members/members-records.ts";
 import { asRole } from "../../../supabase/tests/server-database.mjs";
 import { dayAfter, dayOf } from "../calendar-date.ts";
 import { createLocalDatabase } from "../db/local-database.ts";
@@ -41,6 +52,7 @@ import { localSchema } from "../db/schema.ts";
 import { openNodeDatabase } from "../db/testing/node-sqlite.mjs";
 import * as conflicts from "./conflicts.ts";
 import { changeRow, checkBeforeSignOut, countWaiting } from "./local-changes.ts";
+import { answerOfFailure } from "./push.ts";
 import { syncAccount } from "./sync.ts";
 import {
   addFeedItem,
@@ -156,7 +168,7 @@ async function fixture({ bothOwners = false, checklist = false, onDisk = false }
     }
     assert.equal(countToDo(await a.board()), countToDo(await b.board()));
   };
-  return { a, b, farm, ewe, lamb, ram, task, items, rows, converge };
+  return { a, b, farm, ewe, lamb, ram, task, items, rows, converge, phone };
 }
 
 async function loseReply(phone, table, during) {
@@ -3089,6 +3101,2607 @@ test("an event still counts when its checklist row does not wait with it", async
     assert.deepEqual(await a.waiting(), expected, `checklist ${item}, event ${event}`);
   }
 });
+
+// --- An undo is about what its phone had seen ---------------------------------------------------
+//
+// Two people reported the same care of one animal. It is one event, without a
+// question, as they agree. When one of them takes it back before knowing of
+// the other, the other's report must not go with it.
+
+// One treatment that holds the animal back, planned on both phones.
+async function oneCare(options = {}) {
+  const kit = await fixture({ checklist: true, ...options });
+  const { a, farm, ewe, task, items, rows, converge } = kit;
+  assert.ok((await correctTask(a.db, farm, task, treatment(long, null))).ok);
+  await converge("farm_tasks");
+  const counted = async () => (await rows("sheep_health_records")).filter((row) => !row.deleted_at);
+  const line = async () => (await rows("farm_task_animals")).find((row) => row.id === items[0]);
+  // Until when the flock list and the card of a phone hold the animal back.
+  const held = async (phone) => {
+    const flag = (await readHealthFlags(phone.db, farm, dec24))[ewe];
+    const card = withdrawalOf(await readHealth(phone.db, farm, ewe), dec24)?.until ?? null;
+    assert.equal(flag?.kind === "withdrawal" ? flag.until : null, card, "the list and the card say the same");
+    return card;
+  };
+  return { ...kit, counted, line, held };
+}
+
+for (const undoFirst of [false, true]) {
+  test(`an undo does not take away what someone else reported in the meantime, undo first: ${undoFirst}`, async () => {
+    const { a, b, farm, items, counted, line, held, converge } = await oneCare();
+    assert.ok((await a.tick([items[0]])).ok);
+    await a.connect();
+    const first = (await a.entry()).list[0].healthRecordId;
+    assert.ok((await b.tick([items[0]])).ok);
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await (undoFirst ? a : b).connect();
+    await (undoFirst ? b : a).connect();
+
+    // Whoever came second is told, and the animal is held back on that phone.
+    const [heard, told] = undoFirst ? [a, b] : [b, a];
+    assert.deepEqual([await heard.waiting(), await told.waiting()], [clear, refusedOne]);
+    assert.equal(await held(told), long);
+    const conflict = await reviewConflict(told.db, farm, told === a);
+    assert.equal(conflict.type, "check");
+    if (undoFirst) {
+      assert.deepEqual(await counted(), []);
+      assert.equal(conflict.care?.title, "Care", "what was given can still be kept on the card");
+      assert.ok(await keepReportedCare(b.db, farm, conflict));
+      await converge(...care);
+      assert.equal((await counted()).length, 1);
+      for (const phone of [a, b]) assert.equal(await held(phone), long);
+      return;
+    }
+    assert.deepEqual(
+      (await counted()).map((row) => [row.id, row.withdrawal_until, row.plan_review]),
+      [[first, long, null]],
+    );
+    assert.deepEqual([(await line()).health_record_id, Boolean((await line()).done_at)], [first, true]);
+    assert.equal(await held(b), long);
+    assert.equal(conflict.reported, 1, "the words say why");
+
+    // Having seen that someone else reported it too, the person may still undo it.
+    assert.ok(await restoreConflict(a.db, farm, conflict));
+    await converge(...care);
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await converge(...care);
+    assert.deepEqual(await counted(), []);
+    assert.equal((await line()).done_at, null);
+    for (const phone of [a, b]) assert.equal(await held(phone), null);
+  });
+}
+
+for (const pulled of [false, true]) {
+  test(`an undo of a tick whose reply was lost does not take someone else's report away, a reading after it: ${pulled}`, async () => {
+    const { a: opened, b, farm, items, counted, line, held, rows } = await oneCare({ onDisk: true });
+    let a = opened;
+    assert.ok((await a.tick([items[0]])).ok);
+    await unheard(a, "farm_task_animals", pulled);
+    const [{ id: first }] = await counted();
+    assert.ok((await b.tick([items[0]])).ok);
+    await b.connect();
+    a = await a.restart();
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await a.connect();
+    assert.deepEqual(await a.waiting(), refusedOne);
+    assert.deepEqual(
+      (await counted()).map((row) => row.id),
+      [first],
+    );
+    assert.ok((await line()).done_at);
+    for (const phone of [a, b]) assert.equal(await held(phone), long);
+    const conflict = await reviewConflict(a.db, farm, true);
+    assert.deepEqual([conflict.type, conflict.reported], ["check", 1]);
+    assert.ok(await restoreConflict(a.db, farm, conflict));
+    await inStep(rows, [a, b], ...care);
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(await counted(), []);
+  });
+}
+
+test("a report sent again after a lost reply is one report", async () => {
+  const { a, b, farm, items, counted, rows, converge } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  await a.connect();
+  assert.ok((await b.tick([items[0]])).ok);
+  await loseReply(b, "farm_task_animals");
+  const reported = await rows("sheep_health_records");
+  // This phone reads the event as the report left it, and may undo it.
+  await a.connect();
+  await b.connect();
+  assert.deepEqual(await rows("sheep_health_records"), reported, "sent again, it writes nothing");
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await converge(...care);
+  assert.deepEqual(await counted(), []);
+});
+
+test("a note someone added is no reason to refuse an undo", async () => {
+  const { a, b, farm, items, counted, converge } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  await converge(...care);
+  const id = (await a.entry()).list[0].healthRecordId;
+  assert.ok((await correctHealth(b.db, farm, id, { ...(await readHealthEntry(b.db, farm, id)), notes: "Batch 7" })).ok);
+  await b.connect();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await converge(...care);
+  assert.deepEqual(await counted(), []);
+});
+
+test("an undo followed by a new tick does not take someone else's report away either", async () => {
+  const { a, b, farm, items, counted, line, held, converge } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  await a.connect();
+  const first = (await a.entry()).list[0].healthRecordId;
+  assert.ok((await b.tick([items[0]])).ok);
+  await b.connect();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  assert.ok((await a.tick([items[0]])).ok);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.deepEqual(
+    (await counted()).map((row) => row.id),
+    [first],
+  );
+  assert.equal((await line()).health_record_id, first);
+  assert.equal(await held(a), long);
+  assert.ok(await restoreConflict(a.db, farm, await reviewConflict(a.db, farm, true)));
+  await converge(...care);
+  assert.equal((await counted()).length, 1);
+});
+
+for (const reportFirst of [true, false]) {
+  test(`removing the event of a task that is gone does not take someone else's report away, report first: ${reportFirst}`, async () => {
+    const { a, b, farm, ewe, task, items, counted, held, rows, converge } = await oneCare();
+    assert.ok((await a.tick([items[0]])).ok);
+    await a.connect();
+    const first = (await a.entry()).list[0].healthRecordId;
+    assert.ok((await removeTask(a.db, farm, task)).ok);
+    await a.connect();
+    assert.ok((await b.tick([items[0]])).ok);
+    assert.ok((await removeHealth(a.db, farm, first)).ok);
+    await (reportFirst ? b : a).connect();
+    await (reportFirst ? a : b).connect();
+    if (!reportFirst) {
+      await converge(...care);
+      const [other, ...more] = await counted();
+      assert.deepEqual(more, []);
+      assert.notEqual(other.id, first);
+      for (const phone of [a, b]) assert.equal(await held(phone), long);
+      return;
+    }
+    assert.deepEqual([await a.waiting(), await b.waiting()], [refusedOne, clear]);
+    assert.deepEqual(
+      (await counted()).map((row) => [row.id, row.withdrawal_until]),
+      [[first, long]],
+    );
+    for (const phone of [a, b]) assert.equal(await held(phone), long);
+    const shown = (await readHealth(a.db, farm, ewe)).find((record) => record.id === first);
+    assert.deepEqual([shown.refused?.removal, shown.refused?.reported], [true, true], "the card says why");
+
+    // With the farm's version in view, the removal is a decision like any other.
+    assert.ok(await undoHealthChange(a.db, first));
+    assert.ok((await removeHealth(a.db, farm, first)).ok);
+    await converge(...care);
+    assert.deepEqual(await counted(), []);
+    assert.ok((await rows("farm_tasks"))[0].deleted_at);
+  });
+}
+
+for (const pulled of [false, true]) {
+  test(`an undo of a tick whose reply was lost does not take someone's correction away, a reading after it: ${pulled}`, async () => {
+    const { a: opened, b, farm, items, counted, line, held, rows } = await oneCare({ onDisk: true });
+    const longest = "2027-01-20";
+    let a = opened;
+    assert.ok((await a.tick([items[0]])).ok);
+    await unheard(a, "farm_task_animals", pulled);
+    const [{ id: first }] = await counted();
+    await b.connect();
+    assert.ok((await correctHealth(b.db, farm, first, { ...(await readHealthEntry(b.db, farm, first)), withdrawalUntil: longest })).ok);
+    await b.connect();
+    a = await a.restart();
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await a.connect();
+    assert.deepEqual(await a.waiting(), refusedOne);
+    assert.deepEqual(
+      (await counted()).map((row) => [row.id, row.withdrawal_until]),
+      [[first, longest]],
+    );
+    assert.ok((await line()).done_at);
+    for (const phone of [a, b]) assert.equal(await held(phone), longest);
+    const conflict = await reviewConflict(a.db, farm, true);
+    assert.deepEqual([conflict.type, conflict.reported], ["check", 1]);
+    assert.ok(await restoreConflict(a.db, farm, conflict));
+    await inStep(rows, [a, b], ...care);
+    for (const phone of [a, b]) assert.equal(await held(phone), longest);
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(await counted(), []);
+  });
+
+  test(`an undo of a tick whose reply was lost is taken when only the plan had changed, a reading after it: ${pulled}`, async () => {
+    const { a: opened, b, farm, task, items, counted, line, held, rows } = await oneCare({ onDisk: true });
+    let a = opened;
+    assert.ok((await a.tick([items[0]])).ok);
+    assert.ok((await correctTask(b.db, farm, task, treatment(short, null))).ok);
+    await b.connect();
+    await unheard(a, "farm_task_animals", pulled);
+    assert.equal(shownReview((await counted())[0]).nowUntil, short, "the farm asks about the two plans");
+    a = await a.restart();
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(await counted(), []);
+    assert.equal((await line()).done_at, null);
+    for (const phone of [a, b]) assert.equal(await held(phone), null);
+  });
+}
+
+test("an undo of a tick that never arrived leaves someone else's tick alone", async () => {
+  const { a: opened, b, farm, items, counted, line, held, rows } = await oneCare({ onDisk: true });
+  let a = opened;
+  assert.ok((await a.tick([items[0]])).ok);
+  const cut = async (request) => (request.table === "farm_task_animals" ? { ok: false, error: "offline" } : a.send(request));
+  assert.deepEqual(await a.sync(cut), { ok: false, error: "offline" });
+  assert.deepEqual(await counted(), []);
+  assert.ok((await b.tick([items[0]])).ok);
+  await b.connect();
+  const [{ id: given }] = await counted();
+  a = await a.restart();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await a.connect();
+  assert.deepEqual(
+    (await counted()).map((row) => row.id),
+    [given],
+  );
+  assert.ok((await line()).done_at);
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.ok(await restoreConflict(a.db, farm, await reviewConflict(a.db, farm, true)));
+  await inStep(rows, [a, b], ...care);
+  for (const phone of [a, b]) assert.equal(await held(phone), long);
+});
+
+for (const [label, reply] of [
+  ["before anything was sent", "never"],
+  ["after a reply that was lost", "lost"],
+  ["after a reply that was lost and a reading", "pulled"],
+]) {
+  test(`care of a removed task that is taken off the card stays off, ${label}`, async () => {
+    const { a: opened, b, farm, ewe, task, items, counted, held, rows } = await oneCare({ onDisk: true });
+    let a = opened;
+    assert.ok((await a.tick([items[0]])).ok);
+    if (reply !== "never") await unheard(a, "farm_task_animals", reply === "pulled");
+    a = await a.restart();
+    assert.ok((await removeTask(a.db, farm, task)).ok);
+    const [record] = await readHealth(a.db, farm, ewe);
+    assert.ok((await removeHealth(a.db, farm, record.id)).ok);
+    assert.equal(await held(a), null);
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(await counted(), []);
+    for (const phone of [a, b]) {
+      assert.equal(await held(phone), null);
+      assert.deepEqual(await readHealth(phone.db, farm, ewe), []);
+    }
+  });
+}
+
+// A phone asks for what came after the last line it read. Long after, it does
+// not read again a line it left alone then because its own request was out.
+const muchLater = (phone, farm) =>
+  phone.db.inOneTransaction((tx) =>
+    tx.run("update sync_cursors set updated_at = ? where table_name = 'farm_task_animals' and scope_value = ?", [
+      new Date(Date.now() + 120_000).toISOString(),
+      farm,
+    ]),
+  );
+
+test("after an undo that was refused, the line is as the farm has it, however long ago that was", async () => {
+  const { a: opened, b, farm, items, counted, line, rows } = await oneCare({ onDisk: true });
+  let a = opened;
+  assert.ok((await a.tick([items[0]])).ok);
+  await unheard(a, "farm_task_animals", true);
+  await muchLater(a, farm);
+  const [{ id: first }] = await counted();
+  await b.connect();
+  assert.ok((await correctHealth(b.db, farm, first, { ...(await readHealthEntry(b.db, farm, first)), withdrawalUntil: "2027-01-20" })).ok);
+  await b.connect();
+  a = await a.restart();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.ok(await restoreConflict(a.db, farm, await reviewConflict(a.db, farm, true)));
+  assert.deepEqual([(await a.entry()).list[0].healthRecordId, Boolean((await a.entry()).list[0].doneAt)], [first, true]);
+  await inStep(rows, [a, b], ...care);
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await inStep(rows, [a, b], ...care);
+  assert.equal((await line()).done_at, null);
+});
+
+test("after a tick that was refused, the next one is taken, however long ago the farm wrote the line", async () => {
+  const { a, b, farm, items, counted, line, rows } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  assert.ok((await b.tick([items[0]])).ok);
+  await b.connect();
+  assert.ok((await untickAnimal(b.db, farm, items[0])).ok);
+  await b.connect();
+  // The farm is busy when the tick arrives, and then answers the reading.
+  const busy = async (request) => (request.table === "farm_task_animals" ? { ok: false, error: "unknown" } : a.send(request));
+  assert.deepEqual(await a.sync(busy), { ok: false, error: "unknown" });
+  await muchLater(a, farm);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.ok(await restoreConflict(a.db, farm, await reviewConflict(a.db, farm, true)));
+  assert.deepEqual(await a.waiting(), clear);
+  assert.ok((await a.tick([items[0]])).ok);
+  await inStep(rows, [a, b], ...care);
+  assert.ok((await line()).done_at);
+  assert.equal((await counted()).length, 1);
+});
+
+test("an undo that was refused holds the animal back at once, before the farm is read again", async () => {
+  const { a, b, farm, items, counted, held, rows } = await oneCare();
+  const longest = "2027-01-20";
+  assert.ok((await a.tick([items[0]])).ok);
+  await unheard(a, "farm_task_animals", false);
+  const [{ id: first }] = await counted();
+  await b.connect();
+  assert.ok((await correctHealth(b.db, farm, first, { ...(await readHealthEntry(b.db, farm, first)), withdrawalUntil: longest })).ok);
+  await b.connect();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  assert.equal(await held(a), null);
+  const fetchPage = async () => ({ ok: false, error: "offline" });
+  assert.deepEqual(await syncAccount(a.db, { sendChange: a.send, fetchPage }, a.user), { ok: false, error: "offline" });
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.equal(await held(a), longest);
+  assert.ok(await restoreConflict(a.db, farm, await reviewConflict(a.db, farm, true)));
+  assert.equal(await held(a), longest);
+  await inStep(rows, [a, b], ...care);
+});
+
+test("a correction read while a tick waits for its answer shows at once, and may then be undone", async () => {
+  const { a, b, farm, items, counted, held, rows } = await oneCare();
+  const longest = "2027-01-20";
+  assert.ok((await a.tick([items[0]])).ok);
+  const result = await a.sync(async (request) => {
+    const answer = await a.send(request);
+    if (request.table !== "farm_task_animals") return answer;
+    const [{ id }] = await counted();
+    await b.connect();
+    assert.ok((await correctHealth(b.db, farm, id, { ...(await readHealthEntry(b.db, farm, id)), withdrawalUntil: longest })).ok);
+    await b.connect();
+    return { ok: false, error: "unknown" };
+  });
+  assert.deepEqual(result, { ok: false, error: "unknown" });
+  assert.equal(await held(a), longest);
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(await counted(), []);
+});
+
+test("a note that arrives in between does not hold up the removal of a care that two people reported", async () => {
+  const { a, b, farm, task, items, counted, rows, converge } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  assert.ok((await b.tick([items[0]])).ok);
+  await a.connect();
+  await b.connect();
+  assert.ok((await removeTask(a.db, farm, task)).ok);
+  await converge(...care);
+  const [{ id }] = await counted();
+  await betweenPushAndPull(a, async () => {
+    assert.ok((await correctHealth(b.db, farm, id, { ...(await readHealthEntry(b.db, farm, id)), notes: "Batch 7" })).ok);
+    await b.connect();
+    assert.ok((await removeHealth(a.db, farm, id)).ok);
+  });
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(await counted(), []);
+});
+
+test("a care that two people reported is removed after an answer about it that was never sent", async () => {
+  const { a, b, farm, ewe, task, items, rows } = await twoPlans(plan(long), plan(short));
+  for (const phone of [a, b]) assert.ok((await phone.tick([items[0]])).ok);
+  for (const phone of [a, b]) await phone.connect();
+  assert.ok((await removeTask(a.db, farm, task)).ok);
+  await inStep(rows, [a, b], ...care);
+  // The farm asks about the two plans: someone confirms one, then finds that
+  // the care was entered by mistake.
+  const [{ id }] = await rows("sheep_health_records");
+  const entry = await readHealthEntry(a.db, farm, id);
+  assert.equal(entry.review?.nowUntil, short);
+  assert.ok((await correctHealth(a.db, farm, id, { ...entry, confirmReview: entry.review })).ok);
+  assert.ok((await removeHealth(a.db, farm, id)).ok);
+  assert.deepEqual(await readHealth(a.db, farm, ewe), []);
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(
+    (await rows("sheep_health_records")).filter((row) => !row.deleted_at),
+    [],
+  );
+});
+
+test("giving up a refused undo on the health card settles its checklist as well", async () => {
+  const { a, b, farm, items, counted, held, rows } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  await a.connect();
+  const [{ id: first }] = await counted();
+  assert.ok((await b.tick([items[0]])).ok);
+  await b.connect();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.ok(await undoHealthChange(a.db, first));
+  assert.deepEqual(await a.waiting(), clear);
+  assert.equal(await reviewConflict(a.db, farm, true), null);
+  assert.ok((await a.entry()).list[0].doneAt);
+  assert.equal(await held(a), long);
+  await inStep(rows, [a, b], ...care);
+});
+
+test("giving up the care of a refused tick on the health card settles its checklist as well", async () => {
+  const { a, b, farm, ewe, items, counted, rows } = await oneCare();
+  assert.ok((await b.tick([items[0]])).ok);
+  assert.ok((await recordLeaving(a.db, farm, ewe, { kind: "sold", day, salePrice: null })).ok);
+  await a.connect();
+  await b.connect();
+  assert.deepEqual(await b.waiting(), refusedOne);
+  const [record] = await readHealth(b.db, farm, ewe);
+  assert.equal(record.refused?.isNew, true);
+  assert.ok(await undoHealthChange(b.db, record.id));
+  assert.deepEqual(await b.waiting(), clear);
+  assert.equal(await reviewConflict(b.db, farm, false), null);
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(await counted(), []);
+});
+
+test("a tick, an undo and another tick can still be undone when no answer came to any of them", async () => {
+  const { a: opened, b, farm, items, counted, line, held, rows } = await oneCare({ onDisk: true });
+  let a = opened;
+  assert.ok((await a.tick([items[0]])).ok);
+  await unheard(a, "farm_task_animals", false);
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  assert.ok((await a.tick([items[0]])).ok);
+  await unheard(a, "farm_task_animals", false);
+  assert.equal((await counted()).length, 1);
+  a = await a.restart();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 });
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(await counted(), []);
+  assert.equal((await line()).done_at, null);
+  for (const phone of [a, b]) assert.equal(await held(phone), null);
+});
+
+for (const [taps, done] of [
+  [["untick"], false],
+  [["untick", "tick"], true],
+]) {
+  test(`an animal ticked, unticked and ticked again, then tapped while that is on its way: ${taps.join(", ")}`, async () => {
+    const { a, b, farm, items, counted, line, held, rows } = await oneCare();
+    assert.ok((await a.tick([items[0]])).ok);
+    await a.connect();
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    assert.ok((await a.tick([items[0]])).ok);
+    let sent = 0;
+    await a.sync(async (request) => {
+      const answer = await a.send(request);
+      if (request.check && sent++ === 0) {
+        for (const tap of taps) assert.ok((await (tap === "tick" ? a.tick([items[0]]) : untickAnimal(a.db, farm, items[0]))).ok);
+      }
+      return answer;
+    });
+    assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 });
+    await a.connect();
+    assert.deepEqual(await a.waiting(), clear, "nobody else had a say in it");
+    await inStep(rows, [a, b], ...care);
+    assert.equal((await counted()).length, done ? 1 : 0);
+    assert.equal(Boolean((await line()).done_at), done);
+    for (const phone of [a, b]) assert.equal(await held(phone), done ? long : null);
+  });
+}
+
+for (const keep of [false, true]) {
+  test(`a tick of a checklist made on this phone, undone by someone else before its answer came, stays for the person to settle, kept: ${keep}`, async () => {
+    const { a, b, farm, ewe, lamb, counted, held, rows } = await oneCare();
+    const id = uuid();
+    const animals = [ewe, lamb].map((sheepId) => ({ id: uuid(), sheepId }));
+    assert.ok((await createTask(a.db, { id, farmId: farm, userId: a.user, animals, ...treatment(long, null), title: "Second round" })).ok);
+    const tick = (rowId) => tickAnimals(a.db, { farmId: farm, userId: a.user, taskId: id, rowIds: [rowId], today: day, newId: uuid });
+    assert.ok((await tick(animals[0].id)).ok);
+    await unheard(a, "farm_task_animals", false);
+    await b.connect();
+    assert.ok((await untickAnimal(b.db, farm, animals[0].id)).ok);
+    await b.connect();
+    assert.deepEqual(await counted(), []);
+
+    await a.connect();
+    assert.deepEqual(await a.waiting(), refusedOne);
+    const conflict = await reviewConflict(a.db, farm, true);
+    assert.deepEqual([conflict.type, conflict.id, conflict.care?.title], ["check", animals[0].id, "Care"]);
+    assert.ok(await (keep ? keepReportedCare : restoreConflict)(a.db, farm, conflict));
+    assert.equal((await readTaskEntry(a.db, farm, id)).list.length, 2, "the animal is still on the list");
+    await inStep(rows, [a, b], ...care);
+    assert.equal((await counted()).length, keep ? 1 : 0);
+    for (const phone of [a, b]) {
+      assert.equal(await held(phone), keep ? long : null);
+      assert.deepEqual(
+        (await readTaskEntry(phone.db, farm, id)).list.map((animal) => animal.doneAt),
+        [null, null],
+      );
+    }
+    // Nothing of it is in the way of the next tick.
+    assert.ok((await tick(animals[0].id)).ok);
+    await inStep(rows, [a, b], ...care);
+    assert.equal((await counted()).length, keep ? 2 : 1);
+  });
+}
+
+for (const touched of [false, true]) {
+  test(`a tick taken back while the farm refuses it leaves nothing behind, the line changed at the farm too: ${touched}`, async () => {
+    const { a, b, farm, ewe, items, counted, rows } = await oneCare();
+    assert.ok((await a.tick([items[0]])).ok);
+    if (touched) {
+      assert.ok((await b.tick([items[0]])).ok);
+      await b.connect();
+      assert.ok((await untickAnimal(b.db, farm, items[0])).ok);
+    }
+    assert.ok((await recordLeaving(b.db, farm, ewe, { kind: "sold", day, salePrice: null })).ok);
+    await b.connect();
+    let refused = 0;
+    const result = await a.sync(async (request) => {
+      const answer = await a.send(request);
+      if (request.check) {
+        assert.equal(answer.refused?.code, "23514");
+        refused++;
+        assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+      }
+      return answer;
+    });
+    assert.deepEqual([result, refused], [{ ok: true }, 1]);
+    assert.deepEqual((await a.waiting()).refused, 0);
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(await counted(), []);
+    assert.deepEqual(await readHealth(a.db, farm, ewe), []);
+  });
+}
+
+// A checklist made on this phone, which the farm has not heard of yet.
+async function ownChecklist(phone, farm, sheep) {
+  const id = uuid();
+  const animals = sheep.map((sheepId) => ({ id: uuid(), sheepId }));
+  assert.ok((await createTask(phone.db, { id, farmId: farm, userId: phone.user, animals, ...treatment(long, null), title: "Second round" })).ok);
+  const tick = (rowId) => tickAnimals(phone.db, { farmId: farm, userId: phone.user, taskId: id, rowIds: [rowId], today: day, newId: uuid });
+  const listed = async (on) => (await readTaskEntry(on.db, farm, id)).list;
+  return { id, animals, tick, listed };
+}
+
+for (const pulled of [false, true]) {
+  test(`a tick without care whose reply was lost can be undone, a reading after it: ${pulled}`, async () => {
+    const { a, b, farm, task, items, line, rows } = await oneCare();
+    assert.ok((await correctTask(a.db, farm, task, { ...treatment(null, null), kind: "general", health: null })).ok);
+    await inStep(rows, [a, b], ...care);
+    assert.ok((await a.tick([items[0]])).ok);
+    await unheard(a, "farm_task_animals", pulled);
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await a.connect();
+    assert.deepEqual(await a.waiting(), clear, "nobody else had a say in it");
+    await inStep(rows, [a, b], ...care);
+    assert.equal((await line()).done_at, null);
+  });
+
+  test(`an animal is ticked again after an undo whose reply was lost, a reading after it: ${pulled}`, async () => {
+    const { a, b, farm, items, counted, line, held, rows } = await oneCare();
+    assert.ok((await a.tick([items[0]])).ok);
+    await a.connect();
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await unheard(a, "farm_task_animals", pulled);
+    assert.deepEqual(await counted(), []);
+    assert.ok((await a.tick([items[0]])).ok);
+    await a.connect();
+    assert.deepEqual(await a.waiting(), clear, "nobody else had a say in it");
+    await inStep(rows, [a, b], ...care);
+    assert.equal((await counted()).length, 1);
+    assert.ok((await line()).done_at);
+    for (const phone of [a, b]) assert.equal(await held(phone), long);
+  });
+
+  test(`a tick that someone else undid, taken back and given again before this phone knew of it, a reading after it: ${pulled}`, async () => {
+    const { a, b, farm, items, counted, held, rows } = await oneCare();
+    assert.ok((await a.tick([items[0]])).ok);
+    await unheard(a, "farm_task_animals", pulled);
+    await b.connect();
+    assert.ok((await untickAnimal(b.db, farm, items[0])).ok);
+    await b.connect();
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    assert.ok((await a.tick([items[0]])).ok);
+    await a.connect();
+    // One thing to settle, and what was given is not lost.
+    assert.deepEqual(await a.waiting(), refusedOne);
+    assert.deepEqual(await counted(), []);
+    assert.equal(await held(a), long);
+    const conflict = await reviewConflict(a.db, farm, true);
+    assert.deepEqual([conflict.type, conflict.care?.title], ["check", "Care"]);
+    assert.ok(await keepReportedCare(a.db, farm, conflict));
+    await inStep(rows, [a, b], ...care);
+    assert.equal((await counted()).length, 1);
+    for (const phone of [a, b]) assert.equal(await held(phone), long);
+  });
+}
+
+test("an animal is ticked on a new checklist whose first reply was lost", async () => {
+  const { a, b, farm, ewe, lamb, counted, held, rows } = await oneCare();
+  const { animals, tick, listed } = await ownChecklist(a, farm, [ewe, lamb]);
+  await unheard(a, "farm_task_animals", false);
+  assert.ok((await tick(animals[0].id)).ok);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), clear, "nobody else had a say in it");
+  await inStep(rows, [a, b], ...care);
+  assert.equal((await counted()).length, 1);
+  for (const phone of [a, b]) {
+    assert.equal(await held(phone), long);
+    assert.deepEqual(
+      (await listed(phone)).map((animal) => Boolean(animal.doneAt)),
+      [true, false],
+    );
+  }
+});
+
+test("three ticks of one animal, two of them taken back, are one care, though no answer came to the first two", async () => {
+  const { a, b, farm, items, counted, line, held, rows } = await oneCare();
+  const untick = async () => assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  for (let round = 0; round < 2; round++) {
+    assert.ok((await a.tick([items[0]])).ok);
+    await unheard(a, "farm_task_animals", false);
+    await untick();
+  }
+  assert.ok((await a.tick([items[0]])).ok);
+  assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 });
+  await a.connect();
+  assert.deepEqual(await a.waiting(), clear, "nobody else had a say in it");
+  await inStep(rows, [a, b], ...care);
+  const [given, ...more] = await counted();
+  assert.deepEqual(more, []);
+  assert.equal((await line()).health_record_id, given.id);
+  for (const phone of [a, b]) assert.equal(await held(phone), long);
+  const { rows: heard } = await server.query(
+    "select 1 from private.care_reports r join public.sheep_health_records h on h.id = r.event_id where h.farm_id = $1",
+    [farm],
+  );
+  assert.deepEqual(heard, [], "the farm heard of one person");
+});
+
+test("a tick taken back before anything was sent leaves nothing to send", async () => {
+  const { a, b, farm, items, rows } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 });
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  assert.deepEqual(await a.waiting(), clear);
+  assert.deepEqual(await a.local("sheep_health_records"), []);
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(await rows("sheep_health_records"), [], "the farm never hears of it");
+});
+
+test("of the ticks taken back without a connection, only the one the farm had is undone there", async () => {
+  const { a, b, farm, items, counted, line, rows } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  await a.connect();
+  const [{ id: first }] = await counted();
+  for (let round = 0; round < 2; round++) {
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    assert.ok((await a.tick([items[0]])).ok);
+  }
+  assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 });
+  await inStep(rows, [a, b], ...care);
+  const last = (await line()).health_record_id;
+  const known = Object.fromEntries((await rows("sheep_health_records")).map((row) => [row.id, Boolean(row.deleted_at)]));
+  assert.deepEqual(known, { [first]: true, [last]: false });
+});
+
+test("an undo after two lost replies does not take away what someone else reported since", async () => {
+  const { a, b, farm, items, counted, held, rows } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  await unheard(a, "farm_task_animals", false);
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  assert.ok((await a.tick([items[0]])).ok);
+  await unheard(a, "farm_task_animals", false);
+  const [{ id }] = await counted();
+  assert.ok((await b.tick([items[0]])).ok);
+  await b.connect();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.deepEqual(
+    (await counted()).map((row) => [row.id, row.withdrawal_until]),
+    [[id, long]],
+  );
+  for (const phone of [a, b]) assert.equal(await held(phone), long);
+  const conflict = await reviewConflict(a.db, farm, true);
+  assert.deepEqual([conflict.type, conflict.reported], ["check", 1]);
+  assert.ok(await restoreConflict(a.db, farm, conflict));
+  await inStep(rows, [a, b], ...care);
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(await counted(), []);
+});
+
+test("an undo that someone else made as well stays out of the next one", async () => {
+  const { a, b, farm, items, counted, line, held, rows, converge } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  await converge(...care);
+  assert.ok((await untickAnimal(b.db, farm, items[0])).ok);
+  await b.connect();
+  // This phone takes the same tick back, and then reads that it is done already.
+  await betweenPushAndPull(a, async () => {
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  });
+  assert.deepEqual(await a.waiting(), clear);
+  // Someone gives the care again, and that is what is taken back next.
+  assert.ok((await b.tick([items[0]])).ok);
+  await inStep(rows, [a, b], ...care);
+  assert.equal((await counted()).length, 1);
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), clear, "nobody else had a say in it");
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(await counted(), []);
+  assert.equal((await line()).done_at, null);
+  for (const phone of [a, b]) assert.equal(await held(phone), null);
+});
+
+for (const again of [false, true]) {
+  test(`an undo whose reply was lost is not counted beside the taps after it, ticked again in the same request: ${again}`, async () => {
+    const { a, b, farm, items, counted, line, rows } = await oneCare();
+    const one = { waiting: 1, refused: 0 };
+    const tick = async () => assert.ok((await a.tick([items[0]])).ok);
+    const untick = async () => assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await tick();
+    await a.connect();
+    await untick();
+    if (again) await tick();
+    await unheard(a, "farm_task_animals", false);
+    await (again ? untick() : tick());
+    assert.deepEqual(await a.waiting(), one);
+
+    let asked = 0;
+    const sendChange = async (request) => {
+      const answer = await a.send(request);
+      // The phone asks what became of that request, and the new tick is taken back meanwhile.
+      if (!again && request.table === "farm_task_animals" && request.action === "read" && asked++ === 0) await untick();
+      if (request.check) assert.deepEqual(await a.waiting(), one, "one tap is one change");
+      return answer;
+    };
+    const pages = pagesFor(server, a.user);
+    let read = false;
+    const fetchPage = async (request) => {
+      if (!read) assert.deepEqual(await a.waiting(), clear, "the farm has everything before the reading");
+      read = true;
+      return pages(request);
+    };
+    assert.deepEqual(await syncAccount(a.db, { sendChange, fetchPage }, a.user), { ok: true });
+    assert.ok(read);
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(await counted(), []);
+    assert.equal((await line()).done_at, null);
+  });
+}
+
+// The reply to a tick was lost, and someone else undid it before this phone
+// asked again: the farm has the care as removed, and the phone says it was given.
+async function undoneBeforeHeard({ taskRemoved = false } = {}) {
+  const kit = await oneCare();
+  const { a, b, farm, ewe, task, items, counted } = kit;
+  assert.ok((await b.tick([items[0]])).ok);
+  await unheard(b, "farm_task_animals", false);
+  await a.connect();
+  const [{ id }] = await counted();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  if (taskRemoved) assert.ok((await removeTask(a.db, farm, task)).ok);
+  await a.connect();
+  await b.connect();
+  assert.deepEqual(await b.waiting(), refusedOne);
+  assert.deepEqual(
+    (await readHealth(b.db, farm, ewe)).map((record) => [record.id, record.accepted]),
+    [[id, "removed"]],
+  );
+  return { ...kit, id };
+}
+
+test("care that someone else took back is kept by saving it on the card", async () => {
+  const { a, b, farm, id, counted, line, held, rows } = await undoneBeforeHeard();
+  assert.deepEqual(await correctHealth(b.db, farm, id, await readHealthEntry(b.db, farm, id)), { ok: true });
+  assert.deepEqual(await b.waiting(), { waiting: 1, refused: 0 });
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(
+    (await counted()).map((row) => [row.id, row.withdrawal_until]),
+    [[id, long]],
+  );
+  assert.equal((await line()).done_at, null, "the checklist stays as the farm has it");
+  for (const phone of [a, b]) assert.equal(await held(phone), long);
+});
+
+test("care that someone else took back is taken off this phone on the checklist", async () => {
+  const { a, b, farm, ewe, items, id, counted, rows } = await undoneBeforeHeard();
+  assert.deepEqual(await removeHealth(b.db, farm, id), { ok: false, error: "checklist" });
+  assert.ok((await untickAnimal(b.db, farm, items[0])).ok);
+  assert.deepEqual(await b.waiting(), clear);
+  assert.deepEqual(await readHealth(b.db, farm, ewe), []);
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(await counted(), []);
+});
+
+test("care that someone else took back is taken off this phone on the card once its task is gone", async () => {
+  const { a, b, farm, ewe, id, counted, rows } = await undoneBeforeHeard({ taskRemoved: true });
+  assert.deepEqual(await removeHealth(b.db, farm, id), { ok: true });
+  assert.deepEqual(await b.waiting(), clear);
+  assert.deepEqual(await readHealth(b.db, farm, ewe), []);
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(await counted(), []);
+});
+
+// The farm kept a care, as someone else reported it as well, and the phone that
+// took its tick back was told. Its checklist shows the animal as to do, so it
+// can be ticked again, alone or with the rest of the list.
+async function refusedUndo() {
+  const kit = await oneCare();
+  const { a, b, farm, items, counted } = kit;
+  assert.ok((await a.tick([items[0]])).ok);
+  await a.connect();
+  const [{ id: first }] = await counted();
+  assert.ok((await b.tick([items[0]])).ok);
+  await b.connect();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.equal((await a.entry()).list[0].doneAt, null);
+  return { ...kit, first };
+}
+
+for (const others of [false, true]) {
+  test(`ticking an animal again gives up its undo that was refused, with the rest of the list: ${others}`, async () => {
+    const { a, b, farm, ewe, items, counted, line, held, rows, first } = await refusedUndo();
+    const before = await line();
+    assert.ok((await a.tick(others ? items : [items[0]])).ok);
+    assert.deepEqual(await a.waiting(), { waiting: others ? 1 : 0, refused: 0 });
+    assert.equal(await reviewConflict(a.db, farm, true), null);
+    assert.deepEqual(
+      (await readHealth(a.db, farm, ewe)).map((record) => [record.id, record.refused ?? null]),
+      [[first, null]],
+    );
+    assert.equal(await held(a), long);
+    const [shown] = (await a.entry()).list;
+    assert.deepEqual([Boolean(shown.doneAt), shown.healthRecordId], [true, first]);
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(await line(), before, "the farm had it already");
+    assert.equal((await counted()).length, others ? 2 : 1);
+    // It can be taken back like any other, now that both reports are in view.
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await inStep(rows, [a, b], ...care);
+    assert.equal((await line()).done_at, null);
+    for (const phone of [a, b]) assert.equal(await held(phone), null);
+  });
+}
+
+test("ticking an animal again gives up its undo that was refused, for a task without care", async () => {
+  const { a, b, farm, task, items, line, rows } = await oneCare();
+  assert.ok((await correctTask(a.db, farm, task, { ...treatment(null, null), kind: "general", health: null })).ok);
+  await inStep(rows, [a, b], ...care);
+  assert.ok((await a.tick([items[0]])).ok);
+  await inStep(rows, [a, b], ...care);
+  assert.ok((await untickAnimal(b.db, farm, items[0])).ok);
+  await b.connect();
+  assert.ok((await b.tick([items[0]])).ok);
+  await b.connect();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.ok((await a.tick([items[0]])).ok);
+  assert.deepEqual(await a.waiting(), clear);
+  const before = await line();
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(await line(), before, "the farm had it already");
+  assert.ok(before.done_at);
+});
+
+for (const [label, change, asked] of [
+  ["on another day", { today: "2026-12-16" }, { wasDay: "2026-12-16", nowDay: day }],
+  ["with another product", { product: "Other product" }, { wasTitle: "Other product", nowTitle: "Care" }],
+]) {
+  test(`ticking an animal again after an undo that was refused, ${label}, asks which is right`, async () => {
+    const { a, b, farm, task, items, counted, line, held, rows, first } = await refusedUndo();
+    if (change.product) {
+      const other = treatment(long, null);
+      assert.ok((await correctTask(b.db, farm, task, { ...other, health: { ...other.health, title: change.product } })).ok);
+      await b.connect();
+      await a.connect();
+      assert.deepEqual(await a.waiting(), refusedOne);
+    }
+    const today = change.today ?? day;
+    assert.ok((await tickAnimals(a.db, { farmId: farm, userId: a.user, taskId: task, rowIds: [items[0]], today, newId: uuid })).ok);
+    assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 });
+    assert.equal(await held(a), long);
+    await inStep(rows, [a, b], ...care);
+    const [stored, ...more] = await counted();
+    assert.deepEqual(more, [], "one animal, one care");
+    assert.deepEqual([stored.id, stored.title, stored.recorded_on, stored.withdrawal_until], [first, "Care", day, long]);
+    const question = shownReview(stored);
+    for (const [name, value] of Object.entries(asked)) assert.equal(question[name], value, name);
+    assert.equal((await line()).health_record_id, first);
+    for (const phone of [a, b]) assert.equal(await held(phone), long);
+  });
+}
+
+test("ticking an animal again after an undo that was refused leaves a note on its care for the person", async () => {
+  const { a, b, farm, items, counted, line, held, rows } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  await a.connect();
+  const [{ id: first }] = await counted();
+  assert.ok((await b.tick([items[0]])).ok);
+  await b.connect();
+  const written = { ...(await readHealthEntry(a.db, farm, first)), notes: "Batch 7" };
+  assert.ok((await correctHealth(a.db, farm, first, written)).ok);
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.ok((await a.tick([items[0]])).ok);
+  assert.deepEqual(await a.waiting(), refusedOne, "the note is not on the farm");
+  assert.equal(await held(a), long);
+  const entry = await readHealthEntry(a.db, farm, first);
+  assert.equal(entry.notes, "Batch 7");
+  assert.ok((await correctHealth(a.db, farm, first, entry)).ok);
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(
+    (await counted()).map((row) => [row.id, row.notes, row.withdrawal_until]),
+    [[first, "Batch 7", long]],
+  );
+  assert.ok((await line()).done_at);
+});
+
+// The farm did not take an undo with a new tick over it. Taking that tick back
+// too leaves the undo, which is asked again: one thing the person said.
+test("an undo and a new tick that were refused count as one thing again when the tick is taken back", async () => {
+  const { a, b, farm, items, counted, held, rows } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  await a.connect();
+  const [{ id: first }] = await counted();
+  assert.ok((await b.tick([items[0]])).ok);
+  await b.connect();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  assert.ok((await a.tick([items[0]])).ok);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 });
+  await a.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.equal(await held(a), long);
+  const conflict = await reviewConflict(a.db, farm, true);
+  assert.deepEqual([conflict.type, conflict.reported], ["check", 1]);
+  assert.ok(await restoreConflict(a.db, farm, conflict));
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(
+    (await counted()).map((row) => row.id),
+    [first],
+  );
+});
+
+// A task stands in the way of removing the care it gave. Whoever removes the
+// task and then the care, without a connection, has both sent in that order.
+for (const byWhom of ["this person", "someone else"]) {
+  test(`care is taken off the card right after its task was removed, ticked by ${byWhom}`, async () => {
+    const { a, b, farm, ewe, task, items, counted, rows } = await oneCare();
+    assert.ok((await (byWhom === "this person" ? a : b).tick([items[0]])).ok);
+    await inStep(rows, [a, b], ...care);
+    const [{ id }] = await counted();
+    assert.deepEqual(await removeHealth(a.db, farm, id), { ok: false, error: "checklist" });
+    assert.ok((await removeTask(a.db, farm, task)).ok);
+    assert.deepEqual(await removeHealth(a.db, farm, id), { ok: true });
+    await a.connect();
+    assert.deepEqual(await a.waiting(), clear, "one run sends both");
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(await counted(), []);
+    for (const phone of [a, b]) assert.deepEqual(await readHealth(phone.db, farm, ewe), []);
+  });
+}
+
+// The same while the phone is sending. What the run has not come to yet still
+// goes with it, and the rest waits for the next one.
+for (const [table, left] of [
+  ["sheep_health_records", clear],
+  ["farm_tasks", { waiting: 2, refused: 0 }],
+]) {
+  test(`care is taken off the card right after its task was removed, while a row of ${table} is on its way`, async () => {
+    const { a, b, farm, ewe, lamb, task, items, counted, rows } = await oneCare();
+    const second = await ownChecklist(a, farm, [lamb]);
+    assert.ok((await second.tick(second.animals[0].id)).ok);
+    assert.ok((await a.tick([items[0]])).ok);
+    await inStep(rows, [a, b], ...care);
+    const careOf = async (sheep) => (await counted()).find((row) => row.sheep_id === sheep).id;
+    const [first, other] = [await careOf(ewe), await careOf(lamb)];
+    const takeOff = async (taskId, eventId) => {
+      assert.ok((await removeTask(a.db, farm, taskId)).ok);
+      assert.deepEqual(await removeHealth(a.db, farm, eventId), { ok: true });
+    };
+    if (table === "farm_tasks") {
+      await takeOff(second.id, other);
+    } else {
+      assert.ok((await correctHealth(a.db, farm, other, { ...(await readHealthEntry(a.db, farm, other)), notes: "Batch 7" })).ok);
+    }
+    let away = 0;
+    const result = await a.sync(async (request) => {
+      if (request.table === table && away++ === 0) await takeOff(task, first);
+      return a.send(request);
+    });
+    assert.deepEqual(result, { ok: true });
+    assert.ok(away > 0);
+    assert.deepEqual(await a.waiting(), left);
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(
+      (await counted()).map((row) => [row.id, row.notes]),
+      table === "farm_tasks" ? [] : [[other, "Batch 7"]],
+    );
+  });
+}
+
+// The reply to a tick was lost, and so was the reply to someone else's undo of
+// it. The person who gave the care keeps it on the card. What that undo asked
+// for has arrived long ago: sent again, it is not a removal of its own.
+async function keptBeforeHeard({ pulled = false } = {}) {
+  const kit = await oneCare();
+  const { a, b, farm, items, counted } = kit;
+  assert.ok((await a.tick([items[0]])).ok);
+  await unheard(a, "farm_task_animals", false);
+  const [{ id: given }] = await counted();
+  await b.connect();
+  assert.ok((await untickAnimal(b.db, farm, items[0])).ok);
+  await unheard(b, "farm_task_animals", pulled);
+  assert.deepEqual(await counted(), []);
+  await a.connect();
+  const conflict = await reviewConflict(a.db, farm, true);
+  assert.equal(conflict.care?.title, "Care");
+  const keep = async () => {
+    assert.ok(await keepReportedCare(a.db, farm, conflict));
+    await a.connect();
+    assert.deepEqual(
+      (await counted()).map((row) => row.id),
+      [given],
+    );
+  };
+  const kept = async (alsoTicked = false) => {
+    const active = await counted();
+    assert.ok(
+      active.some((row) => row.id === given),
+      "what was given is still on the card",
+    );
+    assert.equal(active.length, alsoTicked ? 2 : 1);
+    assert.equal(Boolean((await kit.line()).done_at), alsoTicked);
+    for (const phone of [a, b]) assert.equal(await kit.held(phone), long);
+  };
+  return { ...kit, given, keep, kept };
+}
+
+for (const pulled of [false, true]) {
+  for (const taps of [[], ["tick", "untick"], ["tick"]]) {
+    test(`care that someone kept is not removed by an undo sent again, then: ${taps.join(", ") || "nothing"}, a reading after it: ${pulled}`, async () => {
+      const { a, b, farm, items, rows, keep, kept } = await keptBeforeHeard({ pulled });
+      await keep();
+      for (const tap of taps) assert.ok((await (tap === "tick" ? b.tick([items[0]]) : untickAnimal(b.db, farm, items[0]))).ok);
+      await b.connect();
+      await inStep(rows, [a, b], ...care);
+      await kept(taps.at(-1) === "tick");
+    });
+  }
+}
+
+test("care that someone kept is not removed by an undo sent again while the animal is ticked and unticked", async () => {
+  const { a, b, farm, items, rows, keep, kept } = await keptBeforeHeard();
+  await keep();
+  let asked = 0;
+  const result = await b.sync(async (request) => {
+    const answer = await b.send(request);
+    if (request.check && asked++ === 0) {
+      assert.ok((await b.tick([items[0]])).ok);
+      assert.ok((await untickAnimal(b.db, farm, items[0])).ok);
+    }
+    return answer;
+  });
+  assert.deepEqual(result, { ok: true });
+  assert.ok(asked > 0);
+  await inStep(rows, [a, b], ...care);
+  await kept();
+});
+
+for (const taps of [[], ["tick", "untick"]]) {
+  test(`care that someone kept with other dates is not removed by an undo sent again, then: ${taps.join(", ") || "nothing"}`, async () => {
+    const { a, b, farm, items, rows, given, counted, held } = await keptBeforeHeard();
+    const longest = "2027-01-20";
+    assert.ok((await correctHealth(a.db, farm, given, { ...(await readHealthEntry(a.db, farm, given)), withdrawalUntil: longest })).ok);
+    await a.connect();
+    for (const tap of taps) assert.ok((await (tap === "tick" ? b.tick([items[0]]) : untickAnimal(b.db, farm, items[0]))).ok);
+    await b.connect();
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(
+      (await counted()).map((row) => [row.id, row.withdrawal_until]),
+      [[given, longest]],
+    );
+    for (const phone of [a, b]) assert.equal(await held(phone), longest);
+  });
+}
+
+// Someone took a tick back, and the person who gave the care keeps it on the
+// card. This phone knows of neither: it still has the animal as done, by an
+// event that the farm keeps for a reason of its own.
+async function keptUnseen() {
+  const kit = await oneCare();
+  const { a, b, farm, items, counted, line, held, phone } = kit;
+  assert.ok((await b.tick([items[0]])).ok);
+  await unheard(b, "farm_task_animals", false);
+  await a.connect();
+  const c = await phone(b.user);
+  assert.ok((await untickAnimal(c.db, farm, items[0])).ok);
+  await c.connect();
+  await b.connect();
+  assert.ok(await keepReportedCare(b.db, farm, await reviewConflict(b.db, farm, false)));
+  await b.connect();
+  const [{ id: given }] = await counted();
+  assert.deepEqual([(await a.entry()).list[0].healthRecordId, (await line()).done_at], [given, null]);
+  const kept = async () => {
+    assert.deepEqual(await a.waiting(), clear, "there is nothing to undo any more");
+    assert.equal(await held(a), long);
+    await inStep(kit.rows, [a, b, c], ...care);
+    assert.deepEqual(
+      (await counted()).map((row) => row.id),
+      [given],
+    );
+    assert.equal((await line()).done_at, null);
+    for (const each of [a, b, c]) assert.equal(await held(each), long);
+  };
+  return { ...kit, kept };
+}
+
+test("care that someone kept stays when the list was undone already, before this undo was sent", async () => {
+  const { a, farm, items, kept } = await keptUnseen();
+  await betweenPushAndPull(a, () => untickAnimal(a.db, farm, items[0]));
+  await kept();
+});
+
+test("care that someone kept stays when the list was undone already, and the animal was ticked and unticked", async () => {
+  const { a, farm, items, held, kept } = await keptUnseen();
+  await betweenPushAndPull(a, async () => {
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    assert.ok((await a.tick([items[0]])).ok);
+  });
+  assert.equal(await held(a), long);
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await kept();
+});
+
+test("care that someone kept stays when the list was undone already, and the farm refuses the new tick", async () => {
+  const { a, farm, items, kept } = await keptUnseen();
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  assert.ok((await a.tick([items[0]])).ok);
+  let asked = 0;
+  const result = await a.sync(async (request) => {
+    const answer = await a.send(request);
+    if (request.check && asked++ === 0) {
+      assert.equal(answer.refused?.message, "checklist changed since last reading");
+      assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    }
+    return answer;
+  });
+  assert.deepEqual(result, { ok: true });
+  assert.equal(asked, 1);
+  await kept();
+});
+
+// The reply to a person's own change of a care was lost, and they take the tick
+// back next. The farm has that change or not. Either way the undo is of the
+// care this phone shows, and nobody else said anything of it.
+const neverSent = (phone, table) => async (request) =>
+  request.table === table && request.action !== "read" ? { ok: false, error: "offline" } : phone.send(request);
+
+for (const arrived of [true, false]) {
+  for (const taps of [["untick"], ["untick", "tick"]]) {
+    for (const read of [false, true]) {
+      const label = `the farm has it: ${arrived}, then: ${taps.join(", ")}, everything read in between: ${read}`;
+      test(`a tick is taken back after a correction whose reply was lost, ${label}`, async () => {
+        const { a, b, farm, items, counted, line, held, rows } = await oneCare();
+        assert.ok((await a.tick([items[0]])).ok);
+        await inStep(rows, [a, b], ...care);
+        const [{ id: first }] = await counted();
+        assert.ok((await correctHealth(a.db, farm, first, { ...(await readHealthEntry(a.db, farm, first)), withdrawalUntil: short })).ok);
+        if (arrived) await loseReply(a, "sheep_health_records");
+        else assert.deepEqual(await a.sync(neverSent(a, "sheep_health_records")), { ok: false, error: "offline" });
+        assert.deepEqual(
+          (await counted()).map((row) => row.withdrawal_until),
+          [arrived ? short : long],
+        );
+        for (const tap of taps) assert.ok((await (tap === "tick" ? a.tick([items[0]]) : untickAnimal(a.db, farm, items[0]))).ok);
+        if (read) {
+          const busy = async (request) => (care.includes(request.table) ? { ok: false, error: "unknown" } : a.send(request));
+          assert.deepEqual(await a.sync(busy), { ok: false, error: "unknown" });
+        }
+        await a.connect();
+        assert.deepEqual(await a.waiting(), clear);
+        await inStep(rows, [a, b], ...care);
+        const ticked = taps.at(-1) === "tick";
+        assert.deepEqual(
+          (await counted()).map((row) => [row.id === first, row.withdrawal_until, row.plan_review]),
+          ticked ? [[false, long, null]] : [],
+        );
+        assert.equal(Boolean((await line()).done_at), ticked);
+        for (const phone of [a, b]) assert.equal(await held(phone), ticked ? long : null);
+      });
+    }
+  }
+}
+
+// The same for the answer to a question about the care.
+for (const arrived of [true, false]) {
+  for (const read of [false, true]) {
+    test(`a tick is taken back after an answer whose reply was lost, the farm has it: ${arrived}, everything read in between: ${read}`, async () => {
+      const { a, b, farm, ewe, items, rows } = await twoPlans(plan(long), plan(short));
+      for (const phone of [a, b]) assert.ok((await phone.tick([items[0]])).ok);
+      await a.connect();
+      await b.connect();
+      await inStep(rows, [a, b], ...care);
+      const active = async () => (await rows("sheep_health_records")).filter((row) => !row.deleted_at);
+      const [{ id: first }] = await active();
+      const opened = await readHealthEntry(a.db, farm, first);
+      assert.ok(opened.review);
+      assert.ok((await correctHealth(a.db, farm, first, { ...opened, confirmReview: opened.review, withdrawalUntil: short })).ok);
+      if (arrived) await loseReply(a, "sheep_health_records");
+      else assert.deepEqual(await a.sync(neverSent(a, "sheep_health_records")), { ok: false, error: "offline" });
+      const [stored] = await active();
+      assert.deepEqual([stored.withdrawal_until, stored.plan_review === null], arrived ? [short, true] : [long, false]);
+      assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+      if (read) {
+        const busy = async (request) => (care.includes(request.table) ? { ok: false, error: "unknown" } : a.send(request));
+        assert.deepEqual(await a.sync(busy), { ok: false, error: "unknown" });
+      }
+      await a.connect();
+      assert.deepEqual(await a.waiting(), clear);
+      await inStep(rows, [a, b], ...care);
+      assert.deepEqual(await active(), []);
+      for (const phone of [a, b]) assert.deepEqual(await readHealth(phone.db, farm, ewe), []);
+    });
+  }
+}
+
+// What someone else changed on top of it is another matter: the person has not
+// seen that, and it stays.
+for (const read of [false, true]) {
+  test(`someone else's correction after one whose reply was lost is not taken back, everything read in between: ${read}`, async () => {
+    const { a, b, farm, items, counted, line, held, rows } = await oneCare();
+    const longest = "2027-01-20";
+    assert.ok((await a.tick([items[0]])).ok);
+    await inStep(rows, [a, b], ...care);
+    const [{ id: first }] = await counted();
+    const corrects = async (phone, until) =>
+      assert.ok((await correctHealth(phone.db, farm, first, { ...(await readHealthEntry(phone.db, farm, first)), withdrawalUntil: until })).ok);
+    await corrects(a, short);
+    await loseReply(a, "sheep_health_records");
+    await b.connect();
+    await corrects(b, longest);
+    await b.connect();
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    if (read) {
+      const busy = async (request) => (care.includes(request.table) ? { ok: false, error: "unknown" } : a.send(request));
+      assert.deepEqual(await a.sync(busy), { ok: false, error: "unknown" });
+    }
+    await a.connect();
+    assert.deepEqual(await a.waiting(), refusedOne);
+    assert.deepEqual(
+      (await counted()).map((row) => [row.id, row.withdrawal_until]),
+      [[first, longest]],
+    );
+    assert.ok((await line()).done_at);
+    for (const phone of [a, b]) assert.equal(await held(phone), longest);
+    const conflict = await reviewConflict(a.db, farm, true);
+    assert.deepEqual([conflict.type, conflict.reported], ["check", 1]);
+    assert.ok(await restoreConflict(a.db, farm, conflict));
+    await inStep(rows, [a, b], ...care);
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(await counted(), []);
+  });
+}
+
+// --- A bad connection, and two people at one row -------------------------------------------------
+//
+// What failed on the way must not turn into a disagreement that nobody has.
+// Nor may a real one go by without a word.
+
+// The nth request about this table has no answer. `arrives`: the server has it
+// all the same. `leaves`: it went out at all.
+const failsAt = (phone, table, nth, { error = "offline", arrives = false, leaves = true } = {}) => {
+  let number = 0;
+  return async (request) => {
+    if (request.table !== table || ++number !== nth) return phone.send(request);
+    if (arrives) await phone.send(request);
+    return { ok: false, error, ...(leaves ? {} : { nothingDone: true }) };
+  };
+};
+// Every change of this table goes without an answer, and never arrives. The rest works.
+const busyFor = (phone, table) => async (request) =>
+  request.table === table && request.action !== "read" ? { ok: false, error: "unknown" } : phone.send(request);
+// The farm takes a change of this table, and the phone never hears of it. One
+// run can go by first: a new row that turns out to be there already is heard of
+// in one, and corrected in the next.
+const losesTheReply = async (phone, table) => {
+  let lost = false;
+  const send = async (request) => {
+    const answer = await phone.send(request);
+    if (request.table !== table || request.action === "read" || !answer.ok || answer.rows.length !== 1) return answer;
+    lost = true;
+    return { ok: false, error: "offline" };
+  };
+  for (let run = 0; run < 2 && !lost; run++) await phone.sync(send);
+  assert.ok(lost, "the farm took a change");
+};
+// Changes some of what the form of an animal shows, and leaves the rest.
+const edits = async (phone, farm, sheep, change) => {
+  const opened = await readSheepEntry(phone.db, farm, sheep);
+  assert.ok((await correctSheep(phone.db, farm, sheep, { ...opened, ...change, opened })).ok);
+};
+const theAnimal = async (rows, id) => (await rows("sheep")).find((row) => row.id === id);
+const sells = async (phone, farm, sheep, on, salePrice) => assert.ok((await recordLeaving(phone.db, farm, sheep, { kind: "sold", day: on, salePrice })).ok);
+const returns = async (phone, farm, sheep) => assert.ok((await putBackInFlock(phone.db, farm, sheep, { clearSalePrice: true })).ok);
+// What each animal was bought and sold for, whether that is about a sale, and whether the row counts.
+const amounts = async (rows) => (await rows("sheep_prices")).map((row) => [row.purchase_price, row.sale_price, row.sale_id !== null, row.deleted_at === null]);
+
+for (const error of ["offline", "unknown"]) {
+  for (const [what, nth, arrives] of [
+    ["the reading of the farm's row", 2, false],
+    ["the second try", 3, false],
+    ["the answer to the second try", 3, true],
+  ]) {
+    test(`a name and a note from two people are no conflict, also when ${what} fails (${error})`, async () => {
+      const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+      await edits(b, farm, ewe, { notes: "Calm" });
+      await b.connect();
+      await edits(a, farm, ewe, { name: "Aida" });
+      assert.deepEqual(await a.sync(failsAt(a, "sheep", nth, { error, arrives })), { ok: false, error });
+      // After "unknown" the farm is still read, and shows a change that arrived.
+      assert.deepEqual(await a.waiting(), { waiting: arrives && error === "unknown" ? 0 : 1, refused: 0 });
+      await inStep(rows, [a, b], "sheep");
+      const { name, notes } = await theAnimal(rows, ewe);
+      assert.deepEqual([name, notes], ["Aida", "Calm"]);
+    });
+  }
+}
+
+test("a name that never left the phone and a note from someone else are no conflict", async () => {
+  const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+  await edits(a, farm, ewe, { name: "Aida" });
+  for (let tries = 0; tries < 2; tries += 1) {
+    assert.deepEqual(await a.sync(failsAt(a, "sheep", 1, { leaves: false })), { ok: false, error: "offline" });
+  }
+  await edits(b, farm, ewe, { notes: "Calm" });
+  await b.connect();
+  await inStep(rows, [a, b], "sheep");
+  const { name, notes } = await theAnimal(rows, ewe);
+  assert.deepEqual([name, notes], ["Aida", "Calm"]);
+});
+
+// The database gives a request up when two of them stand in each other's way or
+// one takes too long, and says so. Nothing of it was written: what someone else
+// changes after that has nothing to do with it.
+const givenUpOnce = (phone, table) => {
+  let tries = 0;
+  return async (request) => {
+    if (request.table !== table || request.action === "read" || ++tries > 1) return phone.send(request);
+    return answerOfFailure(500, { code: "40P01", message: "deadlock detected" });
+  };
+};
+for (const [what, table, given, mine, theirs, both] of [
+  [
+    "a name, and someone else writes a note",
+    "sheep",
+    ({ ewe }) => ewe,
+    ({ a, farm }, id) => edits(a, farm, id, { name: "Aida" }),
+    ({ b, farm }, id) => edits(b, farm, id, { notes: "Calm" }),
+    { name: "Aida", notes: "Calm" },
+  ],
+  [
+    "a corrected weight, and someone else moves it to another day",
+    "sheep_weight_records",
+    ({ farm, ewe }) => addWeight(server, userA, farm, ewe, { measured_on: day, weight_kg: 42 }),
+    ({ a, farm }, id) => correctWeight(a.db, farm, id, { day, kilograms: 44 }),
+    ({ b, farm }, id) => correctWeight(b.db, farm, id, { day: "2026-12-14", kilograms: 42 }),
+    { weight_kg: 44, measured_on: "2026-12-14" },
+  ],
+  [
+    "a birth, and someone else corrects the day she should lamb",
+    "sheep_matings",
+    ({ farm, ewe, ram }) => addMating(server, userA, farm, ewe, { ram_id: ram }),
+    ({ a, farm, ewe }, id) => lambing(a, farm, ewe, id, "L-1"),
+    async ({ b, farm }, id) => {
+      const opened = await readMatingEntry(b.db, farm, id);
+      return correctMating(b.db, farm, id, { ...opened, expectedOn: "2026-12-20", opened });
+    },
+    { status: "lambed", lambed_on: day, expected_lambing_on: "2026-12-20" },
+  ],
+  [
+    "a plan made longer, and someone else ticks an animal of it",
+    "farm_tasks",
+    ({ task }) => task,
+    ({ a, farm }, id) => correctTask(a.db, farm, id, careTask("vaccination", "PPR", long)),
+    ({ b, items }) => b.tick([items[0]]),
+    { health_withdrawal_until: long },
+  ],
+]) {
+  test(`the database gives up ${what}: both stand and nobody is asked`, async () => {
+    const kit = await fixture({ bothOwners: true, checklist: true });
+    const { a, b, rows } = kit;
+    const id = await given(kit);
+    await inStep(rows, [a, b], table);
+    assert.notEqual((await mine(kit, id))?.ok, false);
+    assert.deepEqual(await a.sync(givenUpOnce(a, table)), { ok: false, error: "unknown" });
+    assert.notEqual((await theirs(kit, id))?.ok, false);
+    await b.connect();
+    await inStep(rows, [a, b], table);
+    const stands = (await rows(table)).find((row) => row.id === id);
+    assert.deepEqual(Object.fromEntries(Object.keys(both).map((column) => [column, stands[column]])), both);
+  });
+}
+
+test("what was sent before a request that the database gave up is still this person's own", async () => {
+  const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+  await edits(a, farm, ewe, { name: "Aida" });
+  await losesTheReply(a, "sheep");
+  await edits(a, farm, ewe, { name: "Coumba" });
+  assert.deepEqual(await a.sync(givenUpOnce(a, "sheep")), { ok: false, error: "unknown" });
+  await inStep(rows, [a, b], "sheep");
+  assert.equal((await theAnimal(rows, ewe)).name, "Coumba");
+});
+
+test("a name goes through although others changed the animal twice while it was on its way", async () => {
+  const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+  const other = async (change) => {
+    await edits(b, farm, ewe, change);
+    await b.connect();
+  };
+  await other({ notes: "Calm" });
+  await edits(a, farm, ewe, { name: "Aida" });
+  let tries = 0;
+  const answer = await a.sync(async (request) => {
+    if (request.table === "sheep" && request.action === "change" && ++tries === 2) await other({ breed: "Ladoum" });
+    return a.send(request);
+  });
+  assert.deepEqual([answer, tries], [{ ok: false, error: "unknown" }, 2], "it does not go on for ever");
+  assert.deepEqual(await a.waiting(), { waiting: 1, refused: 0 });
+  await inStep(rows, [a, b], "sheep");
+  const { name, notes, breed } = await theAnimal(rows, ewe);
+  assert.deepEqual([name, notes, breed], ["Aida", "Calm", "Ladoum"]);
+});
+
+for (const bought of [null, 35000]) {
+  for (const error of ["offline", "unknown"]) {
+    for (const [what, nth, arrives] of [
+      ["the reading of the price", 2, false],
+      ["the second try", 3, false],
+      ["the answer to the second try", 3, true],
+    ]) {
+      test(`the price of a new sale arrives, also when ${what} fails (${error}), bought for: ${bought}`, async () => {
+        const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+        const prices = async () => (await rows("sheep_prices")).map((row) => [row.purchase_price, row.sale_price, row.deleted_at]);
+        if (bought) await edits(a, farm, ewe, { purchasePrice: bought });
+        assert.ok((await recordLeaving(a.db, farm, ewe, { kind: "sold", day: "2026-12-12", salePrice: 45000 })).ok);
+        await inStep(rows, [a, b], "sheep", "sheep_prices");
+        const { saleId } = await readSheepProfile(a.db, farm, ewe);
+        assert.ok((await putBackInFlock(a.db, farm, ewe, { clearSalePrice: true, expectedSaleId: saleId })).ok);
+        assert.ok((await recordLeaving(a.db, farm, ewe, { kind: "sold", day, salePrice: 50000, expectedSaleId: null })).ok);
+        assert.deepEqual(await a.sync(failsAt(a, "sheep_prices", nth, { error, arrives })), { ok: false, error });
+        assert.deepEqual(await a.waiting(), { waiting: arrives && error === "unknown" ? 0 : 1, refused: 0 });
+        assert.equal((await readSheepProfile(a.db, farm, ewe)).salePrice, 50000, "the phone goes on showing it");
+        await inStep(rows, [a, b], "sheep", "sheep_prices");
+        assert.deepEqual(await prices(), [[bought, 50000, null]]);
+      });
+    }
+  }
+}
+
+// The person goes on correcting the same thing while the connection is bad. All
+// of it is theirs: nobody else changed anything.
+for (const [what, table, column, values] of [
+  ["the name of an animal", "sheep", "name", ["Aida", "Coumba", "Dado"]],
+  ["a weight", "sheep_weight_records", "weight_kg", [41, 42, 43]],
+  ["the withdrawal of a care", "sheep_health_records", "withdrawal_until", ["2026-12-23", "2026-12-24", "2026-12-25"]],
+  ["a purchase price", "sheep_prices", "purchase_price", [35000, 36000, 37000]],
+]) {
+  for (const known of [true, false]) {
+    for (const arrives of [true, false]) {
+      test(`${what} corrected again and again is no conflict, known to the farm: ${known}, the first request arrives: ${arrives}`, async () => {
+        const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+        const id = table === "sheep_prices" || (table === "sheep" && known) ? ewe : uuid();
+        const added = { id, farmId: farm, sheepId: ewe, userId: a.user, day };
+        const enters = async (value) => {
+          if (table === "sheep") return a.add(id, "77", { name: value });
+          if (table === "sheep_weight_records") return noteWeight(a.db, { ...added, kilograms: value });
+          if (table === "sheep_prices") return correctSheep(a.db, farm, id, { tag: "01", sex: "female", purchasePrice: value });
+          return recordHealth(a.db, { ...added, kind: "treatment", title: "Care", nextDueOn: null, withdrawalUntil: value, notes: null });
+        };
+        const corrects = async (value) => {
+          if (table === "sheep") return edits(a, farm, id, { name: value });
+          if (table === "sheep_prices") return edits(a, farm, id, { purchasePrice: value });
+          if (table === "sheep_weight_records") return assert.ok((await correctWeight(a.db, farm, id, { day, kilograms: value })).ok);
+          return assert.ok((await correctHealth(a.db, farm, id, { ...(await readHealthEntry(a.db, farm, id)), withdrawalUntil: value })).ok);
+        };
+        if (known && !(table === "sheep")) {
+          assert.ok((await enters(table === "sheep_health_records" ? long : 30000 / (table === "sheep_prices" ? 1 : 750))).ok);
+          await inStep(rows, [a, b], table);
+        }
+        for (const [index, value] of values.entries()) {
+          if (index === 0 && !known) assert.ok((await enters(value)).ok);
+          else await corrects(value);
+          if (index === 0 && !arrives) assert.deepEqual(await a.sync(failsAt(a, table, 1)), { ok: false, error: "offline" });
+          else if (index < values.length - 1) await losesTheReply(a, table);
+        }
+        await a.connect();
+        await inStep(rows, [a, b], table);
+        assert.equal((await rows(table)).find((row) => (row.id ?? row.sheep_id) === id)[column], values.at(-1));
+      });
+    }
+  }
+}
+
+// Someone else corrects what this phone made, before this phone knows that the
+// farm has it, and this person corrects it too.
+for (const [what, table] of [
+  ["a new weight", "sheep_weight_records"],
+  ["a new animal", "sheep"],
+]) {
+  for (const read of [false, true]) {
+    test(`${what} corrected by two people is for someone to look at, everything read in between: ${read}`, async () => {
+      const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+      const id = uuid();
+      const corrects = (phone, value) =>
+        table === "sheep" ? edits(phone, farm, id, { name: `Aida ${value}` }) : correctWeight(phone.db, farm, id, { day, kilograms: value });
+      if (table === "sheep") await a.add(id, "77", { name: "Aida 40" });
+      else await noteWeight(a.db, { id, farmId: farm, sheepId: ewe, userId: a.user, day, kilograms: 40 });
+      await loseReply(a, table);
+      await b.connect();
+      await corrects(b, 42);
+      await b.connect();
+      await corrects(a, 41);
+      if (read) assert.deepEqual(await a.sync(busyFor(a, table)), { ok: false, error: "unknown" });
+      for (const phone of [a, b, a]) await phone.connect();
+      assert.deepEqual([await a.waiting(), await b.waiting()], [refusedOne, clear]);
+      const shown = (row) => row.name ?? row.weight_kg;
+      const [farmHas, phoneHas] = [await rows(table), await a.local(table)].map((all) => shown(all.find((row) => row.id === id)));
+      assert.deepEqual([farmHas, phoneHas], table === "sheep" ? ["Aida 42", "Aida 41"] : [42, 41]);
+    });
+  }
+}
+
+test("what was changed after a lost request does not overwrite what someone else said of it", async () => {
+  const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+  await edits(a, farm, ewe, { name: "Aida" });
+  assert.deepEqual(await a.sync(failsAt(a, "sheep", 1)), { ok: false, error: "offline" });
+  await edits(a, farm, ewe, { breed: "Peul" });
+  await edits(b, farm, ewe, { breed: "Ladoum" });
+  await b.connect();
+  assert.deepEqual(await a.sync(busyFor(a, "sheep")), { ok: false, error: "unknown" });
+  for (const phone of [a, b, a]) await phone.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.equal((await theAnimal(rows, ewe)).breed, "Ladoum");
+});
+
+test("the farm that found nothing to change under an old version leaves no doubt behind", async () => {
+  const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+  await edits(b, farm, ewe, { notes: "Calm" });
+  await b.connect();
+  await edits(a, farm, ewe, { name: "Aida" });
+  // The farm answers that no row has that version any more, and the answer is lost.
+  assert.deepEqual(await a.sync(failsAt(a, "sheep", 1, { arrives: true })), { ok: false, error: "offline" });
+  await edits(a, farm, ewe, { name: "Coumba" });
+  await inStep(rows, [a, b], "sheep");
+  const { name, notes } = await theAnimal(rows, ewe);
+  assert.deepEqual([name, notes], ["Coumba", "Calm"]);
+});
+
+for (const read of [false, true]) {
+  test(`the first prices of two owners meet although the reading after them fails, everything else read: ${read}`, async () => {
+    const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+    assert.ok((await recordLeaving(b.db, farm, ewe, { kind: "sold", day, salePrice: 60000 })).ok);
+    await b.connect();
+    await edits(a, farm, ewe, { purchasePrice: 35000 });
+    const error = read ? "unknown" : "offline";
+    assert.deepEqual(await a.sync(failsAt(a, "sheep_prices", 2, { error })), { ok: false, error });
+    await inStep(rows, [a, b], "sheep", "sheep_prices");
+    assert.deepEqual(await amounts(rows), [[35000, 60000, true, true]]);
+  });
+}
+
+// What an animal cost and what it was sold for share a row. The farm puts that
+// row away when the sale is taken back: what the owner says of the purchase
+// must not go with it.
+for (const known of [true, false]) {
+  for (const resold of [null, 45000, 50000]) {
+    for (const when of ["sent before", "sent after", "sent after, once everything was read"]) {
+      test(`a purchase price stays when another phone takes the sale back, its row known: ${known}, sold again for: ${resold}, ${when}`, async () => {
+        const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+        if (known) {
+          await sells(b, farm, ewe, "2026-12-12", 45000);
+          await inStep(rows, [a, b], "sheep", "sheep_prices");
+        }
+        await edits(a, farm, ewe, { purchasePrice: 35000 });
+        if (when === "sent before") await a.connect();
+        if (!known) {
+          await sells(b, farm, ewe, "2026-12-12", 45000);
+          await b.connect();
+        }
+        await returns(b, farm, ewe);
+        await b.connect();
+        if (resold) {
+          await sells(b, farm, ewe, day, resold);
+          await b.connect();
+        }
+        if (when.endsWith("read")) assert.deepEqual(await a.sync(busyFor(a, "sheep_prices")), { ok: false, error: "unknown" });
+        if (when.endsWith("read") && resold) {
+          // The amount was sent and never had an answer, and the farm shows
+          // none: it may have arrived, and been taken off since. The owner says.
+          await a.connect();
+          assert.deepEqual(await a.waiting(), refusedOne);
+          const conflict = await reviewConflict(a.db, farm, true);
+          assert.deepEqual([conflict.type, conflict.amount, conflict.serverAmount], ["price", 35000, null]);
+          assert.ok(await restoreConflict(a.db, farm, conflict));
+          await edits(a, farm, ewe, { purchasePrice: 35000 });
+        }
+        await inStep(rows, [a, b], "sheep", "sheep_prices");
+        assert.deepEqual(await amounts(rows), [[35000, resold, resold !== null, true]]);
+      });
+    }
+  }
+}
+
+for (const purchaseFirst of [true, false]) {
+  test(`a purchase price and a new sale from two phones meet on the row an old sale left, purchase first: ${purchaseFirst}`, async () => {
+    const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+    await sells(b, farm, ewe, "2026-12-12", 45000);
+    await b.connect();
+    await returns(b, farm, ewe);
+    await inStep(rows, [a, b], "sheep", "sheep_prices");
+    assert.deepEqual(await amounts(rows), [[null, 45000, true, false]], "put away");
+    await edits(a, farm, ewe, { purchasePrice: 35000 });
+    // For the same amount as the first time.
+    await sells(b, farm, ewe, day, 45000);
+    for (const phone of purchaseFirst ? [a, b] : [b, a]) await phone.connect();
+    await inStep(rows, [a, b], "sheep", "sheep_prices");
+    assert.deepEqual(await amounts(rows), [[35000, 45000, true, true]]);
+  });
+}
+
+test("the price of a sale arrives where the farm put away the price of one this phone never saw", async () => {
+  const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+  await sells(a, farm, ewe, day, 50000);
+  await sells(b, farm, ewe, "2026-12-12", 45000);
+  await b.connect();
+  await returns(b, farm, ewe);
+  await b.connect();
+  await inStep(rows, [a, b], "sheep", "sheep_prices");
+  assert.deepEqual(await amounts(rows), [[null, 50000, true, true]]);
+});
+
+for (const bought of [null, 35000]) {
+  test(`the price of a second new sale follows one whose answer was lost, bought for: ${bought}`, async () => {
+    const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+    if (bought) await edits(a, farm, ewe, { purchasePrice: bought });
+    await sells(a, farm, ewe, "2026-12-12", 45000);
+    await inStep(rows, [a, b], "sheep", "sheep_prices");
+    for (const [on, price] of [
+      ["2026-12-13", 46000],
+      ["2026-12-14", 47000],
+    ]) {
+      await returns(a, farm, ewe);
+      await sells(a, farm, ewe, on, price);
+      await losesTheReply(a, "sheep_prices");
+    }
+    await returns(a, farm, ewe);
+    await sells(a, farm, ewe, day, 48000);
+    await inStep(rows, [a, b], "sheep", "sheep_prices");
+    assert.deepEqual(await amounts(rows), [[bought, 48000, true, true]]);
+  });
+}
+
+// This phone took a sale back, and the farm has not heard of it yet. What
+// another phone writes on that sale in the meantime goes with it: whoever ended
+// the sale is not asked about it, and it is not the price of the next one.
+for (const bought of [null, 35000]) {
+  for (const [soldFor, typed] of [
+    [40000, 45000],
+    [40000, null],
+    [null, 45000],
+  ]) {
+    for (const again of ["not", "for nothing yet", 50000]) {
+      test(`the price of a sale that was taken back is no question, bought for: ${bought}, sold for: ${soldFor}, then: ${typed}, sold again: ${again}`, async () => {
+        const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+        const price = typeof again === "number" ? again : null;
+        if (bought) await edits(a, farm, ewe, { purchasePrice: bought });
+        await sells(a, farm, ewe, "2026-12-12", soldFor);
+        await inStep(rows, [a, b], "sheep", "sheep_prices");
+        await returns(a, farm, ewe);
+        if (again !== "not") await sells(a, farm, ewe, "2026-12-12", price);
+        await sells(b, farm, ewe, "2026-12-12", typed);
+        await b.connect();
+        // The server gives the change of the animal up, and everything is read.
+        assert.deepEqual(await a.sync(busyFor(a, "sheep")), { ok: false, error: "unknown" });
+        assert.equal((await a.waiting()).refused, 0, "nobody is asked");
+        const showsOnly = async (...phones) => {
+          for (const phone of phones) {
+            const { status, purchasePrice, salePrice } = await readSheepProfile(phone.db, farm, ewe);
+            assert.deepEqual([status, purchasePrice, salePrice], [again === "not" ? "alive" : "sold", bought, price]);
+          }
+        };
+        await showsOnly(a);
+        await inStep(rows, [a, b], "sheep", "sheep_prices");
+        await showsOnly(a, b);
+      });
+    }
+  }
+}
+
+// A cost has no other way to be cleared than to leave the list of costs: that
+// is a word about the amount, like another amount.
+for (const correctionFirst of [true, false]) {
+  test(`a cost that one owner corrects and the other clears is for someone to look at, correction first: ${correctionFirst}`, async () => {
+    const { a, b, farm, rows } = await fixture({ bothOwners: true });
+    const hay = await addFeedItem(server, userA, farm, { name: "Hay" });
+    const bought = await addFeedMovement(server, userA, farm, hay, { kind: "purchase", quantity: 500, recorded_on: day });
+    await setFeedCost(server, userA, farm, bought, 90000);
+    await inStep(rows, [a, b], "feed_purchase_costs");
+    const says = async (phone, cost) => {
+      const opened = await readFeedMovement(phone.db, farm, bought);
+      assert.ok((await correctMovement(phone.db, farm, bought, { ...opened, cost, opened })).ok);
+    };
+    await says(a, 96000);
+    await says(b, null);
+    const [first, second] = correctionFirst ? [a, b] : [b, a];
+    for (const phone of [first, second, first, second]) await phone.connect();
+    assert.deepEqual([await first.waiting(), await second.waiting()], [clear, refusedOne]);
+    const onTheFarm = async () => (await rows("feed_purchase_costs")).map((row) => (row.deleted_at ? null : row.total_cost));
+    assert.deepEqual(await onTheFarm(), [correctionFirst ? 96000 : null]);
+    const conflict = await reviewConflict(second.db, farm, true);
+    assert.deepEqual([conflict.type, conflict.amount, conflict.serverAmount], ["feed", ...(correctionFirst ? [null, 96000] : [96000, null])]);
+    // The one who comes second keeps their own word, with both in view.
+    await says(second, correctionFirst ? 97000 : 98000);
+    if (correctionFirst) await says(second, null);
+    await inStep(rows, [a, b], "feed_purchase_costs");
+    assert.deepEqual(await onTheFarm(), [correctionFirst ? null : 98000]);
+  });
+}
+// The farm weighs a row against the one it belongs to: the animal and its sale,
+// the plan of a task. Someone who types while the app is sending can change
+// both when the turn of the first has gone by. The second then waits with it.
+async function typedDuring(phone, table, types) {
+  let typed = false;
+  const answer = await phone.sync(async (request) => {
+    const reply = await phone.send(request);
+    if (request.table === table && !typed) {
+      typed = true;
+      await types();
+    }
+    return reply;
+  });
+  assert.deepEqual([answer, typed], [{ ok: true }, true]);
+  assert.equal((await phone.waiting()).refused, 0, "nobody is asked");
+}
+
+for (const [what, corrects] of [
+  ["its day is corrected", () => {}],
+  ["the animal comes back and is sold again", returns],
+]) {
+  for (const known of [false, true]) {
+    test(`the price of a sale waits for the sale when ${what} while it is on its way, sold before: ${known}`, async () => {
+      const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+      if (known) {
+        await sells(a, farm, ewe, "2026-12-12", 45000);
+        await inStep(rows, [a, b], "sheep", "sheep_prices");
+        await returns(a, farm, ewe);
+      }
+      await sells(a, farm, ewe, day, 60000);
+      await typedDuring(a, "sheep", async () => {
+        await corrects(a, farm, ewe);
+        await sells(a, farm, ewe, "2026-12-14", 65000);
+      });
+      await inStep(rows, [a, b], "sheep", "sheep_prices");
+      assert.equal((await theAnimal(rows, ewe)).sale_date, "2026-12-14");
+      assert.deepEqual(await amounts(rows), [[null, 65000, true, true]]);
+    });
+  }
+}
+
+test("a tick waits for the return of its animal, both typed while the app was sending", async () => {
+  const { a, b, farm, ewe, lamb, items, line, held, rows } = await oneCare({ bothOwners: true });
+  await sells(a, farm, ewe, "2026-12-12", 45000);
+  await inStep(rows, [a, b], "sheep", "sheep_prices");
+  await edits(a, farm, lamb, { name: "Aida" });
+  await typedDuring(a, "sheep", async () => {
+    await returns(a, farm, ewe);
+    assert.ok((await a.tick([items[0]])).ok);
+  });
+  await inStep(rows, [a, b], "sheep", "sheep_prices", ...care);
+  assert.ok((await line()).done_at);
+  for (const phone of [a, b]) assert.equal(await held(phone), long);
+});
+
+test("a tick waits for the plan it was made with, both typed while the app was sending", async () => {
+  const { a, b, farm, ewe, lamb, task, items, counted, rows } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  await typedDuring(a, "farm_task_animals", async () => {
+    assert.ok((await correctTask(a.db, farm, task, treatment(short, null))).ok);
+    assert.ok((await a.tick([items[1]])).ok);
+  });
+  await inStep(rows, [a, b], ...care);
+  const given = Object.fromEntries((await counted()).map((row) => [row.sheep_id, [row.withdrawal_until, row.plan_review]]));
+  assert.deepEqual(given, { [ewe]: [long, null], [lamb]: [short, null] });
+});
+
+test("a mating waits for the corrected sex of its animal, both typed while the app was sending", async () => {
+  const { a, b, farm, ewe, lamb, rows } = await fixture();
+  await edits(a, farm, ewe, { name: "Aida" });
+  const mating = {
+    id: uuid(),
+    farmId: farm,
+    userId: a.user,
+    eweId: ewe,
+    ramId: lamb,
+    matedOn: day,
+    expectedOn: dayAfter(day, 150),
+    status: "mated",
+    notes: null,
+  };
+  await typedDuring(a, "sheep", async () => {
+    await edits(a, farm, lamb, { sex: "male" });
+    assert.ok((await recordMating(a.db, mating)).ok);
+  });
+  await inStep(rows, [a, b], "sheep", "sheep_matings");
+  assert.deepEqual(
+    (await rows("sheep_matings")).map((row) => [row.id, row.ram_id]),
+    [[mating.id, lamb]],
+  );
+});
+
+// When the farm did not take the change of the animal itself, what hangs on it
+// is refused as well. The person settles the animal, and the rest follows.
+async function neverArrives(phone) {
+  assert.deepEqual(await phone.sync(async () => ({ ok: false, error: "offline" })), { ok: false, error: "offline" });
+}
+
+test("a mating refused with the corrected sex of its animal goes when that is entered again", async () => {
+  const { a, b, farm, ewe, lamb, rows } = await fixture();
+  await edits(a, farm, lamb, { sex: "male" });
+  const mating = {
+    id: uuid(),
+    farmId: farm,
+    userId: a.user,
+    eweId: ewe,
+    ramId: lamb,
+    matedOn: day,
+    expectedOn: dayAfter(day, 150),
+    status: "mated",
+    notes: null,
+  };
+  assert.ok((await recordMating(a.db, mating)).ok);
+  await neverArrives(a);
+  await edits(b, farm, lamb, { notes: "Calm" });
+  await b.connect();
+  await a.connect();
+  assert.deepEqual(await a.waiting(), { waiting: 0, refused: 2 });
+
+  assert.ok(await undoSheepChange(a.db, lamb));
+  await edits(a, farm, lamb, { sex: "male" });
+  await inStep(rows, [a, b], "sheep", "sheep_matings");
+  assert.deepEqual(
+    (await rows("sheep_matings")).map((row) => [row.id, row.ram_id]),
+    [[mating.id, lamb]],
+  );
+  assert.equal((await rows("sheep")).find((row) => row.id === lamb).notes, "Calm");
+});
+
+test("a sire refused with the corrected sex of that animal goes when it is entered again", async () => {
+  const { a, b, farm, lamb, ram, rows } = await fixture();
+  await edits(a, farm, lamb, { sex: "male" });
+  await edits(a, farm, ram, { sireId: lamb });
+  await neverArrives(a);
+  await edits(b, farm, lamb, { notes: "Calm" });
+  await b.connect();
+  await a.connect();
+  assert.deepEqual(await a.waiting(), { waiting: 0, refused: 2 });
+
+  assert.ok(await undoSheepChange(a.db, lamb));
+  await edits(a, farm, lamb, { sex: "male" });
+  await inStep(rows, [a, b], "sheep");
+  assert.equal((await rows("sheep")).find((row) => row.id === ram).sire_id, lamb);
+});
+
+for (const undone of [false, true]) {
+  test(`a tick refused with the return of its animal goes when that comes back again, taken back before: ${undone}`, async () => {
+    const { a, b, farm, ewe, items, line, held, rows } = await oneCare({ bothOwners: true });
+    await sells(a, farm, ewe, "2026-12-12", 45000);
+    await inStep(rows, [a, b], "sheep", "sheep_prices");
+    await returns(a, farm, ewe);
+    assert.ok((await a.tick([items[0]])).ok);
+    await neverArrives(a);
+    await edits(b, farm, ewe, { notes: "Calm" });
+    await b.connect();
+    await a.connect();
+    assert.equal((await a.waiting()).waiting, 0);
+    assert.equal((await theAnimal(rows, ewe)).status, "sold");
+
+    if (undone) assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    assert.ok(await undoSheepChange(a.db, ewe));
+    await returns(a, farm, ewe);
+    await inStep(rows, [a, b], "sheep", "sheep_prices", ...care);
+    assert.deepEqual([(await theAnimal(rows, ewe)).status, (await theAnimal(rows, ewe)).notes], ["alive", "Calm"]);
+    assert.equal(Boolean((await line()).done_at), !undone);
+    for (const phone of [a, b]) assert.equal(await held(phone), undone ? null : long);
+  });
+}
+
+// The price of a sale goes with the sale. While the farm has not taken what
+// happened to the animal, here because of its new tag, the price waits behind
+// it, and so does taking a price back: with the animal settled, the price
+// follows, or is again as the farm has it.
+for (const [what, before, does, [status, price]] of [
+  ["a sale", null, async (phone, farm, sheep) => sells(phone, farm, sheep, "2026-12-12", 45000), ["sold", 45000]],
+  ["a sale taken back", 40000, returns, ["alive", null]],
+  [
+    "a sale made again",
+    40000,
+    async (phone, farm, sheep) => {
+      await returns(phone, farm, sheep);
+      await sells(phone, farm, sheep, "2026-12-12", 50000);
+    },
+    ["sold", 50000],
+  ],
+]) {
+  for (const [bought, corrected] of [
+    [null, null],
+    [35000, null],
+    [35000, 36000],
+  ]) {
+    for (const settled of ["another tag", "the farm's version"]) {
+      test(`${what} is refused with its animal and the price follows, bought for: ${bought}, corrected to: ${corrected}, settled with: ${settled}`, async () => {
+        const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+        if (bought) await edits(a, farm, ewe, { purchasePrice: bought });
+        if (before) await sells(a, farm, ewe, "2026-12-12", before);
+        await inStep(rows, [a, b], "sheep", "sheep_prices");
+        await b.add(uuid(), "77");
+        await b.connect();
+        await edits(a, farm, ewe, { tag: "77", ...(corrected ? { purchasePrice: corrected } : {}) });
+        await does(a, farm, ewe);
+        await a.connect();
+        await a.connect();
+        assert.deepEqual(await a.waiting(), { waiting: 0, refused: 2 });
+        const { type, amount, serverAmount } = await reviewConflict(a.db, farm, true);
+        assert.deepEqual([type, amount, serverAmount], ["price", price, before]);
+
+        const own = settled === "another tag";
+        if (own) await edits(a, farm, ewe, { tag: "78" });
+        else assert.ok(await undoSheepChange(a.db, ewe));
+        await inStep(rows, [a, b], "sheep", "sheep_prices");
+        for (const phone of [a, b]) {
+          const profile = await readSheepProfile(phone.db, farm, ewe);
+          assert.deepEqual(
+            [profile.tag, profile.status, profile.salePrice, profile.purchasePrice],
+            [...(own ? ["78", status, price] : ["01", before ? "sold" : "alive", before]), corrected ?? bought],
+          );
+        }
+      });
+    }
+  }
+}
+
+for (const bought of [null, 35000]) {
+  test(`the price of a sale that both sides took back leaves no question, bought for: ${bought}`, async () => {
+    const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+    if (bought) await edits(a, farm, ewe, { purchasePrice: bought });
+    await sells(a, farm, ewe, "2026-12-12", 40000);
+    await inStep(rows, [a, b], "sheep", "sheep_prices");
+    await returns(a, farm, ewe);
+    await returns(b, farm, ewe);
+    await sells(b, farm, ewe, "2026-12-12", 50000);
+    await b.connect();
+    await a.connect();
+    assert.equal((await theAnimal(rows, ewe)).status, "sold");
+    assert.deepEqual(await a.waiting(), { waiting: 0, refused: 2 });
+    // Whoever has the animal in front of them says so again.
+    await edits(a, farm, ewe, { notes: "In the pen" });
+    await inStep(rows, [a, b], "sheep", "sheep_prices");
+    for (const phone of [a, b]) {
+      const { status, salePrice, purchasePrice } = await readSheepProfile(phone.db, farm, ewe);
+      assert.deepEqual([status, salePrice, purchasePrice], ["alive", null, bought]);
+    }
+  });
+}
+
+// A person corrects a care, or answers a question about it, and takes the tick
+// that gave it back while that is on its way. The reply says what the farm has
+// now: the undo is of that care, which is the one this phone shows.
+for (const [what, corrects, stands] of [
+  ["a date", (opened) => ({ ...opened, withdrawalUntil: short }), { withdrawal_until: short }],
+  ["the product", (opened) => ({ ...opened, title: "Other product" }), { title: "Other product", withdrawal_until: long }],
+  [
+    "the day and a next one",
+    (opened) => ({ ...opened, day: dayAfter(day, -1), nextDueOn: "2026-12-28" }),
+    { recorded_on: dayAfter(day, -1), next_due_on: "2026-12-28", withdrawal_until: long },
+  ],
+]) {
+  for (const taps of [["untick"], ["untick", "tick"]]) {
+    for (const noted of [false, true]) {
+      test(`a tick is taken back while ${what} of its care is on its way, then: ${taps.join(", ")}, someone else wrote a note: ${noted}`, async () => {
+        const { a, b, farm, items, counted, line, held, rows } = await oneCare();
+        assert.ok((await a.tick([items[0]])).ok);
+        await inStep(rows, [a, b], ...care);
+        const [{ id: first }] = await counted();
+        if (noted) {
+          assert.ok((await correctHealth(b.db, farm, first, { ...(await readHealthEntry(b.db, farm, first)), notes: "Left side" })).ok);
+          await b.connect();
+        }
+        assert.ok((await correctHealth(a.db, farm, first, corrects(await readHealthEntry(a.db, farm, first)))).ok);
+        let arrived = false;
+        const send = async (request) => {
+          const reply = await a.send(request);
+          if (request.table === "sheep_health_records" && request.action === "change" && reply.ok && reply.rows.length > 0 && !arrived) {
+            arrived = true;
+            const [event] = await counted();
+            for (const [column, value] of Object.entries(stands)) assert.equal(event[column], value);
+            for (const tap of taps) assert.ok((await (tap === "tick" ? a.tick([items[0]]) : untickAnimal(a.db, farm, items[0]))).ok);
+          }
+          return reply;
+        };
+        assert.deepEqual([await a.sync(send), arrived], [{ ok: true }, true]);
+        assert.deepEqual(await a.waiting(), clear, "nobody else had a say in it");
+        await inStep(rows, [a, b], ...care);
+        const ticked = taps.at(-1) === "tick";
+        assert.deepEqual(
+          (await counted()).map((row) => [row.id === first, row.title, row.withdrawal_until, row.plan_review]),
+          ticked ? [[false, "Care", long, null]] : [],
+        );
+        assert.equal(Boolean((await line()).done_at), ticked);
+        for (const phone of [a, b]) assert.equal(await held(phone), ticked ? long : null);
+      });
+    }
+  }
+}
+
+for (const known of [false, true]) {
+  test(`a tick is taken back while an answer about its care is on its way, the farm had that answer: ${known}`, async () => {
+    const { a, b, farm, ewe, items, rows, event, answer } = await disputed();
+    await answer(b, plan(short, "2026-12-28"));
+    if (known) await loseReply(b, "sheep_health_records");
+    await typedDuring(b, "sheep_health_records", async () => assert.ok((await untickAnimal(b.db, farm, items[0])).ok));
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(
+      (await rows("sheep_health_records")).map((row) => [row.id, row.deleted_at !== null]),
+      [[event.id, true]],
+    );
+    for (const phone of [a, b]) assert.deepEqual(await readHealth(phone.db, farm, ewe), []);
+  });
+}
+
+// Two people answered differently. The one who takes the tick back has not
+// seen the other's answer: it stays, and they are told.
+for (const [when, during, answers] of [
+  ["while the second answer is on its way", true, ["b", "a"]],
+  ["after the reply to the first answer was lost", false, ["a", "b"]],
+]) {
+  for (const read of during ? [false] : [false, true]) {
+    test(`a tick taken back ${when} leaves someone else's answer alone, everything read in between: ${read}`, async () => {
+      const { a, b, farm, items, rows, event, answer } = await disputed();
+      const choice = { a: plan(long, "2026-12-28"), b: plan(short, "2027-01-12") };
+      const phones = { a, b };
+      const undoes = async () => assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+      for (const name of answers) await answer(phones[name], choice[name]);
+      if (during) {
+        await b.connect();
+        let typed = false;
+        const send = async (request) => {
+          const reply = await a.send(request);
+          if (request.table === "sheep_health_records" && !typed) {
+            typed = true;
+            await undoes();
+          }
+          return reply;
+        };
+        assert.deepEqual([await a.sync(send), typed], [{ ok: true }, true]);
+      } else {
+        await loseReply(a, "sheep_health_records");
+        await b.connect();
+        await undoes();
+        if (read) {
+          const busy = async (request) => (care.includes(request.table) ? { ok: false, error: "unknown" } : a.send(request));
+          assert.deepEqual(await a.sync(busy), { ok: false, error: "unknown" });
+        }
+        await a.connect();
+      }
+      assert.deepEqual(await a.waiting(), refusedOne);
+      const [row] = await rows("sheep_health_records");
+      assert.deepEqual([row.id, row.deleted_at, row.withdrawal_until, row.next_due_on, shownReview(row).choices], [event.id, null, long, "2026-12-28", true]);
+      assert.equal((await readHealthFlags(a.db, farm, dec24))[event.sheep_id].kind, "withdrawal", "the animal is held back meanwhile");
+      const conflict = await reviewConflict(a.db, farm, true);
+      assert.deepEqual([conflict.type, conflict.reported], ["check", 1]);
+      assert.ok(await restoreConflict(a.db, farm, conflict));
+      await inStep(rows, [a, b], ...care);
+      assert.ok((await readHealthEntry(a.db, farm, event.id)).review, "and sees both answers");
+    });
+  }
+}
+
+// Two people who decide the same, each at a moment of their own, have nothing
+// to settle between them.
+for (const [what, table, decides] of [
+  ["remove an animal", "sheep", (phone, { farm, ewe }) => removeSheep(phone.db, farm, ewe)],
+  ["remove a worker", "farm_members", (phone, { farm }) => members.removeMember(phone.db, farm, userB)],
+  ["mark a task done", "farm_tasks", (phone, { farm, once }) => completeTask(phone.db, farm, once, true)],
+  [
+    "clear the cost of a purchase",
+    "feed_purchase_costs",
+    async (phone, { farm, bought }) => {
+      const opened = await readFeedMovement(phone.db, farm, bought);
+      return correctMovement(phone.db, farm, bought, { ...opened, cost: null, opened });
+    },
+  ],
+]) {
+  for (const read of [false, true]) {
+    test(`two people who ${what} have decided the same, read before it was sent: ${read}`, async () => {
+      const kit = await fixture({ bothOwners: true });
+      const { a, b, farm, rows } = kit;
+      const once = await addTask(server, userA, farm, { title: "Clean the pen", kind: "cleaning", due_on: day });
+      const hay = await addFeedItem(server, userA, farm, { name: "Hay" });
+      const bought = await addFeedMovement(server, userA, farm, hay, { kind: "purchase", quantity: 500, recorded_on: day });
+      await setFeedCost(server, userA, farm, bought, 90000);
+      await inStep(rows, [a, b], table);
+      for (const phone of [a, b]) {
+        assert.ok(await decides(phone, { farm, ewe: kit.ewe, once, bought }));
+        // The other phone's own moment.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await a.connect();
+      const stands = await rows(table);
+      if (read) assert.deepEqual(await b.sync(busyFor(b, table)), { ok: false, error: "unknown" });
+      await b.connect();
+      assert.deepEqual(await b.waiting(), clear, "nobody is asked");
+      await inStep(rows, [a, b], table);
+      assert.deepEqual(await rows(table), stands, "the first moment stands");
+    });
+  }
+}
+
+for (const second of [{ name: "Coumba" }, { breed: "Peul" }]) {
+  test(`a second correction that finds the first on the farm is no conflict, both replies lost: ${JSON.stringify(second)}`, async () => {
+    const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+    await edits(a, farm, ewe, { name: "Aida" });
+    await losesTheReply(a, "sheep");
+    await edits(a, farm, ewe, second);
+    // It was for the version before the first: the farm finds no such row, and that answer is lost too.
+    assert.deepEqual(await a.sync(failsAt(a, "sheep", 1, { arrives: true })), { ok: false, error: "offline" });
+    await inStep(rows, [a, b], "sheep");
+    const { name, breed } = await theAnimal(rows, ewe);
+    assert.deepEqual([name, breed], [second.name ?? "Aida", second.breed ?? null]);
+  });
+}
+
+test("a tick is taken back after two corrections whose replies were lost", async () => {
+  const { a, b, farm, items, counted, line, held, rows } = await oneCare();
+  assert.ok((await a.tick([items[0]])).ok);
+  await inStep(rows, [a, b], ...care);
+  const [{ id: first }] = await counted();
+  const corrects = async (until) =>
+    assert.ok((await correctHealth(a.db, farm, first, { ...(await readHealthEntry(a.db, farm, first)), withdrawalUntil: until })).ok);
+  await corrects(short);
+  await loseReply(a, "sheep_health_records");
+  await corrects("2026-12-28");
+  assert.deepEqual(await a.sync(failsAt(a, "sheep_health_records", 1, { arrives: true })), { ok: false, error: "offline" });
+  assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+  await inStep(rows, [a, b], ...care);
+  assert.deepEqual(await counted(), []);
+  assert.equal((await line()).done_at, null);
+  for (const phone of [a, b]) assert.equal(await held(phone), null);
+});
+
+for (const asked of [false, true]) {
+  for (const arrived of [true, false]) {
+    test(`care of a task that is gone is removed after ${asked ? "an answer" : "a correction"} whose reply was lost, the farm has it: ${arrived}`, async () => {
+      const { a, b, farm, task, items, rows } = await (asked ? twoPlans(plan(long), plan(short)) : oneCare());
+      for (const phone of asked ? [a, b] : [a]) assert.ok((await phone.tick([items[0]])).ok);
+      await inStep(rows, [a, b], ...care);
+      const active = async () => (await rows("sheep_health_records")).filter((row) => !row.deleted_at);
+      const [{ id }] = await active();
+      assert.ok((await removeTask(a.db, farm, task)).ok);
+      await inStep(rows, [a, b], ...care);
+      const opened = await readHealthEntry(a.db, farm, id);
+      assert.equal(Boolean(opened.review), asked);
+      assert.ok((await correctHealth(a.db, farm, id, { ...opened, ...(asked ? { confirmReview: opened.review } : {}), withdrawalUntil: short })).ok);
+      if (arrived) await loseReply(a, "sheep_health_records");
+      else assert.deepEqual(await a.sync(neverSent(a, "sheep_health_records")), { ok: false, error: "offline" });
+      assert.ok((await removeHealth(a.db, farm, id)).ok);
+      await inStep(rows, [a, b], ...care);
+      assert.deepEqual(await active(), []);
+    });
+  }
+}
+
+for (const arrived of [true, false]) {
+  test(`an answer about care that someone removed in the meantime does not bring it back, the farm has the answer: ${arrived}`, async () => {
+    const { a, b, farm, ewe, task, items, rows } = await twoPlans(plan(long), plan(short));
+    for (const phone of [a, b]) assert.ok((await phone.tick([items[0]])).ok);
+    await inStep(rows, [a, b], ...care);
+    const active = async () => (await rows("sheep_health_records")).filter((row) => !row.deleted_at);
+    const [{ id }] = await active();
+    assert.ok((await removeTask(b.db, farm, task)).ok);
+    await inStep(rows, [a, b], ...care);
+    const opened = await readHealthEntry(a.db, farm, id);
+    assert.ok((await correctHealth(a.db, farm, id, { ...opened, confirmReview: opened.review, withdrawalUntil: short })).ok);
+    if (arrived) await loseReply(a, "sheep_health_records");
+    await b.connect();
+    assert.ok((await removeHealth(b.db, farm, id)).ok);
+    await b.connect();
+    assert.deepEqual(await active(), []);
+    await a.connect();
+    if (!arrived) {
+      // What this person settled is about care that is gone: they are told.
+      assert.deepEqual(await a.waiting(), refusedOne);
+      const conflict = await reviewConflict(a.db, farm, true);
+      assert.equal(conflict.type, "health");
+      const refused = (await readHealth(a.db, farm, ewe)).find((record) => record.id === id);
+      assert.ok(refused.refused);
+      assert.ok(await undoHealthChange(a.db, id));
+    }
+    await inStep(rows, [a, b], ...care);
+    assert.deepEqual(await active(), []);
+  });
+}
+
+test("a purchase price stays when the owner gives up the price of a sale that another phone took back", async () => {
+  const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+  await sells(a, farm, ewe, "2026-12-12", 45000);
+  await inStep(rows, [a, b], "sheep", "sheep_prices");
+  await edits(a, farm, ewe, { purchasePrice: 35000 });
+  await sells(a, farm, ewe, "2026-12-12", 50000);
+  await returns(b, farm, ewe);
+  await b.connect();
+  assert.deepEqual(await amounts(rows), [[null, 45000, true, false]], "put away");
+  await a.connect();
+  assert.equal((await a.waiting()).refused, 1);
+  const conflict = await reviewConflict(a.db, farm, true);
+  assert.equal(conflict.type, "price");
+  assert.ok(await restoreConflict(a.db, farm, conflict));
+  await inStep(rows, [a, b], "sheep", "sheep_prices");
+  assert.deepEqual(await amounts(rows), [[35000, null, false, true]]);
+});
+
+test("the price of a sale that was taken back never comes back with a correction whose reply was lost", async () => {
+  const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+  await sells(a, farm, ewe, "2026-12-12", 45000);
+  await inStep(rows, [a, b], "sheep", "sheep_prices");
+  await sells(a, farm, ewe, "2026-12-12", 50000);
+  await loseReply(a, "sheep_prices");
+  await b.connect();
+  await returns(b, farm, ewe);
+  await b.connect();
+  await sells(a, farm, ewe, "2026-12-12", 55000);
+  await a.connect();
+  const conflict = await reviewConflict(a.db, farm, true);
+  assert.deepEqual([(await a.waiting()).refused, conflict.type, conflict.saleChanged], [1, "price", 1]);
+  assert.deepEqual(
+    (await rows("sheep_prices")).map((row) => row.deleted_at === null && row.sale_price !== null),
+    [false],
+  );
+});
+
+test("a correction typed while the farm is read does not write over what that reading brings", async () => {
+  const { a, b, farm, ewe, rows } = await fixture({ bothOwners: true });
+  await edits(b, farm, ewe, { name: "Coumba" });
+  await b.connect();
+  const pages = pagesFor(server, a.user);
+  let typed = false;
+  const fetchPage = async (request) => {
+    const page = await pages(request);
+    if (request.feed.table === "sheep" && !typed) {
+      typed = true;
+      await edits(a, farm, ewe, { name: "Aida" });
+    }
+    return page;
+  };
+  assert.deepEqual(await syncAccount(a.db, { sendChange: a.send, fetchPage }, a.user), { ok: true });
+  assert.ok(typed);
+  await a.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.equal((await theAnimal(rows, ewe)).name, "Coumba");
+  assert.equal((await theAnimal(a.local, ewe)).name, "Aida");
+});
+
+test("the tag of a new animal whose reply was lost is corrected to one that is taken, then to a free one", async () => {
+  const { a, b, farm, rows } = await fixture({ bothOwners: true });
+  const id = uuid();
+  assert.ok((await a.add(id, "77")).ok);
+  await loseReply(a, "sheep");
+  assert.ok((await b.add(uuid(), "78")).ok);
+  await b.connect();
+  await edits(a, farm, id, { tag: "78" });
+  await a.connect();
+  assert.equal((await theAnimal(rows, id)).tag_number, "77");
+  await a.connect();
+  assert.deepEqual(await a.waiting(), refusedOne);
+  assert.equal((await theAnimal(rows, id)).tag_number, "77");
+  await edits(a, farm, id, { tag: "79" });
+  await inStep(rows, [a, b], "sheep");
+  assert.equal((await theAnimal(rows, id)).tag_number, "79");
+  assert.deepEqual(await a.db.all("select * from sync_attempts"), []);
+});
+
+// --- What a person corrects before the tick was ever sent --------------------------------------
+//
+// After a tick, the card shows the dates of the task until the person puts
+// others in their place. Those are what this person reports. The farm hears
+// them with the tick, whoever comes first, and nobody has to confirm what they
+// said themselves.
+
+const typedUntil = "2027-01-20";
+const ownDates = [
+  ["a later withdrawal", { withdrawalUntil: typedUntil }],
+  ["an earlier withdrawal", { withdrawalUntil: short }],
+  ["no withdrawal", { withdrawalUntil: null }],
+  ["a next care", { nextDueOn: "2026-12-28" }],
+];
+const planned = { due: null, until: long };
+const asTyped = (typed) => ({ due: typed.nextDueOn ?? planned.due, until: typed.withdrawalUntil === undefined ? planned.until : typed.withdrawalUntil });
+// The event that a tick has just written on a phone.
+const justTicked = async (phone) => (await phone.entry()).list[0].healthRecordId;
+async function saysOnTheCard(phone, farm, id, values) {
+  assert.deepEqual(await correctHealth(phone.db, farm, id, { ...(await readHealthEntry(phone.db, farm, id)), ...values }), { ok: true });
+}
+
+for (const [what, typed] of ownDates) {
+  for (const lost of [false, true]) {
+    test(`${what}, typed before the tick was sent, is taken as typed, the reply lost: ${lost}`, async () => {
+      const { a, b: opened, farm, ewe, items, counted, line, rows } = await oneCare({ onDisk: true });
+      let b = opened;
+      assert.ok((await b.tick([items[0]])).ok);
+      const id = await justTicked(b);
+      await saysOnTheCard(b, farm, id, typed);
+      if (lost) {
+        await loseReply(b, "farm_task_animals");
+        b = await b.restart();
+      }
+      await inStep(rows, [b, a], ...care);
+      const dates = asTyped(typed);
+      assert.deepEqual(
+        (await counted()).map((row) => [row.id, row.next_due_on, row.withdrawal_until, row.plan_review]),
+        [[id, dates.due, dates.until, null]],
+      );
+      for (const phone of [a, b]) {
+        assert.deepEqual(await shows(phone, farm, ewe, id), { ...dates, review: null, dec24: dates.until > dec24 ? dates.until : null, later: null });
+      }
+
+      // Undone by someone else and done again, it is the care of the task.
+      assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+      await inStep(rows, [a, b], ...care);
+      assert.deepEqual([await counted(), (await line()).done_at], [[], null]);
+      assert.ok((await b.tick([items[0]])).ok);
+      await inStep(rows, [b, a], ...care);
+      assert.deepEqual(
+        (await counted()).map((row) => [row.next_due_on, row.withdrawal_until, row.plan_review]),
+        [[planned.due, planned.until, null]],
+      );
+    });
+
+    for (const ownFirst of [true, false]) {
+      test(`${what} that one of two people typed is set beside the other's, first: ${ownFirst}, the second reply lost: ${lost}`, async () => {
+        const { a, b: opened, farm, ewe, items, counted, line, rows } = await oneCare({ onDisk: true });
+        let b = opened;
+        for (const phone of [a, b]) assert.ok((await phone.tick([items[0]])).ok);
+        await saysOnTheCard(b, farm, await justTicked(b), typed);
+        const id = await justTicked(ownFirst ? b : a);
+        await (ownFirst ? b : a).connect();
+        if (lost) {
+          await loseReply(ownFirst ? a : b, "farm_task_animals");
+          if (!ownFirst) b = await b.restart();
+        }
+        await inStep(rows, [ownFirst ? a : b, ownFirst ? b : a], ...care);
+
+        const mine = asTyped(typed);
+        const [second, first] = ownFirst ? [planned, mine] : [mine, planned];
+        const holds = { due: earliest(mine.due, planned.due), until: latest(mine.until, planned.until) };
+        const review = { wasDue: second.due, nowDue: first.due, wasUntil: second.until, nowUntil: first.until };
+        const events = await counted();
+        assert.deepEqual(
+          events.map((row) => [row.id, row.next_due_on, row.withdrawal_until]),
+          [[id, holds.due, holds.until]],
+          "one care, and the careful dates hold",
+        );
+        assert.deepEqual(shownReview(events[0]), review);
+        assert.equal((await line()).health_record_id, id);
+        for (const phone of [a, b]) {
+          const shown = await shows(phone, farm, ewe, id);
+          assert.deepEqual([shown.due, shown.until, shown.review, shown.dec24], [holds.due, holds.until, review, holds.until]);
+          if (mine.until !== planned.until) assert.equal(shown.later, "review");
+          assert.equal((await readHealth(phone.db, farm, ewe)).length, 1, "no draft is left beside it");
+        }
+
+        // Whoever has both in view settles it, on every phone.
+        const event = await readHealthEntry(a.db, farm, id);
+        assert.ok((await correctHealth(a.db, farm, id, { ...event, confirmReview: event.review, nextDueOn: mine.due, withdrawalUntil: mine.until })).ok);
+        await inStep(rows, [a, b], ...care);
+        for (const phone of [a, b]) {
+          const settled = await shows(phone, farm, ewe, id);
+          assert.deepEqual([settled.due, settled.until, settled.review], [mine.due, mine.until, null]);
+        }
+      });
+    }
+  }
+}
+
+test("a note beside a date of one's own stays with the person, and the farm hears the date", async () => {
+  const { a, b, farm, ewe, items, counted, held, rows } = await oneCare();
+  for (const phone of [a, b]) assert.ok((await phone.tick([items[0]])).ok);
+  const draft = await justTicked(b);
+  await saysOnTheCard(b, farm, draft, { withdrawalUntil: typedUntil, notes: "Batch 7" });
+  await a.connect();
+  await b.connect();
+  assert.deepEqual(await b.waiting(), refusedOne);
+  const [event, ...others] = await counted();
+  assert.deepEqual([event.withdrawal_until, others], [typedUntil, []]);
+  assert.deepEqual(shownReview(event), { wasDue: null, nowDue: null, wasUntil: typedUntil, nowUntil: long });
+  assert.equal(await held(b), typedUntil);
+  const kept = (await readHealth(b.db, farm, ewe)).find((record) => record.id === draft);
+  assert.deepEqual([kept.refused?.otherDose, kept.notes], [true, "Batch 7"]);
+  assert.ok(await undoHealthChange(b.db, draft));
+  await inStep(rows, [a, b], ...care);
+});
+
+test("another product typed on the card of the second tick is set beside the first, and leaves no draft", async () => {
+  const { a, b, farm, ewe, items, counted, rows } = await oneCare();
+  for (const phone of [a, b]) assert.ok((await phone.tick([items[0]])).ok);
+  await saysOnTheCard(b, farm, await justTicked(b), { title: "Other product" });
+  await a.connect();
+  await inStep(rows, [b, a], ...care);
+  const [event, ...others] = await counted();
+  assert.deepEqual([event.title, others], ["Care", []]);
+  const { wasTitle, nowTitle } = shownReview(event);
+  assert.deepEqual([wasTitle, nowTitle], ["Other product", "Care"]);
+  for (const phone of [a, b]) assert.equal((await readHealth(phone.db, farm, ewe)).length, 1);
+});
+
+for (const lost of [false, true]) {
+  for (const [what, typed] of [
+    ["a later withdrawal", { withdrawalUntil: typedUntil }],
+    ["another day", { day: "2026-12-14" }],
+  ]) {
+    test(`${what} typed ${lost ? "after the reply to the second tick was lost" : "while the second tick was on its way"} is told to the farm as well`, async () => {
+      const { a, b: opened, farm, ewe, items, counted, held, rows } = await oneCare({ onDisk: true });
+      let b = opened;
+      for (const phone of [a, b]) assert.ok((await phone.tick([items[0]])).ok);
+      await a.connect();
+      const id = await justTicked(a);
+      const draft = await justTicked(b);
+      await saysOnTheCard(b, farm, draft, { withdrawalUntil: short });
+      const types = () => saysOnTheCard(b, farm, draft, typed);
+      if (lost) {
+        await loseReply(b, "farm_task_animals");
+        b = await b.restart();
+        await types();
+        assert.deepEqual(await b.waiting(), { waiting: 1, refused: 0 });
+      } else {
+        await typedDuring(b, "farm_task_animals", types);
+      }
+      await inStep(rows, [b, a], ...care);
+      const [event, ...others] = await counted();
+      assert.deepEqual([event.id, event.withdrawal_until, others], [id, typed.withdrawalUntil ?? long, []]);
+      const { more, ...sides } = shownReview(event);
+      assert.deepEqual(sides, { wasDue: null, nowDue: null, wasUntil: short, nowUntil: long });
+      assert.deepEqual(more, [{ due: null, until: typed.withdrawalUntil ?? short, ...(typed.day ? { day: typed.day } : {}) }]);
+      for (const phone of [a, b]) {
+        assert.equal(await held(phone), event.withdrawal_until);
+        assert.equal((await readHealth(phone.db, farm, ewe)).length, 1);
+      }
+    });
+
+    test(`${what} typed ${lost ? "after the reply to the only tick was lost" : "while the only tick was on its way"} is that person's correction`, async () => {
+      const { a, b: opened, farm, ewe, items, counted, rows } = await oneCare({ onDisk: true });
+      let b = opened;
+      assert.ok((await b.tick([items[0]])).ok);
+      const id = await justTicked(b);
+      const types = () => saysOnTheCard(b, farm, id, typed);
+      if (lost) {
+        await loseReply(b, "farm_task_animals");
+        b = await b.restart();
+        await types();
+      } else {
+        await typedDuring(b, "farm_task_animals", types);
+      }
+      await inStep(rows, [b, a], ...care);
+      assert.deepEqual(
+        (await counted()).map((row) => [row.id, row.recorded_on, row.withdrawal_until, row.plan_review]),
+        [[id, typed.day ?? day, typed.withdrawalUntil ?? long, null]],
+      );
+      for (const phone of [a, b]) assert.equal((await readHealth(phone.db, farm, ewe)).length, 1);
+    });
+  }
+}
+
+test("a date of one's own is set beside a plan that changed in the meantime", async () => {
+  const { a, b, farm, ewe, items, rows } = await twoPlans(plan(long), plan("2027-01-12"));
+  assert.ok((await b.tick([items[0]])).ok);
+  const id = await justTicked(b);
+  await saysOnTheCard(b, farm, id, { withdrawalUntil: short });
+  await inStep(rows, [b, a], ...care);
+  const review = { wasDue: null, nowDue: null, wasUntil: short, nowUntil: "2027-01-12" };
+  for (const phone of [a, b]) {
+    assert.deepEqual(await shows(phone, farm, ewe, id), { due: null, until: "2027-01-12", review, dec24: "2027-01-12", later: "review" });
+  }
+});
+
+test("a date of one's own that the plan has by now as well is no question", async () => {
+  const { a, b, farm, ewe, items, rows } = await twoPlans(plan(long), plan(typedUntil));
+  assert.ok((await b.tick([items[0]])).ok);
+  const id = await justTicked(b);
+  await saysOnTheCard(b, farm, id, { withdrawalUntil: typedUntil });
+  await inStep(rows, [b, a], ...care);
+  for (const phone of [a, b]) {
+    assert.deepEqual(await shows(phone, farm, ewe, id), { due: null, until: typedUntil, review: null, dec24: typedUntil, later: null });
+  }
+});
+
+test("two people who typed the same date of their own agree", async () => {
+  const { a, b, farm, ewe, items, counted, rows } = await oneCare();
+  for (const phone of [a, b]) {
+    assert.ok((await phone.tick([items[0]])).ok);
+    await saysOnTheCard(phone, farm, await justTicked(phone), { withdrawalUntil: typedUntil });
+  }
+  await a.connect();
+  await inStep(rows, [b, a], ...care);
+  assert.deepEqual(
+    (await counted()).map((row) => [row.withdrawal_until, row.plan_review]),
+    [[typedUntil, null]],
+  );
+  for (const phone of [a, b]) assert.equal((await readHealth(phone.db, farm, ewe)).length, 1);
+});
+
+// The farm gives a task a new version with every tick of its animals, and with
+// every animal that is put on it. The phone that did so knows that, also when
+// the connection dropped before it could read the task again, or before it
+// heard of the tick itself.
+for (const [what, changes, stands] of [
+  ["removed", (phone, farm, task) => removeTask(phone.db, farm, task), (row) => row.deleted_at !== null],
+  [
+    "given another plan",
+    (phone, farm, task) => correctTask(phone.db, farm, task, treatment(typedUntil, null)),
+    (row) => row.health_withdrawal_until === typedUntil,
+  ],
+]) {
+  for (const own of ["a tick", "a tick without a reply", "an undo", "making it"]) {
+    for (const arrives of [true, false]) {
+      test(`a task ${what} right after ${own}, all by one person, is no conflict, the first request arrives: ${arrives}`, async () => {
+        const { a, b, farm, ewe, lamb, task, items, rows } = await oneCare();
+        let id = task;
+        if (own === "making it") ({ id } = await ownChecklist(a, farm, [ewe, lamb]));
+        else assert.ok((await a.tick([items[0]])).ok);
+        if (own === "an undo") {
+          await inStep(rows, [a, b], ...care);
+          assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+        }
+        if (own === "a tick without a reply") {
+          await loseReply(a, "farm_task_animals");
+        } else {
+          const fetchPage = async () => ({ ok: false, error: "offline" });
+          assert.deepEqual(await syncAccount(a.db, { sendChange: a.send, fetchPage }, a.user), { ok: false, error: "offline" });
+          assert.deepEqual(await a.waiting(), clear, "the farm took it, and could not be read");
+        }
+
+        assert.ok((await changes(a, farm, id)).ok);
+        let requests = 0;
+        const send = async (request) => {
+          if (request.table !== "farm_tasks" || request.action === "read" || ++requests > 1) return a.send(request);
+          if (arrives) await a.send(request);
+          return { ok: false, error: "unknown" };
+        };
+        assert.deepEqual([await a.sync(send), requests], [{ ok: false, error: "unknown" }, 1]);
+        assert.equal((await a.waiting()).refused, 0, "nobody else had a say in it");
+        await inStep(rows, [a, b], ...care);
+        assert.ok(stands((await rows("farm_tasks")).find((row) => row.id === id)));
+      });
+    }
+  }
+}
 
 // --- A form that was open while the farm changed ------------------------------------------------
 //

@@ -3,13 +3,15 @@
 import type { DatabaseCalls, LocalDatabase } from "../db/local-database";
 import { acknowledge } from "./attempts.ts";
 import { dropChangesIn } from "./local-changes.ts";
-import { releaseCare, reportedCare } from "./task-checks.ts";
+import { dropCheckIn, releaseCare, reportedCare } from "./task-checks.ts";
 
 export type Conflict = {
   type: "check" | "price" | "feed" | "weight" | "health" | "mating" | "task";
   id: string;
   label: string;
   revision: number;
+  // An undo the server refused, as someone else reported or corrected the same care since.
+  reported?: number;
   saleChanged?: number;
   currentSale?: string | null;
   amount?: number | null;
@@ -32,27 +34,40 @@ export const conflictTables = [
 
 export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boolean): Promise<Conflict | null> {
   const first = (query: string) => db.first<Conflict>(query + " order by 2 limit 1", [farm]);
-  const check = await first(`select 'check' as type,a.id,t.title||' · #'||s.tag_number as label,a.local_revision as revision from farm_task_animals a
+  const check = await first(`select 'check' as type,a.id,t.title||' · #'||s.tag_number as label,a.local_revision as revision,
+    case when json_valid(a.local_error) then json_extract(a.local_error,'$.code')='careReported' else 0 end as reported from farm_task_animals a
     join farm_tasks t on t.id=a.task_id join sheep s on s.id=a.sheep_id where a.farm_id=? and a.local_state='refused'`);
   if (check) {
-    const reported = await reportedCare(db, farm, { item: check.id });
-    return reported ? { ...check, care: { kind: reported.kind, title: reported.title, day: reported.day } } : check;
+    const { reported, ...conflict } = check;
+    const given = await reportedCare(db, farm, { item: check.id });
+    return {
+      ...conflict,
+      ...(reported ? { reported } : {}),
+      ...(given ? { care: { kind: given.kind, title: given.title, day: given.day } } : {}),
+    };
   }
   if (owner) {
+    // A purchase price on the row that an old sale left says nothing of a sale.
+    const aboutSale = `json_type(p.local_changes,'$.sale_price') is not null
+      and not (p.sale_price is null and p.sale_id is null and json_type(p.local_changes,'$.deleted_at') is 'text')`;
     const price = await first(`select 'price' as type,p.sheep_id as id,'#'||s.tag_number as label,p.local_revision as revision,
       json_extract(p.local_error,'$.code')='saleChanged' as saleChanged, s.sale_id as currentSale,
-      case when json_extract(p.local_error,'$.code')='saleChanged' or json_type(p.local_changes,'$.sale_price') is not null or (p.updated_at is null and p.sale_price is not null)
+      case when json_extract(p.local_error,'$.code')='saleChanged' or (${aboutSale}) or (p.updated_at is null and p.sale_price is not null)
         then p.sale_price else p.purchase_price end as amount,
       case when json_extract(p.local_error,'$.code')='saleChanged' then
         case when json_extract(p.local_changes,'$.sale_id')=s.sale_id and json_extract(p.local_changes,'$.deleted_at') is null
           then json_extract(p.local_changes,'$.sale_price') end
-        when json_type(p.local_changes,'$.sale_price') is not null then json_extract(p.local_changes,'$.sale_price')
+        when ${aboutSale} then json_extract(p.local_changes,'$.sale_price')
         else json_extract(p.local_changes,'$.purchase_price') end as serverAmount
       from sheep_prices p join sheep s on s.id=p.sheep_id where p.farm_id=? and p.local_state='refused'`);
     if (price) return price;
-    const cost =
-      await first(`select 'feed' as type,c.movement_id as id,i.name||' · '||m.recorded_on as label,c.local_revision as revision,c.total_cost as amount,
-      json_extract(c.local_changes,'$.total_cost') as serverAmount from feed_purchase_costs c join feed_movements m on m.id=c.movement_id
+    // A cost that was taken off is no amount, on either side.
+    const cost = await first(`select 'feed' as type,c.movement_id as id,i.name||' · '||m.recorded_on as label,c.local_revision as revision,
+      case when c.deleted_at is null then c.total_cost end as amount,
+      case when c.updated_at is null or json_type(c.local_changes,'$.deleted_at')='text' then null
+        when json_type(c.local_changes,'$.total_cost') is not null then json_extract(c.local_changes,'$.total_cost')
+        else c.total_cost end as serverAmount
+      from feed_purchase_costs c join feed_movements m on m.id=c.movement_id
       join feed_items i on i.id=m.feed_item_id where c.farm_id=? and c.local_state='refused'`);
     if (cost) return cost;
   }
@@ -95,14 +110,18 @@ export async function restoreConflict(db: LocalDatabase, farm: string, conflict:
     if (type === "price" && current.saleChanged) {
       // Confirming this refusal discards only the stale sale. Preserve an
       // independent purchase, including a pending clear. Never silently
-      // approve a different purchase amount already on the server.
+      // approve a different purchase amount already on the server. A row that
+      // the farm has archived holds a sale that is over: the purchase opens it
+      // again without that sale.
+      const archived = "json_extract(local_changes,'$.deleted_at') is not null";
       const kept = await tx.run(
         `update sheep_prices set
-        sale_price=json_extract(local_changes,'$.sale_price'),sale_id=json_extract(local_changes,'$.sale_id'),
+        sale_price=case when ${archived} then null else json_extract(local_changes,'$.sale_price') end,
+        sale_id=case when ${archived} then null else json_extract(local_changes,'$.sale_id') end,
         local_state=case when json_extract(local_changes,'$.purchase_price') is not null then 'refused' else 'pending' end,
         local_error=case when json_extract(local_changes,'$.purchase_price') is not null then '{"code":"conflict"}' end,
         local_revision=local_revision+1,
-        local_changes=case when updated_at is null then null else json_remove(local_changes,'$.sale_price','$.sale_id') end
+        local_changes=case when updated_at is null then null when ${archived} then local_changes else json_remove(local_changes,'$.sale_price','$.sale_id') end
         where sheep_id=? and farm_id=? and ((updated_at is null and purchase_price is not null)
         or json_type(local_changes,'$.purchase_price') is not null)`,
         [id, farm],
@@ -115,14 +134,6 @@ export async function restoreConflict(db: LocalDatabase, farm: string, conflict:
     }
     if (type === "price") return dropChangesIn(tx, "sheep_prices", { sheep_id: id });
     if (type === "feed") return dropChangesIn(tx, "feed_purchase_costs", { movement_id: id });
-    if (type !== "check") return false;
-    const link = await tx.first<{ health_id: string | null; removed_id: string | null }>("select * from task_checks where item_id=?", [id]);
-    if (link) {
-      for (const event of [link.health_id, link.removed_id]) {
-        if (event) await dropChangesIn(tx, "sheep_health_records", { id: event });
-      }
-      await tx.run("delete from task_checks where item_id=?", [id]);
-    }
-    return dropChangesIn(tx, "farm_task_animals", { id });
+    return type === "check" && dropCheckIn(tx, id);
   });
 }

@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase/client";
 import { requestFailure, withPatience } from "@/lib/supabase/request-tools";
 
+import { withConnectionCheck } from "./connection-check";
 import { afterRow, type FetchPage } from "./pull";
 import { checkPayload } from "./task-checks";
 import { answerOfFailure, type SendChange } from "./push";
@@ -45,7 +46,7 @@ export const fetchPageFromServer: FetchPage = async ({ feed, columns, start, lim
 //   read    the row itself
 // None is sent a second time by the library: the push does that, at its next
 // run, if the answer was lost. (The library would repeat a reading by itself.)
-export const sendChangeToServer: SendChange = async ({ action, table, key, values, columns, version, check }) => {
+const send: SendChange = async ({ action, table, key, values, columns, version, check }) => {
   const patience = withPatience();
   if (check) {
     try {
@@ -71,3 +72,5 @@ export const sendChangeToServer: SendChange = async ({ action, table, key, value
 
   return error ? answerOfFailure(status, error) : { ok: true, rows: data };
 };
+
+export const sendChangeToServer = withConnectionCheck(send);

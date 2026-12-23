@@ -1,0 +1,475 @@
+// What becomes of a row that both sides have written: the phone, whose changes
+// the server has not taken yet, and the server, which gives the row as it has it.
+//
+// Nothing here reads or writes. rows.ts brings what each side says, with what
+// this phone sent and never had an answer to, and stores the verdict.
+import type { SqlValue } from "../db/local-database";
+
+import { unanswered, type Attempt } from "./attempts.ts";
+import { answerIn, careColumns, confirmedIn, saysUndone } from "./care-answers.ts";
+import type { Refusal } from "./push.ts";
+
+// A row with the columns of the server.
+export type ServerRow = Record<string, SqlValue>;
+
+// The columns of a row that the phone has changed, each with the value the
+// server had before: what the phone's column local_changes holds, as JSON.
+export type LocalChanges = Record<string, SqlValue>;
+
+// True when the object itself has this entry: "toString" is in every object.
+export const has = (object: object, name: string) => Object.prototype.hasOwnProperty.call(object, name);
+
+// What was given to an animal, its day, its two dates and any question about
+// them are one care: a correction of one part was made with the others in
+// view, and so was a removal. What a task plans is one care in the same way,
+// and what a purchase cost is one decision with its removal.
+const healthCare: readonly string[] = [...careColumns, "deleted_at"];
+const plannedCare: readonly string[] = ["health_kind", "health_title", "health_next_due_on", "health_withdrawal_until", "deleted_at"];
+const wholeCost: readonly string[] = ["total_cost", "deleted_at"];
+
+// The columns that hold only together with these ones. Two people who each
+// changed some of them made two decisions: a person chooses between them, no
+// merge does. A note on an event says nothing of its care, but needs the event.
+export function decidedWith(table: string, fields: readonly string[]): readonly string[] {
+  if (table === "sheep_health_records") {
+    return fields.some((field) => healthCare.includes(field)) ? healthCare : fields.length > 0 ? ["deleted_at"] : [];
+  }
+  if (table === "feed_purchase_costs") {
+    return fields.length > 0 ? wholeCost : [];
+  }
+  return table === "farm_tasks" && fields.some((field) => plannedCare.includes(field)) ? plannedCare : [];
+}
+
+// Rows that two people can remove by the same decision, each at a moment of
+// their own. The amounts of an animal are not among them: only the server puts
+// that row away, with the sale it was for.
+const removedAlike = [
+  "farm_members",
+  "sheep",
+  "sheep_weight_records",
+  "sheep_health_records",
+  "sheep_matings",
+  "feed_items",
+  "feed_movements",
+  "feed_purchase_costs",
+  "farm_tasks",
+];
+const bothRemoved = ({ tableName, mine, theirs, before, madeHere }: Meeting) =>
+  removedAlike.includes(tableName) && theirs.deleted_at !== null && mine.deleted_at !== null && (madeHere || has(before, "deleted_at"));
+
+// The same value, or the same moment written by the phone and by the server.
+export const sameValue = (column: string, first: SqlValue | undefined, second: SqlValue | undefined) =>
+  first === second || (column.endsWith("_at") && typeof first === "string" && typeof second === "string" && Date.parse(first) === Date.parse(second));
+
+// Two people who stopped using the same feed, or who marked the same task
+// done, each at a moment of their own, took one decision: what the server has
+// stands. `before` is what this phone had in view: a feed that was stopped
+// already, and that only this phone stopped anew, is another matter.
+const endsOnce: Record<string, string> = { feed_items: "stopped_on", farm_tasks: "completed_at" };
+const endedAlike = (table: string, column: string, mine: SqlValue | undefined, theirs: SqlValue | undefined, before: SqlValue | undefined) =>
+  endsOnce[table] === column && mine != null && theirs != null && !sameValue(column, theirs, before);
+
+// True when these own changes of a care are what the server's row says
+// already: someone else decided the same, and there is nothing left to ask.
+const decidedAlike = (table: string, own: readonly string[], mine: ServerRow, theirs: ServerRow) =>
+  decidedWith(table, own).length > 0 &&
+  (mine.deleted_at === null) === (theirs.deleted_at === null) &&
+  own.every((column) => sameValue(column, mine[column], theirs[column]));
+
+// The outcome and both dates are one decision, never independent patches.
+export function coupledColumns(table: string, fields: string[]) {
+  if (table === "sheep_prices" && (fields.includes("sale_id") || fields.includes("sale_price"))) {
+    return [...new Set([...fields, "sale_price", "sale_id"])];
+  }
+  const together = decidedWith(table, fields);
+  if (together.length > 0) {
+    return [...new Set([...fields, ...together])];
+  }
+  const exit = ["status", "sale_date", "death_date", "sale_id"];
+  return table === "sheep" && fields.some((field) => exit.includes(field)) ? [...new Set([...fields, ...exit])] : fields;
+}
+
+// A price row that the farm had archived when an amount was written on it, and
+// that says nothing of a sale: its empty sale half is not the person's word.
+export const saysNoSale = (price: ServerRow, before: LocalChanges) => price.sale_price === null && price.sale_id === null && has(before, "deleted_at");
+
+export const conflict: Refusal = { code: "conflict", message: "Another device changed this value." };
+const otherSale: Refusal = { code: "saleChanged", message: "Sale changed." };
+// The farm has not taken the sale of an animal, or its return: what that says
+// of the price waits with the animal. The phone answers this itself.
+export const saleFirst: Refusal = { code: "conflict", message: "Resolve the animal's sale before setting its price." };
+
+// The two sides of one row.
+type Meeting = {
+  tableName: string;
+  changeable: readonly string[];
+  // The phone's row and the server's.
+  mine: ServerRow;
+  theirs: ServerRow;
+  before: LocalChanges;
+  // This phone made the row, and did not know that the server has it. Then
+  // nothing says what was changed: the server had nothing (see isMadeHere).
+  madeHere: boolean;
+  revision: number;
+};
+
+// A row of the server that is not the answer to a change this phone sent.
+export type Reading = Meeting & {
+  // pull      it came with a reading of the farm
+  // found     a request about the row changed nothing, and this is what stands there
+  // conflict  the server refused a tick or an undo, and this is what stands there
+  source: "pull" | "found" | "conflict";
+  // What this phone sent of the row without an answer.
+  flight: Attempt | null;
+  // The phone's changes wait to be sent. False when the server refused them.
+  waiting: boolean;
+  // The event as a tick wrote it that has no answer yet.
+  given: ServerRow | null;
+  // The event goes with a tick or an undo: the answer to that rules on it.
+  ticked: boolean;
+  // The task has animals: it is completed when the server says so.
+  hasAnimals: boolean;
+  // The price is not for the sale that the animal has now.
+  saleMoved: boolean;
+  // The server's price is for a sale that was taken back on this phone, which
+  // the server has not heard of yet. It ends with that sale.
+  saleEnded: boolean;
+};
+
+// What stays the phone's: the columns that go on waiting, each with what the
+// server has instead. `values` is for the few that must say something else than
+// either side did. A refusal is for the person to settle, nothing is sent then.
+export type Verdict = { changes: LocalChanges; values: ServerRow; refusal: Refusal | null };
+
+const nothingLeft = (): Verdict => ({ changes: {}, values: {}, refusal: null });
+
+// An answer about a care waits whole. A reading in the meantime leaves what
+// the person confirmed together: the care, its day and its two dates. Only
+// the server's ruling on that very answer takes their place, all at once.
+const isAnswering = ({ tableName, mine }: Meeting) => tableName === "sheep_health_records" && answerIn(mine.plan_review) !== null;
+
+// The question about a care is the server's to ask: the phone always shows the
+// one that stands. A removal that still waits keeps what it says in its place.
+const undoStands = ({ mine, theirs }: Meeting) => saysUndone(mine.plan_review) && mine.deleted_at !== null && theirs.deleted_at === null;
+
+// What the server's row says once it has taken these values.
+export function effectOf(values: ServerRow): ServerRow {
+  const answer = answerIn(values.plan_review);
+  if (answer) {
+    return { ...confirmedIn(answer), plan_review: null };
+  }
+  const { plan_review: said, ...others } = values;
+  return saysUndone(said) ? others : values;
+}
+
+// What this phone sent of a row: the values, and the revision the phone's row
+// had. `shown` is the row as the phone showed it until the same run read
+// another version and sent the values for that one: what came on the screen
+// only then has not been seen by someone who types at that very moment.
+// `known` says that the server had this already and wrote nothing: its row is
+// what others have made of it since.
+export type Sent = { values: ServerRow; revision: number; shown?: ServerRow; known?: boolean };
+
+// The server's answer to what this phone sent. When the row has not changed
+// since, the server has everything. When it has, each column that no longer
+// says what was sent is a change again, for the next time: the last thing the
+// person did is what counts, also when it was to put a value back.
+//
+// A care is the exception (see decidedWith): when the server's row brings
+// another care than the one the person had in view, what the phone says of it
+// is kept whole and refused. Someone sees both before either takes the
+// other's place.
+export function afterReply(meeting: Meeting, sent: Sent): Verdict {
+  const { tableName, changeable, mine, theirs, before, madeHere, revision } = meeting;
+  const answering = isAnswering(meeting);
+  const own = answering ? [] : madeHere ? changeable.filter((column) => has(sent.values, column) && mine[column] !== sent.values[column]) : Object.keys(before);
+  if ((revision === sent.revision && !answering) || decidedAlike(tableName, own, mine, theirs) || bothRemoved(meeting)) {
+    return nothingLeft();
+  }
+  const ruled = answering && sent.values.plan_review === mine.plan_review;
+  const inView = (column: string): SqlValue =>
+    has(sent.values, column) ? sent.values[column] : sent.shown ? sent.shown[column] : madeHere ? null : has(before, column) ? before[column] : mine[column];
+  const decision = decidedWith(tableName, own);
+  const competing =
+    decision.some((column) => !sameValue(column, theirs[column], inView(column))) &&
+    decision.some((column) => column !== "plan_review" && !sameValue(column, theirs[column], mine[column]));
+
+  const changes: LocalChanges = {};
+  let refusal = competing ? conflict : null;
+  const columns = madeHere ? changeable : coupledColumns(tableName, [...Object.keys(before), ...Object.keys(sent.values)]);
+  for (const column of new Set(columns)) {
+    if (mine[column] === theirs[column]) continue;
+    if (answering && careColumns.includes(column)) {
+      if (!ruled) changes[column] = theirs[column];
+      continue;
+    }
+    if (answering && column === "deleted_at" && !has(before, column)) {
+      // Someone removed the event, and an answer says nothing of that: it never
+      // brings care back. One that the server had before was given while the
+      // event was there. Any other was given without knowing: they are told.
+      if (ruled && sent.known) continue;
+      refusal = conflict;
+    }
+    if (!madeHere && endedAlike(tableName, column, mine[column], theirs[column], before[column])) continue;
+    if (column === "plan_review" && !undoStands(meeting)) continue;
+    // What the phone still says as it sent it: the server's answer stands. It
+    // can lengthen a withdrawal, or give a sale its own mark.
+    const asSent = has(sent.values, column) && mine[column] === sent.values[column];
+    if (asSent && !(competing && decision.includes(column))) continue;
+    changes[column] = theirs[column];
+  }
+  return { changes, values: {}, refusal };
+}
+
+type Word = "mine" | "theirs" | "conflict";
+
+// Tables where the last word to reach the server counts, as nobody had to see
+// the other's. A line of a checklist has rules of its own on the server.
+const lastOneWins = ["farms", "farm_members", "farm_task_animals"];
+
+// What the person had in view when they changed this column: what the server's
+// row said then. Of a row this phone made that is what it sent first.
+const inViewOf =
+  ({ before, mine, madeHere }: Meeting, asked: readonly ServerRow[]) =>
+  (column: string): SqlValue =>
+    madeHere ? (asked[0]?.[column] ?? null) : has(before, column) ? before[column] : mine[column];
+
+// The two sides say something else of these columns, which hold only together.
+// What the person had in view decides, and what this phone sent of them
+// without hearing whether it arrived.
+function weigh(reading: Reading, asked: readonly ServerRow[], group: readonly string[]): Word {
+  const { tableName, theirs, source, flight, waiting, ticked, revision } = reading;
+  const inView = inViewOf(reading, asked);
+  const shows = (request: ServerRow, columns: readonly string[]) =>
+    columns.every((column) => sameValue(column, theirs[column], has(request, column) ? request[column] : inView(column)));
+  const about = (request: ServerRow) => group.some((column) => has(request, column));
+  // The server has what this phone sent: what the person said after that goes on.
+  if (asked.some((request) => about(request) && shows(request, group))) {
+    return "mine";
+  }
+  if (shows({}, group)) {
+    // The server says what the person had in view. Usually nobody touched it.
+    // But when this very change was sent before, it may have arrived, and
+    // someone may have put the old value back: sending it again would undo
+    // that. Not when an earlier request is seen to have arrived instead.
+    const last = asked[asked.length - 1];
+    const mayHaveArrived = flight?.revision === revision && last !== undefined && about(last);
+    const anotherArrived = asked.slice(0, -1).some((request) => shows(request, Object.keys(request)));
+    return mayHaveArrived && !anotherArrived ? "conflict" : "mine";
+  }
+  // Someone else changed it, before or after what this phone sent.
+  if (asked.some(about)) {
+    return "conflict";
+  }
+  if (ticked) {
+    return "mine";
+  }
+  // A change that is not on its way yet would match the server's row at the
+  // next sending, although the person never saw what stands there now. One
+  // that was refused is with the person already.
+  return source !== "pull" || (waiting && !lastOneWins.includes(tableName)) ? "conflict" : "mine";
+}
+
+// The same for a row this phone made: the server has it from a request whose
+// answer was lost. What the person changed since goes on, unless someone else
+// changed the same.
+function weighNew(reading: Reading, asked: readonly ServerRow[], group: readonly string[]): Word {
+  const { tableName, mine, theirs, source } = reading;
+  const shows = (request: ServerRow) => group.every((column) => sameValue(column, theirs[column], request[column]));
+  if (tableName === "feed_purchase_costs") {
+    // One row per purchase, under the purchase's own id: another phone of the
+    // owner can have made it as well.
+    if (asked.some(shows)) {
+      return "mine";
+    }
+    if (asked.length === 0) {
+      return theirs.deleted_at !== null ? "mine" : mine.deleted_at !== null ? "theirs" : "conflict";
+    }
+    const clearedSince =
+      theirs.deleted_at !== null &&
+      mine.deleted_at === null &&
+      mine.total_cost === theirs.total_cost &&
+      asked.some((request) => request.total_cost === mine.total_cost);
+    return clearedSince ? "theirs" : "conflict";
+  }
+  if (asked.length === 0) {
+    return source === "conflict" ? "conflict" : "mine";
+  }
+  const since = group.filter((column) => column !== "plan_review" && asked.some((request) => !sameValue(column, mine[column], request[column])));
+  if (since.length === 0 || decidedAlike(tableName, since, mine, theirs)) {
+    return "theirs";
+  }
+  return asked.some(shows) || lastOneWins.includes(tableName) ? "mine" : "conflict";
+}
+
+// A row read from the server. The columns the phone has changed keep the
+// phone's value, and remember the server's new one as what was there before. A
+// change the server has already (made on another phone too, or sent in a
+// request whose answer was lost) is no longer one. Where someone else changed
+// the same thing, or may have, the phone's word is kept and a person decides.
+export function afterReading(reading: Reading): Verdict {
+  const { tableName, changeable, mine, theirs, before, madeHere, source, flight, waiting, given, ticked, hasAnimals } = reading;
+  const asked = flight ? unanswered(flight).map(effectOf) : [];
+  const answering = isAnswering(reading);
+  // The removal of a worker was sent, and the worker is in the farm: they were
+  // invited again since. An old removal never ends a newer membership.
+  const invitedAgain =
+    tableName === "farm_members" && has(before, "deleted_at") && theirs.deleted_at === null && asked.some((request) => typeof request.deleted_at === "string");
+  // The answer to a question arrived, and someone removed the event after it.
+  const answeredThenRemoved =
+    answering &&
+    theirs.deleted_at !== null &&
+    asked.some((request) => has(request, "withdrawal_until") && careColumns.every((column) => !has(request, column) || request[column] === theirs[column]));
+  if (bothRemoved(reading) || invitedAgain || answeredThenRemoved) {
+    return nothingLeft();
+  }
+  if (tableName === "sheep_prices") {
+    return priceAfterReading(reading, asked);
+  }
+
+  const differs = (column: string) => !sameValue(column, mine[column], theirs[column]);
+  const own = madeHere
+    ? changeable.filter(differs)
+    : answering
+      ? ["deleted_at", ...Object.keys(before).filter((column) => !careColumns.includes(column))]
+      : Object.keys(before);
+  const wordOn = (column: string, group: readonly string[]): Word => {
+    const said = own.filter((each) => group.includes(each));
+    if (
+      group.every((each) => each === "plan_review" || !differs(each)) ||
+      decidedAlike(tableName, said, mine, theirs) ||
+      endedAlike(tableName, column, mine[column], theirs[column], before[column])
+    ) {
+      return "theirs";
+    }
+    if (column === "completed_at" && hasAnimals) {
+      return source === "found" ? "theirs" : "mine";
+    }
+    if (tableName === "farm_members" && column === "deleted_at" && theirs.deleted_at === null) {
+      return source === "found" || waiting ? "conflict" : "mine";
+    }
+    if (tableName === "farm_task_animals" && source === "conflict") {
+      return "mine";
+    }
+    if (given && madeHere) {
+      return mine[column] === given[column] ? "theirs" : "mine";
+    }
+    return madeHere ? weighNew(reading, asked, group) : weigh(reading, asked, group);
+  };
+
+  const changes: LocalChanges = {};
+  let refusal: Refusal | null = null;
+  for (const column of own) {
+    const group = given && madeHere ? [column] : coupledColumns(tableName, [column]).filter((each) => !answering || !careColumns.includes(each));
+    const word = wordOn(column, group);
+    if (word === "theirs") continue;
+    if (word === "conflict") refusal = conflict;
+    for (const each of group) {
+      // What goes on to the server is only what the person changed: the rest
+      // follows the server. What a person has to settle stays whole.
+      const settled = word === "mine" && (ticked || waiting);
+      const kept = each !== "plan_review" && (madeHere || !settled || has(before, each));
+      if (kept && differs(each)) changes[each] = theirs[each];
+    }
+  }
+  if (has(changes, "deleted_at") && undoStands(reading)) {
+    changes.plan_review = theirs.plan_review;
+  }
+  if (answering) {
+    for (const column of careColumns) {
+      if (mine[column] !== theirs[column]) changes[column] = theirs[column];
+    }
+  }
+  return { changes, values: {}, refusal };
+}
+
+const purchaseHalf: readonly string[] = ["purchase_price"];
+const saleHalf: readonly string[] = ["sale_price", "sale_id"];
+
+// The two amounts of an animal are one row, under the animal's own id: two
+// phones of the owner may each have made it. The amounts are two decisions,
+// each weighed by itself, and an amount nobody typed is not one: it never
+// clears the other phone's.
+//
+// The sale price belongs to one sale. When that sale is taken back, the server
+// archives the row, or empties its sale half when the row holds a purchase
+// price too: so a purchase price that arrived is never on an archived row.
+// What an archived row says is over, and an amount written after that opens
+// the row again without it.
+function priceAfterReading(reading: Reading, asked: readonly ServerRow[]): Verdict {
+  const { mine, theirs, before, madeHere, saleMoved, saleEnded } = reading;
+  const inView = inViewOf(reading, asked);
+  const archived = theirs.deleted_at !== null;
+  const noSale = mine.sale_price === null && mine.sale_id === null;
+  // The price of a sale recorded on this phone after the one the server's row is about.
+  const newSale =
+    mine.sale_id !== null &&
+    mine.sale_id !== theirs.sale_id &&
+    mine.sale_id !== inView("sale_id") &&
+    (archived || (theirs.sale_id === null && theirs.sale_price === null));
+  const saidOf = (half: readonly string[]) => half.some((column) => has(before, column) || (madeHere && mine[column] !== null));
+  // Neither side has a sale: the farm's row went with the sale, or lost that half.
+  const nothingLeftOfIt = noSale && (archived || (theirs.sale_price === null && theirs.sale_id === null));
+  const saysSale = saidOf(saleHalf) && !nothingLeftOfIt && !saysNoSale(mine, before);
+  const knownSales = [mine.sale_id, inView("sale_id"), ...asked.map((request) => request.sale_id)];
+  // The price is of a sale that the farm has taken back, or replaced by another.
+  const takenBack = archived && !noSale && mine.sale_id === theirs.sale_id;
+  const unknownSale = theirs.sale_id !== null && !knownSales.includes(theirs.sale_id) && (!archived || (!noSale && !newSale));
+  const replaced = saysSale && (saleMoved || (!saleEnded && (takenBack || unknownSale)));
+
+  const wordOn = (half: readonly string[], amount: string, said: boolean, isNew: boolean): Word => {
+    if (!said || half.every((column) => mine[column] === theirs[column])) {
+      return "theirs";
+    }
+    if (isNew) {
+      return "mine";
+    }
+    if (madeHere) {
+      if (archived || asked.some((request) => request[amount] === theirs[amount])) {
+        return "mine";
+      }
+      // A row that someone else just made can lack an amount. But after a lost
+      // answer a later clear looks the same as an amount never given: the
+      // owner decides.
+      return theirs[amount] !== null || (asked.length > 0 && theirs.created_at !== theirs.updated_at) ? "conflict" : "mine";
+    }
+    if (archived && half.every((column) => theirs[column] === inView(column))) {
+      return "mine";
+    }
+    return weigh(reading, asked, half);
+  };
+  const purchase = wordOn(purchaseHalf, "purchase_price", saidOf(purchaseHalf), false);
+  const sale = wordOn(saleHalf, "sale_price", saysSale, newSale || saleEnded);
+
+  const changes: LocalChanges = {};
+  const values: ServerRow = {};
+  const halves: [readonly string[], Word][] = [
+    [purchaseHalf, purchase],
+    [saleHalf, sale],
+  ];
+  for (const [half, word] of halves) {
+    for (const column of half) {
+      if (word !== "theirs" && mine[column] !== theirs[column]) changes[column] = theirs[column];
+    }
+  }
+  // Keep a refused sale proposal and its identity together even when the
+  // other sale happens to have the same price. The farm's accepted values
+  // remain in local_changes for the profile and the owner's discard action.
+  if (replaced) {
+    for (const column of [...saleHalf, "deleted_at"]) changes[column] = theirs[column];
+    return { changes, values, refusal: otherSale };
+  }
+  const reopens = archived && ((purchase !== "theirs" && mine.purchase_price !== null) || (sale !== "theirs" && !noSale));
+  if (reopens) {
+    changes.deleted_at = theirs.deleted_at;
+    for (const [half, word] of halves) {
+      for (const column of half) {
+        if (word === "theirs" && theirs[column] !== null) {
+          values[column] = null;
+          changes[column] = theirs[column];
+        }
+      }
+    }
+  }
+  return { changes, values, refusal: purchase === "conflict" || sale === "conflict" ? conflict : null };
+}

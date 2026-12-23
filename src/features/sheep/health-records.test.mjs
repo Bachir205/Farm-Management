@@ -480,6 +480,20 @@ describe("an event whose correction the server refused", () => {
     assert.deepEqual(await readHealthFlags(database, baobab, today), { [sheepId]: { kind: "withdrawal", until: "2027-01-05" } });
   });
 
+  test("shows the farm's notes when this phone changed them, also when it has none", async () => {
+    const database = await phoneWithFarm();
+    const sheepId = await fromServer(database, {});
+    const notesOnly = (before) => cared(database, sheepId, { notes: "Mine", local_state: "refused", local_changes: JSON.stringify(before) });
+    const others = await notesOnly({ notes: "Left side" });
+    const none = await notesOnly({ notes: null });
+    const sameNotes = await notesOnly({ withdrawal_until: "2027-01-05" });
+    const byId = new Map((await readHealth(database, baobab, sheepId)).map((one) => [one.id, one]));
+    assert.deepEqual(byId.get(others).accepted, { ...farmCare, notes: "Left side" });
+    assert.deepEqual(byId.get(none).accepted, { ...farmCare, notes: null });
+    assert.deepEqual(byId.get(sameNotes).accepted, { ...farmCare, withdrawalUntil: "2027-01-05" });
+    assert.equal(byId.get(none).notes, "Mine");
+  });
+
   test("is not written over by a form that was opened before the event changed", async () => {
     const database = await phoneWithFarm();
     const sheepId = await fromServer(database, {});

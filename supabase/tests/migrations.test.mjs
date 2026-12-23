@@ -58,6 +58,7 @@ const ownSchemas = [apiSchema, privateSchema];
 // access, and a table that is not listed fails: every new table states its access.
 const expectedTableAccess = {
   "private.care_reviews": {},
+  "private.care_reports": {},
   "private.sale_decisions": {},
   "private.pedigree_revisions": {},
   "private.withdrawn_sales": {},
@@ -84,6 +85,7 @@ const expectedFunctionCallers = {
   "private.register_sale()": [],
   "private.check_price_decision()": [],
   "private.keep_checked_care()": [],
+  "private.hear_care_report()": [],
   "private.keep_review_dates()": [],
   "private.care_plan(date, date, date)": [],
   "private.reconcile_checklist()": [],
@@ -3029,6 +3031,283 @@ const openedAt = async (database) => (await database.query("select now()::text a
     "a member still cannot ask for the reminders",
     await asUser(old, userA, () => old.query("select * from public.daily_reminders()")),
     "permission denied",
+  );
+  await old.close();
+}
+// A project on 0021 with completed checklists. From 0022 on, an undo or a removal
+// is about the care its phone had in view, not about what someone else gave since.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0022_"));
+  const old = await createDatabase(migrationFiles.slice(0, step), projectDefaults.current);
+  const asOwner = async (sql, values = []) => {
+    const outcome = await asUser(old, userA, () => old.query(sql, values));
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.result.rows;
+  };
+  const [{ id: farm }] = await asOwner("insert into public.farms(name) values ('Undone') returning id");
+  const applySql = "select public.apply_task_check($1::jsonb) as answer";
+  const apply = async (request) => (await asOwner(applySql, [request]))[0].answer;
+  const attempt = (request) => asUser(old, userA, () => old.query(applySql, [request]));
+  const planned = { due: "2027-01-12", until: "2027-01-05" };
+  const given = { title: "Care", kind: "treatment", recorded_on: "2026-12-15", next_due_on: planned.due, withdrawal_until: planned.until };
+  // The rows as a phone reads them: the moments are text, exact to the microsecond.
+  const rowOf = async (table, id) => (await old.query(`select to_jsonb(t) as row from public.${table} t where id=$1`, [id])).rows[0].row;
+  const lineOf = (one) => rowOf("farm_task_animals", one.line.id);
+  const eventOf = async (one) => rowOf("sheep_health_records", (await lineOf(one)).health_record_id ?? one.event);
+  // One task with one animal, and its line as the phones have read it.
+  const prepared = async (tag) => {
+    const [animal] = await asOwner("insert into public.sheep(farm_id,tag_number,sex) values ($1,$2,'female') returning id", [farm, tag]);
+    const [task] = await asOwner(
+      `insert into public.farm_tasks(farm_id,title,kind,due_on,health_kind,health_title,health_next_due_on,health_withdrawal_until)
+       values ($1,'Treat','health','2026-12-15','treatment','Care',$2,$3) returning id`,
+      [farm, planned.due, planned.until],
+    );
+    const [{ id }] = await asOwner("insert into public.farm_task_animals(task_id,sheep_id,farm_id) values($1,$2,$3) returning id", [task.id, animal.id, farm]);
+    const line = await rowOf("farm_task_animals", id);
+    const one = { task: task.id, line, event: null };
+    // A report of the care, by a phone that has the line as it was before any tick.
+    // "own" is what its person corrected on the card before the tick was sent.
+    one.report = (own = {}) => ({
+      ...line,
+      done_at: new Date().toISOString(),
+      health_record_id: randomUUID(),
+      observed_plan: planned,
+      event: { ...given, ...own },
+    });
+    // The tick of one person, and the line as the phone of that person has it then.
+    one.tick = async (own) => {
+      one.mine = await apply(one.report(own));
+      one.event = one.mine.health_record_id;
+      // The clock here counts in thousandths: whatever comes next has a later moment.
+      await old.query("select pg_sleep(0.002)");
+    };
+    return one;
+  };
+  // The undo of a tick, with what its phone had in view.
+  const undo = (one, version, care = {}) => ({
+    ...one.mine,
+    health: undefined,
+    retired: undefined,
+    done_at: null,
+    health_record_id: null,
+    removed_id: one.event,
+    observed_plan: {
+      removed: { kind: "treatment", title: "Care", day: given.recorded_on, due: planned.due, until: planned.until, review: null, version, ...care },
+    },
+  });
+  const removeTask = (one) => asOwner("update public.farm_tasks set deleted_at=now() where id=$1", [one.task]);
+  // A removal on the health card of the animal, away from the checklist.
+  const remove = (one, version) =>
+    asUser(old, userA, () =>
+      old.query(`update public.sheep_health_records set deleted_at=now()${version === undefined ? "" : ",plan_review=$2"} where id=$1 returning id`, [
+        one.event,
+        ...(version === undefined ? [] : [JSON.stringify({ undone: version })]),
+      ]),
+    );
+  const stands = async (one) => (await eventOf(one)).deleted_at === null && (await lineOf(one)).done_at !== null;
+  const gone = async (one) => (await rowOf("sheep_health_records", one.event)).deleted_at !== null;
+  const saysOthers = (outcome) => !outcome.ok && /someone else recorded this care/.test(outcome.error);
+
+  // Before the upgrade: ticked by one person, ticked by two, and one still to do.
+  const single = await prepared("U-1");
+  const shared = await prepared("U-2");
+  const open = await prepared("U-3");
+  const moved = await prepared("U-4");
+  for (const one of [single, shared, moved]) await one.tick();
+  const unheard = await prepared("U-5");
+  await unheard.tick();
+  await apply(unheard.report());
+  await apply(undo(unheard, unheard.mine.updated_at));
+  check("before the upgrade, the report of a second person goes with the undo of the first, unseen", await gone(unheard));
+
+  const tables = ["farms", "sheep", "farm_tasks", "farm_task_animals", "sheep_health_records"];
+  const everything = async () => {
+    const rows = {};
+    for (const table of tables) rows[table] = (await old.query(`select to_jsonb(t)::text as row from public.${table} t order by id`)).rows;
+    return JSON.stringify(rows);
+  };
+  const before = await everything();
+  await applyMigration(old, migrationFiles[step]);
+  check("the upgrade to 0022 rewrites no farm, animal, task, line or event", (await everything()) === before);
+  const [allowed] = (
+    await old.query(
+      `select has_function_privilege('authenticated',$1,'execute') as app, has_function_privilege('anon',$1,'execute') as visitor,
+              has_function_privilege('service_role',$1,'execute') as service`,
+      ["public.apply_task_check(jsonb)"],
+    )
+  ).rows;
+  check("the checklist decision is still for signed-in people only", allowed.app && !allowed.visitor && !allowed.service, JSON.stringify(allowed));
+  for (const [role, user] of [
+    ["authenticated", userA],
+    ["anon", null],
+    ["service_role", null],
+  ]) {
+    expectError(
+      `${role} cannot read who gave the same care`,
+      await asRole(old, role, user, () => old.query("select 1 from private.care_reports")),
+      "permission denied",
+    );
+  }
+
+  // The same care from a second person.
+  const event = await eventOf(shared);
+  const second = shared.report();
+  const answer = await apply(second);
+  const held = await lineOf(shared);
+  check("the same care from someone else leaves the event as it was, to the last column", JSON.stringify(await eventOf(shared)) === JSON.stringify(event));
+  check(
+    "the line has a new version, and the answer carries it",
+    held.updated_at !== shared.mine.updated_at && answer.updated_at === held.updated_at && held.health_record_id === shared.event && held.done_at !== null,
+    JSON.stringify([shared.mine.updated_at, held.updated_at, answer.updated_at]),
+  );
+  await apply(second);
+  check(
+    "sent again after a lost reply, it is no second report",
+    JSON.stringify([await eventOf(shared), await lineOf(shared)]) === JSON.stringify([event, held]) &&
+      (await old.query("select 1 from private.care_reports where event_id=$1", [shared.event])).rows.length === 1,
+  );
+
+  const early = await attempt(undo(shared, shared.mine.updated_at));
+  check("an undo decided before that report was known is refused", saysOthers(early) && (await stands(shared)), early.error);
+  const lost = await attempt(undo(shared, shared.line.updated_at));
+  check("so is one from a phone that never had the answer to its own tick", saysOthers(lost) && (await stands(shared)), lost.error);
+  const silent = await attempt(undo(shared, undefined));
+  check("and one from an earlier app, which does not say what it had in view", saysOthers(silent) && (await stands(shared)), silent.error);
+  const known = undo(shared, held.updated_at);
+  await apply(known);
+  const undone = await lineOf(shared);
+  check("an undo by someone who has the line as it stands is an undo for everyone", (await gone(shared)) && undone.done_at === null);
+  await apply(known);
+  check("the same undo sent again changes nothing", JSON.stringify(await lineOf(shared)) === JSON.stringify(undone));
+
+  // A report whose writer began first can be written last: its version is then
+  // older than the one it was told over.
+  await open.tick();
+  await apply(open.report());
+  await old.exec("set session_replication_role = replica");
+  await old.query("update private.care_reports set heard_at=told_over - interval '1 second' where event_id=$1", [open.event]);
+  await old.query("update public.farm_task_animals a set updated_at=r.heard_at from private.care_reports r where r.event_id=a.health_record_id and a.id=$1", [
+    open.line.id,
+  ]);
+  await old.exec("set session_replication_role = origin");
+  const crossed = await attempt(undo(open, open.mine.updated_at));
+  check("a report that began before the tick and was written after it counts as well", saysOthers(crossed) && (await stands(open)), crossed.error);
+  await apply(undo(open, (await lineOf(open)).updated_at));
+  check("with that line in view, the undo is taken", await gone(open));
+
+  // Nobody else gave it: an undo needs no exact version, only its own care.
+  await apply(undo(single, single.line.updated_at));
+  check("without another report, an undo of a tick whose reply was lost is taken", (await gone(single)) && (await lineOf(single)).done_at === null);
+
+  // The reply of the tick was lost, and the plan had changed when it arrived.
+  const replanned = await prepared("U-6");
+  await asOwner("update public.farm_tasks set health_withdrawal_until='2027-01-20' where id=$1", [replanned.task]);
+  await replanned.tick();
+  check(
+    "a tick of an older plan opens a question",
+    (await eventOf(replanned)).plan_review !== null && (await eventOf(replanned)).withdrawal_until === "2027-01-20",
+  );
+  await apply(undo(replanned, replanned.line.updated_at));
+  check("the person who gave it can undo it without having seen that question", await gone(replanned));
+  const corrected = await prepared("U-7");
+  await corrected.tick();
+  await asOwner("update public.sheep_health_records set withdrawal_until='2027-01-20' where id=$1", [corrected.event]);
+  const blind = await attempt(undo(corrected, corrected.line.updated_at));
+  check(
+    "a correction by someone else since is not undone with it",
+    !blind.ok && /corrected since/.test(blind.error) && (await stands(corrected)) && (await eventOf(corrected)).withdrawal_until === "2027-01-20",
+    blind.error,
+  );
+
+  // A task that was removed plans nothing, and its care is removed on the card.
+  const [alone, both] = [moved, await prepared("U-8")];
+  await both.tick();
+  const kept = await remove(both);
+  check("while its task is there, the care is undone on the checklist", !kept.ok && /undo the checklist/.test(kept.error), kept.error);
+  await apply(both.report());
+  for (const one of [alone, both]) await removeTask(one);
+  const quiet = await remove(both);
+  const older = await remove(both, both.mine.updated_at);
+  check("a removal on the card does not take the report of someone else with it", saysOthers(quiet) && saysOthers(older) && (await stands(both)), older.error);
+  const seen = await remove(both, (await lineOf(both)).updated_at);
+  check("with the line as it stands in view, it is taken", seen.ok && (await gone(both)), seen.error);
+  check("and leaves no question behind", (await rowOf("sheep_health_records", both.event)).plan_review === null);
+  const plain = await remove(alone);
+  check("without another report, a removal is taken as before", plain.ok && (await gone(alone)), plain.error);
+
+  // Dates that a person corrected on the card before the tick was ever sent. They
+  // are what that person reports, not a difference with the plan the person saw.
+  const datesOf = async (one) => {
+    const care = await eventOf(one);
+    const { id: _, ...sides } = JSON.parse(care.plan_review ?? "{}");
+    return { due: care.next_due_on, until: care.withdrawal_until, sides };
+  };
+  const same = (first, second) => {
+    const sorted = (value) => JSON.stringify(value, (_, part) => (part && typeof part === "object" ? Object.fromEntries(Object.entries(part).sort()) : part));
+    return sorted(first) === sorted(second);
+  };
+  const sidesOf = (was, now) => ({ wasDue: was.due, wasUntil: was.until, nowDue: now.due, nowUntil: now.until });
+  const latest = (...days) => days.filter(Boolean).sort().at(-1) ?? null;
+  const earliest = (...days) => days.filter(Boolean).sort()[0] ?? null;
+  for (const [number, [what, typed]] of Object.entries([
+    ["a later withdrawal", { withdrawal_until: "2027-01-20" }],
+    ["an earlier withdrawal", { withdrawal_until: "2026-12-22" }],
+    ["no withdrawal", { withdrawal_until: null }],
+    ["another next care, and a later withdrawal", { next_due_on: "2026-12-28", withdrawal_until: "2027-01-20" }],
+    ["no next care", { next_due_on: null }],
+  ])) {
+    const own = {
+      due: planned.due,
+      until: planned.until,
+      ...Object.fromEntries(Object.entries(typed).map(([name, day]) => [name === "next_due_on" ? "due" : "until", day])),
+    };
+    const holds = { due: earliest(own.due, planned.due), until: latest(own.until, planned.until) };
+    const first = await prepared(`U-own-${number}`);
+    await first.tick(typed);
+    const taken = await datesOf(first);
+    check(`${what}, typed before the tick was sent, is taken as typed and asks nothing`, same(taken, { ...own, sides: {} }), JSON.stringify(taken));
+    await apply(first.report());
+    const met = await datesOf(first);
+    check(
+      "someone else who gave the same care with the dates of the task is not passed over",
+      same(met, { ...holds, sides: sidesOf(planned, own) }),
+      JSON.stringify(met),
+    );
+
+    const second = await prepared(`U-own-second-${number}`);
+    await second.tick();
+    const late = second.report(typed);
+    const said = await apply(late);
+    const beside = await datesOf(second);
+    check("nor are those dates when they arrive second: the same ones hold", same(beside, { ...holds, sides: sidesOf(own, planned) }), JSON.stringify(beside));
+    check("the phone learns that its report was weighed", said.weighed === true && said.health_record_id === second.event, JSON.stringify(said.weighed));
+    const rows = JSON.stringify([await eventOf(second), await lineOf(second)]);
+    const again = await apply(late);
+    check("sent again, it adds nothing", again.weighed === true && JSON.stringify([await eventOf(second), await lineOf(second)]) === rows);
+  }
+  const replan = (one, until) => asOwner("update public.farm_tasks set health_withdrawal_until=$2 where id=$1", [one.task, until]);
+  const between = await prepared("U-own-replanned");
+  await replan(between, "2027-01-12");
+  await between.tick({ withdrawal_until: "2026-12-22" });
+  const asked = await datesOf(between);
+  check(
+    "when the plan changed as well, the question sets the dates of the person beside it",
+    same(asked, { due: planned.due, until: "2027-01-12", sides: { wasDue: planned.due, wasUntil: "2026-12-22", nowDue: planned.due, nowUntil: "2027-01-12" } }),
+    JSON.stringify(asked),
+  );
+  const agreed = await prepared("U-own-agreed");
+  await replan(agreed, "2027-01-12");
+  await agreed.tick({ withdrawal_until: "2027-01-12" });
+  const alike = await datesOf(agreed);
+  check("and there is none when both changed it to the same", same(alike, { due: planned.due, until: "2027-01-12", sides: {} }), JSON.stringify(alike));
+  // A tick that waited since an earlier version of the app does not say what the task planned.
+  const unsaid = await prepared("U-own-unsaid");
+  await apply({ ...unsaid.report({ withdrawal_until: "2026-12-22" }), observed_plan: undefined });
+  const doubtful = await datesOf(unsaid);
+  check(
+    "where nobody knows which plan the person saw, other dates are still asked about",
+    doubtful.until === planned.until && doubtful.sides.wasUntil === "2026-12-22" && doubtful.sides.nowUntil === planned.until,
+    JSON.stringify(doubtful),
   );
   await old.close();
 }

@@ -3,76 +3,17 @@
 // row becomes when the server gives its own.
 import type { DatabaseCalls, SqlValue } from "../db/local-database";
 
-import { attempted, acknowledge } from "./attempts.ts";
-import { answerIn, careColumns } from "./care-answers.ts";
+import { attempted, acknowledge, eventsOfChecks, unanswered, type Attempt } from "./attempts.ts";
+import { careColumns } from "./care-answers.ts";
+import { afterReading, afterReply, conflict, effectOf, has, type LocalChanges, type Reading, type Sent, type ServerRow } from "./merge.ts";
 import { serverTimeInMilliseconds } from "./server-time.ts";
-import type { SyncedTable } from "./tables.ts";
+import { syncedTables, type SyncedTable } from "./tables.ts";
 
-// What was given to an animal, its day, its two dates and any question about
-// them are one care: a correction of one part was made with the others in
-// view, and so was a removal. What a task plans is one care in the same way.
-const healthCare: readonly string[] = [...careColumns, "deleted_at"];
-const plannedCare: readonly string[] = ["health_kind", "health_title", "health_next_due_on", "health_withdrawal_until", "deleted_at"];
-
-// The columns that hold only together with these ones. Two people who each
-// changed some of them made two decisions: a person chooses between them, no
-// merge does. A note on an event says nothing of its care, but needs the event.
-export function decidedWith(table: string, fields: readonly string[]): readonly string[] {
-  if (table === "sheep_health_records") {
-    return fields.some((field) => healthCare.includes(field)) ? healthCare : fields.length > 0 ? ["deleted_at"] : [];
-  }
-  return table === "farm_tasks" && fields.some((field) => plannedCare.includes(field)) ? plannedCare : [];
-}
-
-// Rows that two people can remove by the same decision, each at a moment of their own.
-const removedAlike = ["sheep_weight_records", "sheep_health_records", "sheep_matings", "feed_items", "feed_movements", "farm_tasks"];
-export const bothRemoved = (table: string, mine: ServerRow, theirs: ServerRow) =>
-  removedAlike.includes(table) && mine.deleted_at !== null && theirs.deleted_at !== null;
-
-// Two people who stopped using the same feed, each on a day of their own, took
-// one decision: the day the server has stands. `before` is what this phone had
-// in view: a feed that was stopped already, and that only this phone stopped
-// anew, is another matter.
-export const stoppedAlike = (table: string, column: string, mine: SqlValue | undefined, theirs: SqlValue | undefined, before: SqlValue | undefined) =>
-  table === "feed_items" && column === "stopped_on" && mine != null && theirs != null && theirs !== before;
-
-// The same value, or the same moment written by the phone and by the server.
-export const sameValue = (column: string, first: SqlValue | undefined, second: SqlValue | undefined) =>
-  first === second || (column.endsWith("_at") && typeof first === "string" && typeof second === "string" && Date.parse(first) === Date.parse(second));
-
-// True when these own changes of a care are what the server's row says
-// already: someone else decided the same, and there is nothing left to ask.
-export const decidedAlike = (table: string, own: readonly string[], mine: ServerRow, theirs: ServerRow) =>
-  decidedWith(table, own).length > 0 &&
-  (mine.deleted_at === null) === (theirs.deleted_at === null) &&
-  own.every((column) => sameValue(column, mine[column], theirs[column]));
-
-// The outcome and both dates are one decision, never independent patches.
-export function coupledColumns(table: string, fields: string[]) {
-  if (table === "sheep_prices" && (fields.includes("sale_id") || fields.includes("sale_price"))) {
-    return [...new Set([...fields, "sale_price", "sale_id"])];
-  }
-  const together = decidedWith(table, fields);
-  if (together.length > 0) {
-    return [...new Set([...fields, ...together])];
-  }
-  const exit = ["status", "sale_date", "death_date", "sale_id"];
-  return table === "sheep" && fields.some((field) => exit.includes(field)) ? [...new Set([...fields, ...exit])] : fields;
-}
-
-// A row with the columns of the server.
-export type ServerRow = Record<string, SqlValue>;
-
-// The columns of a row that the phone has changed, each with the value the
-// server had before: what the phone's column local_changes holds, as JSON.
-export type LocalChanges = Record<string, SqlValue>;
+export { has, sameValue, type LocalChanges, type ServerRow } from "./merge.ts";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const isValue = (cell: unknown): cell is SqlValue => cell === null || typeof cell === "string" || typeof cell === "number";
-
-// True when the object itself has this entry: "toString" is in every object.
-export const has = (object: object, name: string) => Object.prototype.hasOwnProperty.call(object, name);
 
 // A row as the phone stores it, or null when the server's answer is not a row
 // of this table. The moment and the ids are checked letter by letter: they go
@@ -163,50 +104,104 @@ type PhoneRow = ServerRow & {
 };
 
 // When a checklist response was lost, the pull may be the first evidence
-// of a longer withdrawal or of a retired provisional dose. The checklist
-// itself must still wait for the RPC receipt. Compare only this exact event
-// to the sent values so a later, unsent note remains a local change.
+// of a longer withdrawal, of someone's correction or of a retired provisional
+// dose. The checklist itself must still wait for the RPC receipt. Compare only
+// this exact event to the sent values so a later, unsent note remains a local
+// change.
 async function careInFlight(tx: DatabaseCalls, row: ServerRow) {
-  const link = await tx.first<{ item_id: string }>("select item_id from task_checks where health_id=? and farm_id=?", [row.id, row.farm_id]);
-  if (!link) return null;
-  const check = (await attempted(tx, "farm_task_animals", [link.item_id]))?.check;
-  const event = check?.event;
-  if (!event || event.id !== row.id || event.farm_id !== row.farm_id || event.sheep_id !== row.sheep_id) return null;
-  return event;
+  // Asked of the request itself: the tick may have been taken back since.
+  const asked = await tx.first<{ sent: string }>(
+    "select sent from sync_attempts where table_name = 'farm_task_animals' and farm_id = ? and json_extract(sent, '$.check.event.id') = ?",
+    [row.farm_id, row.id],
+  );
+  const event = asked ? (JSON.parse(asked.sent) as Attempt).check?.event : null;
+  return event && event.farm_id === row.farm_id && event.sheep_id === row.sheep_id ? event : null;
+}
+
+// An undo that waits on the line of a checklist takes the event of that line
+// with it. When the line has nothing left to send and the farm still has the
+// event, someone gave or kept that care since: it is on the animal again, as
+// the farm has it. What else the person wrote on it waits for them to look at.
+export async function takeBackRemoval(tx: DatabaseCalls, id: string): Promise<void> {
+  const event = await tx.first<{ updated_at: string | null; deleted_at: string | null; local_changes: string | null }>(
+    "select updated_at, deleted_at, local_changes from sheep_health_records where id = ?",
+    [id],
+  );
+  const own = readChanges(event?.local_changes ?? null, syncedTables.sheep_health_records);
+  if (!event || event.updated_at === null || event.deleted_at === null || !has(own, "deleted_at")) {
+    return;
+  }
+  const { deleted_at: before, ...others } = own;
+  const waits = Object.keys(others).length > 0;
+  await tx.run(
+    `update sheep_health_records set deleted_at = ?, local_state = ?, local_error = ?, local_changes = ?, local_revision = local_revision + 1
+     where id = ?`,
+    [before, waits ? "refused" : "synced", waits ? JSON.stringify(conflict) : null, waits ? JSON.stringify(others) : null, id],
+  );
+  tx.changed(["sheep_health_records"]);
+}
+
+// The person corrected an event, or answered a question about it, and took the
+// tick that gave it back before the answer to that was here. The farm's row
+// shows that the change arrived, and nothing else since: the undo is of that
+// care, not of the one the farm had before it.
+async function undoneAsSent(tx: DatabaseCalls, flight: Attempt, event: ServerRow): Promise<void> {
+  const arrived = unanswered(flight)
+    .map(effectOf)
+    .some((asked) => has(asked, "withdrawal_until") && careColumns.every((column) => !has(asked, column) || asked[column] === event[column]));
+  if (!arrived) {
+    return;
+  }
+  await tx.run(
+    `update task_checks set observed_plan = json_set(observed_plan, '$.removed.kind', ?, '$.removed.title', ?, '$.removed.day', ?,
+       '$.removed.due', ?, '$.removed.until', ?, '$.removed.review', json_extract(?, '$.id'))
+     where removed_id = ? and json_type(observed_plan, '$.removed') = 'object'`,
+    [...careColumns.map((column) => event[column]), event.id],
+  );
+}
+
+// What the phone knows beside the two sides of a row that was read (see Reading).
+async function circumstances(
+  tx: DatabaseCalls,
+  tableName: string,
+  row: PhoneRow,
+  serverRow: ServerRow,
+  source: Reading["source"],
+): Promise<Pick<Reading, "given" | "ticked" | "hasAnimals" | "saleMoved" | "saleEnded">> {
+  const known = { given: null, ticked: false, hasAnimals: false, saleMoved: false, saleEnded: false };
+  if (tableName === "sheep_health_records" && source === "pull") {
+    const ticked = await tx.first(`select 1 from ${eventsOfChecks} e where e.event_id = ?`, [row.id]);
+    return { ...known, given: await careInFlight(tx, serverRow), ticked: !!ticked };
+  }
+  if (tableName === "farm_tasks") {
+    const animal = await tx.first("select 1 from farm_task_animals where task_id = ? and farm_id = ? and deleted_at is null", [row.id, row.farm_id]);
+    return { ...known, hasAnimals: !!animal };
+  }
+  if (tableName === "sheep_prices") {
+    const underReview = row.local_state === "refused" && row.local_error !== null && JSON.parse(row.local_error).code === "saleChanged";
+    const moved = await tx.first("select 1 from sheep where id = ? and farm_id = ? and sale_id is not ?", [row.sheep_id, row.farm_id, row.sale_id]);
+    const ended = await tx.first(
+      `select 1 from sheep where id = ? and farm_id = ? and sale_id is not ? and local_state = 'pending' and json_extract(local_changes, '$.sale_id') = ?`,
+      [row.sheep_id, row.farm_id, serverRow.sale_id, serverRow.sale_id],
+    );
+    return { ...known, saleMoved: underReview || !!moved, saleEnded: !!ended };
+  }
+  return known;
 }
 
 // Gives the phone's row what the server says, and keeps what the phone has
-// changed and the server has not taken yet. True when the phone's row changed.
+// changed and the server has not taken yet (merge.ts has the rules). True when
+// the phone's row changed.
 //
-// Without `sent`, the row comes from a reading of the server. The columns the
-// phone has changed keep the phone's value, and remember the server's new one
-// as what was there before. A change the server already has (made on another
-// phone too, or sent in a request whose answer was lost) is no longer one.
-//
-// With `sent`, the row is the server's answer to what this phone sent: the
-// values, and the revision the phone's row had then. If the row has not
-// changed since, the server has everything. If it has, each of those columns
-// that no longer says what the server says is a change again, to send next
-// time: the last thing the user did is what counts, also when it was to put a
-// value back.
-//
-// A care is the exception (see decidedWith): when the server's row brings
-// another care than the one the person had in view, what the phone says of it
-// is kept whole and refused, whichever way the server's row came. Someone sees
-// both before either takes the other's place. "conflict" is the row the server
-// had when it was found to disagree with a request that this phone sent.
-//
-// A row this phone made (see isMadeHere) has no list of changes: the server
-// had nothing. When the server's row meets it, as the answer to its sending
-// or in a reading (the row got there in a request whose answer was lost),
-// whatever the phone may change and says otherwise is a change from then on.
+// With `sent`, the row is the server's answer to what this phone sent. Without
+// it the row was read, and `source` says on what occasion.
 export async function takeServerRow(
   transaction: DatabaseCalls,
   tableName: string,
   table: SyncedTable,
   serverRow: ServerRow,
-  sent?: { values: Record<string, SqlValue>; revision: number },
-  source: "pull" | "collision" | "reply" | "conflict" | "saleChanged" = "pull",
+  sent?: Sent,
+  source: Reading["source"] = "pull",
 ): Promise<boolean> {
   const key = keyOf(table, serverRow);
   const phoneRow = await transaction.first<PhoneRow>(
@@ -230,185 +225,66 @@ export async function takeServerRow(
     return false;
   }
 
-  const first = isMadeHere(table, phoneRow);
-  const before = readChanges(phoneRow.local_changes, table);
   const flight = await attempted(transaction, tableName, key);
-  // An answer about a care waits whole. A reading in the meantime leaves what
-  // the person confirmed together: the care, its day and its two dates. Only
-  // the server's ruling on that very answer takes their place, all at once.
-  const answering = tableName === "sheep_health_records" && answerIn(phoneRow.plan_review) !== null;
-  const ruled = answering && !!sent && sent.values.plan_review === phoneRow.plan_review;
+  const waiting = phoneRow.local_state === "pending";
   // A reading is not the receipt for an atomic checklist request: the
   // receipt carries the canonical health id and any retired dose as well.
   // Retry the same RPC until that receipt arrives or the server refuses it.
   if (
-    source === "pull" &&
     !sent &&
+    source === "pull" &&
     flight &&
+    waiting &&
     tableName === "farm_task_animals" &&
-    phoneRow.local_state === "pending" &&
     (await transaction.first("select 1 from task_checks where item_id=?", key))
-  )
+  ) {
     return false;
+  }
+  // Every request without an answer was for an older version of the row: from
+  // here on none of them can change it any more.
   await acknowledge(transaction, tableName, key);
-  const stillChanged: LocalChanges = {};
-  const provisional =
-    !sent && source === "pull" && tableName === "sheep_health_records" && (serverRow.plan_review || serverRow.deleted_at)
-      ? await careInFlight(transaction, serverRow)
-      : null;
-  // A pull can succeed immediately after an ambiguous write failure. Do not
-  // silently rebase a removal onto a new membership or an old edit onto a
-  // confirmed correction made on a different device.
-  const uncertain = source === "pull" && !first && !sent && flight && flight.version !== serverRow.updated_at;
-  const newMembership = uncertain && tableName === "farm_members" && has(flight.values, "deleted_at") && !serverRow.deleted_at;
-  // A change can arrive after its table was pushed but before the pull.
-  // Do not silently refresh the timestamp under a competing proposal: the
-  // next push would then match, although the user never saw this decision.
-  const beforeFirstSend = source === "pull" && !flight && !sent && !first && phoneRow.local_state === "pending";
-  // The same goes for one typed while a request was being refused. The event
-  // of a tick waits for the server's ruling on the tick, and a task's day of
-  // completion follows its animals (see push.ts).
-  const ticked =
-    tableName === "sheep_health_records" &&
-    source === "pull" &&
-    !!(await transaction.first("select 1 from task_checks where health_id=? or removed_id=?", [...key, ...key]));
-  const protectProposal = (beforeFirstSend || source === "conflict") && !ticked && !["farms", "farm_members", "farm_task_animals"].includes(tableName);
-  // What this phone says of a care, beside what the server's row was when the
-  // person said it: the row they had in view, or the one this phone sent.
-  const known = sent?.values ?? (first ? flight?.values : undefined);
-  const own = answering
-    ? []
-    : !first
-      ? Object.keys(before)
-      : known
-        ? table.changeable.filter((column) => has(known, column) && phoneRow[column] !== known[column])
-        : [];
-  const decision = decidedWith(tableName, own);
-  const alike = decidedAlike(tableName, own, phoneRow, serverRow) || bothRemoved(tableName, phoneRow, serverRow);
-  const inView = (column: string): SqlValue => {
-    if (known && has(known, column)) return known[column];
-    return first ? null : has(before, column) ? before[column] : phoneRow[column];
+  if (flight && tableName === "sheep_health_records") await undoneAsSent(transaction, flight, serverRow);
+
+  const meeting = {
+    tableName,
+    changeable: table.changeable,
+    mine: phoneRow,
+    theirs: serverRow,
+    before: readChanges(phoneRow.local_changes, table),
+    madeHere: isMadeHere(table, phoneRow),
+    revision: phoneRow.local_revision,
   };
-  const moved = decision.some((column) => !sameValue(column, serverRow[column], inView(column)));
-  // After a request without an answer, the server's row may also be what was sent then.
-  const arrived =
-    !first && !!flight && decision.every((column) => sameValue(column, serverRow[column], has(flight.values, column) ? flight.values[column] : inView(column)));
-  const competing =
-    moved &&
-    !arrived &&
-    (protectProposal || !!uncertain || !!known) &&
-    decision.some((column) => column !== "plan_review" && !sameValue(column, serverRow[column], phoneRow[column]));
-  let overwritten = !!(beforeFirstSend && tableName === "farm_members" && has(before, "deleted_at") && !serverRow.deleted_at);
-  if (!alike && (!sent || phoneRow.local_revision !== sent.revision || answering)) {
-    if (competing) overwritten = true;
-    const columns = first ? table.changeable : new Set(coupledColumns(tableName, [...Object.keys(before), ...Object.keys(sent?.values ?? {})]));
-    for (const column of columns) {
-      if (phoneRow[column] === serverRow[column]) continue;
-      if (answering && careColumns.includes(column)) {
-        if (!ruled) stillChanged[column] = serverRow[column];
-        continue;
-      }
-      if (!first && stoppedAlike(tableName, column, phoneRow[column], serverRow[column], before[column])) continue;
-      // The question is the server's to ask: the phone always shows the one that stands.
-      if (column === "plan_review") continue;
-      if (competing && decision.includes(column)) {
-        stillChanged[column] = serverRow[column];
-        continue;
-      }
-      // The checklist transaction can lengthen the withdrawal period and
-      // add a review. A newer local revision (e.g. a note typed during the
-      // request) does not mean the user changed every field of this event.
-      const recorded = sent?.values ?? provisional;
-      if (recorded && tableName === "sheep_health_records" && has(recorded, column) && phoneRow[column] === recorded[column]) continue;
-      if (newMembership && column === "deleted_at" && phoneRow[column] === flight.values[column]) continue;
-      const follows = tableName === "farm_tasks" && column === "completed_at";
-      if (protectProposal && !follows && (!has(before, column) || before[column] !== serverRow[column])) overwritten = true;
-      if (
-        uncertain &&
-        has(flight.values, column) &&
-        serverRow[column] !== flight.values[column] &&
-        (flight.revision === phoneRow.local_revision || serverRow[column] !== before[column])
-      ) {
-        overwritten = true;
-      }
-      // The companion row has a shared key, not a random id of its own.
-      // Null defaults are not instructions to erase the other phone's price.
-      if (first && tableName === "sheep_prices" && phoneRow[column] === null && !has(before, column)) continue;
-      // For a newly created record, only edits since the outstanding add
-      // are local changes. Never replay all original values over newer ones.
-      if (
-        first &&
-        source !== "collision" &&
-        flight &&
-        tableName !== "sheep_prices" &&
-        tableName !== "feed_purchase_costs" &&
-        phoneRow[column] === flight.values[column]
-      )
-        continue;
-      stillChanged[column] = serverRow[column];
-    }
-  }
-  // Keep a refused sale proposal and its identity together even when the
-  // other sale happens to have the same price. The farm's accepted values
-  // remain in local_changes for the profile and the owner's discard action.
-  const saleProposal =
-    tableName === "sheep_prices" &&
-    !sent &&
-    (has(before, "sale_price") || has(before, "sale_id") || (first && (phoneRow.sale_price !== null || phoneRow.sale_id !== null)));
-  const replaced =
-    saleProposal &&
-    (source === "saleChanged" ||
-      (phoneRow.local_state === "refused" && phoneRow.local_error && JSON.parse(phoneRow.local_error).code === "saleChanged") ||
-      (phoneRow.sale_id !== serverRow.sale_id && serverRow.sale_id !== null && !serverRow.deleted_at && serverRow.sale_id !== before.sale_id) ||
-      !!(await transaction.first("select 1 from sheep where id=? and farm_id=? and sale_id is not ?", [
-        phoneRow.sheep_id,
-        phoneRow.farm_id,
-        phoneRow.sale_id,
-      ])));
-  if (replaced) {
-    stillChanged.sale_id = serverRow.sale_id;
-    stillChanged.sale_price = serverRow.sale_price;
-    stillChanged.deleted_at = serverRow.deleted_at;
-  }
-  const waits = Object.keys(stillChanged).length > 0;
+  const { changes, values, refusal } = sent
+    ? afterReply(meeting, sent)
+    : afterReading({ ...meeting, source, flight, waiting, ...(await circumstances(transaction, tableName, phoneRow, serverRow, source)) });
+  const waits = Object.keys(changes).length > 0;
   // A change the server has refused stays refused until the user does something about it.
-  const amountConflict =
-    first &&
-    Object.keys(stillChanged).some(
-      (column) =>
-        (tableName === "feed_purchase_costs" || tableName === "sheep_prices") &&
-        column !== "deleted_at" &&
-        column !== "sale_id" &&
-        // A companion inserted elsewhere can still have an unspecified
-        // amount. But after a lost reply a later clear is indistinguishable
-        // from an untouched null on an edited row. Require an owner decision.
-        (serverRow[column] !== null || (source !== "collision" && flight && serverRow.created_at !== serverRow.updated_at)) &&
-        serverRow[column] !== flight?.values[column],
-    );
-  const refused = waits && (overwritten || (!sent && (phoneRow.local_state === "refused" || amountConflict || replaced)));
+  const refused = waits && (refusal !== null || (!sent && phoneRow.local_state === "refused"));
   const others = table.columns.filter((column) => !table.key.includes(column));
 
   await transaction.run(
     `update ${tableName} set ${others.map((column) => `${column} = ?`).join(", ")}, local_state = ?, local_error = ?, local_changes = ?
      where ${whereKey(table)}`,
     [
-      ...others.map((column) => (has(stillChanged, column) ? phoneRow[column] : serverRow[column])),
+      ...others.map((column) => (has(values, column) ? values[column] : has(changes, column) ? phoneRow[column] : serverRow[column])),
       !waits ? "synced" : refused ? "refused" : "pending",
-      !refused
-        ? null
-        : replaced
-          ? JSON.stringify({ code: "saleChanged", message: "Sale changed." })
-          : amountConflict || overwritten
-            ? JSON.stringify({ code: "conflict", message: "Another device changed this value." })
-            : phoneRow.local_error,
-      waits ? JSON.stringify(stillChanged) : null,
+      !refused ? null : refusal ? JSON.stringify(refusal) : phoneRow.local_error,
+      waits ? JSON.stringify(changes) : null,
       ...key,
     ],
   );
+  // The line of an animal that says what the farm says has no decision left to
+  // send: what an old one was about must not stand for the next.
+  if (tableName === "farm_task_animals" && !waits) {
+    const link = await transaction.first<{ removed_id: string | null }>("select removed_id from task_checks where item_id = ?", key);
+    await transaction.run("delete from task_checks where item_id = ?", key);
+    if (link?.removed_id) await takeBackRemoval(transaction, link.removed_id);
+  }
   // Only retire a queued file after our deletion was accepted, never on a
   // refusal or while the outcome is uncertain. The picture of an animal that
   // someone else deleted is settled when the pictures are sent (sheep-photos.ts).
-  if (tableName === "sheep" && serverRow.deleted_at && phoneRow.deleted_at && (sent?.values.deleted_at || flight?.values.deleted_at)) {
+  const removalSent = !!sent?.values.deleted_at || (flight !== null && unanswered(flight).some((request) => request.deleted_at));
+  if (tableName === "sheep" && serverRow.deleted_at && phoneRow.deleted_at && removalSent) {
     const path = `${serverRow.farm_id}/${serverRow.id}.jpg`;
     if (await transaction.run("delete from pending_photo_uploads where photo_path=? and farm_id=?", [path, serverRow.farm_id])) {
       transaction.changed(["pending_photo_uploads"]);

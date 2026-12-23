@@ -8,6 +8,7 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 import { ageOn, dayFromParts, partsOfDay, type Age } from "../../lib/calendar-date.ts";
 import { belongsTo, ownsFarm } from "../../lib/db/account.ts";
 import { addRow, changeRow, changeRowIn, dropChangesIn, ownAnswers } from "../../lib/sync/local-changes.ts";
+import { saleFirst } from "../../lib/sync/merge.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 
@@ -815,26 +816,37 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
 // none of them for an animal it does not have.
 const rowsOfAnAnimal = ["sheep_weight_records", "sheep_prices", "sheep_health_records", "farm_task_animals"] as const;
 
-// Only the rows refused for a missing prerequisite get another try. A
-// duplicate tag or a competing amount is a separate decision for the farmer.
+// What is said of a row that names an animal the farm has otherwise than this
+// phone: gone from the flock, of the other sex, or without its sale.
+const animalIsOtherwise = [
+  "not in the flock",
+  "sire must be a male animal of the same farm",
+  "dam must be a female animal of the same farm",
+  "the ewe of a mating must be a female animal of the same farm",
+  "the ram of a mating must be a male animal of the same farm",
+  saleFirst.message,
+].map((message) => `'${message.replaceAll("'", "''")}'`);
+
+// The rows refused because of the animal they name: the farm did not have it
+// (23503), or had it otherwise.
+const refusedForItsAnimal = `local_state='refused' and json_valid(local_error) and
+  (json_extract(local_error,'$.code')='23503' or json_extract(local_error,'$.message') in (${animalIsOtherwise.join(",")}))`;
+
+// Once the animal is entered as it should be, these rows get another try, after
+// it. A duplicate tag or a competing amount is a separate decision for the farmer.
 async function retryFamily(tx: DatabaseCalls, rootId: string) {
   const queue = new Set([rootId]);
   for (const sheepId of queue) {
     const retry = async (table: string, filter: string, values: string[]) => {
       const count = await tx.run(
-        `update ${table} set local_state='pending',local_error=null,local_revision=local_revision+1
-        where (${filter}) and local_state='refused' and json_valid(local_error) and json_extract(local_error,'$.code')='23503'`,
+        `update ${table} set local_state='pending',local_error=null,local_revision=local_revision+1 where (${filter}) and ${refusedForItsAnimal}`,
         values,
       );
       if (count) tx.changed([table]);
     };
     for (const table of rowsOfAnAnimal) await retry(table, "sheep_id=?", [sheepId]);
     await retry("sheep_matings", "ewe_id=? or ram_id=?", [sheepId, sheepId]);
-    const children = await tx.all<{ id: string }>(
-      `select id from sheep where (sire_id=? or dam_id=?) and local_state='refused'
-      and json_valid(local_error) and json_extract(local_error,'$.code')='23503'`,
-      [sheepId, sheepId],
-    );
+    const children = await tx.all<{ id: string }>(`select id from sheep where (sire_id=? or dam_id=?) and ${refusedForItsAnimal}`, [sheepId, sheepId]);
     for (const child of children) {
       await retry("sheep", "id=?", [child.id]);
       queue.add(child.id);
@@ -1079,6 +1091,7 @@ export async function putBackInFlock(
     if (clearSalePrice) {
       await writePrices(transaction, farmId, sheepId, { sale_price: null, sale_id: null }, at);
     }
+    await retryFamily(transaction, sheepId);
     return { ok: true };
   });
 }

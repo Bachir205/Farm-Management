@@ -236,7 +236,8 @@ function HealthEvent({ record, records, today, onOpen }: { record: HealthRecord;
   );
 }
 
-// One version of a care, whole: what was given, its day and its two dates.
+// One version of a care, whole: what was given, its day and its two dates. Its
+// notes are there as well when they are what differs.
 function CareVersion({ from, care }: { from: string; care: AcceptedCare }) {
   const { t, i18n } = useTranslation("sheep");
   const careWords = useCareWords();
@@ -252,6 +253,7 @@ function CareVersion({ from, care }: { from: string; care: AcceptedCare }) {
         {from}
       </AppText>
       <AppText>{parts.join(" · ")}</AppText>
+      {care.notes === undefined ? null : <AppText>{t("health.refused.notes", { notes: care.notes ?? t("health.notSet") })}</AppText>}
     </View>
   );
 }
@@ -277,8 +279,12 @@ function RefusedHealthCard({
     : accepted === "removed"
       ? "health.refused.removedByFarm"
       : refused.removal
-        ? "health.refused.removal"
+        ? refused.reported
+          ? "health.refused.reported"
+          : "health.refused.removal"
         : "health.refused.notSaved";
+  // The notes of this phone are shown beside other ones of the farm, and when they would go with an event that was removed.
+  const notes = accepted === "removed" ? (record.notes ?? undefined) : accepted?.notes === undefined ? undefined : record.notes;
   const giveUp = refused.isNew ? "refused.remove" : accepted === "removed" ? "health.refused.removeHere" : accepted ? "health.refused.useFarm" : "refused.undo";
 
   return (
@@ -295,7 +301,7 @@ function RefusedHealthCard({
       </View>
       {accepted ? (
         <View className="gap-2">
-          {refused.removal ? null : <CareVersion from={t("health.refused.thisPhone")} care={record} />}
+          {refused.removal ? null : <CareVersion from={t("health.refused.thisPhone")} care={{ ...record, notes }} />}
           {accepted === "removed" ? null : <CareVersion from={t("health.refused.farm")} care={accepted} />}
           {refused.removal ? null : (
             <AppText variant="description" color="muted">

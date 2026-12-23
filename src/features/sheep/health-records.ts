@@ -9,11 +9,11 @@ import type { LocalDatabase } from "@/lib/db/local-database";
 
 import { dayFromParts, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
-import { answerIn, answerText } from "../../lib/sync/care-answers.ts";
-import { addRow, changeRowIn, dropChanges, tryAgainIn } from "../../lib/sync/local-changes.ts";
-import { has, isMadeHere, readChanges } from "../../lib/sync/rows.ts";
+import { answerIn, answerText, careColumns, saysUndone, undoneText } from "../../lib/sync/care-answers.ts";
+import { addRow, changeRowIn, dropChangesIn, tryAgainIn } from "../../lib/sync/local-changes.ts";
+import { has, isMadeHere, readChanges, type LocalChanges } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
-import { releaseCare } from "../../lib/sync/task-checks.ts";
+import { dropCheckIn, releaseCare, undoTick, type ChecklistRow } from "../../lib/sync/task-checks.ts";
 
 // The tables the health of an animal depends on: read them again when one changes.
 export const healthTables = ["sheep", "sheep_health_records", "farm_tasks", "farm_task_animals"] as const;
@@ -33,6 +33,8 @@ export type RefusedHealth = {
   isNew: boolean;
   // The event is removed on this phone, and the server keeps it.
   removal: boolean;
+  // It keeps it because someone else reported or corrected the same care since.
+  reported?: true;
   otherDose?: boolean;
 };
 
@@ -83,7 +85,10 @@ export type HealthRecord = {
   accepted?: AcceptedCare | "removed";
 };
 
-export type AcceptedCare = Pick<HealthRecord, "kind" | "title" | "day" | "nextDueOn" | "withdrawalUntil" | "review">;
+export type AcceptedCare = Pick<HealthRecord, "kind" | "title" | "day" | "nextDueOn" | "withdrawalUntil" | "review"> & {
+  // Only where this phone changed them: otherwise both versions have the same.
+  notes?: string | null;
+};
 
 export type HealthRow = {
   checklist_id?: string | null;
@@ -101,7 +106,11 @@ export type HealthRow = {
   local_state: string;
   local_changes: string | null;
   other_dose: number;
+  reported: number;
 };
+
+const refusedAs = (name: string, code: string) =>
+  `case when json_valid(${name}.local_error) then json_extract(${name}.local_error,'$.code')='${code}' else 0 end`;
 
 // What a reading asks of the events, under the name it gives their table.
 export const healthColumnsOf = (name: string) =>
@@ -110,16 +119,17 @@ export const healthColumnsOf = (name: string) =>
     ...["updated_at", "deleted_at", "local_state", "local_changes"],
   ]
     .map((column) => `${name}.${column}`)
-    .join(", ") + `, case when json_valid(${name}.local_error) then json_extract(${name}.local_error,'$.code')='otherDose' else 0 end as other_dose`;
+    .join(", ") + `, ${refusedAs(name, "otherDose")} as other_dose, ${refusedAs(name, "careReported")} as reported`;
 const healthColumns = healthColumnsOf("sheep_health_records");
 // The events that say something of an animal: those it has, and those the
 // farm keeps although this phone removed them (see standingCare).
 export const countingRows = (name: string) => `(${name}.deleted_at is null or (${name}.local_state = 'refused' and ${name}.updated_at is not null))`;
 
 // The question the server asks about an event, with the id it gave it. None
-// while this phone's answer waits for the server: the person has answered.
+// while this phone's answer waits for the server, or its removal: the person
+// has decided.
 function questionIn(text: string | null): { id: string | null; review: PlanReview } | null {
-  if (!text || answerIn(text)) {
+  if (!text || answerIn(text) || saysUndone(text)) {
     return null;
   }
   const stored = JSON.parse(text) as Record<string, unknown>;
@@ -206,6 +216,7 @@ function acceptedOf(row: HealthRow): AcceptedCare | "removed" | undefined {
     day: said("recorded_on"),
     nextDueOn: said("next_due_on"),
     withdrawalUntil: said("withdrawal_until"),
+    ...(has(before, "notes") ? { notes: said("notes") } : {}),
     ...(review ? { review } : {}),
   };
 }
@@ -226,7 +237,12 @@ export const recordOf = (row: HealthRow): HealthRecord => {
     notes: row.notes,
     refused:
       row.local_state === "refused"
-        ? { isNew: isMadeHere(syncedTables.sheep_health_records, row), removal: row.deleted_at !== null, ...(row.other_dose ? { otherDose: true } : {}) }
+        ? {
+            isNew: isMadeHere(syncedTables.sheep_health_records, row),
+            removal: row.deleted_at !== null,
+            ...(row.reported ? { reported: true } : {}),
+            ...(row.other_dose ? { otherDose: true } : {}),
+          }
         : null,
     ...(accepted ? { accepted } : {}),
   };
@@ -592,9 +608,7 @@ export async function correctHealth(database: LocalDatabase, farmId: string, rec
     const care = { kind: values.kind, title: values.title, day: values.recorded_on, due: values.next_due_on, until: values.withdrawal_until };
     const answered = asked ? { ...values, plan_review: answerText(asked, care) } : values;
     // The event of a tick the server would not take goes by itself from here on.
-    if (found.updated_at === null) {
-      await releaseCare(transaction, farmId, { health: recordId });
-    }
+    await releaseCare(transaction, farmId, { health: recordId });
     if (!(await changeRowIn(transaction, "sheep_health_records", { id: recordId }, answered))) {
       return { ok: false, error: "notHere" };
     }
@@ -616,16 +630,60 @@ export async function removeHealth(
   at: string = new Date().toISOString(),
 ): Promise<HealthResult> {
   return database.inOneTransaction(async (tx): Promise<HealthResult> => {
-    const row = await tx.first<{ checklist_id: string | null }>(
-      `select (${activeChecklist}) as checklist_id from sheep_health_records where id=? and farm_id=? and deleted_at is null`,
+    const row = await tx.first<Pick<HealthRow, "checklist_id" | "updated_at" | "plan_review" | "local_changes">>(
+      `select (${activeChecklist}) as checklist_id, updated_at, plan_review, local_changes from sheep_health_records
+       where id=? and farm_id=? and deleted_at is null`,
       [recordId, farmId],
     );
     if (!row) return { ok: false, error: "notHere" };
     if (row.checklist_id) return { ok: false, error: "checklist" };
-    return (await changeRowIn(tx, "sheep_health_records", { id: recordId }, { deleted_at: at })) ? { ok: true } : { ok: false, error: "notHere" };
+    // Its checklist is gone, or it never had one. A line that is left still
+    // ties the event to the tick that wrote it.
+    const line = await tx.first<ChecklistRow & { local_state: string; ticking: number }>(
+      `select a.id, a.health_record_id, a.updated_at, a.local_state,
+         exists (select 1 from task_checks c where c.item_id = a.id and c.health_id = a.health_record_id) as ticking
+       from farm_task_animals a where a.farm_id = ? and a.health_record_id = ? and a.done_at is not null`,
+      [farmId, recordId],
+    );
+    if (line?.ticking && line.local_state !== "refused") {
+      // The tick itself still waits for the server: both go back as one decision.
+      await undoTick(tx, farmId, line, at);
+      return { ok: true };
+    }
+    if (line?.ticking) {
+      // The server refused that tick. An event it never had, or has as removed, leaves the phone here.
+      await dropCheckIn(tx, line.id);
+      if (!(await tx.first("select 1 from sheep_health_records where id = ? and deleted_at is null", [recordId]))) {
+        return { ok: true };
+      }
+    }
+    const removal = line && !line.ticking && row.updated_at !== null ? removalOf(row, line) : {};
+    await changeRowIn(tx, "sheep_health_records", { id: recordId }, { ...removal, deleted_at: at });
+    return { ok: true };
   });
 }
 
+// What goes with the removal of an event that a checklist gave: the version of
+// its line that the person had in view (see care-answers.ts). It takes the
+// place of an answer that still waits, whose care goes back to the farm's: the
+// person has decided on the event as a whole since. When that answer arrived
+// without a word, the sync finds it on the farm and removes the event with it.
+function removalOf(row: Pick<HealthRow, "plan_review" | "local_changes">, line: ChecklistRow): LocalChanges {
+  const before = answerIn(row.plan_review) ? readChanges(row.local_changes, syncedTables.sheep_health_records) : {};
+  const care = Object.fromEntries(careColumns.filter((column) => has(before, column)).map((column) => [column, before[column]]));
+  return { ...care, plan_review: undoneText(line.updated_at) };
+}
+
 // Gives up what the server has not accepted about an event: it is again as
-// the server has it, and one the server never had leaves the phone.
-export const undoHealthChange = (database: LocalDatabase, recordId: string) => dropChanges(database, "sheep_health_records", { id: recordId });
+// the server has it, and one the server never had leaves the phone. When it is
+// the event of a tick or of an undo that was refused, that goes with it: the
+// two are one thing the person did.
+export const undoHealthChange = (database: LocalDatabase, recordId: string): Promise<boolean> =>
+  database.inOneTransaction(async (tx) => {
+    const refused = await tx.first<{ item_id: string }>(
+      `select c.item_id from task_checks c join farm_task_animals a on a.id = c.item_id and a.farm_id = c.farm_id
+       where (c.health_id = ? or c.removed_id = ?) and a.local_state = 'refused'`,
+      [recordId, recordId],
+    );
+    return refused ? dropCheckIn(tx, refused.item_id) : dropChangesIn(tx, "sheep_health_records", { id: recordId });
+  });

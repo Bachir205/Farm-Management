@@ -261,7 +261,7 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
               <Banner
                 tone={withdrawalDiffers(review) ? "danger" : "warn"}
                 icon="alert"
-                // What was reported beside the task, two reports, two answers or two plans: the words say which.
+                // What was reported beside the task, two reports, two answers or two pairs of dates: the words say which.
                 title={t(sidesWords[question ?? "dates"])}
                 text={[
                   ...(review.wasKind !== undefined

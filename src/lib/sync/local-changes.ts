@@ -8,7 +8,7 @@
 import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-database";
 
 import { belongsTo, emptyEveryTable } from "../db/account.ts";
-import { attempted, acknowledge } from "./attempts.ts";
+import { attempted, acknowledge, eventsOfChecks, unanswered } from "./attempts.ts";
 import { has, isMadeHere, keyOf, readChanges, whereKey, type ServerRow } from "./rows.ts";
 import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
@@ -126,11 +126,14 @@ export async function changeRowIn(
   }
   const changes = readChanges(row.local_changes, table);
   const outstanding = await attempted(transaction, tableName, keyOf(table, key));
+  const asked = outstanding ? unanswered(outstanding) : [];
   for (const column of different) {
     if (!has(changes, column)) {
       // The first change of this column: what it holds is what the server has.
       changes[column] = row[column];
-    } else if (changes[column] === values[column] && !has(outstanding?.values ?? {}, column)) {
+    } else if (changes[column] === values[column] && !asked.some((request) => has(request, column))) {
+      // Back to what the server has. Not when this phone sent another value
+      // that may have arrived: then putting it back is a change too.
       delete changes[column];
     }
   }
@@ -242,9 +245,9 @@ export type Waiting = {
 // is itself in the count, in the same state: otherwise it is work of its own
 // (a note on care the farm has) and the count must not fall to zero over it.
 const countedWithItsTick = `exists (
-  select 1 from task_checks c join farm_task_animals a on a.id = c.item_id and a.farm_id = c.farm_id
-  where (c.health_id = sheep_health_records.id or c.removed_id = sheep_health_records.id)
-    and c.farm_id = sheep_health_records.farm_id and a.local_state = sheep_health_records.local_state)`;
+  select 1 from ${eventsOfChecks} e join farm_task_animals a on a.id = e.item_id
+  where e.event_id = sheep_health_records.id
+    and a.farm_id = sheep_health_records.farm_id and a.local_state = sheep_health_records.local_state)`;
 
 // How many changes of this account are only on this phone: a row each, except
 // a tick and its event, which are one.

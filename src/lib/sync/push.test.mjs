@@ -342,6 +342,29 @@ describe("a change the server refuses", () => {
     }
     assert.deepEqual(answerOfFailure(502, null), { ok: false, error: "unknown" });
   });
+
+  test("a request that the database gave up is known to have changed nothing", () => {
+    const answered = (status, code) => answerOfFailure(status, { code, message: "why" });
+    for (const [status, code, what] of [
+      [500, "40P01", "two requests stood in each other's way"],
+      [500, "40001", "something else was written in between"],
+      [500, "55P03", "another request held the row for too long"],
+      [500, "57014", "it took too long"],
+      [503, "53300", "the database takes no more connections"],
+      [504, "PGRST003", "no connection to the database came free"],
+    ]) {
+      assert.deepEqual(answered(status, code), { ok: false, error: "unknown", nothingDone: true }, what);
+    }
+    for (const [status, code, what] of [
+      [500, "40003", "the database does not know itself whether it was written"],
+      [503, "08006", "the connection to the database broke off"],
+      [503, "PGRST001", "the same, in the words of the API"],
+      [500, "XX000", "the server failed"],
+      [504, undefined, "something on the way had no patience"],
+    ]) {
+      assert.deepEqual(answered(status, code), { ok: false, error: "unknown" }, what);
+    }
+  });
 });
 
 describe("a connection that drops", () => {
