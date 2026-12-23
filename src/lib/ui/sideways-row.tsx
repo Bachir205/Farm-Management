@@ -43,7 +43,8 @@ type SidewaysRowProps = {
 // choices are hidden past the right edge, an arrow stands there and a press on
 // it shows them: the edge may fall between two choices, where nothing would
 // show that others follow. The chosen one is brought whole into view: a choice
-// that is made must be seen to be.
+// that is made must be seen to be. It belongs straight in the page: in a card,
+// or in a box that already runs to the edges, it would start outside of them.
 export function SidewaysRow({ chosen, accessibilityLabel, contentContainerClassName, keyboardShouldPersistTaps, arrowTestID, children }: SidewaysRowProps) {
   const row = useRef<ComponentRef<typeof ScrollView>>(null);
   // Where each choice is in the row, how wide the row is on the screen and with all its choices, and from where it is shown.

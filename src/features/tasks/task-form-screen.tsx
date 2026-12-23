@@ -205,7 +205,7 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
     { value: "sheep", label: tSpecies("sheep"), icon: "sheep" },
     { value: "poultry", label: tSpecies("poultry"), icon: "egg", caption: tCommon("soon"), disabled: true },
   ];
-  const healthFilters = healthKinds.map((kind) => ({ value: kind, label: tSheep(`health.kinds.${kind}`) }));
+  const healthSegments: Segment<HealthKind>[] = healthKinds.map((kind) => ({ value: kind, label: tSheep(`health.kinds.${kind}`) }));
 
   const save = async () => {
     if (inFlight.current) {
@@ -302,9 +302,7 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
                 error={problems.title ? t(`form.errors.${problems.title}`) : undefined}
               />
               <FieldGroup label={t("form.kind")}>
-                <View className="-mx-5">
-                  <FilterChips accessibilityLabel={t("form.kind")} filters={kindFilters} value={typed.kind} onChange={(kind) => type({ kind }, [])} />
-                </View>
+                <FilterChips accessibilityLabel={t("form.kind")} filters={kindFilters} value={typed.kind} onChange={(kind) => type({ kind }, [])} />
               </FieldGroup>
               <FieldGroup label={t("form.species")}>
                 <SegmentedControl
@@ -356,14 +354,14 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
                 }}>
                 <BroughtIntoView className="gap-3">
                   <FieldGroup label={t("form.healthKind")}>
-                    <View className="-mx-5">
-                      <FilterChips
-                        accessibilityLabel={t("form.healthKind")}
-                        filters={healthFilters}
-                        value={typed.healthKind}
-                        onChange={(healthKind) => type({ healthKind }, [])}
-                      />
-                    </View>
+                    {/* The four kinds in view inside the card, as on the form of a health event: a row that scrolls runs past its edges. */}
+                    <SegmentedControl
+                      twoColumns
+                      accessibilityLabel={t("form.healthKind")}
+                      segments={healthSegments}
+                      value={typed.healthKind}
+                      onChange={(healthKind) => type({ healthKind }, [])}
+                    />
                   </FieldGroup>
                   <TextField
                     label={t("form.healthTitle")}

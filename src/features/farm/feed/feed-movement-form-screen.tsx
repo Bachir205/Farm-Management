@@ -293,15 +293,12 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
           {/* The fields that can be wrong: a message that appears under one of them is scrolled into view with them. */}
           <BroughtIntoView className="gap-3">
             <FieldGroup label={t("movement.item")} error={problems.item ? t(`movement.errors.${problems.item}`) : undefined}>
-              {/* The row of chips runs to the edges of the screen, as the groups of the Animals tab do. */}
-              <View className="-mx-5">
-                <FilterChips
-                  accessibilityLabel={t("movement.chooseItem")}
-                  filters={choices.map((item) => ({ value: item.id, label: item.name }))}
-                  value={typed.itemId ?? ""}
-                  onChange={chooseItem}
-                />
-              </View>
+              <FilterChips
+                accessibilityLabel={t("movement.chooseItem")}
+                filters={choices.map((item) => ({ value: item.id, label: item.name }))}
+                value={typed.itemId ?? ""}
+                onChange={chooseItem}
+              />
             </FieldGroup>
             <TextField
               ref={quantityInput}

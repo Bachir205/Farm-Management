@@ -49,10 +49,8 @@ export function FeedHistoryScreen() {
           contentContainerClassName="pb-6 pt-1.5"
           ItemSeparatorComponent={BetweenRows}
           ListHeaderComponent={
-            <View className="gap-3 pb-3">
-              <View className="px-5">
-                <SpeciesSwitcher includeAll />
-              </View>
+            <View className="gap-3 px-5 pb-3">
+              <SpeciesSwitcher includeAll />
               <FilterChips
                 accessibilityLabel={t("historyScreen.filters.label")}
                 filters={[
