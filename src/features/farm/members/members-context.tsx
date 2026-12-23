@@ -82,13 +82,18 @@ export function MembersProvider({ children }: { children: ReactNode }) {
   if (codes.farmId !== farmId) {
     setCodes(noCodes(farmId));
   }
+  const codesOnScreen = codes.farmId === farmId ? codes.invites : [];
 
   // Readings of the codes are numbered: only the answer of the last one started
   // is kept. An answer read before a change must not undo what the change put
   // on screen.
   const lastReading = useRef(0);
 
-  const readCodes = async (ofFarm: string): Promise<void> => {
+  // `onScreen` are the codes the screen shows. When the server no longer has
+  // one of them, someone has just joined with it, perhaps after the sync under
+  // way had read the members: another sync follows, or the new worker would be
+  // missing until a screen asks again.
+  const readCodes = async (ofFarm: string, onScreen: Invite[]): Promise<void> => {
     lastReading.current += 1;
     const reading = lastReading.current;
     const answer = await loadInvites(ofFarm);
@@ -102,18 +107,21 @@ export function MembersProvider({ children }: { children: ReactNode }) {
       // Codes that were read before stay on screen when they cannot be read again.
       return answer.ok ? { farmId: ofFarm, invites: answer.invites, notRead: false } : { ...known, notRead: true };
     });
+    if (answer.ok && onScreen.some((code) => !answer.invites.some((invite) => invite.id === code.id))) {
+      await syncAfterChange();
+    }
   };
 
   const refresh = async (): Promise<void> => {
     if (farmId) {
-      await Promise.all([syncNow(), isOwner ? readCodes(farmId) : undefined]);
+      await Promise.all([syncNow(), isOwner ? readCodes(farmId, codesOnScreen) : undefined]);
     }
   };
 
   // The members come with the sync, which starts by itself. The codes are asked for here.
   const readCodesAtStart = useEffectEvent(() => {
     if (farmId && isOwner) {
-      void readCodes(farmId);
+      void readCodes(farmId, []);
     }
   });
   useEffect(() => {
@@ -124,8 +132,8 @@ export function MembersProvider({ children }: { children: ReactNode }) {
   // asked again: someone may have joined or left in the meantime.
   const codesChanged = (ofFarm: string, change: (invites: Invite[]) => Invite[]) => {
     setCodes((known) => (known.farmId === ofFarm ? { ...known, invites: change(known.invites) } : known));
-    void readCodes(ofFarm);
-    void syncNow();
+    void readCodes(ofFarm, change(codesOnScreen));
+    void syncAfterChange();
   };
 
   const invite = async (memberName: string): Promise<InviteResult> => {
@@ -178,7 +186,7 @@ export function MembersProvider({ children }: { children: ReactNode }) {
       value={{
         status: people.data ? "ready" : "loading",
         members: people.data ?? [],
-        invites: codes.farmId === farmId ? codes.invites : [],
+        invites: codesOnScreen,
         outOfDate: (lastResult !== null && !lastResult.ok) || (codes.farmId === farmId && codes.notRead),
         refresh,
         invite,
