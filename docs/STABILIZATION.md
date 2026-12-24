@@ -95,7 +95,7 @@ Of the 314 new application tests, 304 can run on the code of `cda7eb8`: 229 fail
 
 ### Limits
 
-- No physical phone was used, and neither 0022 nor this version of the app is released.
+- No physical phone was used, and neither 0022 nor this version of the app is released. The owner decided on 2026-12-24 to release without the session of the [device test plan](DEVICE-TESTS.md). The phones have the build of 2026-12-15 (version 0.1.0, code 2, `08dbd44`): the upgrade of their own database from SQLite v9 to v14 has only run in the tests on this computer.
 - **Decided by the owner on 2026-12-23.** An animal is ticked and synced, and then someone makes the "Do not sell" date of the task longer. The care of that animal keeps the shorter date, because a changed plan applies to the animals that are not ticked yet. Nobody was told. Since `7feec45` the checklist has both days under that animal, on every phone (see Checklist care in the [specification](SPEC.md)). In the other order, a tick made without knowing of the longer date, the app asks.
 - A purchase recorded on another phone for a feed that is being removed leaves the screens with that feed, and nobody is told. The row stays in the tables. In the same way, a price typed on one phone for a sale that another phone takes back, or puts on another day, is put away with that sale: the farm keeps the amount, but no screen shows it.
 - A tick that is taken back while its first request is still on its way is refused as if someone else had reported the care. The care and its warning stay; after "Use farm version" the animal can be unticked again.

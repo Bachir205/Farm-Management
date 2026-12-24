@@ -1,6 +1,6 @@
 # Device test plan — reported care and reports on two days
 
-**Planned, not run.** This is the session on physical phones for the two faults fixed locally in `8ce0ebb` and `a6640ff` (issues 9 and 10 of the [local verification report](STABILIZATION.md)), and for the notice about two "Do not sell until" days on a checklist. Two optional parts at the end of day 2 follow later issues of the same report. It uses synthetic data on an isolated backend. Nothing in it reaches the hosted project, sends a notification or publishes a build.
+**Not run.** The owner decided on 2026-12-24 to release without it, and the plan is kept in case it is wanted later. This is the session on physical phones for the two faults fixed locally in `8ce0ebb` and `a6640ff` (issues 9 and 10 of the [local verification report](STABILIZATION.md)), and for the notice about two "Do not sell until" days on a checklist. Two optional parts at the end of day 2 follow later issues of the same report. It uses synthetic data on an isolated backend. Nothing in it reaches the hosted project, sends a notification or publishes a build.
 
 ## What the session needs
 
