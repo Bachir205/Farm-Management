@@ -29,6 +29,19 @@ import {
   removeFeedItem,
   stopFeedItem,
 } from "../../src/features/farm/feed/feed-records.ts";
+import {
+  correctUpkeepItem,
+  correctUpkeepRecord,
+  createUpkeepItem,
+  markUpkeepDone,
+  readUpkeepDone,
+  readUpkeepEntry,
+  readUpkeepRecord,
+  recordUpkeep,
+  removeUpkeepItem,
+  removeUpkeepRecord,
+  stopUpkeepItem,
+} from "../../src/features/farm/upkeep/upkeep-records.ts";
 import { correctMating, readMatingEntry, recordBirth, recordMating } from "../../src/features/sheep/breeding-records.ts";
 import { correctHealth, readHealthEntry, recordHealth, removeHealth } from "../../src/features/sheep/health-records.ts";
 import {
@@ -45,9 +58,9 @@ import { correctTask, createTask, readTaskEntry, removeTask, tickAnimals, untick
 import { restoreConflict, reviewConflict } from "../../src/lib/sync/conflicts.ts";
 import { countWaiting } from "../../src/lib/sync/local-changes.ts";
 import { syncAccount } from "../../src/lib/sync/sync.ts";
-import { syncedTables } from "../../src/lib/sync/tables.ts";
 import { checkPayload } from "../../src/lib/sync/task-checks.ts";
 import { openPhone } from "../../src/lib/sync/testing/phone-and-server.mjs";
+import { assertInStep, heldByTheServer } from "./held-records.mjs";
 import { openServer, openSession } from "./local-server.mjs";
 
 const rounds = Number(process.env.ROUNDS ?? 3);
@@ -206,6 +219,38 @@ async function openTheirPhone(farm, letter, user) {
       const opened = await readFeedMovement(db, farmId, movementId);
       await did(correctMovement(db, farmId, movementId, { ...opened, ...change, opened }));
     },
+
+    // A tool, something to clean, or a supply with what there is of it.
+    looksAfter: (name, values, stock) =>
+      did(
+        createUpkeepItem(db, {
+          farmId,
+          userId,
+          id: farm.newId(name),
+          species: null,
+          everyDays: null,
+          firstDueOn: day,
+          notes: null,
+          ...values,
+          openingStock: stock && { recordId: farm.newId(`the first of ${name}`), quantity: stock, day },
+        }),
+      ),
+    async editUpkeep(itemId, change) {
+      const opened = await readUpkeepEntry(db, farmId, itemId, day);
+      await did(correctUpkeepItem(db, farmId, itemId, { ...opened, ...change, opened }));
+    },
+    stopUpkeep: (itemId) => did(stopUpkeepItem(db, farmId, itemId, day)),
+    removeUpkeep: (itemId) => did(removeUpkeepItem(db, farmId, itemId)),
+    notes: (name, itemId, act, quantity = null) => did(recordUpkeep(db, { farmId, userId, id: farm.newId(name), itemId, act, day, quantity, notes: null })),
+    marksDone: (name, itemId, need = "done") => did(markUpkeepDone(db, { farmId, userId, id: farm.newId(name), itemId, need, day })),
+    async editNote(recordId, change) {
+      const opened = await readUpkeepRecord(db, farmId, recordId);
+      await did(correctUpkeepRecord(db, farmId, recordId, { ...opened, ...change, opened }));
+    },
+    removeNote: (recordId) => did(removeUpkeepRecord(db, farmId, recordId)),
+    // What its screens say of an entry, and of what was done.
+    showsUpkeep: (itemId) => readUpkeepEntry(db, farmId, itemId, day),
+    showsDone: () => readUpkeepDone(db, farmId, day),
   };
 }
 
@@ -256,37 +301,6 @@ async function newFarm({ twoPhonesOfTheOwner = false }) {
 }
 
 // --- What a farm looks like in the end ---------------------------------------------------
-const tables = Object.keys(syncedTables);
-const ownersOnly = ["sheep_prices", "feed_purchase_costs"];
-const listOf = (query) => `(select coalesce(json_agg(found), '[]'::json) from (${query}) found)`;
-
-async function onTheServer(farm) {
-  const lists = tables.map((table) => {
-    const { columns, key } = syncedTables[table];
-    const farmColumn = table === "farms" ? "id" : "farm_id";
-    return `${listOf(`select ${columns.join(", ")} from public.${table} where ${farmColumn} = '${farm.id}' order by ${key.join(", ")}`)} as ${table}`;
-  });
-  const { rows } = await server.query(`select ${lists.join(", ")}`);
-  return rows[0];
-}
-
-const keyOf = (table, row) => syncedTables[table].key.map((column) => row[column]).join(" ");
-async function onThePhone(phone) {
-  const held = {};
-  const refused = [];
-  for (const table of tables) {
-    const { columns, key } = syncedTables[table];
-    held[table] = [];
-    for (const { local_state, local_error, ...row } of await phone.db.all(
-      `select ${columns.join(", ")}, local_state, local_error from ${table} order by ${key.join(", ")}`,
-    )) {
-      if (local_state === "refused") refused.push({ table, code: JSON.parse(local_error).code, ...row });
-      else held[table].push(row);
-    }
-  }
-  return { held, refused };
-}
-
 // The same words for two farms that went the same way: names in place of ids,
 // and no moment, no order that chance decides.
 const anId = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
@@ -313,27 +327,17 @@ function inWords(lists, names) {
 // agree with the server. Gives the farm in words.
 async function settle(farm) {
   for (const phone of [farm.a, farm.b, farm.a, farm.b]) assert.deepEqual(await phone.sync(), fine, `the sync of phone ${phone.letter} afterwards`);
-  const there = await onTheServer(farm);
+  const there = await heldByTheServer(server, farm.id);
   const lists = { ...there };
   for (const phone of farm.phones) {
-    const { held, refused } = await onThePhone(phone);
+    const refused = await assertInStep(phone, there);
     // The person is told when something is refused. A tick and its event count as one.
-    const told = await countWaiting(phone.db, phone.user);
-    assert.equal(told.waiting, 0, `what waits on phone ${phone.letter}`);
-    assert.ok(told.refused <= refused.length && told.refused > 0 === refused.length > 0, `phone ${phone.letter} tells of ${told.refused} refused changes`);
-    for (const table of tables) {
-      const known = refused.filter((row) => row.table === table).map((row) => keyOf(table, row));
-      const theirs = phone.isOwner || !ownersOnly.includes(table) ? there[table] : [];
-      assert.deepEqual(
-        held[table],
-        theirs.filter((row) => !known.includes(keyOf(table, row))),
-        `${table} on phone ${phone.letter}`,
-      );
-    }
+    const told = (await countWaiting(phone.db, phone.user)).refused;
+    assert.ok(told <= refused.length && told > 0 === refused.length > 0, `phone ${phone.letter} tells of ${told} refused changes`);
     lists[`refused${phone.letter}`] = refused;
   }
   for (const phone of farm.phones) assert.deepEqual(await phone.sync(), fine);
-  assert.deepEqual(await onTheServer(farm), there, "another round of syncs changes nothing");
+  assert.deepEqual(await heldByTheServer(server, farm.id), there, "another round of syncs changes nothing");
   return inWords(lists, farm.names);
 }
 
@@ -943,6 +947,192 @@ describe("feed", () => {
       assert.deepEqual(refused, nothingRefused);
       assert.deepEqual(alive(records.feed_items), []);
       bothPurchasesAreKept(records);
+    },
+  });
+});
+
+// --- Equipment, cleaning and supplies -------------------------------------------------------------------------------
+// What is left of a supply, what is due and what is to repair are worked out
+// from what was noted. What two people note adds up, whoever comes first.
+describe("the upkeep", () => {
+  const diesel = { kind: "supply", name: "Diesel", unit: "L", lowStock: 20 };
+  const hasFuel = async (farm) => {
+    await farm.a.looksAfter("the fuel", diesel, 100);
+    farm.fuel = farm.idOf("the fuel");
+    farm.purchase = farm.idOf("the first of the fuel");
+    await farm.share();
+  };
+  const hasATool = async (farm) => {
+    await farm.a.looksAfter("the pump", { kind: "equipment", name: "Pump", everyDays: 30 });
+    farm.pump = farm.idOf("the pump");
+    await farm.a.notes("the problem", farm.pump, "problem");
+    await farm.share();
+  };
+  const theFuel = (farm) => theRow("upkeep_items", farm.fuel);
+  const thePump = (farm) => theRow("upkeep_items", farm.pump);
+  const thePurchase = (farm) => theRow("upkeep_records", farm.purchase);
+  // Both phones work it out for themselves, from the same rows.
+  const bothShow = async (farm, itemId, what) => {
+    for (const phone of farm.phones) assert.ok(what(await phone.showsUpkeep(itemId)), `what phone ${phone.letter} shows`);
+  };
+  const isLeft = (quantity) => (entry) => entry.stock === quantity;
+  const theNotes = ({ upkeep_records }) =>
+    alive(upkeep_records)
+      .map(({ id, kind, quantity }) => `${id}: ${quantity === null ? kind : `${kind} ${quantity}`}`)
+      .sort();
+
+  situation("both use some of the fuel", {
+    prepare: hasFuel,
+    a: (phone, farm) => phone.notes("the usage of A", farm.fuel, "usage", 30),
+    b: (phone, farm) => phone.notes("the usage of B", farm.fuel, "usage", 25.5),
+    held: theFuel,
+    async expected({ farm, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(theNotes(records), ["the first of the fuel: purchase 100", "the usage of A: usage 30", "the usage of B: usage 25.5"]);
+      await bothShow(farm, farm.fuel, isLeft(44.5));
+    },
+  });
+
+  situation("a purchase of fuel is corrected in two ways", {
+    prepare: hasFuel,
+    a: (phone, farm) => phone.editNote(farm.purchase, { quantity: 110 }),
+    b: (phone, farm) => phone.editNote(farm.purchase, { quantity: 120 }),
+    held: thePurchase,
+    async expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "upkeep_records conflict"));
+      assert.deepEqual(theNotes(records), [`the first of the fuel: purchase ${first === "a" ? 110 : 120}`]);
+    },
+  });
+
+  situation("the quantity of a purchase of fuel is corrected, and its day", {
+    prepare: hasFuel,
+    a: (phone, farm) => phone.editNote(farm.purchase, { quantity: 110 }),
+    b: (phone, farm) => phone.editNote(farm.purchase, { day: "2026-12-12" }),
+    held: thePurchase,
+    async expected({ farm, refused, upkeep_records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual([upkeep_records[0].quantity, upkeep_records[0].done_on], [110, "2026-12-12"]);
+      await bothShow(farm, farm.fuel, isLeft(110));
+    },
+  });
+
+  situation("a usage of fuel is corrected and removed", {
+    async prepare(farm) {
+      await hasFuel(farm);
+      await farm.a.notes("the usage", farm.fuel, "usage", 30);
+      farm.usage = farm.idOf("the usage");
+      await farm.share();
+    },
+    a: (phone, farm) => phone.editNote(farm.usage, { quantity: 40 }),
+    b: (phone, farm) => phone.removeNote(farm.usage),
+    held: (farm) => theRow("upkeep_records", farm.usage),
+    async expected({ farm, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(theNotes(records), ["the first of the fuel: purchase 100"]);
+      await bothShow(farm, farm.fuel, isLeft(100));
+    },
+  });
+
+  situation("the unit of a supply is corrected, and its warning", {
+    prepare: hasFuel,
+    a: (phone, farm) => phone.editUpkeep(farm.fuel, { unit: "can" }),
+    b: (phone, farm) => phone.editUpkeep(farm.fuel, { lowStock: 30 }),
+    held: theFuel,
+    expected({ refused, upkeep_items }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual([upkeep_items[0].unit, upkeep_items[0].low_stock], ["can", 30]);
+    },
+  });
+
+  situation("the warning of a supply is changed in two ways", {
+    prepare: hasFuel,
+    a: (phone, farm) => phone.editUpkeep(farm.fuel, { lowStock: 30 }),
+    b: (phone, farm) => phone.editUpkeep(farm.fuel, { lowStock: null }),
+    held: theFuel,
+    expected({ first, refused, upkeep_items }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "upkeep_items conflict"));
+      assert.equal(upkeep_items[0].low_stock, first === "a" ? 30 : null);
+    },
+  });
+
+  // Whatever happens to the supply, what was bought and used stays in the books.
+  const bothNotesAreKept = (records) => assert.deepEqual(theNotes(records), ["the first of the fuel: purchase 100", "the purchase of B: purchase 40"]);
+
+  situation("a supply is stopped while more of it is bought", {
+    prepare: hasFuel,
+    a: (phone, farm) => phone.stopUpkeep(farm.fuel),
+    b: (phone, farm) => phone.notes("the purchase of B", farm.fuel, "purchase", 40),
+    held: theFuel,
+    async expected({ farm, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.equal(records.upkeep_items[0].stopped_on, day);
+      bothNotesAreKept(records);
+      await bothShow(farm, farm.fuel, isLeft(140));
+    },
+  });
+
+  situation("a supply is removed while more of it is bought", {
+    prepare: hasFuel,
+    a: (phone, farm) => phone.removeUpkeep(farm.fuel),
+    b: (phone, farm) => phone.notes("the purchase of B", farm.fuel, "purchase", 40),
+    held: theFuel,
+    expected({ refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(alive(records.upkeep_items), []);
+      bothNotesAreKept(records);
+    },
+  });
+
+  situation("both stop the same supply", {
+    prepare: hasFuel,
+    a: (phone, farm) => phone.stopUpkeep(farm.fuel),
+    b: (phone, farm) => phone.stopUpkeep(farm.fuel),
+    held: theFuel,
+    expected({ refused, upkeep_items }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.equal(upkeep_items[0].stopped_on, day);
+    },
+  });
+
+  // Each has written it down, and the farm was cleaned once that day.
+  situation("both say that the shelter was cleaned", {
+    async prepare(farm) {
+      await farm.a.looksAfter("the shelter", { kind: "cleaning", name: "Shelter A", everyDays: 7 });
+      farm.shelter = farm.idOf("the shelter");
+      await farm.share();
+    },
+    a: (phone, farm) => phone.marksDone("the cleaning of A", farm.shelter),
+    b: (phone, farm) => phone.marksDone("the cleaning of B", farm.shelter),
+    held: (farm) => theRow("upkeep_items", farm.shelter),
+    async expected({ farm, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(theNotes(records), ["the cleaning of A: done", "the cleaning of B: done"]);
+      await bothShow(farm, farm.shelter, (entry) => entry.dueOn === "2026-12-22" && entry.lastDoneOn === day);
+      for (const phone of farm.phones) assert.equal((await phone.showsDone()).length, 1);
+    },
+  });
+
+  situation("both say that a tool was repaired", {
+    prepare: hasATool,
+    a: (phone, farm) => phone.marksDone("the repair of A", farm.pump, "repair"),
+    b: (phone, farm) => phone.marksDone("the repair of B", farm.pump, "repair"),
+    held: thePump,
+    async expected({ farm, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(theNotes(records), ["the problem: problem", "the repair of A: repair", "the repair of B: repair"]);
+      await bothShow(farm, farm.pump, (entry) => entry.problem === null);
+    },
+  });
+
+  // The second problem was noted after the repair: it counts, whichever phone syncs first.
+  situation("a tool that was repaired breaks again", {
+    prepare: hasATool,
+    a: (phone, farm) => phone.marksDone("the repair of A", farm.pump, "repair"),
+    b: (phone, farm) => sleep(5).then(() => phone.notes("the second problem", farm.pump, "problem")),
+    held: thePump,
+    async expected({ farm, refused }) {
+      assert.deepEqual(refused, nothingRefused);
+      await bothShow(farm, farm.pump, (entry) => entry.problem?.recordId === farm.idOf("the second problem"));
     },
   });
 });
@@ -1624,6 +1814,33 @@ describe("a bad connection", () => {
     expected({ feed_movements, feed_purchase_costs }) {
       assert.deepEqual([feed_movements.map((movement) => movement.quantity), feed_purchase_costs.map((cost) => cost.total_cost)], [[100], [9000]]);
     },
+  });
+
+  // Bought once, whatever the phone has to send again.
+  const diesel = { kind: "supply", name: "Diesel", unit: "L", lowStock: 20 };
+  const hasFuel = async (farm) => {
+    await farm.a.looksAfter("the fuel", diesel);
+    await farm.share();
+  };
+  const theFuel = (farm) => theRow("upkeep_items", farm.idOf("the fuel"));
+  const buysFuel = (phone, farm) => phone.notes("the purchase", farm.idOf("the fuel"), "purchase", 100);
+  const isBoughtOnce =
+    (quantity) =>
+    ({ upkeep_items, upkeep_records }) => {
+      assert.deepEqual([upkeep_items.map((item) => item.name), upkeep_records.map((record) => record.quantity)], [["Diesel"], [quantity]]);
+    };
+  requestsMeet("a new supply with its first purchase", {
+    act: (phone) => phone.looksAfter("the fuel", diesel, 100),
+    held: theFarm,
+    expected: isBoughtOnce(100),
+  });
+  requestsMeet("a purchase of fuel", { prepare: hasFuel, act: buysFuel, held: theFuel, expected: isBoughtOnce(100) });
+  requestsMeet("a purchase of fuel that is corrected in the meantime", {
+    prepare: hasFuel,
+    act: buysFuel,
+    then: (phone, farm) => phone.editNote(farm.idOf("the purchase"), { quantity: 90 }),
+    held: theFuel,
+    expected: isBoughtOnce(90),
   });
 
   requestsMeet("a birth", {

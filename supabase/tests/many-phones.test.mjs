@@ -1,0 +1,1032 @@
+// Many phones for a while, on a real server (see local-server.mjs), over
+// connections as bad as on a farm. The other tests play one situation at a
+// time. Here everybody does whatever comes to mind, and nobody waits for
+// anybody: each phone is a database of its own, used through the functions of
+// the app, and it syncs while its person goes on.
+//
+// On the way to the server a request can be lost, or its answer, or it arrives
+// long after the phone has given it up; the server is busy, a gateway gives
+// up, a Wi-Fi answers with its sign-in page, the session is over. The app is
+// closed in the middle and opened again. Halfway the database itself is ended
+// in the middle of its work and started again.
+//
+// Then every connection is good, and this must hold:
+//   * each phone has sent everything, and shows what the server holds;
+//   * the last thing a person said of a row has been on the server, or they are
+//     told that it was refused: nothing is lost without a word;
+//   * the server holds nothing that nobody said, and nothing twice;
+//   * the records make sense together (stabilization-preflight.sql);
+//   * every refusal can be settled, and then everybody sees the same lists,
+//     reminders and stocks.
+//
+//   MINUTES  how long people go on (1)      FARMS    how many farms, of five phones (3)
+//   SEED     the same choices again (1)     AT_ONCE  the phones of the second test (60)
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
+import * as feed from "../../src/features/farm/feed/feed-records.ts";
+import * as members from "../../src/features/farm/members/members-records.ts";
+import * as upkeep from "../../src/features/farm/upkeep/upkeep-records.ts";
+import * as breeding from "../../src/features/sheep/breeding-records.ts";
+import * as health from "../../src/features/sheep/health-records.ts";
+import * as flock from "../../src/features/sheep/sheep-records.ts";
+import * as weights from "../../src/features/sheep/weight-records.ts";
+import * as tasks from "../../src/features/tasks/task-records.ts";
+import { createLocalDatabase } from "../../src/lib/db/local-database.ts";
+import { migrate } from "../../src/lib/db/migrate.ts";
+import { localSchema } from "../../src/lib/db/schema.ts";
+import { openNodeDatabase } from "../../src/lib/db/testing/node-sqlite.mjs";
+import { keepReportedCare, restoreConflict, reviewConflict } from "../../src/lib/sync/conflicts.ts";
+import { countWaiting } from "../../src/lib/sync/local-changes.ts";
+import { syncAccount } from "../../src/lib/sync/sync.ts";
+import { pushedTables, syncedTables } from "../../src/lib/sync/tables.ts";
+import { assertInStep, heldByTheServer, keyOf, tables } from "./held-records.mjs";
+import { openServer } from "./local-server.mjs";
+
+const setting = (name, usual) => Number(process.env[name] ?? usual);
+const seed = setting("SEED", 1);
+const minutes = setting("MINUTES", 1);
+const howManyFarms = setting("FARMS", 3);
+const phonesAtOnce = setting("AT_ONCE", 60);
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const phonesFolder = path.join(here, "..", "..", ".preview", "local-server", "phones");
+const fine = { ok: true };
+
+let server;
+let farms;
+let phones;
+before(async () => {
+  server = await openServer();
+  rmSync(phonesFolder, { recursive: true, force: true });
+  mkdirSync(phonesFolder, { recursive: true });
+  await keepHistory();
+});
+after(async () => {
+  for (const phone of phones ?? []) phone.close();
+  rmSync(phonesFolder, { recursive: true, force: true });
+  await server?.exec("drop schema if exists many_phones cascade");
+  await server?.close();
+});
+
+// Every version a row ever had on this server, for as long as the test lasts.
+async function keepHistory() {
+  await server.exec("drop schema if exists many_phones cascade");
+  await server.exec("create schema many_phones");
+  await server.exec("create table many_phones.history (place bigint generated always as identity primary key, name text, version jsonb)");
+  await server.exec(`create function many_phones.note() returns trigger language plpgsql security definer set search_path = '' as
+    $$ begin insert into many_phones.history (name, version) values (tg_table_name, to_jsonb(new)); return null; end $$`);
+  for (const table of tables) {
+    await server.exec(`create trigger many_phones_note after insert or update on public.${table} for each row execute function many_phones.note()`);
+  }
+}
+
+// --- Chance -----------------------------------------------------------------------------
+// The same choices for the same seed. What they lead to still depends on the moment.
+function chanceFrom(start) {
+  let state = start >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const upTo = (phone, most) => 1 + Math.floor(phone.chance() * most);
+const oneOf = (phone, list) => list[Math.floor(phone.chance() * list.length)];
+const maybe = (phone, value) => (phone.chance() < 0.5 ? value : null);
+const aDay = (phone, first = 1, last = 20) => `2026-12-${String(first + Math.floor(phone.chance() * (last - first + 1))).padStart(2, "0")}`;
+// Words and amounts that nobody else gives, and this person only once.
+const aText = (phone) => `${phone.letter} ${(phone.said += 1)}`;
+const aQuantity = (phone) => ((phone.said += 1) * 100 + phone.place) / 100;
+const anAmount = (phone) => (phone.said += 1) * 100 + phone.place;
+
+// --- The way to the server ------------------------------------------------------------------
+const mishaps = ["lost", "answer lost", "answer lost", "late", "breaks off", "busy", "gateway", "sign-in page", "session over"];
+const traffic = { requests: 0, mishaps: {}, answers: {}, codes: {}, times: [] };
+const count = (list, name) => {
+  list[name] = (list[name] ?? 0) + 1;
+};
+// Requests that their phone has given up and that still arrive.
+const stillComing = new Set();
+
+const noAnswer = () => new TypeError("fetch failed");
+const page = (status) => new Response("<html><body>Welcome</body></html>", { status, headers: { "content-type": "text/html" } });
+const sessionOver = () => Response.json({ code: "PGRST303", details: null, hint: null, message: "JWT expired" }, { status: 401 });
+
+async function arrives(send, signal) {
+  const began = performance.now();
+  const answer = await send(signal);
+  traffic.times.push(performance.now() - began);
+  count(traffic.answers, answer.status);
+  if (!answer.ok) {
+    const said = await answer
+      .clone()
+      .json()
+      .catch(() => ({}));
+    count(traffic.codes, `${answer.status} ${said.code || said.message || "without a word"}`);
+  }
+  return answer;
+}
+const unheard = async (send) => {
+  const answer = await arrives(send);
+  await answer.arrayBuffer();
+};
+
+async function onItsWay(phone, send) {
+  traffic.requests += 1;
+  await sleep(phone.chance() * 15);
+  if (phone.line === "none") throw noAnswer();
+  const mishap = phone.line === "bad" && phone.chance() < 0.25 ? oneOf(phone, mishaps) : null;
+  if (mishap === null) return arrives(send);
+  count(traffic.mishaps, mishap);
+  if (mishap === "answer lost") {
+    await unheard(send);
+    throw noAnswer();
+  }
+  if (mishap === "gateway") {
+    await unheard(send);
+    return page(504);
+  }
+  if (mishap === "late") {
+    const arrival = sleep(20 + phone.chance() * 600)
+      .then(() => unheard(send))
+      .catch(() => {})
+      .finally(() => stillComing.delete(arrival));
+    stillComing.add(arrival);
+    throw noAnswer();
+  }
+  if (mishap === "breaks off") return arrives(send, AbortSignal.timeout(upTo(phone, 25)));
+  // The last two: the server is not reached from the front door, or it is put to sleep.
+  if (mishap === "busy") return page(oneOf(phone, [429, 500, 502, 503, 522, 540]));
+  if (mishap === "sign-in page") return page(200);
+  if (mishap === "session over") return sessionOver();
+  throw noAnswer();
+}
+
+// --- A phone -----------------------------------------------------------------------------
+async function newPhone({ letter, place, user, isOwner, theirFarms }) {
+  const phone = {
+    letter,
+    place,
+    user,
+    isOwner,
+    farms: theirFarms,
+    chance: chanceFrom(seed * 1000 + place),
+    said: 0,
+    line: "good",
+    file: path.join(phonesFolder, `${place}.db`),
+    // The last thing this person said of each column of each row.
+    decisions: new Map(),
+    // The rows they made and gave up before the server had them.
+    givenUp: new Set(),
+    closed: 0,
+    faults: [],
+  };
+  await open(phone);
+  return phone;
+}
+
+// The app opens on what it left in its file, and remembers nothing else.
+async function open(phone) {
+  const { connection, driver } = openNodeDatabase(phone.file);
+  connection.exec("pragma synchronous = off");
+  const db = createLocalDatabase(driver);
+  await migrate(db, localSchema);
+  Object.assign(phone, { db, hand: inTheHandOf(phone, db), close: () => connection.close(), underWay: null, again: false });
+  const { fetchPage, sendChange } = await server.requestsOver(phone.user, (send) => onItsWay(phone, send));
+  phone.requests = {
+    fetchPage,
+    async sendChange(request) {
+      const answer = await sendChange(request);
+      const { action, table, key, values, check } = request;
+      const heard = answer.ok ? "done" : (answer.refused?.message ?? answer.error);
+      diary.push({
+        at: new Date().toISOString(),
+        who: phone.letter,
+        name: `${table} ${keyOf(table, key)}`,
+        note: `sent ${action} ${JSON.stringify(check ?? values)}: ${heard}`,
+      });
+      return answer;
+    },
+  };
+}
+
+// The app is ended wherever its sync stands. What was not written yet is gone.
+async function closeInTheMiddle(phone) {
+  phone.closed += 1;
+  phone.close();
+  await open(phone);
+}
+
+// One sync at a time, and one more when something changed since it began, as
+// the app does (see sync-context.tsx).
+function sync(phone) {
+  if (phone.underWay) {
+    phone.again = true;
+    return phone.underWay;
+  }
+  phone.again = false;
+  const { closed } = phone;
+  phone.underWay = syncAccount(phone.db, phone.requests, phone.user, { protectUnsent: true })
+    .catch((error) => {
+      // A sync of the app that was closed finds its database gone.
+      if (closed === phone.closed) phone.faults.push(error);
+      return null;
+    })
+    .then((answer) => {
+      if (closed !== phone.closed) return answer;
+      phone.underWay = null;
+      return phone.again ? sync(phone) : answer;
+    });
+  return phone.underWay;
+}
+
+// --- What people say ----------------------------------------------------------------------
+// A moment is the same moment however it is written. Of a removal only the fact
+// counts, as the server dates that of a care whose tick is taken back. So does
+// the end of a feed or a tool: two people who stop using it decide the same,
+// and the day of the first one stands.
+function told(column, value) {
+  if (["deleted_at", "stopped_on"].includes(column)) return value === null ? "no" : "yes";
+  return JSON.stringify(value !== null && column.endsWith("_at") ? Date.parse(value) : value);
+}
+// All that anybody ever said of a column of a row.
+const said = new Set();
+// The same in the order it was said, to tell the story of a row that went wrong.
+const diary = [];
+// The line of a checklist that a care was written for.
+const lineOfCare = new Map();
+// The care that someone chose to keep on the animal's card, apart from its line.
+const keptApart = new Set();
+
+async function everyRow(calls) {
+  const rows = new Map();
+  for (const table of pushedTables) {
+    for (const row of await calls.all(`select ${syncedTables[table].columns.join(", ")} from ${table}`)) {
+      rows.set(`${table} ${keyOf(table, row)}`, { table, row });
+    }
+  }
+  return rows;
+}
+
+// The database as the screens of this person use it: what each of their
+// actions changes is noted, apart from what the sync does in the meantime.
+function inTheHandOf(phone, db) {
+  return {
+    ...db,
+    async inOneTransaction(work) {
+      const { before, now, result } = await db.inOneTransaction(async (transaction) => {
+        const before = await everyRow(transaction);
+        const result = await work(transaction);
+        return { before, result, now: await everyRow(transaction) };
+      });
+      for (const [name, { table, row }] of now) {
+        const known = before.get(name)?.row;
+        const { creatable, changeable } = syncedTables[table];
+        const words = {};
+        for (const column of known ? changeable : creatable) {
+          if (known && known[column] === row[column]) continue;
+          words[column] = row[column];
+          said.add(`${name} ${column} ${told(column, row[column])}`);
+          // What is left empty in a new row is not said: two owners who each type one of two amounts agree.
+          if (known || row[column] !== null) phone.decisions.set(`${name} ${column}`, { name, table, column, value: row[column] });
+        }
+        if (Object.keys(words).length > 0) diary.push({ at: new Date().toISOString(), who: phone.letter, name, note: `says ${JSON.stringify(words)}` });
+        if (table === "farm_task_animals") {
+          if (row.health_record_id) lineOfCare.set(row.health_record_id, row.id);
+          const left = known?.health_record_id;
+          if (left && left !== row.health_record_id) {
+            const care = now.get(`sheep_health_records ${left}`)?.row;
+            if (care?.deleted_at === null) keptApart.add(left);
+            // Taken back before this phone had read the care of the tick.
+            if (!care) said.add(`sheep_health_records ${left} deleted_at yes`);
+          }
+        }
+      }
+      for (const name of before.keys()) if (!now.has(name)) phone.givenUp.add(name);
+      return result;
+    },
+  };
+}
+
+const mine = (phone, farm) => ({ farmId: farm.id, userId: phone.user, id: randomUUID() });
+// A form opens on what the phone holds, is left open for a moment now and
+// then, and saves all it shows.
+async function inAForm(phone, opened, change, save) {
+  if (!opened) return undefined;
+  if (phone.chance() < 0.3) await sleep(phone.chance() * 80);
+  return save({ ...opened, ...change, opened });
+}
+const animalsOf = async (phone, farm, isWanted) => (await flock.readFlock(phone.hand, farm.id)).filter(isWanted);
+const isAlive = (animal) => animal.status === "alive" && animal.refused === null;
+const anAnimal = async (phone, farm, isWanted = isAlive) => oneOf(phone, await animalsOf(phone, farm, isWanted));
+const aTag = (phone) => `T-${upTo(phone, 150)}`;
+
+async function theSaleInView(phone, farm, animal) {
+  const profile = await flock.readSheepProfile(phone.hand, farm.id, animal.id);
+  return { expectedSaleId: profile?.saleId ?? null };
+}
+async function leaves(phone, farm, kind) {
+  const animal = await anAnimal(phone, farm, kind === "sold" ? (one) => one.refused === null && one.status !== "dead" : isAlive);
+  if (!animal) return undefined;
+  const leaving = { kind, day: aDay(phone, 10), ...(await theSaleInView(phone, farm, animal)) };
+  return flock.recordLeaving(phone.hand, farm.id, animal.id, phone.isOwner ? { ...leaving, salePrice: maybe(phone, anAmount(phone)) } : leaving);
+}
+
+async function aWeight(phone, farm) {
+  const animal = await anAnimal(phone, farm);
+  return animal && oneOf(phone, await weights.readWeights(phone.hand, farm.id, animal.id));
+}
+
+const laterDays = (phone) => ({ nextDueOn: maybe(phone, aDay(phone, 21, 31)), withdrawalUntil: maybe(phone, aDay(phone, 21, 31)) });
+async function aCare(phone, farm) {
+  const animal = await anAnimal(phone, farm);
+  return animal && oneOf(phone, await health.readHealth(phone.hand, farm.id, animal.id));
+}
+async function correctsCare(phone, farm) {
+  const opened = await aCare(phone, farm);
+  if (!opened) return undefined;
+  const { review } = opened;
+  const answer = review && {
+    confirmReview: review,
+    nextDueOn: oneOf(phone, [review.wasDue, review.nowDue]) ?? null,
+    withdrawalUntil: oneOf(phone, [review.wasUntil, review.nowUntil]) ?? null,
+  };
+  const change = answer ?? oneOf(phone, [{ notes: aText(phone) }, laterDays(phone), { title: aText(phone) }]);
+  const later = (day) => (day !== null && day < (change.day ?? opened.day) ? null : day);
+  return inAForm(phone, opened, change, (entry) =>
+    health.correctHealth(phone.hand, farm.id, opened.id, { ...entry, nextDueOn: later(entry.nextDueOn), withdrawalUntil: later(entry.withdrawalUntil) }),
+  );
+}
+
+const aMating = async (phone, farm) => oneOf(phone, await breeding.readMatings(phone.hand, farm.id));
+async function mates(phone, farm) {
+  const ewe = await anAnimal(phone, farm, (animal) => isAlive(animal) && animal.sex === "female");
+  const ram = await anAnimal(phone, farm, (animal) => isAlive(animal) && animal.sex === "male");
+  if (!ewe) return undefined;
+  const matedOn = `2026-07-${String(upTo(phone, 28)).padStart(2, "0")}`;
+  return breeding.recordMating(phone.hand, {
+    ...mine(phone, farm),
+    eweId: ewe.id,
+    ramId: ram?.id ?? null,
+    matedOn,
+    expectedOn: aDay(phone, 5, 25),
+    status: oneOf(phone, ["mated", "pregnant"]),
+    notes: aText(phone),
+  });
+}
+async function lambs(phone, farm) {
+  const mating = oneOf(
+    phone,
+    (await breeding.readMatings(phone.hand, farm.id)).filter((one) => breeding.isCarrying(one)),
+  );
+  if (!mating) return undefined;
+  return breeding.recordBirth(phone.hand, {
+    ...mine(phone, farm),
+    eweId: mating.ewe.id,
+    matingId: mating.id,
+    ramId: null,
+    lambedOn: aDay(phone, 10),
+    stillborn: 0,
+    notes: null,
+    lambs: [{ id: randomUUID(), tag: aTag(phone), sex: "female", weight: { id: randomUUID(), kilograms: upTo(phone, 6) } }],
+  });
+}
+
+const aTask = async (phone, farm) => oneOf(phone, await tasks.readTasks(phone.hand, farm.id));
+const aPlan = (phone) => ({
+  title: aText(phone),
+  species: "sheep",
+  dueOn: aDay(phone),
+  notes: null,
+  ...oneOf(phone, [
+    { kind: "general", health: null },
+    { kind: "health", health: { kind: oneOf(phone, ["treatment", "vaccination"]), title: aText(phone), ...laterDays(phone) } },
+    { kind: "health", health: { kind: "deworming", title: aText(phone), ...laterDays(phone) } },
+  ]),
+});
+async function plansATask(phone, farm) {
+  const animals = (await animalsOf(phone, farm, isAlive)).filter(() => phone.chance() < 0.6).slice(0, 6);
+  return tasks.createTask(phone.hand, { ...mine(phone, farm), ...aPlan(phone), animals: animals.map((animal) => ({ id: randomUUID(), sheepId: animal.id })) });
+}
+async function onAList(phone, farm, isDone) {
+  const task = await aTask(phone, farm);
+  const opened = task && (await tasks.readTaskEntry(phone.hand, farm.id, task.id));
+  return opened && { task, lines: opened.list.filter((line) => (line.doneAt !== null) === isDone).map((line) => line.id) };
+}
+async function ticks(phone, farm) {
+  const found = await onAList(phone, farm, false);
+  if (!found?.lines.length) return undefined;
+  const rowIds = phone.chance() < 0.3 ? found.lines : [oneOf(phone, found.lines)];
+  const { farmId, userId } = mine(phone, farm);
+  return tasks.tickAnimals(phone.hand, { farmId, userId, taskId: found.task.id, rowIds, today: aDay(phone, 14, 16), newId: randomUUID });
+}
+async function unticks(phone, farm) {
+  const found = await onAList(phone, farm, true);
+  return found?.lines.length ? tasks.untickAnimal(phone.hand, farm.id, oneOf(phone, found.lines)) : undefined;
+}
+
+const aFeed = async (phone, farm) => oneOf(phone, await feed.readFeedItems(phone.hand, farm.id));
+const aMovement = async (phone, farm) => oneOf(phone, await feed.readFeedMovements(phone.hand, farm.id));
+async function movesFeed(phone, farm, kind) {
+  const item = await aFeed(phone, farm);
+  if (!item) return undefined;
+  const cost = kind === "purchase" && phone.isOwner ? maybe(phone, anAmount(phone)) : null;
+  return feed.recordMovement(phone.hand, {
+    ...mine(phone, farm),
+    itemId: item.id,
+    kind,
+    quantity: aQuantity(phone),
+    day: aDay(phone),
+    species: null,
+    cost,
+    notes: null,
+  });
+}
+async function correctsMovement(phone, farm) {
+  const movement = await aMovement(phone, farm);
+  if (!movement) return undefined;
+  const changes = [{ quantity: aQuantity(phone) }, { day: aDay(phone) }, { notes: aText(phone) }];
+  if (phone.isOwner && movement.kind === "purchase") changes.push({ cost: anAmount(phone) }, { cost: null });
+  return inAForm(phone, await feed.readFeedMovement(phone.hand, farm.id, movement.id), oneOf(phone, changes), (entry) =>
+    feed.correctMovement(phone.hand, farm.id, movement.id, entry),
+  );
+}
+
+const upkeepKinds = ["equipment", "cleaning", "supply"];
+async function anUpkeep(phone, farm, kinds = upkeepKinds) {
+  const all = [];
+  for (const kind of kinds) {
+    const overview = await upkeep.readUpkeepOverview(phone.hand, farm.id, kind, "2026-12-20");
+    all.push(...overview.inUse, ...overview.stopped);
+  }
+  return oneOf(phone, all);
+}
+const newUpkeep = (phone, farm) => {
+  const kind = oneOf(phone, upkeepKinds);
+  const values = { ...mine(phone, farm), kind, name: aText(phone), species: null, firstDueOn: aDay(phone), notes: null };
+  if (kind !== "supply") return upkeep.createUpkeepItem(phone.hand, { ...values, everyDays: upTo(phone, 30) });
+  const openingStock = { recordId: randomUUID(), quantity: aQuantity(phone), day: aDay(phone) };
+  return upkeep.createUpkeepItem(phone.hand, { ...values, everyDays: null, unit: "L", lowStock: maybe(phone, aQuantity(phone)), openingStock });
+};
+const entryOf = async (phone, farm) => {
+  const item = await anUpkeep(phone, farm);
+  return item && upkeep.readUpkeepEntry(phone.hand, farm.id, item.id, "2026-12-20");
+};
+async function correctsUpkeep(phone, farm) {
+  const opened = await entryOf(phone, farm);
+  const ofItsKind = opened?.kind === "supply" ? [{ unit: aText(phone) }, { lowStock: aQuantity(phone) }] : [{ everyDays: upTo(phone, 90) }];
+  const change = oneOf(phone, [{ name: aText(phone) }, { notes: aText(phone) }, ...ofItsKind]);
+  return inAForm(phone, opened, change, (entry) => upkeep.correctUpkeepItem(phone.hand, farm.id, opened.id, entry));
+}
+async function notesUpkeep(phone, farm) {
+  const item = await anUpkeep(phone, farm);
+  if (!item) return undefined;
+  const act = oneOf(phone, { equipment: ["done", "problem", "repair"], cleaning: ["done"], supply: ["purchase", "usage", "usage"] }[item.kind]);
+  const quantity = item.kind === "supply" ? aQuantity(phone) : null;
+  return upkeep.recordUpkeep(phone.hand, { ...mine(phone, farm), itemId: item.id, act, day: aDay(phone), quantity, notes: maybe(phone, aText(phone)) });
+}
+async function correctsNote(phone, farm) {
+  const record = oneOf(phone, (await entryOf(phone, farm))?.records ?? []);
+  if (!record) return undefined;
+  const changes = [{ day: aDay(phone) }, { notes: aText(phone) }, ...(record.quantity === null ? [] : [{ quantity: aQuantity(phone) }])];
+  return inAForm(phone, await upkeep.readUpkeepRecord(phone.hand, farm.id, record.id), oneOf(phone, changes), (entry) =>
+    upkeep.correctUpkeepRecord(phone.hand, farm.id, record.id, entry),
+  );
+}
+async function removesNote(phone, farm) {
+  const record = oneOf(phone, (await entryOf(phone, farm))?.records ?? []);
+  return record && upkeep.removeUpkeepRecord(phone.hand, farm.id, record.id);
+}
+
+// What the server refused is given up: the farm's version is taken.
+const takesTheFarms = {
+  farm_members: (db, row) => members.undoMemberChange(db, row.farm_id, row.user_id),
+  sheep: (db, row) => flock.undoSheepChange(db, row.id),
+  sheep_weight_records: (db, row) => weights.undoWeightChange(db, row.id),
+  sheep_health_records: (db, row) => health.undoHealthChange(db, row.id),
+  sheep_matings: (db, row) => breeding.undoMatingChange(db, row.id),
+  farm_tasks: (db, row) => tasks.undoTaskChange(db, row.id),
+  feed_items: (db, row) => feed.undoFeedItemChange(db, row.id),
+  feed_movements: (db, row) => feed.undoMovementChange(db, row.id),
+  upkeep_items: (db, row) => upkeep.undoUpkeepItemChange(db, row.id),
+  upkeep_records: (db, row) => upkeep.undoUpkeepRecordChange(db, row.id),
+};
+async function settlesARefusal(phone, farm) {
+  // An amount and a tick are settled in one place, one after the other.
+  const conflict = await reviewConflict(phone.hand, farm.id, phone.isOwner);
+  if (conflict?.care && phone.chance() < 0.3) return { ok: await keepReportedCare(phone.hand, farm.id, conflict) };
+  if (conflict && ["check", "price", "feed"].includes(conflict.type)) return { ok: await restoreConflict(phone.hand, farm.id, conflict) };
+  for (const [table, takesIt] of Object.entries(takesTheFarms)) {
+    const row = await phone.hand.first(`select * from ${table} where local_state = 'refused' and farm_id = ? limit 1`, [farm.id]);
+    if (row) return { ok: await takesIt(phone.hand, row) };
+  }
+  return undefined;
+}
+
+// How often each thing comes to mind.
+const habits = [];
+const habit = (often, name, act) => habits.push({ often, name, act });
+
+habit(3, "enters an animal", (phone, farm) => {
+  const values = { ...mine(phone, farm), tag: aTag(phone), sex: oneOf(phone, ["female", "female", "male"]), name: aText(phone) };
+  return flock.createSheep(phone.hand, phone.isOwner ? { ...values, purchasePrice: maybe(phone, anAmount(phone)) } : values);
+});
+habit(8, "corrects an animal", async (phone, farm) => {
+  const animal = await anAnimal(phone, farm, () => true);
+  if (!animal) return undefined;
+  const parent = async (sex) => (await anAnimal(phone, farm, (one) => isAlive(one) && one.sex === sex && one.id !== animal.id))?.id ?? null;
+  const changes = [
+    { name: aText(phone) },
+    { breed: aText(phone) },
+    { notes: aText(phone) },
+    { heightCm: (400 + upTo(phone, 400)) / 10 },
+    { tag: aTag(phone) },
+    { sireId: await parent("male") },
+    { damId: await parent("female") },
+    ...(phone.isOwner ? [{ purchasePrice: anAmount(phone) }, { purchasePrice: null }] : []),
+  ];
+  return inAForm(phone, await flock.readSheepEntry(phone.hand, farm.id, animal.id), oneOf(phone, changes), (entry) => {
+    if (!phone.isOwner) delete entry.purchasePrice;
+    return flock.correctSheep(phone.hand, farm.id, animal.id, entry);
+  });
+});
+habit(2, "sells an animal", (phone, farm) => leaves(phone, farm, "sold"));
+habit(0.5, "loses an animal", (phone, farm) => leaves(phone, farm, "dead"));
+habit(2, "takes an animal back", async (phone, farm) => {
+  const animal = await anAnimal(phone, farm, (one) => one.status !== "alive" && one.refused === null);
+  if (!animal) return undefined;
+  return flock.putBackInFlock(phone.hand, farm.id, animal.id, { clearSalePrice: phone.isOwner, ...(await theSaleInView(phone, farm, animal)) });
+});
+habit(0.3, "removes an animal", async (phone, farm) => {
+  const animal = await anAnimal(phone, farm);
+  return animal && flock.removeSheep(phone.hand, farm.id, animal.id);
+});
+
+habit(6, "weighs", async (phone, farm) => {
+  const animal = await anAnimal(phone, farm);
+  return (
+    animal && weights.noteWeight(phone.hand, { ...mine(phone, farm), sheepId: animal.id, day: aDay(phone, 1, 6), kilograms: (200 + upTo(phone, 500)) / 10 })
+  );
+});
+habit(3, "corrects a weight", async (phone, farm) => {
+  const weight = await aWeight(phone, farm);
+  return weight && weights.correctWeight(phone.hand, farm.id, weight.id, { day: aDay(phone, 1, 6), kilograms: (200 + upTo(phone, 500)) / 10 });
+});
+habit(1, "removes a weight", async (phone, farm) => {
+  const weight = await aWeight(phone, farm);
+  return weight && weights.removeWeight(phone.hand, farm.id, weight.id);
+});
+
+habit(4, "gives care", async (phone, farm) => {
+  const animal = await anAnimal(phone, farm);
+  const care = { kind: oneOf(phone, health.healthKinds), title: aText(phone), day: aDay(phone), notes: null, ...laterDays(phone) };
+  return animal && health.recordHealth(phone.hand, { ...mine(phone, farm), sheepId: animal.id, ...care });
+});
+habit(5, "corrects care", correctsCare);
+habit(1, "removes care", async (phone, farm) => {
+  const care = await aCare(phone, farm);
+  return care && health.removeHealth(phone.hand, farm.id, care.id);
+});
+
+habit(2, "notes a mating", mates);
+habit(3, "corrects a mating", async (phone, farm) => {
+  const opened = await aMating(phone, farm);
+  const change = oneOf(phone, [{ notes: aText(phone) }, { expectedOn: aDay(phone, 5, 25) }, { status: oneOf(phone, ["mated", "pregnant", "failed"]) }]);
+  // The form of a ewe that has lambed says nothing of that: it is not its to change.
+  return inAForm(phone, opened, change, (entry) =>
+    breeding.correctMating(phone.hand, farm.id, opened.id, entry.status === "lambed" ? { ...entry, status: "mated" } : entry),
+  );
+});
+habit(1, "notes a birth", lambs);
+habit(0.5, "removes a mating", async (phone, farm) => {
+  const mating = await aMating(phone, farm);
+  return mating && breeding.removeMating(phone.hand, farm.id, mating.id);
+});
+
+habit(2, "plans a task", plansATask);
+habit(3, "corrects a task", async (phone, farm) => {
+  const task = await aTask(phone, farm);
+  const opened = task && (await tasks.readTaskEntry(phone.hand, farm.id, task.id));
+  const change = oneOf(phone, [{ title: aText(phone) }, { dueOn: aDay(phone) }, { notes: aText(phone) }, aPlan(phone)]);
+  return inAForm(phone, opened, change, (entry) => tasks.correctTask(phone.hand, farm.id, task.id, entry));
+});
+habit(10, "ticks", ticks);
+habit(4, "takes a tick back", unticks);
+habit(1, "finishes a task", async (phone, farm) => {
+  const task = await aTask(phone, farm);
+  return task && tasks.completeTask(phone.hand, farm.id, task.id, phone.chance() < 0.7);
+});
+habit(0.5, "removes a task", async (phone, farm) => {
+  const task = await aTask(phone, farm);
+  return task && tasks.removeTask(phone.hand, farm.id, task.id);
+});
+
+habit(1, "enters a feed", (phone, farm) => {
+  const opening = { movementId: randomUUID(), quantity: aQuantity(phone), day: aDay(phone), ...(phone.isOwner && { cost: anAmount(phone) }) };
+  const values = { ...mine(phone, farm), name: aText(phone), unit: "kg", species: null, lowStockDays: upTo(phone, 20), notes: null };
+  return feed.createFeedItem(phone.hand, { ...values, openingStock: opening });
+});
+habit(2, "corrects a feed", async (phone, farm) => {
+  const item = await aFeed(phone, farm);
+  const opened = item && (await feed.readFeedItem(phone.hand, farm.id, item.id));
+  const change = oneOf(phone, [{ name: aText(phone) }, { unit: aText(phone) }, { lowStockDays: upTo(phone, 60) }, { notes: aText(phone) }]);
+  return inAForm(phone, opened, change, (entry) => feed.correctFeedItem(phone.hand, farm.id, item.id, entry));
+});
+habit(1, "stops a feed, or takes it up again", async (phone, farm) => {
+  const item = await aFeed(phone, farm);
+  if (!item) return undefined;
+  return phone.chance() < 0.5 ? feed.stopFeedItem(phone.hand, farm.id, item.id, aDay(phone)) : feed.resumeFeedItem(phone.hand, farm.id, item.id);
+});
+habit(0.3, "removes a feed", async (phone, farm) => {
+  const item = await aFeed(phone, farm);
+  return item && feed.removeFeedItem(phone.hand, farm.id, item.id);
+});
+habit(4, "buys feed", (phone, farm) => movesFeed(phone, farm, "purchase"));
+habit(6, "feeds", (phone, farm) => movesFeed(phone, farm, "usage"));
+habit(4, "corrects a movement of feed", correctsMovement);
+habit(1, "removes a movement of feed", async (phone, farm) => {
+  const movement = await aMovement(phone, farm);
+  return movement && feed.removeMovement(phone.hand, farm.id, movement.id);
+});
+
+habit(2, "enters a tool, a cleaning or a supply", newUpkeep);
+habit(5, "corrects a tool, a cleaning or a supply", correctsUpkeep);
+habit(2, "stops one, or takes it up again", async (phone, farm) => {
+  const item = await anUpkeep(phone, farm);
+  if (!item) return undefined;
+  return phone.chance() < 0.5 ? upkeep.stopUpkeepItem(phone.hand, farm.id, item.id, aDay(phone)) : upkeep.resumeUpkeepItem(phone.hand, farm.id, item.id);
+});
+habit(0.5, "removes one", async (phone, farm) => {
+  const item = await anUpkeep(phone, farm);
+  return item && upkeep.removeUpkeepItem(phone.hand, farm.id, item.id);
+});
+habit(10, "notes a service, a cleaning, a purchase or a usage", notesUpkeep);
+habit(4, "says in one press that it was done", async (phone, farm) => {
+  const item = await anUpkeep(phone, farm, ["equipment", "cleaning"]);
+  const need = item?.kind === "equipment" ? oneOf(phone, ["done", "repair"]) : "done";
+  return item && upkeep.markUpkeepDone(phone.hand, { ...mine(phone, farm), itemId: item.id, need, day: aDay(phone, 18) });
+});
+habit(2, "takes that back", async (phone, farm) => {
+  const done = oneOf(phone, await upkeep.readUpkeepDone(phone.hand, farm.id, "2026-12-20"));
+  return done && upkeep.undoUpkeepDone(phone.hand, { farmId: farm.id, itemId: done.itemId, act: done.act, day: done.day });
+});
+habit(5, "corrects a note", correctsNote);
+habit(2, "removes a note", removesNote);
+
+habit(1, "gives a worker another name", async (phone, farm) => {
+  const worker =
+    phone.isOwner &&
+    oneOf(
+      phone,
+      (await members.readMembers(phone.hand, farm.id)).filter((member) => member.role === "worker"),
+    );
+  return worker ? { ok: await members.renameMember(phone.hand, farm.id, worker.userId, aText(phone)) } : undefined;
+});
+habit(6, "settles a refusal", settlesARefusal);
+
+const inAll = habits.reduce((sum, { often }) => sum + often, 0);
+function whatComesToMind(phone) {
+  let left = phone.chance() * inAll;
+  return habits.find(({ often }) => (left -= often) < 0) ?? habits[0];
+}
+
+// --- A day on the farms --------------------------------------------------------------------
+const doings = {};
+async function livesUntil(phone, end) {
+  while (Date.now() < end) {
+    await sleep(phone.chance() * 250);
+    if (phone.chance() < 0.12) phone.line = oneOf(phone, ["good", "good", "good", "bad", "bad", "bad", "none"]);
+    if (phone.chance() < 0.02) await closeInTheMiddle(phone);
+    const farm = oneOf(phone, phone.farms);
+    const { name, act } = whatComesToMind(phone);
+    try {
+      const answer = await act(phone, farm);
+      doings[name] ??= {};
+      count(doings[name], answer === undefined ? "nothing there" : answer.ok ? "done" : (answer.error ?? "no longer there"));
+    } catch (error) {
+      phone.faults.push(Object.assign(error, { message: `${phone.letter} ${name}: ${error.message}` }));
+    }
+    if (phone.chance() < 0.7) void sync(phone);
+  }
+}
+
+// An owner with two phones and three workers with one each. The vet has one
+// phone and is a worker of every farm.
+async function newFarms() {
+  const asked = async (user, request) => {
+    const { data, error } = await server.as(user, request);
+    assert.equal(error, null, error?.message);
+    return data;
+  };
+  const vet = await server.newAccount();
+  const made = [];
+  const list = [];
+  const add = async (letter, user, isOwner, theirFarms) => list.push(await newPhone({ letter, place: list.length + 1, user, isOwner, theirFarms }));
+  for (let number = 1; number <= howManyFarms; number += 1) {
+    const farm = { id: randomUUID(), name: `Farm ${number}`, owner: await server.newAccount(), workers: [vet] };
+    for (let place = 0; place < 3; place += 1) farm.workers.push(await server.newAccount());
+    await asked(farm.owner, (api) => api.from("farms").insert({ id: farm.id, name: farm.name }).select("id"));
+    for (const worker of farm.workers) {
+      const [invite] = await asked(farm.owner, (api) => api.from("farm_invites").insert({ farm_id: farm.id, member_name: "Awa" }).select("code"));
+      await asked(worker, (api) => api.rpc("accept_farm_invite", { p_code: invite.code }));
+    }
+    made.push(farm);
+    await add(`${number}A`, farm.owner, true, [farm]);
+    await add(`${number}B`, farm.owner, true, [farm]);
+    for (const [place, worker] of farm.workers.slice(1).entries()) await add(`${number}${"CDE"[place]}`, worker, false, [farm]);
+  }
+  await add("vet", vet, false, made);
+  return { made, list };
+}
+
+// What there is on a farm when everybody begins, so that people meet on the same rows.
+async function furnish(phone, farm) {
+  for (const [name, times] of [
+    ["enters an animal", 12],
+    ["enters a feed", 3],
+    ["enters a tool, a cleaning or a supply", 8],
+    ["plans a task", 4],
+  ]) {
+    for (let made = 0; made < times; made += 1) await habits.find((one) => one.name === name).act(phone, farm);
+  }
+}
+
+// What a phone goes on holding back, with all that was said and sent of it.
+async function tellWhatWaits(phone) {
+  for (const table of pushedTables) {
+    for (const row of await phone.db.all(`select * from ${table} where local_state = 'pending'`)) {
+      const name = `${table} ${keyOf(table, row)}`;
+      console.log(`${phone.letter} holds back ${name}: ${JSON.stringify(row)}`);
+      for (const kept of ["task_checks", "sync_attempts"]) {
+        const about = (await phone.db.all(`select * from ${kept}`)).filter((one) => JSON.stringify(one).includes(keyOf(table, row)));
+        for (const one of about) console.log(`  ${kept}: ${JSON.stringify(one)}`);
+      }
+      const ids = new Set(Object.values(row).filter((value) => typeof value === "string" && /^[0-9a-f-]{36}$/.test(value)));
+      for (const one of diary) {
+        if (ids.has(one.name.split(" ")[1]) && one.name.split(" ")[1] !== row.farm_id) console.log(`  ${one.at} ${one.who}, ${one.name}: ${one.note}`);
+      }
+    }
+  }
+}
+
+// Every connection is good. Each phone sends what it has, and hears of the others.
+async function calmDown() {
+  for (const phone of phones) phone.line = "good";
+  await Promise.all([...stillComing]);
+  await Promise.all(phones.map((phone) => phone.underWay));
+  for (let round = 1; round <= 20; round += 1) {
+    const answers = await Promise.all(phones.map(sync));
+    const waiting = await Promise.all(phones.map((phone) => countWaiting(phone.db, phone.user)));
+    if (answers.every((answer) => answer?.ok) && waiting.every((counts) => counts.waiting === 0)) {
+      assert.deepEqual(await Promise.all(phones.map(sync)), Array(phones.length).fill(fine));
+      return round;
+    }
+    if (round === 20) {
+      for (const [place, phone] of phones.entries()) if (waiting[place].waiting > 0) await tellWhatWaits(phone);
+      assert.fail(`still not in step: ${phones.map((phone, place) => `${phone.letter} ${JSON.stringify([answers[place], waiting[place]])}`).join("; ")}`);
+    }
+    await sleep(500);
+  }
+}
+
+const heldFor = (phone) => heldByTheServer(server, ...phone.farms.map((farm) => farm.id));
+const middle = (times, share) => Math.round([...times].sort((one, other) => one - other)[Math.min(times.length - 1, Math.floor(times.length * share))] ?? 0);
+const speeds = (times) => `half within ${middle(times, 0.5)} ms, 95 of 100 within ${middle(times, 0.95)} ms, the slowest ${middle(times, 1)} ms`;
+
+const versions = {};
+async function historyOf(name) {
+  const farmColumn = name === "farms" ? "id" : "farm_id";
+  const ids = farms.map((farm) => `'${farm.id}'`).join(", ");
+  const { rows } = await server.query(
+    `select version from many_phones.history where name = '${name}' and version->>'${farmColumn}' in (${ids}) order by place`,
+  );
+  return rows.map((row) => row.version);
+}
+
+// What people said of a row and of those it belongs with, what their phones sent
+// of it, and each version the server had, in the order of the clock.
+function tellTheStory(t, name) {
+  const [table, id] = name.split(" ");
+  const about = new Set([name]);
+  if (table === "sheep_prices") about.add(`sheep ${id}`);
+  if (table === "sheep_health_records") {
+    if (lineOfCare.has(id)) about.add(`farm_task_animals ${lineOfCare.get(id)}`);
+    for (const line of versions.farm_task_animals) if (line.health_record_id === id) about.add(`farm_task_animals ${line.id}`);
+  }
+  const lines = diary.filter((one) => about.has(one.name)).map((one) => `${one.at} ${one.who}, ${one.name.split(" ")[0]}: ${one.note}`);
+  for (const row of about) {
+    const [of] = row.split(" ");
+    for (const version of versions[of].filter((one) => `${of} ${keyOf(of, one)}` === row)) {
+      const values = Object.fromEntries(Object.entries(version).filter(([column, value]) => value !== null && !["farm_id", "created_at"].includes(column)));
+      lines.push(`${new Date(version.updated_at).toISOString()} the server has ${of} ${JSON.stringify(values)}`);
+    }
+  }
+  t.diagnostic(`The story of ${name}`);
+  for (const line of lines.sort()) t.diagnostic(`  ${line}`);
+}
+
+// What the server says of a row by itself, whatever the phones said. The price
+// of a sale that is over is put away.
+const ofTheServer = {
+  sheep_prices: ["deleted_at"],
+  sheep_health_records: ["plan_review"],
+  farm_tasks: ["completed_at"],
+  farm_task_animals: ["done_at"],
+};
+// After two reports, or under a plan that changed, a care has the safest dates
+// of both sides, and the question about it holds what each side said.
+const datesOfCare = ["next_due_on", "withdrawal_until"];
+
+test("many phones that do as they please end in step, and nothing is lost", { timeout: (minutes + 10) * 60000 }, async (t) => {
+  const { made, list } = await newFarms();
+  farms = made;
+  phones = list;
+  await calmDown();
+  for (const farm of farms) {
+    await furnish(
+      phones.find((phone) => phone.user === farm.owner),
+      farm,
+    );
+  }
+  await calmDown();
+
+  const end = Date.now() + minutes * 60000;
+  const crash = (async () => {
+    await sleep(minutes * 30000);
+    await server.killDatabase();
+    await sleep(3000);
+    await server.startDatabase();
+  })();
+  await Promise.all([crash, ...phones.map((phone) => livesUntil(phone, end))]);
+  const faults = phones.flatMap((phone) => phone.faults);
+  assert.deepEqual([...new Set(faults.map((error) => error.message))], [], `${faults.length} faults, the first ${faults[0]?.stack}`);
+  const rounds = await calmDown();
+
+  t.diagnostic(
+    `${phones.length} phones on ${farms.length} farms for ${minutes} min, seed ${seed}; closed ${phones.reduce((sum, phone) => sum + phone.closed, 0)} times`,
+  );
+  t.diagnostic(`in step after ${rounds} rounds; ${traffic.requests} requests, on the way: ${JSON.stringify(traffic.mishaps)}`);
+  t.diagnostic(`answers ${JSON.stringify(traffic.answers)}, which said no: ${JSON.stringify(traffic.codes)}`);
+  t.diagnostic(`time of an answer: ${speeds(traffic.times)}`);
+  if (process.env.SHOW) for (const [name, answers] of Object.entries(doings)) t.diagnostic(`${name}: ${JSON.stringify(answers)}`);
+
+  await t.test("each phone shows what the server holds", async () => {
+    for (const phone of phones) {
+      const refused = await assertInStep(phone, await heldFor(phone));
+      phone.refused = new Set(refused.map((row) => `${row.table} ${keyOf(row.table, row)}`));
+    }
+    t.diagnostic(`refused and waiting for their person: ${phones.reduce((sum, phone) => sum + phone.refused.size, 0)} rows`);
+  });
+
+  const there = await heldByTheServer(server, ...farms.map((farm) => farm.id));
+  for (const table of tables) versions[table] = await historyOf(table);
+
+  await t.test("nothing was lost without a word", () => {
+    const wereThere = new Set();
+    const removed = new Set();
+    const versionsOf = new Map();
+    for (const table of pushedTables) {
+      for (const version of versions[table]) {
+        const name = `${table} ${keyOf(table, version)}`;
+        versionsOf.set(name, [...(versionsOf.get(name) ?? []), version]);
+        for (const column of syncedTables[table].columns) wereThere.add(`${name} ${column} ${told(column, version[column])}`);
+      }
+      for (const row of there[table]) if (row.deleted_at !== null) removed.add(`${table} ${keyOf(table, row)}`);
+    }
+    // Two people who tick the same animal report one care, and the farm keeps
+    // the first event. Each part of the second report, what was given, the day
+    // and the two dates, must stand on that event or in the question about it.
+    // A note is no part of the care: it is never dropped.
+    const partsOfCare = ["kind", "title", "recorded_on", ...datesOfCare];
+    const stands = (phone, care, column, value) => {
+      const ofItsLine = (versionsOf.get(`farm_task_animals ${lineOfCare.get(care)}`) ?? [])
+        .filter((line) => line.health_record_id !== null)
+        .flatMap((line) => versionsOf.get(`sheep_health_records ${line.health_record_id}`) ?? []);
+      const events = [...(versionsOf.get(`sheep_health_records ${care}`) ?? []), ...ofItsLine];
+      if (partsOfCare.includes(column)) return events.some((event) => event[column] === value || event.plan_review?.includes(value ?? "null"));
+      const said = (part) => phone.decisions.get(`sheep_health_records ${care} ${part}`)?.value ?? null;
+      return column !== "notes" && ofItsLine.length > 0 && partsOfCare.every((part) => stands(phone, care, part, said(part)));
+    };
+    let decisions = 0;
+    const lost = [];
+    const unclear = new Set();
+    for (const phone of phones) {
+      for (const { name, column, value, table } of phone.decisions.values()) {
+        if (ofTheServer[table]?.includes(column)) continue;
+        decisions += 1;
+        if (wereThere.has(`${name} ${column} ${told(column, value)}`)) continue;
+        // Its person is told, has given it up, or someone took the whole row away.
+        if (phone.refused.has(name) || phone.givenUp.has(name) || removed.has(name)) continue;
+        // Or they took it back themselves before it ever arrived.
+        if (!versionsOf.has(name) && phone.decisions.get(`${name} deleted_at`)?.value) continue;
+        // A sale that is taken back takes its price along: the server puts the amount away.
+        if (table === "sheep_prices" && value === null && versionsOf.get(name)?.some((version) => version.deleted_at !== null)) continue;
+        const care = table === "sheep_health_records" ? name.split(" ")[1] : column === "health_record_id" ? value : null;
+        if (care !== null && stands(phone, care, column, value)) continue;
+        lost.push(`${phone.letter}: ${name} ${column} = ${JSON.stringify(value)}`);
+        unclear.add(name);
+      }
+    }
+    t.diagnostic(`${decisions} things that people said last were looked up`);
+    for (const name of unclear) tellTheStory(t, name);
+    assert.deepEqual(lost, []);
+  });
+
+  await t.test("the server holds nothing that nobody said, and nothing twice", () => {
+    const madeUp = [];
+    for (const table of pushedTables) {
+      if (["farms", "farm_members"].includes(table)) continue;
+      const everThere = new Set(versions[table].map((version) => keyOf(table, version)));
+      assert.equal(there[table].length, everThere.size, `${table}: a row went away`);
+      for (const row of there[table]) {
+        const name = `${table} ${keyOf(table, row)}`;
+        for (const column of syncedTables[table].creatable) {
+          if (ofTheServer[table]?.includes(column) || said.has(`${name} ${column} ${told(column, row[column])}`)) continue;
+          // The sale is over, and with it what was said of its price.
+          if (table === "sheep_prices" && row[column] === null) continue;
+          // The care of a tick is dated by the server, and can have the dates of its plan.
+          if (lineOfCare.has(row.id) && ["created_at", ...datesOfCare].includes(column)) continue;
+          madeUp.push(`${name} ${column} = ${JSON.stringify(row[column])}`);
+          tellTheStory(t, name);
+        }
+      }
+    }
+    assert.deepEqual(madeUp, []);
+  });
+
+  await t.test("the records make sense together", async () => {
+    const check = readFileSync(path.join(here, "stabilization-preflight.sql"), "utf8");
+    const { rows } = await server.query(check.replace(/^--.*$/gm, ""));
+    const ids = farms.map((farm) => farm.id);
+    // A care that someone kept on the card, while the line was ticked again, was reported twice.
+    const found = rows.filter((row) => ids.includes(row.farm_id) && !(row.issue === "possible_duplicate_dose" && keptApart.has(row.record_id)));
+    for (const { issue, record_id } of found) tellTheStory(t, `${/dose|check/.test(issue) ? "sheep_health_records" : "sheep"} ${record_id}`);
+    assert.deepEqual(found, []);
+  });
+
+  await t.test("every refusal can be settled", async () => {
+    for (const phone of phones) {
+      for (const farm of phone.farms) {
+        for (let left = 500; left > 0 && (await settlesARefusal(phone, farm)); left -= 1);
+      }
+    }
+    await calmDown();
+    for (const phone of phones) {
+      assert.deepEqual(await countWaiting(phone.db, phone.user), { waiting: 0, refused: 0 }, `phone ${phone.letter}`);
+      assert.deepEqual(await assertInStep(phone, await heldFor(phone)), []);
+    }
+  });
+
+  await t.test("everybody sees the same, and what is left of a stock is right", async () => {
+    for (const farm of farms) {
+      const { rows } = await server.query(`select item, sum(case kind when 'purchase' then quantity else -quantity end) as stock from (
+        select feed_item_id as item, kind, quantity from public.feed_movements where farm_id = '${farm.id}' and deleted_at is null
+        union all select item_id, kind, quantity from public.upkeep_records where farm_id = '${farm.id}' and deleted_at is null and quantity is not null
+      ) moved group by item`);
+      const left = new Map(rows.map((row) => [row.item, row.stock]));
+      const views = [];
+      for (const phone of phones.filter((one) => one.farms.includes(farm))) {
+        const { stocks, stopped } = await feed.readFeedOverview(phone.db, farm.id, "2026-12-20");
+        for (const stock of [...stocks, ...stopped]) assert.equal(stock.stock, left.get(stock.item.id) ?? 0, `feed on phone ${phone.letter}`);
+        const kinds = [];
+        for (const kind of upkeepKinds) kinds.push(await upkeep.readUpkeepOverview(phone.db, farm.id, kind, "2026-12-20"));
+        for (const supply of [...kinds[2].inUse, ...kinds[2].stopped]) assert.equal(supply.stock, left.get(supply.id) ?? 0, `supply on phone ${phone.letter}`);
+        // Two reminders that read the same have no order between them.
+        const board = Object.entries(await tasks.readBoard(phone.db, farm.id, "2026-12-20")).map(([part, list]) => [
+          part,
+          list.map((one) => JSON.stringify(one)).sort(),
+        ]);
+        const flags = await health.readHealthFlags(phone.db, farm.id, "2026-12-20");
+        views.push({ kinds, board, flags, animals: await flock.readFlock(phone.db, farm.id), matings: await breeding.readMatings(phone.db, farm.id) });
+      }
+      for (const view of views) assert.deepEqual(view, views[0]);
+    }
+  });
+});
+
+test("many new phones read their farms at the same moment", { timeout: 300000 }, async (t) => {
+  const people = phones.map(({ user, isOwner, farms: theirFarms }) => ({ user, isOwner, theirFarms }));
+  const newOnes = [];
+  for (let place = 0; place < phonesAtOnce; place += 1) {
+    newOnes.push(await newPhone({ letter: `new ${place + 1}`, place: 1000 + place, ...people[place % people.length] }));
+  }
+  phones.push(...newOnes);
+  traffic.times = [];
+  const times = await Promise.all(
+    newOnes.map(async (phone) => {
+      const began = performance.now();
+      assert.deepEqual(await sync(phone), fine);
+      return performance.now() - began;
+    }),
+  );
+  for (const phone of newOnes) assert.deepEqual(await assertInStep(phone, await heldFor(phone)), []);
+  t.diagnostic(`${newOnes.length} phones, a whole farm each: ${speeds(times)}`);
+  t.diagnostic(`${traffic.times.length} requests: ${speeds(traffic.times)}`);
+});

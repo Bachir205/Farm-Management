@@ -15,6 +15,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createClient } from "@supabase/supabase-js";
@@ -261,6 +262,14 @@ async function fetchFromDocker(address, request = {}) {
   }
 }
 
+// The way that a test gives a phone to the server (see `requestsOver`): it is
+// handed each request, and answers it in place of the server or lets it go.
+const ways = new AsyncLocalStorage();
+function fetchOnItsWay(address, request = {}) {
+  const way = ways.getStore();
+  return way ? way((signal = request.signal) => fetch(address, { ...request, signal })) : fetchFromDocker(address, request);
+}
+
 // The app's files name each other the way its bundler reads them. Only its
 // client is replaced, by the one above.
 const sourceFile = (...parts) => pathToFileURL(path.join(root, "src", ...parts)).href;
@@ -276,11 +285,19 @@ const readAsTheBundler = {
   },
 };
 
+// One of the programs, without holding up the phones of this process.
+const runBeside = (program, words) =>
+  new Promise((resolve, reject) => {
+    const child = spawn(program, words, { env, windowsHide: true, stdio: "ignore" });
+    child.on("error", reject);
+    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`"${program} ${words.join(" ")}" did not work.`))));
+  });
+
 // Turns the server on if it is off, with every migration, and gives the ways to use it.
 export async function openServer() {
   fillFolder();
   const place = turnOn();
-  const administrator = openSession();
+  let administrator = openSession();
   try {
     await applyWhatIsMissing(administrator);
   } catch (error) {
@@ -289,16 +306,36 @@ export async function openServer() {
   }
   supabase = createClient(place.API_URL, place.ANON_KEY, {
     accessToken: async () => sessionOf(signedIn.getStore(), place.JWT_SECRET),
-    global: { fetch: fetchFromDocker },
+    global: { fetch: fetchOnItsWay },
   });
   registerHooks(readAsTheBundler);
-  const { fetchPageFromServer, sendChangeToServer } = await import(sourceFile("lib", "sync", "server-requests.ts"));
+  const requestsFile = sourceFile("lib", "sync", "server-requests.ts");
+  const { fetchPageFromServer, sendChangeToServer } = await import(requestsFile);
 
   const accounts = [];
   const listed = (ids) => ids.map((id) => `'${id}'`).join(", ");
   return {
-    query: administrator.query,
-    exec: administrator.exec,
+    query: (sql) => administrator.query(sql),
+    exec: (sql) => administrator.exec(sql),
+
+    // Ends the database in the middle of its work, as a crash does.
+    killDatabase: () => runBeside("docker", ["kill", container]),
+    // It then puts itself in order from its own journal. The connections of before are gone.
+    async startDatabase() {
+      await runBeside("docker", ["start", container]);
+      const until = Date.now() + 60000;
+      for (;;) {
+        await administrator.close();
+        administrator = openSession();
+        try {
+          await administrator.exec("select 1");
+          return;
+        } catch (error) {
+          if (Date.now() > until) throw error;
+          await sleep(300);
+        }
+      }
+    },
 
     async newAccount() {
       const id = randomUUID();
@@ -315,6 +352,18 @@ export async function openServer() {
       fetchPage: (request) => signedIn.run(user, () => fetchPageFromServer(request)),
       sendChange: (request) => signedIn.run(user, () => sendChangeToServer(request)),
     }),
+
+    // The same for a phone with a connection of its own, played by `way`. The
+    // app remembers when it last heard from the server, so each such phone has
+    // that part of the app to itself.
+    async requestsOver(user, way) {
+      const own = await import(`${requestsFile}?phone=${randomUUID()}`);
+      const travels = (send) => signedIn.run(user, () => ways.run(way, send));
+      return {
+        fetchPage: (request) => travels(() => own.fetchPageFromServer(request)),
+        sendChange: (request) => travels(() => own.sendChangeToServer(request)),
+      };
+    },
 
     // Takes away the farms and the accounts made here, and nothing else.
     async close() {

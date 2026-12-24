@@ -36,13 +36,14 @@ Then scan the QR code with the Expo Go app (Android or iOS), or press `w` for th
 | `npm run format` | Write the code the way Prettier does (`npm run format:check` only says whether it is written so) |
 | `npm test` | Run the checks of the two databases: the server's schema (`npm run test:db`), then the phone's own and the sync between the two (`npm run test:local`) |
 | `npm run test:concurrency` | Let two people save at the same moment, with made-up animals, on a whole Supabase server on this computer. It needs Docker, and `npm test` does not run it. `ROUNDS=50` lets the two meet 50 times in each situation, instead of 3 |
+| `npm run test:many-phones` | Let 16 phones on three farms do whatever comes to mind for a minute, on the same server and over bad connections, with a crash of the database halfway. Every phone must end like the server, and nothing may be lost without a word. `MINUTES=5` and `FARMS=6` make it longer and bigger, `SEED=2` makes other choices |
 | `npm run db:types` | Remake the database types from the linked Supabase project, after a migration |
 
 Copy `.env.example` to `.env` and fill in the two Supabase values. The comments in the file say where to find them. The app does not start without them.
 
 The tests need Node 22.18 or newer: they run the TypeScript files as they are and use Node's own SQLite.
 
-`npm run test:concurrency` starts its server itself, in `.preview/local-server`, which git ignores and which is not linked to any project. The first start downloads it. It stays on afterwards: `npx supabase stop --workdir .preview/local-server` turns it off.
+`npm run test:concurrency` and `npm run test:many-phones` start their server themselves, in `.preview/local-server`, which git ignores and which is not linked to any project. The first start downloads it. It stays on afterwards: `npx supabase stop --workdir .preview/local-server` turns it off. Run one of them at a time: the second ends the database on purpose.
 
 ## Backend
 

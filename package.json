@@ -16,6 +16,7 @@
     "test:db": "node supabase/tests/migrations.test.mjs",
     "test:local": "node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-reporter=spec \"src/**/*.test.mjs\"",
     "test:concurrency": "node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-reporter=spec supabase/tests/concurrency.test.mjs",
+    "test:many-phones": "node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-reporter=spec supabase/tests/many-phones.test.mjs",
     "db:types": "supabase gen types --remote --schema public > src/lib/supabase/database.types.ts"
   },
   "dependencies": {
