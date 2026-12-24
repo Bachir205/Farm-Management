@@ -53,6 +53,8 @@ const removedAlike = [
   "feed_movements",
   "feed_purchase_costs",
   "farm_tasks",
+  "upkeep_items",
+  "upkeep_records",
 ];
 const bothRemoved = ({ tableName, mine, theirs, before, madeHere }: Meeting) =>
   removedAlike.includes(tableName) && theirs.deleted_at !== null && mine.deleted_at !== null && (madeHere || has(before, "deleted_at"));
@@ -61,11 +63,11 @@ const bothRemoved = ({ tableName, mine, theirs, before, madeHere }: Meeting) =>
 export const sameValue = (column: string, first: SqlValue | undefined, second: SqlValue | undefined) =>
   first === second || (column.endsWith("_at") && typeof first === "string" && typeof second === "string" && Date.parse(first) === Date.parse(second));
 
-// Two people who stopped using the same feed, or who marked the same task
-// done, each at a moment of their own, took one decision: what the server has
-// stands. `before` is what this phone had in view: a feed that was stopped
-// already, and that only this phone stopped anew, is another matter.
-const endsOnce: Record<string, string> = { feed_items: "stopped_on", farm_tasks: "completed_at" };
+// Two people who stopped using the same feed or the same tool, or who marked
+// the same task done, each at a moment of their own, took one decision: what
+// the server has stands. `before` is what this phone had in view: a feed that
+// was stopped already, and that only this phone stopped anew, is another matter.
+const endsOnce: Record<string, string> = { feed_items: "stopped_on", farm_tasks: "completed_at", upkeep_items: "stopped_on" };
 const endedAlike = (table: string, column: string, mine: SqlValue | undefined, theirs: SqlValue | undefined, before: SqlValue | undefined) =>
   endsOnce[table] === column && mine != null && theirs != null && !sameValue(column, theirs, before);
 

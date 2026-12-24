@@ -1,8 +1,9 @@
 // Checks the database migrations against a throwaway in-memory Postgres (PGlite):
 // privileges, constraints, row level security, invitations and the names of
 // members, prices that only the owner sees, a migration that arrives on a
-// project with rows, the sync push/pull path, the family tree query, and the
-// feed with its costs that only the owner sees, the health events and the matings.
+// project with rows, the sync push/pull path, the family tree query, the feed
+// with its costs that only the owner sees, the equipment and the cleaning, the
+// health events and the matings.
 // Run with: node supabase/tests/migrations.test.mjs
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -76,6 +77,8 @@ const expectedTableAccess = {
   "public.sheep_matings": { authenticated: ["insert", "select", "update"] },
   "public.farm_tasks": { authenticated: ["insert", "select", "update"] },
   "public.farm_task_animals": { authenticated: ["insert", "select", "update"] },
+  "public.upkeep_items": { authenticated: ["insert", "select", "update"] },
+  "public.upkeep_records": { authenticated: ["insert", "select", "update"] },
 };
 // Single columns a role may write without having the whole table.
 const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
@@ -1010,6 +1013,107 @@ check(
   pulledFeed.rows.some((row) => row.id === concentrate.id && row.deleted_at != null),
   `${pulledFeed.rows.length} rows`,
 );
+
+// Upkeep: the equipment and the cleaning, for every member. What is due is worked out from what was done.
+const upkeepSql =
+  "insert into public.upkeep_items (farm_id, kind, name, species, every_days) values ($1, $2, $3, $4, $5) returning *, first_due_on = current_date as due_today";
+const upkeepRecordSql = "insert into public.upkeep_records (farm_id, item_id, kind, done_on) values ($1, $2, $3, $4) returning *, done_on::text as day";
+const pump = expectOk(
+  "owner adds a pump to service every 90 days",
+  await asUser(db, userA, async () => (await db.query(upkeepSql, [farm.id, "equipment", "Water pump", null, 90])).rows[0]),
+);
+check(
+  "it is in use, first due today unless said otherwise, dated by the server",
+  pump?.due_today && pump.stopped_on === null && pump.deleted_at === null && new Date(pump.updated_at).getFullYear() > 2020,
+);
+const shelter = expectOk(
+  "worker adds a shelter to clean every 14 days",
+  await asUser(db, userB, async () => (await db.query(upkeepSql, [farm.id, "cleaning", "Shelter A", "sheep", 14])).rows[0]),
+);
+expectOk(
+  "a tool can be kept without a service of its own",
+  await asUser(db, userA, () => db.query(upkeepSql, [farm.id, "equipment", "Wheelbarrow", null, null])),
+);
+for (const [label, values, rule] of [
+  ["a cleaning without its days is refused", ["cleaning", "Shelter B", null, null], "upkeep_items_cleaning_check"],
+  ["an entry needs a name", ["equipment", "  ", null, 30], "upkeep_items_name_length"],
+  ["a name has at most 60 characters", ["equipment", "x".repeat(61), null, 30], "upkeep_items_name_length"],
+  ["a kind the app does not know is refused", ["painting", "Shelter B", null, 30], "upkeep_items_kind_check"],
+  ["a species the app does not know is refused", ["cleaning", "Shelter B", "goats", 30], "upkeep_items_species_check"],
+  ["every zero days is refused", ["cleaning", "Shelter B", null, 0], "upkeep_items_every_days_check"],
+  ["more than two years is refused", ["equipment", "Tractor", null, 731], "upkeep_items_every_days_check"],
+]) {
+  expectError(label, await asUser(db, userA, () => db.query(upkeepSql, [farm.id, ...values])), rule);
+}
+const serviced = expectOk(
+  "worker records a service of the pump",
+  await asUser(db, userB, async () => (await db.query(upkeepRecordSql, [farm.id, pump.id, "done", "2026-12-01"])).rows[0]),
+);
+check("the day is kept as it was given", serviced?.day === "2026-12-01" && serviced.deleted_at === null);
+for (const kind of ["problem", "repair"]) {
+  expectOk(`owner records a ${kind}`, await asUser(db, userA, () => db.query(upkeepRecordSql, [farm.id, pump.id, kind, "2026-12-10"])));
+}
+expectError(
+  "a record of a kind the app does not know is refused",
+  await asUser(db, userA, () => db.query(upkeepRecordSql, [farm.id, pump.id, "loss", "2026-12-10"])),
+  "upkeep_records_kind_check",
+);
+expectError(
+  "a record cannot point at an entry of another farm",
+  await asUser(db, userA, () => db.query(upkeepRecordSql, [otherFarm.id, pump.id, "done", "2026-12-10"])),
+  "upkeep_records_item_fkey",
+);
+const upkeepOfTheWorker = expectOk(
+  "worker reads the upkeep",
+  await asUser(db, userB, () => db.query("select name from public.upkeep_items where farm_id = $1 order by name", [farm.id])),
+);
+check("all of it, whoever entered it", upkeepOfTheWorker.rows.map((row) => row.name).join(",") === "Shelter A,Water pump,Wheelbarrow");
+const upkeepElsewhere = expectOk(
+  "owner adds a cleaning to the second farm",
+  await asUser(db, userA, async () => (await db.query(upkeepSql, [otherFarm.id, "cleaning", "Coop", "poultry", 7])).rows[0]),
+);
+const workerAsksElsewhere = await asUser(db, userB, () => db.query("select 1 from public.upkeep_items where id = $1", [upkeepElsewhere?.id]));
+check("a worker of the first farm does not see it", workerAsksElsewhere.ok && workerAsksElsewhere.result.rows.length === 0);
+for (const table of ["upkeep_items", "upkeep_records"]) {
+  const seen = expectOk(`outsider query of ${table} does not fail`, await asUser(db, userC, () => db.query(`select * from public.${table}`)));
+  check(`outsider sees nothing of ${table}`, seen.rows.length === 0);
+  const changed = await asUser(db, userC, () => db.query(`update public.${table} set notes = 'Hacked'`));
+  check(`outsider changes nothing of ${table}`, changed.ok && changed.result.affectedRows === 0);
+  expectError(
+    `a visitor who is not signed in cannot query ${table}`,
+    await asRole(db, "anon", null, () => db.query(`select * from public.${table}`)),
+    "denied",
+  );
+  expectError(`a row of ${table} is never hard-deleted`, await asUser(db, userA, () => db.query(`delete from public.${table}`)), "permission denied");
+}
+expectError(
+  "an outsider cannot add an entry",
+  await asUser(db, userC, () => db.query(upkeepSql, [farm.id, "equipment", "Pump", null, 30])),
+  "row-level security",
+);
+expectError(
+  "an outsider cannot record anything",
+  await asUser(db, userC, () => db.query(upkeepRecordSql, [farm.id, pump.id, "done", "2026-12-10"])),
+  "row-level security",
+);
+await new Promise((resolve) => setTimeout(resolve, 20));
+const removedRecord = expectOk(
+  "worker marks a record as deleted",
+  await asUser(
+    db,
+    userB,
+    async () => (await db.query("update public.upkeep_records set deleted_at = now() where id = $1 returning deleted_at, updated_at", [serviced.id])).rows[0],
+  ),
+);
+check(
+  "the mark is stored and the server moves updated_at forward",
+  removedRecord?.deleted_at != null && new Date(removedRecord.updated_at) > new Date(serviced.updated_at),
+);
+const stoppedShelter = expectOk(
+  "worker stops a cleaning, which keeps its records",
+  await asUser(db, userB, () => db.query("update public.upkeep_items set stopped_on = '2026-12-20' where id = $1 returning deleted_at", [shelter.id])),
+);
+check("it is not deleted", stoppedShelter?.rows[0]?.deleted_at === null);
 
 // Health: vaccinations, treatments, dewormings and visits of the vet, for every member.
 // PGlite gives a date column as a Date at midnight UTC: `dayOf` writes it as the server does.
@@ -3309,6 +3413,94 @@ const openedAt = async (database) => (await database.query("select now()::text a
     doubtful.until === planned.until && doubtful.sides.wasUntil === "2026-12-22" && doubtful.sides.nowUntil === planned.until,
     JSON.stringify(doubtful),
   );
+  await old.close();
+}
+// A project on 0022 with feed to buy. From 0023 on the farm has its equipment and its
+// cleaning, and the morning summary counts what is due of them.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0023_"));
+  const old = await createDatabase(step < 0 ? migrationFiles : migrationFiles.slice(0, step), projectDefaults.current);
+  const asOwner = async (sql, values = []) => {
+    const outcome = await asUser(old, userA, () => old.query(sql, values));
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.result.rows;
+  };
+  const [{ id: farmId }] = await asOwner("insert into public.farms(name) values ('North') returning id");
+  await asOwner("insert into public.feed_items(farm_id,name,unit) values ($1,'Straw','kg')", [farmId]);
+  await asOwner("insert into public.sheep(farm_id,tag_number,sex) values ($1,'S-1','female')", [farmId]);
+  await asOwner("insert into public.push_tokens(user_id,farm_id,device_id,token,platform) values ($1,$2,'own','owner-phone','android')", [userA, farmId]);
+  const summary = async (columns = "care,births,feed") => {
+    const outcome = await asRole(old, "service_role", null, () => old.query(`select ${columns} from public.daily_reminders()`));
+    return outcome.ok
+      ? Object.values(outcome.result.rows[0] ?? {})
+          .map(Number)
+          .join(" ")
+      : outcome.error;
+  };
+  const tables = ["farms", "farm_members", "sheep", "feed_items", "farm_tasks", "sheep_health_records"];
+  const everything = async () => {
+    const rows = [];
+    for (const table of tables) rows.push((await old.query(`select to_jsonb(t)::text as row from public.${table} t order by 1`)).rows);
+    return JSON.stringify(rows);
+  };
+  const before = await everything();
+  check("before the upgrade, the summary counts the feed that is out", (await summary()) === "0 0 1", await summary());
+
+  if (step >= 0) await applyMigration(old, migrationFiles[step]);
+  check("the upgrade to 0023 rewrites no row of the farm", (await everything()) === before);
+  check("the summary says the same as before, with nothing to clean or to service", (await summary("care,births,feed,cleaning,equipment")) === "0 0 1 0 0");
+  expectError(
+    "a member still cannot ask for the summary",
+    await asUser(old, userA, () => old.query("select * from public.daily_reminders()")),
+    "permission denied",
+  );
+
+  if (step >= 0) {
+    // An entry first due that many days from today, and what was recorded of it, by days from today.
+    const add = async (kind, days, every, ...records) => {
+      const [{ id }] = await asOwner(
+        "insert into public.upkeep_items(farm_id,kind,name,every_days,first_due_on) values ($1,$2,'Entry',$3,current_date+$4::int) returning id",
+        [farmId, kind, every, days],
+      );
+      for (const [what, on] of records) {
+        await asOwner("insert into public.upkeep_records(farm_id,item_id,kind,done_on) values ($1,$2,$3,current_date+$4::int)", [farmId, id, what, on]);
+        // The clock here counts in thousandths: the next record has a later moment.
+        await old.query("select pg_sleep(0.002)");
+      }
+      return id;
+    };
+    const due = async () => summary("cleaning,equipment");
+    const counts = async (label, expected, kind, days, every, ...records) => {
+      const id = await add(kind, days, every, ...records);
+      check(label, (await due()) === expected, await due());
+      await asOwner("update public.upkeep_items set deleted_at=now() where id=$1", [id]);
+    };
+    await counts("a cleaning first due today is counted", "1 0", "cleaning", 0, 14);
+    await counts("one that is late is counted", "1 0", "cleaning", -30, 14);
+    await counts("one that is due tomorrow is not", "0 0", "cleaning", 1, 14);
+    await counts("cleaned today, it is not due any more", "0 0", "cleaning", -30, 14, ["done", 0]);
+    await counts("cleaned as many days ago as it has, it is due today", "1 0", "cleaning", -30, 14, ["done", -14]);
+    await counts("the last day it was done counts, in whatever order they were entered", "0 0", "cleaning", -30, 14, ["done", -2], ["done", -20]);
+    await counts("a service is counted three days ahead", "0 1", "equipment", 3, 90);
+    await counts("and not before", "0 0", "equipment", 4, 90);
+    await counts("a tool without a service is never due", "0 0", "equipment", -30, null);
+    await counts("a tool with a problem is counted", "0 1", "equipment", 30, null, ["problem", -5]);
+    await counts("one that was repaired since is not", "0 0", "equipment", 30, null, ["problem", -5], ["repair", -1]);
+    await counts("one that broke again the day of its repair is", "0 1", "equipment", 30, null, ["repair", -1], ["problem", -1]);
+    await counts("a service does not repair a problem", "0 1", "equipment", 30, 90, ["problem", -5], ["done", -1]);
+    await counts("a service that is due on a tool with a problem counts once", "0 1", "equipment", 0, 90, ["problem", -5]);
+
+    const stopped = await add("cleaning", 0, 14);
+    await asOwner("update public.upkeep_items set stopped_on=current_date where id=$1", [stopped]);
+    check("what the farm no longer cleans is not counted", (await due()) === "0 0", await due());
+    const mistaken = await add("cleaning", 0, 14, ["done", 0]);
+    await asOwner("update public.upkeep_records set deleted_at=now() where item_id=$1", [mistaken]);
+    check("a record taken back does not count", (await due()) === "1 0", await due());
+    await asOwner("update public.feed_items set deleted_at=now()");
+    check("a farm with only a cleaning due gets its summary", (await summary("feed,cleaning")) === "0 1", await summary("feed,cleaning"));
+    await asOwner("insert into public.upkeep_records(farm_id,item_id,kind) values ($1,$2,'done')", [farmId, mistaken]);
+    check("and none once it is done", (await summary("feed,cleaning")) === "", await summary("feed,cleaning"));
+  }
   await old.close();
 }
 await db.close();

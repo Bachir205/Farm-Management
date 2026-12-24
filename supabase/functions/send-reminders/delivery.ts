@@ -6,12 +6,14 @@ export type Recipient = {
   care?: number;
   births?: number;
   feed?: number;
+  cleaning?: number;
+  equipment?: number;
 };
 
 export function message(row: Recipient) {
   const french = row.language === "fr";
-  const counts = [row.care, row.births, row.feed];
-  const names = french ? ["Soins", "Agnelages", "Stocks bas"] : ["Health checks", "Lambings", "Low stocks"];
+  const counts = [row.care, row.births, row.feed, row.cleaning, row.equipment];
+  const names = french ? ["Soins", "Agnelages", "Stocks bas", "Nettoyage", "Matériel"] : ["Health checks", "Lambings", "Low stocks", "Cleaning", "Equipment"];
   const summary = counts
     .map((count, index) => (count ? `${names[index]}: ${count}` : null))
     .filter(Boolean)

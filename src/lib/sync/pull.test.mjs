@@ -21,6 +21,8 @@ import {
   addSheep,
   addTask,
   addTaskAnimal,
+  addUpkeep,
+  addUpkeepRecord,
   addWeight,
   createFarm,
   done,
@@ -53,6 +55,8 @@ const aWorkerAsks = [
   "sheep_matings where farm_id",
   "farm_tasks where farm_id",
   "farm_task_animals where farm_id",
+  "upkeep_items where farm_id",
+  "upkeep_records where farm_id",
 ];
 const theOwnerAsks = [
   "farms where id",
@@ -67,6 +71,8 @@ const theOwnerAsks = [
   "sheep_matings where farm_id",
   "farm_tasks where farm_id",
   "farm_task_animals where farm_id",
+  "upkeep_items where farm_id",
+  "upkeep_records where farm_id",
 ];
 const from = (start, asks) => asks.map((ask) => `${ask}: ${start}`);
 
@@ -185,6 +191,8 @@ describe("what is asked of the server", () => {
       "sheep_matings",
       "farm_tasks",
       "farm_task_animals",
+      "upkeep_items",
+      "upkeep_records",
     ]);
     // A table whose name speaks of money is never for everyone.
     for (const feed of farmFeeds) {
@@ -230,8 +238,10 @@ describe("an owner's phone", () => {
       `sheep_matings where farm_id = ${farmId}`,
       `sheep_prices where farm_id = ${farmId}`,
       `sheep_weight_records where farm_id = ${farmId}`,
+      `upkeep_items where farm_id = ${farmId}`,
+      `upkeep_records where farm_id = ${farmId}`,
     ]);
-    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 13 }, "the owner's own row comes twice and counts once");
+    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 15 }, "the owner's own row comes twice and counts once");
     assert.deepEqual(await database.all("select distinct local_state, local_error, local_revision from farm_members"), [
       { local_state: "synced", local_error: null, local_revision: 0 },
     ]);
@@ -241,7 +251,7 @@ describe("an owner's phone", () => {
     requests.length = 0;
     assert.deepEqual(await pullAccount(database, fetchPage, userA), { ok: true });
 
-    // A farm without animals, without feed, without health events, matings or tasks has no last row to start from in those ten feeds.
+    // A farm without animals, without feed, without health events, matings, tasks or upkeep has no last row to start from in those twelve feeds.
     assert.deepEqual(requests.map(shortly), [
       "farm_members where user_id: moment",
       "farms where id: moment",
@@ -256,15 +266,17 @@ describe("an owner's phone", () => {
       "sheep_matings where farm_id: beginning",
       "farm_tasks where farm_id: beginning",
       "farm_task_animals where farm_id: beginning",
+      "upkeep_items where farm_id: beginning",
+      "upkeep_records where farm_id: beginning",
     ]);
-    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 13 }, "no screen is told to read again");
+    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 15 }, "no screen is told to read again");
 
     // The owner renames the farm on another phone.
     await done(await asUser(server, userA, () => server.query("update public.farms set name = 'Ferme du Baobab' where id = $1", [farmId])));
     assert.deepEqual(await pullAccount(database, fetchPage, userA), { ok: true });
 
     assert.equal((await database.first("select name from farms")).name, "Ferme du Baobab");
-    assert.deepEqual(heard, { farms: 2, farm_members: 1, sync_cursors: 13 }, "only the farm changed");
+    assert.deepEqual(heard, { farms: 2, farm_members: 1, sync_cursors: 15 }, "only the farm changed");
 
     // A worker joins, is given another name, then is removed.
     await join(server, userA, farmId, userB, "Moussa");
@@ -1126,6 +1138,69 @@ describe("the tasks of the farm", () => {
         await asUser(server, userA, () => server.query("update public.farm_task_animals set done_at = null, health_record_id = null where id = $1", [row])),
       );
       await done(await asUser(server, userA, () => server.query("update public.farm_tasks set completed_at = null where id = $1", [task])));
+    }
+    await server.close();
+  });
+});
+
+describe("the equipment and the cleaning of the farm", () => {
+  test("every phone of the farm receives them as the server writes them, and what changes elsewhere", async () => {
+    const server = await newServer();
+    const farmId = await createFarm(server, userA, "Baobab Farm");
+    await join(server, userA, farmId, userB, "Moussa");
+    const shelter = await addUpkeep(server, userB, farmId, { name: "Shelter A", species: "sheep" });
+    const pump = await addUpkeep(server, userA, farmId, { kind: "equipment", name: "Water pump", every_days: null, notes: "Behind the well" });
+    const broken = await addUpkeepRecord(server, userB, farmId, pump, { kind: "problem", done_on: "2026-12-14", notes: "No water comes up" });
+
+    for (const userId of [userA, userB]) {
+      const database = await openPhone();
+      const heard = listenTo(database, ["upkeep_items", "upkeep_records"]);
+      assert.deepEqual(await pullAccount(database, pagesFor(server, userId), userId), { ok: true });
+      assert.deepEqual(await phoneRows(database, "upkeep_items"), await serverRows(server, "upkeep_items"), "value for value");
+      assert.deepEqual(await phoneRows(database, "upkeep_records"), await serverRows(server, "upkeep_records"), "value for value");
+      assert.deepEqual(
+        await database.all("select kind, name, species, every_days, first_due_on, notes, stopped_on, local_state from upkeep_items order by name"),
+        [
+          {
+            kind: "cleaning",
+            name: "Shelter A",
+            species: "sheep",
+            every_days: 14,
+            first_due_on: "2026-12-15",
+            notes: null,
+            stopped_on: null,
+            local_state: "synced",
+          },
+          {
+            kind: "equipment",
+            name: "Water pump",
+            species: null,
+            every_days: null,
+            first_due_on: "2026-12-15",
+            notes: "Behind the well",
+            stopped_on: null,
+            local_state: "synced",
+          },
+        ],
+      );
+      assert.deepEqual(await database.first("select item_id, kind, done_on, notes, local_state from upkeep_records"), {
+        item_id: pump,
+        kind: "problem",
+        done_on: "2026-12-14",
+        notes: "No water comes up",
+        local_state: "synced",
+      });
+      assert.deepEqual(heard, { upkeep_items: 1, upkeep_records: 1 });
+
+      // On another phone the problem turns out to be the next day's, and the shelter is no longer cleaned.
+      await done(await asUser(server, userA, () => server.query("update public.upkeep_records set done_on = '2026-12-15' where id = $1", [broken])));
+      await done(await asUser(server, userB, () => server.query("update public.upkeep_items set stopped_on = '2026-12-15' where id = $1", [shelter])));
+      assert.deepEqual(await pullAccount(database, pagesFor(server, userId), userId), { ok: true });
+      assert.equal((await database.first("select done_on from upkeep_records where id = ?", [broken])).done_on, "2026-12-15");
+      assert.equal((await database.first("select stopped_on from upkeep_items where id = ?", [shelter])).stopped_on, "2026-12-15");
+      // Put back, for the other phone to see the same start.
+      await done(await asUser(server, userA, () => server.query("update public.upkeep_records set done_on = '2026-12-14' where id = $1", [broken])));
+      await done(await asUser(server, userB, () => server.query("update public.upkeep_items set stopped_on = null where id = $1", [shelter])));
     }
     await server.close();
   });

@@ -276,6 +276,7 @@ async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: 
   if (row.feed_item_id) dependencies.push(["feed_items", row.feed_item_id]);
   if (row.movement_id) dependencies.push(["feed_movements", row.movement_id]);
   if (row.task_id) dependencies.push(["farm_tasks", row.task_id]);
+  if (row.item_id) dependencies.push(["upkeep_items", row.item_id]);
   for (const [parent, id] of dependencies) {
     const unknown = parent === "sheep" || parent === "farm_tasks" ? "" : "and updated_at is null";
     if (await tx.first(`select 1 from ${parent} where id=? ${unknown} and local_state='pending'`, [id])) return true;

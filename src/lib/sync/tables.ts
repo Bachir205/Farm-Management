@@ -253,6 +253,21 @@ export const syncedTables = {
     // An animal stays on its task: it is ticked, unticked, or taken off the task.
     changeable: ["done_at", "health_record_id", "deleted_at"],
   },
+  upkeep_items: {
+    columns: ["id", "farm_id", "kind", "name", "species", "every_days", "first_due_on", "notes", "stopped_on", "created_at", "updated_at", "deleted_at"],
+    key: ["id"],
+    // A tool, or something to clean, is entered by whoever looks after it, owner or worker.
+    creatable: ["id", "farm_id", "kind", "name", "species", "every_days", "first_due_on", "notes", "stopped_on", "deleted_at"],
+    // Everything said of it can be corrected. A tool never becomes a cleaning.
+    changeable: ["name", "species", "every_days", "first_due_on", "notes", "stopped_on", "deleted_at"],
+  },
+  upkeep_records: {
+    columns: ["id", "farm_id", "item_id", "kind", "done_on", "notes", "created_at", "updated_at", "deleted_at"],
+    key: ["id"],
+    creatable: ["id", "farm_id", "item_id", "kind", "done_on", "notes", "deleted_at"],
+    // What was noted by mistake is corrected or removed. It stays with its entry.
+    changeable: ["kind", "done_on", "notes", "deleted_at"],
+  },
 } as const satisfies Record<string, SyncedTable>;
 
 export type SyncedTableName = keyof typeof syncedTables;
@@ -274,6 +289,8 @@ export const pushedTables: readonly SyncedTableName[] = [
   // After the animals and the health events the rows of their animals point to.
   "farm_tasks",
   "farm_task_animals",
+  "upkeep_items",
+  "upkeep_records",
 ];
 
 // One question to the server: the rows of a table that have this value in this
@@ -318,6 +335,8 @@ export const farmFeeds: readonly FarmFeed[] = [
   { table: "sheep_matings", scopeColumn: "farm_id", orderedBy: "id" },
   { table: "farm_tasks", scopeColumn: "farm_id", orderedBy: "id" },
   { table: "farm_task_animals", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "upkeep_items", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "upkeep_records", scopeColumn: "farm_id", orderedBy: "id" },
 ];
 
 // The feeds of a farm for someone who is its owner, or a worker in it. Whoever

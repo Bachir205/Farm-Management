@@ -138,6 +138,21 @@ export const addTask = (server, userId, farmId, values) =>
 export const addTaskAnimal = (server, userId, farmId, taskId, sheepId, values = {}) =>
   addRowElsewhere(server, userId, "farm_task_animals", { ...values, farm_id: farmId, task_id: taskId, sheep_id: sheepId });
 
+// Something the farm looks after again and again, a cleaning every 14 days unless said otherwise, entered by one of its people.
+export const addUpkeep = (server, userId, farmId, values) =>
+  addRowElsewhere(server, userId, "upkeep_items", {
+    kind: "cleaning",
+    name: "Shelter A",
+    every_days: 14,
+    first_due_on: "2026-12-15",
+    ...values,
+    farm_id: farmId,
+  });
+
+// What was done of it, or what broke, on a day.
+export const addUpkeepRecord = (server, userId, farmId, itemId, values) =>
+  addRowElsewhere(server, userId, "upkeep_records", { kind: "done", ...values, farm_id: farmId, item_id: itemId });
+
 // What a purchase cost, which only the owner of the farm may write.
 export const setFeedCost = (server, ownerId, farmId, movementId, totalCost) =>
   addRowElsewhere(server, ownerId, "feed_purchase_costs", { total_cost: totalCost, farm_id: farmId, movement_id: movementId }, "movement_id");

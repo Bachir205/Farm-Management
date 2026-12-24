@@ -8,6 +8,12 @@ test("reminders name the farm and omit empty categories in each language", () =>
   assert.equal(message({ ...row, language: "en" }).body, "Health checks: 2 · Low stocks: 1");
   assert.equal(message({ language: "en" }).body, "Notifications are working on this phone.");
 });
+test("the cleaning and the equipment that are due are in the summary, also when nothing else is", () => {
+  const row = { farm_name: "North", care: 0, births: 1, feed: 0, cleaning: 2, equipment: 1, language: "en" };
+  assert.equal(message(row).body, "Lambings: 1 · Cleaning: 2 · Equipment: 1");
+  assert.equal(message({ ...row, births: 0, equipment: 0, language: "fr" }).body, "Nettoyage: 2");
+  assert.equal(message({ ...row, births: 0, cleaning: 0, language: "fr" }).body, "Matériel: 1");
+});
 test("each batch matches invalid tokens to the right registration and keeps transient errors", async () => {
   const retired = [];
   const sizes = [];

@@ -646,8 +646,8 @@ describe("one whole run of the sync", () => {
 
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
 
-    // The sending, then the person's memberships and the ten tables of the farm.
-    assert.deepEqual(order, ["send", ...Array(13).fill("read")]);
+    // The sending, then the person's memberships and the fourteen tables of the farm.
+    assert.deepEqual(order, ["send", ...Array(15).fill("read")]);
     assert.equal((await onServer(server, userB)).name, "Changed on this phone", "the last change to reach the server wins");
     assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
     assert.equal((await phoneRows(database, "farm_members")).length, 4);
@@ -962,6 +962,8 @@ describe("a row made on this phone", () => {
       "read sheep_matings by farm_id",
       "read farm_tasks by farm_id",
       "read farm_task_animals by farm_id",
+      "read upkeep_items by farm_id",
+      "read upkeep_records by farm_id",
     ]);
 
     const farms = await serverRows(server, "farms");
@@ -1058,6 +1060,8 @@ describe("a row made on this phone", () => {
         "sheep_matings by farm_id",
         "farm_tasks by farm_id",
         "farm_task_animals by farm_id",
+        "upkeep_items by farm_id",
+        "upkeep_records by farm_id",
       ],
       "the phone asks for the farm it made, which the server does not know",
     );
@@ -1606,6 +1610,8 @@ describe("an animal entered on this phone", () => {
       "feed_purchase_costs",
       "farm_tasks",
       "farm_task_animals",
+      "upkeep_items",
+      "upkeep_records",
     ]) {
       const aboutItsState = [...new Set(asked.filter((sql) => new RegExp(`from ${table}\\b`).test(sql) && /\blocal_state\s*(=|<>)/.test(sql)))];
       assert.ok(aboutItsState.length >= 3, `${table}: the push, the pull and the count each ask (${aboutItsState.length})`);
@@ -1977,6 +1983,123 @@ describe("the tasks entered on this phone", () => {
     const refused = await database.first("select local_state, local_error from farm_task_animals where id = ?", [wrong]);
     assert.equal(refused.local_state, "refused");
     assert.equal(JSON.parse(refused.local_error).code, "23503", "the key of the server");
+    await server.close();
+  });
+});
+
+describe("the equipment and the cleaning entered on this phone", () => {
+  const madeAt = "2026-12-15T07:00:00.000Z";
+  const pump = "0b5e0000-0000-4000-8000-000000000001";
+  const shelter = "0b5e0000-0000-4000-8000-000000000002";
+  const broken = "0b5e0000-0000-4000-8000-0000000000a1";
+  const cleaned = "0b5e0000-0000-4000-8000-0000000000a2";
+
+  // What the forms write: the whole rows, as the phone knows them.
+  const entry = (farmId, id, values) => ({
+    id,
+    farm_id: farmId,
+    kind: "cleaning",
+    name: "Shelter A",
+    species: null,
+    every_days: 14,
+    first_due_on: "2026-12-15",
+    notes: null,
+    stopped_on: null,
+    created_at: madeAt,
+    deleted_at: null,
+    ...values,
+  });
+  const record = (farmId, id, itemId, values) => ({
+    id,
+    farm_id: farmId,
+    item_id: itemId,
+    kind: "done",
+    done_on: "2026-12-15",
+    notes: null,
+    created_at: madeAt,
+    deleted_at: null,
+    ...values,
+  });
+  const sent = (requests) => requests.map((request) => `${request.action} ${request.table}`);
+
+  test("an entry goes before what was done of it, from a worker's phone too, and the phone takes the server's rows", async () => {
+    const { server, database, farmId } = await farmWithWorkers(userB);
+    const changes = watched(changesFor(server, userB));
+    await addRow(database, "upkeep_items", entry(farmId, pump, { kind: "equipment", name: "Water pump", every_days: null }));
+    await addRow(database, "upkeep_records", record(farmId, broken, pump, { kind: "problem", notes: "No water comes up" }));
+    await addRow(database, "upkeep_items", entry(farmId, shelter, { species: "sheep" }));
+    await addRow(database, "upkeep_records", record(farmId, cleaned, shelter, {}));
+    assert.deepEqual(await countWaiting(database, userB), { waiting: 4, refused: 0 });
+
+    assert.deepEqual(await syncAccount(database, { fetchPage: pagesFor(server, userB), sendChange: changes.call }, userB), { ok: true });
+
+    assert.deepEqual(sent(changes.requests), ["add upkeep_items", "add upkeep_items", "add upkeep_records", "add upkeep_records"]);
+    for (const table of ["upkeep_items", "upkeep_records"]) {
+      const onServer = await serverRows(server, table);
+      assert.equal(onServer.length, 2, table);
+      assert.deepEqual(await phoneRows(database, table), onServer, `${table}: the phone has the server's rows`);
+    }
+    const [thePump] = await serverRows(server, "upkeep_items", `id = '${pump}'`);
+    assert.deepEqual([thePump.kind, thePump.name, thePump.every_days], ["equipment", "Water pump", null]);
+    assert.deepEqual(await countWaiting(database, userB), { waiting: 0, refused: 0 });
+
+    // A correction, a cleaning taken back and an entry no longer in use go as changes, with what changed alone.
+    await changeRow(database, "upkeep_items", { id: shelter }, { every_days: 7, stopped_on: "2026-12-16" });
+    await changeRow(database, "upkeep_records", { id: cleaned }, { deleted_at: madeAt });
+    assert.deepEqual(await pushChanges(database, changes.call, userB), { ok: true });
+    assert.deepEqual(
+      changes.requests.slice(4).map((request) => [request.action, request.table, Object.keys(request.values).sort()]),
+      [
+        ["change", "upkeep_items", ["every_days", "stopped_on"]],
+        ["change", "upkeep_records", ["deleted_at"]],
+      ],
+    );
+    const [theShelter] = await serverRows(server, "upkeep_items", `id = '${shelter}'`);
+    assert.deepEqual([theShelter.every_days, theShelter.stopped_on], [7, "2026-12-16"]);
+    assert.notEqual((await serverRows(server, "upkeep_records", `id = '${cleaned}'`))[0].deleted_at, null);
+    await server.close();
+  });
+
+  test("what the server would refuse is refused, with what was done of it", async () => {
+    const { server, database, farmId } = await farmWithWorkers();
+    const changes = watched(changesFor(server, userA));
+    // No form lets a cleaning go without its days.
+    await addRow(database, "upkeep_items", entry(farmId, shelter, { every_days: null }));
+    await addRow(database, "upkeep_records", record(farmId, cleaned, shelter, {}));
+
+    assert.deepEqual(await pushChanges(database, changes.call, userA), { ok: true });
+
+    const codeOf = async (table, id) => {
+      const row = await database.first(`select local_state, local_error from ${table} where id = ?`, [id]);
+      return [row.local_state, JSON.parse(row.local_error).code];
+    };
+    assert.deepEqual(await codeOf("upkeep_items", shelter), ["refused", "23514"], "a check of the server");
+    assert.deepEqual(await codeOf("upkeep_records", cleaned), ["refused", "23503"], "no such entry");
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 2 });
+    await server.close();
+  });
+
+  test("a record made while its new entry waits for an answer stays until the entry is there", async () => {
+    const { server, database, farmId } = await farmWithWorkers();
+    const toServer = changesFor(server, userA);
+    const { call: sendChange, requests, answerInstead } = watched(toServer);
+    await addRow(database, "upkeep_items", entry(farmId, shelter, {}));
+    // The person changes the entry and notes the cleaning while the entry is on its way.
+    answerInstead(async (request) => {
+      if (request.action === "add" && request.table === "upkeep_items" && requests.length === 1) {
+        await changeRow(database, "upkeep_items", { id: shelter }, { every_days: 7 });
+        await addRow(database, "upkeep_records", record(farmId, cleaned, shelter, {}));
+      }
+      return null;
+    });
+
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
+    assert.deepEqual(await pushChanges(database, sendChange, userA), { ok: true });
+
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    const [theShelter] = await serverRows(server, "upkeep_items");
+    assert.equal(theShelter.every_days, 7);
+    assert.equal((await serverRows(server, "upkeep_records")).length, 1);
     await server.close();
   });
 });

@@ -333,9 +333,9 @@ test("a care question asked before 0016: named by the upgrade, and an older colu
   const short = "2026-12-22";
   const long = "2027-01-05";
   const step = files.findIndex((file) => path.basename(file).startsWith("0016_"));
-  // The phones run the app of today, which reads the column of 0021: a server without it answers none of their feed.
-  const readByTheApp = files.filter((file) => path.basename(file).startsWith("0021_"));
-  assert.equal(readByTheApp.length, 1);
+  // The phones run the app of today, which reads the column of 0021 and the tables of 0023: a server without them cannot answer their reading.
+  const readByTheApp = files.filter((file) => /^(0021|0023)_/.test(path.basename(file)));
+  assert.equal(readByTheApp.length, 2);
   const server = await createDatabase([...files.slice(0, step), ...readByTheApp], projectDefaults.current);
   t.after(() => server.close());
   const farm = await createFarm(server, userA, "Asked before");

@@ -61,6 +61,8 @@ export const mirroredTables = [
   "sheep_matings",
   "farm_tasks",
   "farm_task_animals",
+  "upkeep_items",
+  "upkeep_records",
 ] as const;
 
 export const localSchema: readonly string[] = [
@@ -431,5 +433,51 @@ export const localSchema: readonly string[] = [
   // Version 14: a feed the farm no longer uses, which keeps its history.
   `
   alter table feed_items add column stopped_on text;
+  `,
+  // Version 15: the upkeep. What the farm looks after again and again, a piece
+  // of equipment or a cleaning ('equipment', 'cleaning'), with the days after
+  // which it is due again, and what was done of it: the service or the
+  // cleaning itself ('done'), what broke ('problem') and what was put right
+  // ('repair'). When it is due is worked out from those records.
+  `
+  create table upkeep_items (
+    id text primary key not null,
+    farm_id text not null,
+    kind text not null,
+    name text not null,
+    species text,
+    every_days integer,
+    first_due_on text not null,
+    notes text,
+    stopped_on text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index upkeep_items_farm_idx on upkeep_items (farm_id, kind);
+  create index upkeep_items_waiting_idx on upkeep_items (local_state) where local_state <> 'synced';
+
+  create table upkeep_records (
+    id text primary key not null,
+    farm_id text not null,
+    item_id text not null,
+    kind text not null,
+    done_on text not null,
+    notes text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index upkeep_records_item_idx on upkeep_records (item_id, done_on);
+  create index upkeep_records_farm_day_idx on upkeep_records (farm_id, done_on);
+  create index upkeep_records_waiting_idx on upkeep_records (local_state) where local_state <> 'synced';
   `,
 ];
