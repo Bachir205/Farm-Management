@@ -29,6 +29,8 @@ export function HomeDashboard({ today }: { today: string }) {
   const { board } = useBoard(today);
   const { width, fontScale } = useWindowDimensions();
   const narrow = width / fontScale < 356;
+  // A card fills its cell along a row. Down a column it would have no height on a phone, though a browser gives it one.
+  const cell = narrow ? "flex-row" : "flex-1 flex-row";
   const { complete } = useTaskWriter();
 
   // The places of the three numbers are kept while the phone's database is read: they do not start at 0.
@@ -62,13 +64,13 @@ export function HomeDashboard({ today }: { today: string }) {
   return (
     <>
       <View className={narrow ? "gap-2" : "flex-row gap-2.5"} testID="home-stats">
-        <View className={narrow ? "flex-row" : "flex-1"}>
+        <View className={cell}>
           <StatCard value={numberOf(counts?.all)} label={t("dashboard.stats.sheep")} />
         </View>
-        <View className={narrow ? "flex-row" : "flex-1"}>
+        <View className={cell}>
           <StatCard value={numberOf(counts?.lambs)} label={t("dashboard.stats.lambs")} />
         </View>
-        <View className={narrow ? "flex-row" : "flex-1"}>
+        <View className={cell}>
           <StatCard value={numberOf(counts?.pregnant)} label={t("dashboard.stats.pregnant")} />
         </View>
       </View>
