@@ -113,6 +113,9 @@ export const fr: Translations = {
     offline_one: "Hors ligne · {{count}} modification gardée sur ce téléphone",
     offline_other: "Hors ligne · {{count}} modifications gardées sur ce téléphone",
     errorEmpty: "Synchronisation impossible. Appuyez pour réessayer.",
+    stillComing: "Le reste de votre ferme arrive…",
+    notWhole: "Une partie de votre ferme n'est peut-être pas encore sur ce téléphone. Appuyez pour réessayer.",
+    nothingHere: { title: "Rien ici pour l'instant", text: "Ce que vous cherchez n'est peut-être pas encore arrivé sur ce téléphone." },
     error_one: "Synchronisation impossible · {{count}} modification gardée sur ce téléphone",
     error_other: "Synchronisation impossible · {{count}} modifications gardées sur ce téléphone",
     refused_one: "{{count}} modification refusée",
@@ -221,7 +224,7 @@ export const fr: Translations = {
       text: "Son propriétaire a retiré votre accès : la ferme n'est plus sur ce téléphone. Pour y revenir, demandez-lui un nouveau code. Vous pouvez aussi créer votre propre ferme.",
     },
     signedInAs: "Connecté avec",
-    checking: "Un instant…",
+    checking: "Recherche de votre ferme…",
     notChecked: {
       title: "Pas de réseau",
       text: "L'application n'a pas pu vérifier si vous avez déjà une ferme.",

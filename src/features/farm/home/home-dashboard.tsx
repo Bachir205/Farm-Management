@@ -9,9 +9,10 @@ import { boardFor, type BoardItem, type Task } from "@/features/tasks/task-recor
 import { reminderKey, ReminderRow, TaskRow } from "@/features/tasks/tasks-screen";
 import { useBoard, useTaskWriter } from "@/features/tasks/use-tasks";
 import { formatNumber } from "@/lib/i18n/format";
-import { AppText, Button, EmptyState, StatCard } from "@/lib/ui";
+import { AppText, Button, StatCard } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
+import { NothingYet } from "../nothing-yet";
 import { upkeepPaths } from "../upkeep/upkeep-paths";
 
 // How many tasks and reminders Home shows before "See all" leads to the Tasks tab.
@@ -30,7 +31,9 @@ export function HomeDashboard({ today }: { today: string }) {
   const narrow = width / fontScale < 356;
   const { complete } = useTaskWriter();
 
-  const counts = countFlock(animals ?? [], today, pregnant ?? {});
+  // The places of the three numbers are kept while the phone's database is read: they do not start at 0.
+  const counts = animals && pregnant ? countFlock(animals, today, pregnant) : null;
+  const numberOf = (count: number | undefined) => (count === undefined ? "\u00a0" : formatNumber(count, i18n.language));
   const shown = board ? boardFor(board, species) : undefined;
   const toDo = shown ? [...shown.late, ...shown.today, ...shown.week] : [];
   const preview = toDo.slice(0, shownLimit);
@@ -60,13 +63,13 @@ export function HomeDashboard({ today }: { today: string }) {
     <>
       <View className={narrow ? "gap-2" : "flex-row gap-2.5"} testID="home-stats">
         <View className={narrow ? "flex-row" : "flex-1"}>
-          <StatCard value={formatNumber(counts.all, i18n.language)} label={t("dashboard.stats.sheep")} />
+          <StatCard value={numberOf(counts?.all)} label={t("dashboard.stats.sheep")} />
         </View>
         <View className={narrow ? "flex-row" : "flex-1"}>
-          <StatCard value={formatNumber(counts.lambs, i18n.language)} label={t("dashboard.stats.lambs")} />
+          <StatCard value={numberOf(counts?.lambs)} label={t("dashboard.stats.lambs")} />
         </View>
         <View className={narrow ? "flex-row" : "flex-1"}>
-          <StatCard value={formatNumber(counts.pregnant, i18n.language)} label={t("dashboard.stats.pregnant")} />
+          <StatCard value={numberOf(counts?.pregnant)} label={t("dashboard.stats.pregnant")} />
         </View>
       </View>
 
@@ -84,7 +87,7 @@ export function HomeDashboard({ today }: { today: string }) {
           />
         </View>
         {shown === undefined ? null : preview.length === 0 ? (
-          <EmptyState icon="check" title={t("dashboard.allCaughtUp.title")} text={t("dashboard.allCaughtUp.text")} />
+          <NothingYet icon="check" title={t("dashboard.allCaughtUp.title")} text={t("dashboard.allCaughtUp.text")} />
         ) : (
           preview.map((item) =>
             item.source === "task" ? (

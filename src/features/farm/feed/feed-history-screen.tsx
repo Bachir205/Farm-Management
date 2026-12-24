@@ -4,12 +4,13 @@ import { useTranslation } from "react-i18next";
 import { FlatList, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { NothingYet } from "@/features/farm/nothing-yet";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { formatCalendarDay, formatMoney, formatNumber } from "@/lib/i18n/format";
 import { useGoBack } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { AppText, BackHeader, Badge, Button, Card, EmptyState, FilterChips, Icon, Row, Screen } from "@/lib/ui";
+import { AppText, BackHeader, Badge, Button, Card, FilterChips, Icon, Row, Screen } from "@/lib/ui";
 
 import { movementsFor, type FeedMovement, type MovementKind, type RefusedFeed } from "./feed-records";
 import { useFeedMovements, useFeedWriter } from "./use-feed";
@@ -77,7 +78,7 @@ export function FeedHistoryScreen() {
               )}
             </View>
           )}
-          ListEmptyComponent={<EmptyState icon="sack" title={t("historyScreen.empty.title")} text={t("historyScreen.empty.text")} />}
+          ListEmptyComponent={<NothingYet icon="sack" title={t("historyScreen.empty.title")} text={t("historyScreen.empty.text")} />}
         />
       )}
     </Screen>

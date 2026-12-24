@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { RefreshControl, ScrollView, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { NothingYet } from "@/features/farm/nothing-yet";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { upkeepIcons, upkeepPaths } from "@/features/farm/upkeep/upkeep-paths";
 import type { UpkeepDone, UpkeepDue } from "@/features/farm/upkeep/upkeep-records";
@@ -15,7 +16,7 @@ import { dayOf } from "@/lib/calendar-date";
 import { formatCalendarDay, formatNearDay, formatNumber } from "@/lib/i18n/format";
 import { useOnScreenFocus, useCloseAboveWhenChanged } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { AppText, Badge, Button, Card, Chip, EmptyState, Icon, IconButton, Row, Screen, ScreenHeader, Tabs, type ChipProps, type IconName } from "@/lib/ui";
+import { AppText, Badge, Button, Card, Chip, Icon, IconButton, Row, Screen, ScreenHeader, Tabs, type ChipProps, type IconName } from "@/lib/ui";
 
 import { boardFor, doneOf, type Board, type BoardItem, type Bucket, type Task, type TaskKind } from "./task-records";
 import { useBoard, useTaskWriter } from "./use-tasks";
@@ -140,9 +141,9 @@ export function TasksScreen() {
           />
         ) : list === "upcoming" ? (
           shown.upcoming.length === 0 ? (
-            <EmptyState icon="calendar" title={t("empty.upcoming.title")} text={t("empty.upcoming.text")}>
+            <NothingYet icon="calendar" title={t("empty.upcoming.title")} text={t("empty.upcoming.text")}>
               <Button icon="plus" label={t("add")} onPress={() => router.push("/tasks/new")} />
-            </EmptyState>
+            </NothingYet>
           ) : (
             <Section
               bucket="upcoming"
@@ -154,7 +155,7 @@ export function TasksScreen() {
             />
           )
         ) : shown.done.length + shown.upkeepDone.length === 0 ? (
-          <EmptyState icon="check" title={t("empty.done.title")} text={t("empty.done.text")} />
+          <NothingYet icon="check" title={t("empty.done.title")} text={t("empty.done.text")} />
         ) : (
           <View className="gap-2" testID="tasks-done">
             {doneOf(shown).map((item) =>
@@ -203,9 +204,9 @@ function ToDo({ board, today, onOpenTask, onOpenReminder, onDone, onGiveUp }: To
         />
       ))}
       {nothing ? (
-        <EmptyState icon="check" title={t("empty.toDo.title")} text={t("empty.toDo.text")}>
+        <NothingYet icon="check" title={t("empty.toDo.title")} text={t("empty.toDo.text")}>
           <Button icon="plus" label={t("add")} onPress={() => router.push("/tasks/new")} />
-        </EmptyState>
+        </NothingYet>
       ) : (
         (["late", "today", "week"] as const).map((bucket) =>
           board[bucket].length === 0 ? null : (

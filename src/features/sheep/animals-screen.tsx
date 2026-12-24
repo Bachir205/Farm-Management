@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { FlatList, KeyboardAvoidingView, RefreshControl, ScrollView, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { NothingYet } from "@/features/farm/nothing-yet";
 import { RefusedChanges } from "@/features/farm/refused-changes";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
@@ -85,7 +86,8 @@ export function AnimalsScreen() {
   // The app can be opened on another farm of the same person. The tab then
   // starts again on the list of that farm: what was searched, the group that
   // was chosen and every screen opened above the list were about the other one.
-  const farmId = useFarm().farm?.id ?? null;
+  const { farm, farmIsWhole } = useFarm();
+  const farmId = farm?.id ?? null;
   const [listedFarm, setListedFarm] = useState(farmId);
   if (listedFarm !== farmId) {
     setListedFarm(farmId);
@@ -145,8 +147,9 @@ export function AnimalsScreen() {
   };
 
   // The flock is the animals that are alive: those that were sold or died have their own group.
-  // A line is kept for the count while the phone's database is read, so the title does not move.
-  const eyebrow = animals === undefined ? "\u00a0" : flock.length === 0 ? t("none") : t("count", { count: counts.all });
+  // A line is kept for the count while the phone's database is read, so the title does not move. "No animals yet" waits for the whole farm.
+  const isKnown = animals !== undefined && (flock.length > 0 || farmIsWhole);
+  const eyebrow = !isKnown ? "\u00a0" : flock.length === 0 ? t("none") : t("count", { count: counts.all });
   const sections = (
     <Tabs<Section>
       accessibilityLabel={t("sections.label")}
@@ -267,9 +270,9 @@ export function AnimalsScreen() {
           }
           ListFooterComponent={
             animals === undefined ? undefined : flock.length === 0 ? (
-              <EmptyState icon="sheep" title={t("empty.title")} text={t("empty.text")}>
+              <NothingYet icon="sheep" title={t("empty.title")} text={t("empty.text")}>
                 <Button icon="plus" label={t("add")} onPress={() => router.push("/animals/sheep/new")} />
-              </EmptyState>
+              </NothingYet>
             ) : counts.all === 0 && filter === "all" && typed.trim() === "" && refused.length === 0 ? (
               // Every animal of the farm was sold or died: the flock is empty, and they are a press away.
               // Their group is the last of the row, which a narrow phone cuts or hides: a button leads to it.

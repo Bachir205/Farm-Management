@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { NothingYet } from "@/features/farm/nothing-yet";
 import { RefusedChanges } from "@/features/farm/refused-changes";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
@@ -11,7 +12,7 @@ import { dayOf } from "@/lib/calendar-date";
 import { formatMoney, formatNearDay, formatNumber } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { ActionBar, AppText, BackHeader, Badge, Button, Card, Chip, EmptyState, Icon, ProgressBar, Row, Screen, type ChipProps } from "@/lib/ui";
+import { ActionBar, AppText, BackHeader, Badge, Button, Card, Chip, Icon, ProgressBar, Row, Screen, type ChipProps } from "@/lib/ui";
 
 import { fedTodayOf, monthlyCostOf, stocksFor, stoppedFor, type FeedOverview, type FeedStock, type RefusedFeed } from "./feed-records";
 import { useFeedOverview, useFeedWriter } from "./use-feed";
@@ -61,9 +62,9 @@ export function FeedScreen() {
               </View>
             </View>
             {overview.stocks.length === 0 ? (
-              <EmptyState icon="sack" title={t("empty.title")} text={t("empty.text")}>
+              <NothingYet icon="sack" title={t("empty.title")} text={t("empty.text")}>
                 <Button icon="plus" label={t("empty.button")} onPress={() => openItem()} />
-              </EmptyState>
+              </NothingYet>
             ) : (
               <View className="gap-2.5">
                 {stocks.map((stock) =>

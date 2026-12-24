@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
+import { NothingYet } from "@/features/farm/nothing-yet";
 import { formatNearDay } from "@/lib/i18n/format";
 import colors from "@/lib/theme/colors.json";
 import { AppText, Badge, Button, Card, Chip, EmptyState, Icon, ProgressBar, Row, StatCard, type ChipProps } from "@/lib/ui";
@@ -134,7 +135,7 @@ export function BreedingSection({ matings, today, onOpenEwe, onBirth, onHistory,
         </View>
       </View>
       {upcoming.length === 0 ? (
-        <EmptyState icon="heart" title={t("breeding.noUpcoming.title")} text={t("breeding.noUpcoming.text")} />
+        <NothingYet icon="heart" title={t("breeding.noUpcoming.title")} text={t("breeding.noUpcoming.text")} />
       ) : (
         upcoming.map((mating) => (
           <LambingCard key={mating.id} mating={mating} today={today} named onOpen={() => onOpenEwe(mating.ewe.id)} onBirth={() => onBirth(mating)} />

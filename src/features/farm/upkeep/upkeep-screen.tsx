@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ScrollView, useWindowDimensions, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { NothingYet } from "@/features/farm/nothing-yet";
 import { RefusedChanges } from "@/features/farm/refused-changes";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
@@ -11,7 +12,7 @@ import { dayOf } from "@/lib/calendar-date";
 import { formatNearDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { AppText, BackHeader, Badge, Button, Chip, EmptyState, Icon, Row, Screen, Tabs } from "@/lib/ui";
+import { AppText, BackHeader, Badge, Button, Chip, Icon, Row, Screen, Tabs } from "@/lib/ui";
 
 import { RefusedUpkeepCard } from "./refused-upkeep";
 import { upkeepIcons, upkeepPaths } from "./upkeep-paths";
@@ -70,9 +71,9 @@ export function UpkeepScreen({ place }: { place: "equipment" | "cleaning" }) {
         {overview == null ? null : (
           <>
             {overview.inUse.length === 0 ? (
-              <EmptyState icon={upkeepIcons[kind]} title={t(`${kind}.empty.title`)} text={t(`${kind}.empty.text`)}>
+              <NothingYet icon={upkeepIcons[kind]} title={t(`${kind}.empty.title`)} text={t(`${kind}.empty.text`)}>
                 <Button icon="plus" label={t(`${kind}.empty.button`)} onPress={add} />
-              </EmptyState>
+              </NothingYet>
             ) : (
               <>
                 <View className="flex-row items-center justify-between gap-2">

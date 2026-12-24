@@ -156,11 +156,12 @@ export function FarmScreen() {
 // with a warning, else how many kinds there are, or that there is none yet.
 function useFeedTileWords() {
   const { t } = useTranslation("feed");
+  const none = useNoneWords();
 
   return (feed: FeedOverview): TileWords => {
     const stocks = feed.stocks.filter((stock) => stock.item.refused === null);
     if (stocks.length === 0) {
-      return { status: t("tile.none") };
+      return none(t("tile.none"));
     }
     const soonest = soonestOut(feed);
     if (soonest === null) {
@@ -179,6 +180,13 @@ function useFeedTileWords() {
 
 type TileWords = Pick<TileProps, "status" | "statusTone" | "statusIcon">;
 
+// That the farm has none of something is said once this phone has received the whole farm.
+function useNoneWords() {
+  const { farmIsWhole } = useFarm();
+
+  return (words: string): TileWords => (farmIsWhole ? { status: words } : {});
+}
+
 // What the Equipment tile says, and of which of its two sections: what is to
 // repair, else a supply that is used up, else the services that are near or
 // late, else a supply that runs low, else how much of it is in use.
@@ -186,6 +194,7 @@ type EquipmentSays = { section: "equipment" | "supply"; words: TileWords };
 
 function useEquipmentTileWords() {
   const { t } = useTranslation("upkeep");
+  const none = useNoneWords();
   const quantityWords = useQuantityWords();
 
   return (equipment: UpkeepOverview, supplies: UpkeepOverview): EquipmentSays => {
@@ -214,7 +223,7 @@ function useEquipmentTileWords() {
     }
     return inStock.length > 0
       ? { section: "supply", words: { status: t("supply.tile.items", { count: inStock.length }), statusTone: "ok", statusIcon: "check-circle" } }
-      : { section: "equipment", words: { status: t("equipment.tile.none") } };
+      : { section: "equipment", words: none(t("equipment.tile.none")) };
   };
 }
 
@@ -228,11 +237,12 @@ function EquipmentTile({ icon, title, says }: { icon: IconName; title: string; s
 // What the Cleaning tile says: the one that is due first, and when.
 function useCleaningTileWords() {
   const { t, i18n } = useTranslation("upkeep");
+  const none = useNoneWords();
 
   return (overview: UpkeepOverview, today: string): TileWords => {
     const [first] = countedUpkeep(overview).sort((one, other) => (one.daysLeft ?? 0) - (other.daysLeft ?? 0));
     if (!first || first.dueOn === null || first.daysLeft === null) {
-      return { status: t("cleaning.tile.none") };
+      return none(t("cleaning.tile.none"));
     }
     const { name, dueOn, daysLeft } = first;
     const said = (state: string) => t("cleaning.tile.first", { name, state });

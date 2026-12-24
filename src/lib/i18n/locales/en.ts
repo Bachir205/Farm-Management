@@ -112,6 +112,11 @@ export const en = {
     offline_one: "Offline · {{count}} change saved on this phone",
     offline_other: "Offline · {{count}} changes saved on this phone",
     errorEmpty: "Could not sync. Tap to try again.",
+    // On a phone that has not received the whole farm yet: on its way, or cut short.
+    stillComing: "The rest of your farm is on its way…",
+    notWhole: "Part of your farm may not be on this phone yet. Tap to try again.",
+    // In an empty list meanwhile, in place of its usual words.
+    nothingHere: { title: "Nothing here yet", text: "What you are looking for may still be on its way to this phone." },
     error_one: "Could not sync · {{count}} change saved on this phone",
     error_other: "Could not sync · {{count}} changes saved on this phone",
     refused_one: "{{count}} change was refused",
@@ -222,7 +227,7 @@ export const en = {
       text: "Its owner removed your access, so the farm is no longer on this phone. To come back, ask the owner for a new code. You can also create a farm of your own.",
     },
     signedInAs: "Signed in as",
-    checking: "One moment…",
+    checking: "Looking for your farm…",
     notChecked: {
       title: "No connection",
       text: "The app could not check whether you already have a farm.",

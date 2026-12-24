@@ -4,10 +4,11 @@ import { useTranslation } from "react-i18next";
 import { FlatList, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { NothingYet } from "@/features/farm/nothing-yet";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayOf } from "@/lib/calendar-date";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
-import { BackHeader, EmptyState, Screen } from "@/lib/ui";
+import { BackHeader, Screen } from "@/lib/ui";
 
 import { MatingRow, RefusedMatingCard } from "./sheep-breeding";
 import { useMatings } from "./use-breeding";
@@ -59,7 +60,7 @@ export function BreedingHistoryScreen() {
               )}
             </View>
           )}
-          ListEmptyComponent={<EmptyState icon="heart" title={t("breeding.historyEmpty.title")} text={t("breeding.historyEmpty.text")} />}
+          ListEmptyComponent={<NothingYet icon="heart" title={t("breeding.historyEmpty.title")} text={t("breeding.historyEmpty.text")} />}
         />
       )}
     </Screen>

@@ -26,7 +26,7 @@ export function HomeScreen() {
   const { t } = useTranslation("home");
   const { t: tFarm } = useTranslation("farm");
   const router = useRouter();
-  const { farm } = useFarm();
+  const { farm, farmIsWhole } = useFarm();
   const { syncNow } = useSync();
   const { ready, allDone } = useSetupProgress();
   const { user } = useAuth();
@@ -75,7 +75,8 @@ export function HomeScreen() {
         <RefusedChanges />
         <SpeciesSwitcher includeAll />
         {hidden || dashboard.data ? <HomeDashboard key={preference} today={today} /> : null}
-        {ready && !allDone ? (
+        {/* A step that looks open may be done in the part of the farm that is not here yet. */}
+        {ready && farmIsWhole && !allDone ? (
           <>
             {!hidden ? <SetupChecklist /> : null}
             <Button variant="ghost" label={t(hidden ? "setup.show" : "setup.hide")} onPress={toggle} />

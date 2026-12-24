@@ -11,7 +11,9 @@ import {
   createFarm as createFarmOnPhone,
   discardRefusedFarm as discardOnPhone,
   farmTables,
+  isWhole,
   readMyFarms,
+  wholeFarmTables,
   type Farm,
   type MyFarms,
 } from "./farm-records";
@@ -40,6 +42,8 @@ type FarmContextValue = {
   status: FarmStatus;
   // null until the user has created or joined a farm.
   farm: Farm | null;
+  // False as long as the farm may have more than this phone has received of it (see isWhole).
+  farmIsWhole: boolean;
   // Every farm the user is in, the one they joined first at the start. The
   // app is on one of them at a time: `farm`.
   farms: Farm[];
@@ -82,6 +86,8 @@ export function FarmProvider({ children }: { children: ReactNode }) {
   const creating = useRef<Promise<FarmResult> | null>(null);
 
   const mine = useLocalQuery(farmTables, (local) => (userId ? readMyFarms(local, userId) : Promise.resolve(nobody)), userId ?? "nobody");
+  const farm = mine.data?.farm ?? null;
+  const whole = useLocalQuery(wholeFarmTables, (local) => (farm ? isWhole(local, farm) : Promise.resolve(true)), farm ? `${farm.id} ${farm.role}` : "no farm");
 
   let status: FarmStatus;
   if (!userId) {
@@ -164,7 +170,6 @@ export function FarmProvider({ children }: { children: ReactNode }) {
   };
 
   const discardRefusedFarm = async (): Promise<boolean> => {
-    const farm = mine.data?.farm;
     if (!userId || !farm?.creationRefused) {
       return false;
     }
@@ -181,7 +186,9 @@ export function FarmProvider({ children }: { children: ReactNode }) {
     <FarmContext.Provider
       value={{
         status,
-        farm: mine.data?.farm ?? null,
+        farm,
+        // Not known yet, for a moment: nothing is said of it.
+        farmIsWhole: whole.data ?? true,
         farms: mine.data?.farms ?? [],
         openFarm,
         wasRemoved: mine.data?.removed ?? false,

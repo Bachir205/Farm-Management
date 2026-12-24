@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { FlatList, KeyboardAvoidingView, View } from "react-native";
 
+import { NothingYet } from "@/features/farm/nothing-yet";
 import { usePhoneBackButton } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { BackHeader, EmptyState, Icon, IconButton, Row, TextField, Thumb } from "@/lib/ui";
@@ -124,7 +125,7 @@ export function SheepPicker<Animal extends PickedAnimal>({
           )}
           ListFooterComponent={
             animals === undefined ? undefined : choices.length === 0 ? (
-              <EmptyState icon="sheep" title={emptyTitle} text={emptyText} />
+              <NothingYet icon="sheep" title={emptyTitle} text={emptyText} />
             ) : found.length === 0 ? (
               <EmptyState title={t("picker.noMatch.title")} text={t("picker.noMatch.text")} />
             ) : undefined

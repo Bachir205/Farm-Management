@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { NothingYet } from "@/features/farm/nothing-yet";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
@@ -114,9 +115,9 @@ export function FeedMovementFormScreen() {
         </EmptyState>
       ) : items.length === 0 && !entry ? (
         // Nothing to record a movement of yet: the feed comes first.
-        <EmptyState icon="sack" title={t("movement.noItems.title")} text={t("movement.noItems.text")}>
+        <NothingYet icon="sack" title={t("movement.noItems.title")} text={t("movement.noItems.text")}>
           <Button icon="plus" label={t("movement.noItems.button")} onPress={() => router.replace("/farm/feed/item")} />
-        </EmptyState>
+        </NothingYet>
       ) : (
         // The form keeps what is typed: a new reading does not take its place.
         <MovementForm

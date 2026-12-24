@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
+import { useFarm } from "@/features/farm/farm-context";
 import { Banner, Chip, type BannerProps } from "@/lib/ui";
 
 import { useSync } from "./sync-context";
@@ -23,9 +24,13 @@ type SyncBannerProps = {
 
 // Just under the header, outside the scroll: a person editing the last row
 // of a long list still sees what is being sent. Press a warning to retry now.
+//
+// A phone that has not received the whole farm yet says so: an animal or a feed
+// that is missing here may well be in the farm, and is not to be entered again.
 export function SyncBanner({ onRetry, offlineText, stale = false }: SyncBannerProps) {
   const { t } = useTranslation("sync");
-  const { status, waiting: count, syncNow } = useSync();
+  const { status, syncing, waiting: count, syncNow } = useSync();
+  const { farmIsWhole } = useFarm();
   const retry = onRetry ?? syncNow;
 
   let banner: BannerProps;
@@ -34,11 +39,13 @@ export function SyncBanner({ onRetry, offlineText, stale = false }: SyncBannerPr
   } else if (status === "waiting") {
     banner = { tone: "neutral", icon: "clock", text: t("waiting", { count }), onPress: retry };
   } else if (status === "error") {
-    const text = count ? t("error", { count }) : t("errorEmpty");
+    const text = count ? t("error", { count }) : farmIsWhole ? t("errorEmpty") : t("notWhole");
     banner = { tone: "warn", icon: "alert", text, onPress: retry };
   } else if (status === "offline" || stale) {
-    const text = count ? t("offline", { count }) : (offlineText ?? t("offlineEmpty"));
+    const text = count ? t("offline", { count }) : (offlineText ?? (farmIsWhole ? t("offlineEmpty") : t("notWhole")));
     banner = { tone: "warn", icon: "cloud-off", text, onPress: retry };
+  } else if (syncing && !farmIsWhole) {
+    banner = { tone: "neutral", icon: "refresh", text: t("stillComing") };
   } else {
     return null;
   }
