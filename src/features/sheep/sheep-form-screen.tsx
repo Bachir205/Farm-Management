@@ -6,7 +6,7 @@ import { Keyboard, View } from "react-native";
 import { useFarm } from "@/features/farm/farm-context";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, emptyDate, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
-import { formatCalendarDay, formatMoney, formatNumber } from "@/lib/i18n/format";
+import { decimalSignOf, formatCalendarDay, formatMoney } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import {
   AboveKeyboard,
@@ -242,7 +242,7 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
   // What an animal cost is the owner's: a worker neither sees nor types it.
   const isOwner = farm?.role === "owner";
   const { add, correct } = useSheepWriter();
-  const decimalSign = formatNumber(1.5, language).includes(",") ? "," : ".";
+  const decimalSign = decimalSignOf(language);
 
   // As this form was opened with it: only what the person changed from here is theirs to write.
   const [opened] = useState(editing);

@@ -96,6 +96,9 @@ export function formatNumber(value: number, language: string, decimals = 1) {
   }
 }
 
+// The sign a person of this language types before the decimals of a number.
+export const decimalSignOf = (language: string) => (formatNumber(1.5, language).includes(",") ? "," : ".");
+
 // A change, with its sign before it: "+2.1", "−0.4" (the minus sign, which a
 // screen reader says as one), and "0" for no change.
 export function formatSigned(value: number, language: string, decimals = 1) {

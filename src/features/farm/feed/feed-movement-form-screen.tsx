@@ -7,7 +7,7 @@ import { useFarm } from "@/features/farm/farm-context";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
-import { formatNumber } from "@/lib/i18n/format";
+import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
 import { useGoBack } from "@/lib/navigation";
 import {
   AboveKeyboard,
@@ -154,7 +154,7 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
   const { record, correctMovement, removeMovement } = useFeedWriter();
   const language = i18n.language;
   // The sign a person of this language types between the units and their hundredths.
-  const decimalSign = formatNumber(1.5, language).includes(",") ? "," : ".";
+  const decimalSign = decimalSignOf(language);
   // A movement that is corrected keeps its feed, even one that is gone from the choice.
   const choices =
     editing && !items.some((item) => item.id === editing.itemId) ? [...items, { id: editing.itemId, name: editing.itemName, unit: editing.unit }] : items;

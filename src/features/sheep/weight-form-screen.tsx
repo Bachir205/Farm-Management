@@ -5,7 +5,7 @@ import { Keyboard, View } from "react-native";
 
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
-import { formatNearDay, formatNumber, formatSigned } from "@/lib/i18n/format";
+import { decimalSignOf, formatNearDay, formatNumber, formatSigned } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import {
   AboveKeyboard,
@@ -116,7 +116,7 @@ function WeightForm({ profile, weights, editing, onRemoving, onDone }: WeightFor
   const { note, correct, remove } = useWeightWriter();
   const language = i18n.language;
   // The sign a person of this language types between the kilograms and their tenths.
-  const decimalSign = formatNumber(1.5, language).includes(",") ? "," : ".";
+  const decimalSign = decimalSignOf(language);
 
   // As this form was opened with it: only what the person changed from here is theirs to write.
   const [opened] = useState(editing);
