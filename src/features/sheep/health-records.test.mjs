@@ -417,6 +417,56 @@ describe("a health event entered on this phone", () => {
     assert.deepEqual(Object.values(await readHealthFlags(workerPhone, farmId, today)), [{ kind: "withdrawal", until: "2026-12-20" }]);
     await server.close();
   });
+
+  // Two people note the same vaccine of one animal on one day. What was noted
+  // last says when the next is due, not what reached the server last.
+  for (const earlierFirst of [true, false]) {
+    for (const [what, earlier, later] of [
+      ["a next day, then none", "2026-12-12", null],
+      ["none, then a next day", null, "2026-12-12"],
+    ]) {
+      test(`noted twice on one day on two phones without a connection: ${what}, the earlier note synced first: ${earlierFirst}`, async () => {
+        const server = await newServer();
+        const farmId = await createFarm(server, userA, "Baobab Farm");
+        await join(server, userA, farmId, userB, "Moussa");
+        const sheepId = await addSheep(server, userA, farmId, { tag_number: "0231" });
+        const phone = async (id) => {
+          const database = await openPhone();
+          const sync = async () =>
+            assert.deepEqual(await syncAccount(database, { fetchPage: pagesFor(server, id), sendChange: changesFor(server, id) }, id), { ok: true });
+          await sync();
+          return { id, database, sync };
+        };
+        const notes = ({ id, database }, nextDueOn, at) =>
+          recordHealth(database, { ...event(sheepId, { title: "PPR", day: today, nextDueOn }), farmId, userId: id, at });
+        const [awas, moussas] = [await phone(userA), await phone(userB)];
+        assert.deepEqual(await notes(awas, earlier, `${today}T08:00:00.000Z`), { ok: true });
+        assert.deepEqual(await notes(moussas, later, `${today}T18:00:00.000Z`), { ok: true });
+        for (const each of earlierFirst ? [awas, moussas, awas] : [moussas, awas, moussas]) await each.sync();
+
+        for (const { id, database } of [awas, moussas]) {
+          const records = await readHealth(database, farmId, sheepId);
+          assert.deepEqual(
+            records.map((record) => record.nextDueOn),
+            [later, earlier],
+            "the last note stands first on the card",
+          );
+          assert.equal(nextDueOf(records, today)?.day ?? null, later);
+          assert.equal((await readHealthFlags(database, farmId, today))[sheepId]?.day ?? null, later);
+          assert.deepEqual(await countWaiting(database, id), { waiting: 0, refused: 0 });
+        }
+        // The morning summary of the server reads them in the same order.
+        const { rows } = await server.query(
+          "select next_due_on::text as due from public.sheep_health_records order by recorded_on desc, created_at desc, id desc",
+        );
+        assert.deepEqual(
+          rows.map((row) => row.due),
+          [later, earlier],
+        );
+        await server.close();
+      });
+    }
+  }
 });
 
 describe("an event whose correction the server refused", () => {

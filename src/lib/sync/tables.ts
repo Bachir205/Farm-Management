@@ -172,7 +172,23 @@ export const syncedTables = {
       "deleted_at",
     ],
     key: ["id"],
-    creatable: ["id", "farm_id", "sheep_id", "kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "plan_review", "notes", "deleted_at"],
+    // With the moment it was noted, which the phone alone knows: of two notes of
+    // one vaccine on one day, the last one says when the next is due. By the
+    // clock of the server it would be that of whichever phone synced last.
+    creatable: [
+      "id",
+      "farm_id",
+      "sheep_id",
+      "kind",
+      "title",
+      "recorded_on",
+      "next_due_on",
+      "withdrawal_until",
+      "plan_review",
+      "notes",
+      "created_at",
+      "deleted_at",
+    ],
     // An event noted by mistake is corrected or removed. It stays with its animal.
     changeable: ["kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "plan_review", "notes", "deleted_at"],
   },
@@ -279,7 +295,9 @@ export const syncedTables = {
   upkeep_records: {
     columns: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "notes", "created_at", "updated_at", "deleted_at"],
     key: ["id"],
-    creatable: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "notes", "deleted_at"],
+    // With the moment it was noted, as for the care: of a problem and a repair
+    // of one day, the last one says whether the tool is broken.
+    creatable: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "notes", "created_at", "deleted_at"],
     // What was noted by mistake is corrected or removed. It stays with its entry.
     changeable: ["kind", "done_on", "quantity", "notes", "deleted_at"],
   },

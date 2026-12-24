@@ -442,7 +442,7 @@ describe("what the forms write", () => {
   test("a problem and its repair of one day stand in the order they were noted, also on a phone whose clock is behind", async () => {
     const database = await phoneWithFarm();
     const pump = await itemFromServer(database, { kind: "equipment", name: "Water pump", every_days: null });
-    // Noted on another phone, and dated by the server, ten minutes ahead of this phone.
+    // Noted on another phone, whose clock is ten minutes ahead of this one's.
     await recordFromServer(database, pump, { kind: "problem", created_at: "2026-12-15T10:10:00.123456+00:00" });
     const at = "2026-12-15T10:00:00.000Z";
     await recordUpkeep(database, newRecord(pump, { act: "repair", at }));
@@ -1020,6 +1020,63 @@ describe("with the server", () => {
       await settled(owner, worker);
       await server.close();
     });
+
+    // What was noted last of a day counts, not what reached the server last.
+    for (const repairedAtNoon of [true, false]) {
+      const story = repairedAtNoon ? "breaks again after its repair" : "is repaired after a second person says that it is broken";
+      test(`a tool that ${story} on the same day, noted on two phones without a connection (${ownerFirst ? "owner" : "worker"} first)`, async () => {
+        const { server, farmId, owner, worker, pump } = await twoPhones();
+        await recordUpkeep(owner.database, {
+          id: nextId(),
+          farmId,
+          itemId: pump,
+          userId: userA,
+          act: "problem",
+          day: today,
+          notes: "It leaks",
+          at: `${today}T08:00:00.000Z`,
+        });
+        await sync(owner);
+        await sync(worker);
+
+        const [noon, evening] = [`${today}T12:00:00.000Z`, `${today}T18:00:00.000Z`];
+        const repair = { id: nextId(), farmId, itemId: pump, userId: userA, need: "repair", day: today, at: repairedAtNoon ? noon : evening };
+        const problem = {
+          id: nextId(),
+          farmId,
+          itemId: pump,
+          userId: userB,
+          act: "problem",
+          day: today,
+          notes: "No water",
+          at: repairedAtNoon ? evening : noon,
+        };
+        assert.deepEqual(await markUpkeepDone(owner.database, repair), { ok: true });
+        assert.deepEqual(await recordUpkeep(worker.database, problem), { ok: true });
+
+        const [first, last] = ownerFirst ? [owner, worker] : [worker, owner];
+        for (const phone of [first, last, first]) {
+          await sync(phone);
+        }
+        const order = repairedAtNoon ? ["problem", "repair", "problem"] : ["repair", "problem", "problem"];
+        for (const phone of [owner, worker]) {
+          const entry = await readUpkeepEntry(phone.database, farmId, pump, today);
+          assert.equal(entry.problem?.recordId, repairedAtNoon ? problem.id : undefined);
+          assert.deepEqual(
+            entry.records.map((record) => record.act),
+            order,
+          );
+        }
+        // The morning summary of the server reads them in the same order.
+        const { rows } = await server.query("select kind from public.upkeep_records order by done_on desc, created_at desc, id desc");
+        assert.deepEqual(
+          rows.map((row) => row.kind),
+          order,
+        );
+        await settled(owner, worker);
+        await server.close();
+      });
+    }
 
     test(`cleaned on different days without a connection (${ownerFirst ? "owner" : "worker"} first): both stay, and the later one counts`, async () => {
       const { server, farmId, owner, worker, shelter } = await twoPhones();

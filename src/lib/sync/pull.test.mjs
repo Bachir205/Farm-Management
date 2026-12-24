@@ -137,7 +137,9 @@ describe("what is asked of the server", () => {
       }
       for (const column of table.creatable) {
         assert.ok(table.columns.includes(column), `${name}.${column} is a column`);
-        assert.ok(!["created_at", "updated_at"].includes(column), `${name}.${column} is the server's`);
+        // These say when they were noted, which decides between two of one day.
+        const isItsMoment = ["sheep_health_records", "upkeep_records"].includes(name) && column === "created_at";
+        assert.ok(isItsMoment || !["created_at", "updated_at"].includes(column), `${name}.${column} is the server's`);
       }
       for (const column of table.key) {
         assert.ok(table.creatable.includes(column), `a new row of ${name} goes with its ${column}`);

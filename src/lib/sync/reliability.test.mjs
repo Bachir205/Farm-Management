@@ -878,7 +878,9 @@ test("01 a pending checklist on an older phone may already have sent its exact d
   const [care] = await a.local("sheep_health_records");
   const { syncedTables } = await import("./tables.ts");
   const { creatable, columns } = syncedTables.sheep_health_records;
-  const values = Object.fromEntries(creatable.map((name) => [name, care[name]]));
+  // That phone did not say when it was noted: the server gave the row its own moment.
+  const sent = creatable.filter((name) => name !== "created_at");
+  const values = Object.fromEntries(sent.map((name) => [name, care[name]]));
   const answer = await a.send({ action: "add", table: "sheep_health_records", values, columns, key: { id: care.id } });
   assert.ok(answer.ok);
   await converge("farm_task_animals", "sheep_health_records");

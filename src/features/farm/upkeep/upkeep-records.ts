@@ -687,7 +687,7 @@ export type NewUpkeepRecord = UpkeepRecordValues & {
 async function writeRecord(transaction: DatabaseCalls, record: NewUpkeepRecord, last: Fault | null): Promise<void> {
   const now = record.at ?? new Date().toISOString();
   // Of one day, the problem or the repair that was noted last counts. The
-  // moment of the other one can be the server's, ahead of this phone's clock.
+  // other one can be from a phone whose clock is ahead of this one's.
   const isAfter = record.act === "done" || last === null || last.day !== record.day || Date.parse(last.at) < Date.parse(now);
   await addRow(transaction, "upkeep_records", {
     id: record.id,
