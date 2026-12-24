@@ -111,14 +111,16 @@ export function FarmProvider({ children }: { children: ReactNode }) {
     if (!answer.ok) {
       return answer;
     }
-    await chooseFarm(database, answer.farm.id);
     const brought = await syncAfterChange();
-    if (!brought.ok) {
+    const { farms } = await readMyFarms(database, userId);
+    if (!farms.some((known) => known.id === answer.farm.id)) {
       // The farm exists on the server. Trying again finds it there and brings it.
-      return brought;
+      return brought.ok ? { ok: false, error: "unknown" } : brought;
     }
+    // Chosen once it is there: until then the app stays on the farm it is on.
+    await chooseFarm(database, answer.farm.id);
     await mine.reload();
-    return (await readMyFarms(database, userId)).farm ? { ok: true } : { ok: false, error: "unknown" };
+    return { ok: true };
   };
 
   // The farm is written on this phone, under an id made here, and is on screen
