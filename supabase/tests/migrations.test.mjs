@@ -2,8 +2,8 @@
 // privileges, constraints, row level security, invitations and the names of
 // members, prices that only the owner sees, a migration that arrives on a
 // project with rows, the sync push/pull path, the family tree query, the feed
-// with its costs that only the owner sees, the equipment and the cleaning, the
-// health events and the matings.
+// with its costs that only the owner sees, the equipment, the cleaning and the
+// supplies, the health events and the matings.
 // Run with: node supabase/tests/migrations.test.mjs
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -1114,6 +1114,43 @@ const stoppedShelter = expectOk(
   await asUser(db, userB, () => db.query("update public.upkeep_items set stopped_on = '2026-12-20' where id = $1 returning deleted_at", [shelter.id])),
 );
 check("it is not deleted", stoppedShelter?.rows[0]?.deleted_at === null);
+
+// A supply is counted in its own unit. What is left of it is what was bought minus what was used.
+const supplySql =
+  "insert into public.upkeep_items (farm_id, kind, name, unit, low_stock, every_days) values ($1, $2, $3, $4, $5, $6) returning *, low_stock::text as warning";
+const stockSql = "insert into public.upkeep_records (farm_id, item_id, kind, quantity) values ($1, $2, $3, $4) returning quantity::text as quantity";
+const diesel = expectOk(
+  "worker adds the diesel, to buy when 5 litres are left",
+  await asUser(db, userB, async () => (await db.query(supplySql, [farm.id, "supply", "Diesel", "L", 5, null])).rows[0]),
+);
+check("it has its unit and its warning, and is never due", diesel?.unit === "L" && diesel.warning === "5.00" && diesel.every_days === null);
+expectOk("a supply can be kept without a warning", await asUser(db, userA, () => db.query(supplySql, [farm.id, "supply", "Engine oil", "cans", null, null])));
+for (const [label, values, rule] of [
+  ["a supply without its unit is refused", ["supply", "Oil", null, null, null], "upkeep_items_supply_check"],
+  ["a supply is never due after some days", ["supply", "Oil", "L", null, 30], "upkeep_items_supply_check"],
+  ["a tool has no unit", ["equipment", "Tractor", "L", null, 30], "upkeep_items_supply_check"],
+  ["a cleaning has no stock to warn of", ["cleaning", "Shelter B", null, 2, 7], "upkeep_items_supply_check"],
+  ["a unit is not blank", ["supply", "Oil", "  ", null, null], "upkeep_items_unit_length"],
+  ["a unit has at most 20 characters", ["supply", "Oil", "x".repeat(21), null, null], "upkeep_items_unit_length"],
+  ["a warning is more than nothing", ["supply", "Oil", "L", 0, null], "upkeep_items_low_stock_check"],
+]) {
+  expectError(label, await asUser(db, userA, () => db.query(supplySql, [farm.id, ...values])), rule);
+}
+const boughtDiesel = expectOk(
+  "owner records a purchase of diesel",
+  await asUser(db, userA, async () => (await db.query(stockSql, [farm.id, diesel.id, "purchase", 20.5])).rows[0]),
+);
+check("its quantity is kept to a hundredth", boughtDiesel?.quantity === "20.50", boughtDiesel?.quantity);
+expectOk("worker records what was used of it", await asUser(db, userB, () => db.query(stockSql, [farm.id, diesel.id, "usage", 3])));
+for (const [label, kind, quantity] of [
+  ["a purchase without its quantity is refused", "purchase", null],
+  ["nothing used is refused", "usage", 0],
+  ["less than nothing is refused", "usage", -2],
+  ["a service has no quantity", "done", 3],
+  ["neither has a problem", "problem", 1],
+]) {
+  expectError(label, await asUser(db, userA, () => db.query(stockSql, [farm.id, diesel.id, kind, quantity])), "upkeep_records_quantity_check");
+}
 
 // Health: vaccinations, treatments, dewormings and visits of the vet, for every member.
 // PGlite gives a date column as a Date at midnight UTC: `dayOf` writes it as the server does.
@@ -3490,6 +3527,39 @@ const openedAt = async (database) => (await database.query("select now()::text a
     await counts("a service does not repair a problem", "0 1", "equipment", 30, 90, ["problem", -5], ["done", -1]);
     await counts("a service that is due on a tool with a problem counts once", "0 1", "equipment", 0, 90, ["problem", -5]);
 
+    // The feed that is out is one of the low stocks: a supply to buy makes two.
+    const stocks = async () => summary("feed,cleaning,equipment");
+    const supply = async (label, expected, warning, ...records) => {
+      const [{ id }] = await asOwner("insert into public.upkeep_items(farm_id,kind,name,unit,low_stock) values ($1,'supply','Diesel','L',$2) returning id", [
+        farmId,
+        warning,
+      ]);
+      for (const [what, quantity, removed] of records) {
+        await asOwner("insert into public.upkeep_records(farm_id,item_id,kind,quantity,deleted_at) values ($1,$2,$3,$4,$5)", [
+          farmId,
+          id,
+          what,
+          quantity,
+          removed ?? null,
+        ]);
+      }
+      check(label, (await stocks()) === expected, await stocks());
+      await asOwner("update public.upkeep_items set deleted_at=now() where id=$1", [id]);
+    };
+    await supply("a supply nothing was bought of is counted with the low stocks", "2 0 0", null);
+    await supply("one with something left is not, when it has no warning", "1 0 0", null, ["purchase", 20], ["usage", 19.5]);
+    await supply("one that is used up is", "2 0 0", null, ["purchase", 20], ["usage", 12.5], ["usage", 7.5]);
+    await supply("and one of which more was used than bought", "2 0 0", null, ["purchase", 1], ["usage", 2]);
+    await supply("one that is at its warning is", "2 0 0", 5, ["purchase", 20], ["usage", 15]);
+    await supply("one that is over it is not", "1 0 0", 5, ["purchase", 20], ["usage", 14.99]);
+    await supply("what was taken back of it does not count", "1 0 0", 5, ["purchase", 20], ["usage", 18, "2026-12-20T10:00:00Z"]);
+    const [{ id: unused }] = await asOwner(
+      "insert into public.upkeep_items(farm_id,kind,name,unit,stopped_on) values ($1,'supply','Petrol','L',current_date) returning id",
+      [farmId],
+    );
+    check("nor does a supply the farm no longer uses", (await stocks()) === "1 0 0", await stocks());
+    await asOwner("update public.upkeep_items set deleted_at=now() where id=$1", [unused]);
+
     const stopped = await add("cleaning", 0, 14);
     await asOwner("update public.upkeep_items set stopped_on=current_date where id=$1", [stopped]);
     check("what the farm no longer cleans is not counted", (await due()) === "0 0", await due());
@@ -3500,6 +3570,8 @@ const openedAt = async (database) => (await database.query("select now()::text a
     check("a farm with only a cleaning due gets its summary", (await summary("feed,cleaning")) === "0 1", await summary("feed,cleaning"));
     await asOwner("insert into public.upkeep_records(farm_id,item_id,kind) values ($1,$2,'done')", [farmId, mistaken]);
     check("and none once it is done", (await summary("feed,cleaning")) === "", await summary("feed,cleaning"));
+    await asOwner("insert into public.upkeep_items(farm_id,kind,name,unit) values ($1,'supply','Diesel','L')", [farmId]);
+    check("so does one with only a supply to buy", (await summary("feed,cleaning")) === "1 0", await summary("feed,cleaning"));
   }
   await old.close();
 }

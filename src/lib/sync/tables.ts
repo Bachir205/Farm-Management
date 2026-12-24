@@ -254,19 +254,34 @@ export const syncedTables = {
     changeable: ["done_at", "health_record_id", "deleted_at"],
   },
   upkeep_items: {
-    columns: ["id", "farm_id", "kind", "name", "species", "every_days", "first_due_on", "notes", "stopped_on", "created_at", "updated_at", "deleted_at"],
+    columns: [
+      "id",
+      "farm_id",
+      "kind",
+      "name",
+      "species",
+      "every_days",
+      "first_due_on",
+      "unit",
+      "low_stock",
+      "notes",
+      "stopped_on",
+      "created_at",
+      "updated_at",
+      "deleted_at",
+    ],
     key: ["id"],
-    // A tool, or something to clean, is entered by whoever looks after it, owner or worker.
-    creatable: ["id", "farm_id", "kind", "name", "species", "every_days", "first_due_on", "notes", "stopped_on", "deleted_at"],
+    // A tool, something to clean or a supply is entered by whoever looks after it, owner or worker.
+    creatable: ["id", "farm_id", "kind", "name", "species", "every_days", "first_due_on", "unit", "low_stock", "notes", "stopped_on", "deleted_at"],
     // Everything said of it can be corrected. A tool never becomes a cleaning.
-    changeable: ["name", "species", "every_days", "first_due_on", "notes", "stopped_on", "deleted_at"],
+    changeable: ["name", "species", "every_days", "first_due_on", "unit", "low_stock", "notes", "stopped_on", "deleted_at"],
   },
   upkeep_records: {
-    columns: ["id", "farm_id", "item_id", "kind", "done_on", "notes", "created_at", "updated_at", "deleted_at"],
+    columns: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "notes", "created_at", "updated_at", "deleted_at"],
     key: ["id"],
-    creatable: ["id", "farm_id", "item_id", "kind", "done_on", "notes", "deleted_at"],
+    creatable: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "notes", "deleted_at"],
     // What was noted by mistake is corrected or removed. It stays with its entry.
-    changeable: ["kind", "done_on", "notes", "deleted_at"],
+    changeable: ["kind", "done_on", "quantity", "notes", "deleted_at"],
   },
 } as const satisfies Record<string, SyncedTable>;
 

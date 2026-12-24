@@ -1143,7 +1143,30 @@ describe("the tasks of the farm", () => {
   });
 });
 
-describe("the equipment and the cleaning of the farm", () => {
+describe("the equipment, the cleaning and the supplies of the farm", () => {
+  test("a supply comes with its unit, its warning and its quantities, as numbers", async () => {
+    const server = await newServer();
+    const farmId = await createFarm(server, userA, "Baobab Farm");
+    const diesel = await addUpkeep(server, userA, farmId, { kind: "supply", name: "Diesel", every_days: null, unit: "L", low_stock: 7.5 });
+    await addUpkeepRecord(server, userA, farmId, diesel, { kind: "purchase", quantity: 20 });
+    await addUpkeepRecord(server, userA, farmId, diesel, { kind: "usage", quantity: 0.25 });
+    const database = await openPhone();
+    assert.deepEqual(await pullAccount(database, pagesFor(server, userA), userA), { ok: true });
+    assert.deepEqual(await phoneRows(database, "upkeep_items"), await serverRows(server, "upkeep_items"), "value for value");
+    assert.deepEqual(await phoneRows(database, "upkeep_records"), await serverRows(server, "upkeep_records"), "value for value");
+    assert.deepEqual(await database.first("select kind, every_days, unit, low_stock from upkeep_items"), {
+      kind: "supply",
+      every_days: null,
+      unit: "L",
+      low_stock: 7.5,
+    });
+    assert.deepEqual(await database.all("select kind, quantity from upkeep_records order by kind"), [
+      { kind: "purchase", quantity: 20 },
+      { kind: "usage", quantity: 0.25 },
+    ]);
+    await server.close();
+  });
+
   test("every phone of the farm receives them as the server writes them, and what changes elsewhere", async () => {
     const server = await newServer();
     const farmId = await createFarm(server, userA, "Baobab Farm");

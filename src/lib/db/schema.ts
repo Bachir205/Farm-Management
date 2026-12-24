@@ -480,4 +480,13 @@ export const localSchema: readonly string[] = [
   create index upkeep_records_farm_day_idx on upkeep_records (farm_id, done_on);
   create index upkeep_records_waiting_idx on upkeep_records (local_state) where local_state <> 'synced';
   `,
+  // Version 16: the supplies, such as the fuel and the oil, a third kind of
+  // entry ('supply'): how it is counted, and what is left of it when it is time
+  // to buy. Of a supply is noted what was bought and what was used ('purchase',
+  // 'usage'), with how much. What is left is worked out from those records.
+  `
+  alter table upkeep_items add column unit text;
+  alter table upkeep_items add column low_stock real;
+  alter table upkeep_records add column quantity real;
+  `,
 ];
