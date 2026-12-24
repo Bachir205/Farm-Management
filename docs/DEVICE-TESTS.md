@@ -1,6 +1,6 @@
 # Device test plan — reported care and reports on two days
 
-**Planned, not run.** This is the session on physical phones for the two faults fixed locally in `8ce0ebb` and `a6640ff` (issues 9 and 10 of the [local verification report](STABILIZATION.md)). Two optional parts at the end of day 2 follow later issues of the same report. It uses synthetic data on an isolated backend. Nothing in it reaches the hosted project, sends a notification or publishes a build.
+**Planned, not run.** This is the session on physical phones for the two faults fixed locally in `8ce0ebb` and `a6640ff` (issues 9 and 10 of the [local verification report](STABILIZATION.md)), and for the notice about two "Do not sell until" days on a checklist. Two optional parts at the end of day 2 follow later issues of the same report. It uses synthetic data on an isolated backend. Nothing in it reaches the hosted project, sends a notification or publishes a build.
 
 ## What the session needs
 
@@ -39,7 +39,7 @@ Before the phones are put down, the first half of day 2's case is entered. Both 
 | 7 | Online once more to create a treatment checklist for T003, T004 and T005, product "Oxytetracycline", not to be sold until 18 days after day 1 | Reads it, then airplane mode |
 | 8 | Airplane mode, then ticks T003 | Ticks T004 |
 
-## Day 2 — one tick reported on two days (about 60 minutes)
+## Day 2 — one tick reported on two days (about 65 minutes)
 
 | Step | Owner's phone | Worker's phone | Expected |
 | --- | --- | --- | --- |
@@ -50,6 +50,8 @@ Before the phones are put down, the first half of day 2's case is entered. Both 
 | 5 | Reads |  | T003: one event on day 1, with day 2 beside it. T004: one event on day 2, with day 1 beside it. Both phones ask to choose the day on the health card and on the checklist item. T005: one event, nothing to check. The checklist says 3 of 3 once. All three are still not to be sold |
 | 6 | T003: chooses the other day and confirms. T004: confirms the day it has | Reads | Both phones and the server have exactly those days and nothing to check |
 | 7 | Syncs twice more | Syncs twice more | No row changes on the server, not even its moment |
+| 8 | Opens the checklist, then its pencil: moves "Do not sell until" two weeks later and saves | Reads | Both checklists say "3 dates differ" at the top and have the day of the card and the day of the task under T003, T004 and T005, in orange. Server: the three events are as they were |
+| 9 | Reads | Presses the notice of T004, gives its card the new day and saves | The worker is back on the checklist. On both phones T004 has no notice and is held until the new day. T003 and T005 keep theirs |
 
 T003 and T004 cover both orders in one pass: the owner's phone arrives first with the earlier day for one animal and with the later day for the other.
 
@@ -59,10 +61,10 @@ These follow issues 11, 13 and 15 of the report, on the three animals already us
 
 | Step | Owner's phone | Worker's phone | Expected |
 | --- | --- | --- | --- |
-| 8 | Extends the withdrawal of T003 by two weeks | Offline: shortens the withdrawal of T003 | Each phone shows its own day |
-| 9 | Online | Back online | Worker: a red card with both versions, and T003 still held until the later day. Server: the owner's day |
-| 10 | Reads | Presses "Use farm version" | Both phones have the owner's day and nothing is refused |
-| 11 | Creates a treatment checklist for T004. Once the worker's phone has it, removes the task | Reads it, goes offline before the removal, ticks T004, then back online | One new event on T004 with its withdrawal, and a question that says no task plans that care |
+| 10 | Extends the withdrawal of T003 by two weeks | Offline: shortens the withdrawal of T003 | Each phone shows its own day |
+| 11 | Online | Back online | Worker: a red card with both versions, and T003 still held until the later day. Server: the owner's day |
+| 12 | Reads | Presses "Use farm version" | Both phones have the owner's day and nothing is refused |
+| 13 | Creates a treatment checklist for T004. Once the worker's phone has it, removes the task | Reads it, goes offline before the removal, ticks T004, then back online | One new event on T004 with its withdrawal, and a question that says no task plans that care |
 
 ## If time is left after that — an undo beside another report (about 20 minutes)
 
@@ -70,16 +72,16 @@ These follow issues 26, 27 and 30 of the report, on a new checklist: nothing els
 
 | Step | Owner's phone | Worker's phone | Expected |
 | --- | --- | --- | --- |
-| 12 | Creates a treatment checklist for T001 and T002, product "Ivermectin", not to be sold until 10 days later. Once the worker's phone has it, airplane mode | Reads it, then airplane mode | Each phone has the checklist, with nothing ticked |
-| 13 | Ticks T001 and T002, goes back online, then into airplane mode again | Still offline: ticks both, moves "Do not sell until" 5 days later on the event of T002, and corrects the breed of T003 | Server: one event each for T001 and T002, nothing to check yet |
-| 14 | Still offline: unticks T001 and corrects the name of T003 | Back online | Worker: nothing to check for T001. T002 asks to check the two "Do not sell until" days, shows both and is held until the later one |
-| 15 | Back online | Reads | Owner: Home says that T001 was not undone, because someone else also ticked it. T001 and T002 are not to be sold on both phones. T003 has its new name and its new breed on both, and nothing asks about it |
-| 16 | Presses "Use farm version" for T001, then unticks it again | Reads | The event of T001 is gone from both phones and the server, T001 may be sold again, and the task is back in "To do" |
+| 14 | Creates a treatment checklist for T001 and T002, product "Ivermectin", not to be sold until 10 days later. Once the worker's phone has it, airplane mode | Reads it, then airplane mode | Each phone has the checklist, with nothing ticked |
+| 15 | Ticks T001 and T002, goes back online, then into airplane mode again | Still offline: ticks both, moves "Do not sell until" 5 days later on the event of T002, and corrects the breed of T003 | Server: one event each for T001 and T002, nothing to check yet |
+| 16 | Still offline: unticks T001 and corrects the name of T003 | Back online | Worker: nothing to check for T001. T002 asks to check the two "Do not sell until" days, shows both and is held until the later one |
+| 17 | Back online | Reads | Owner: Home says that T001 was not undone, because someone else also ticked it. T001 and T002 are not to be sold on both phones. T003 has its new name and its new breed on both, and nothing asks about it |
+| 18 | Presses "Use farm version" for T001, then unticks it again | Reads | The event of T001 is gone from both phones and the server, T001 may be sold again, and the task is back in "To do" |
 
 ## What is recorded
 
 - A screenshot of each phone at every step with an expected result, in both languages.
-- The server's rows after steps 5 and 6 of day 1 and steps 2 to 7 of day 2: the events of the five ewes with their question, the checklist items with the event each is tied to, and the count of care of `public.daily_reminders()`.
+- The server's rows after steps 5 and 6 of day 1 and steps 2 to 9 of day 2: the events of the five ewes with their question, the checklist items with the event each is tied to, and the count of care of `public.daily_reminders()`.
 - The relay's log of the reply it withheld, and the phone's log around the restart.
 - Each line ends as passed, failed or not run. A failure keeps both phones and the database as they are until it is understood.
 

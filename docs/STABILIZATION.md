@@ -96,7 +96,7 @@ Of the 314 new application tests, 304 can run on the code of `cda7eb8`: 229 fail
 ### Limits
 
 - No physical phone was used, and neither 0022 nor this version of the app is released.
-- **To decide by the owner of the farm.** An animal is ticked and synced, and then someone makes the "Do not sell" date of the task longer. The care of that animal keeps the shorter date and nobody is asked, because a changed plan applies to the animals that are not ticked yet. In the other order, a tick made without knowing of the longer date, the app asks.
+- **Decided by the owner on 2026-12-23.** An animal is ticked and synced, and then someone makes the "Do not sell" date of the task longer. The care of that animal keeps the shorter date, because a changed plan applies to the animals that are not ticked yet. Nobody was told. Since `7feec45` the checklist has both days under that animal, on every phone (see Checklist care in the [specification](SPEC.md)). In the other order, a tick made without knowing of the longer date, the app asks.
 - A purchase recorded on another phone for a feed that is being removed leaves the screens with that feed, and nobody is told. The row stays in the tables. In the same way, a price typed on one phone for a sale that another phone takes back, or puts on another day, is put away with that sale: the farm keeps the amount, but no screen shows it.
 - A tick that is taken back while its first request is still on its way is refused as if someone else had reported the care. The care and its warning stay; after "Use farm version" the animal can be unticked again.
 - When one phone has this version and the other an earlier one, two ticks at the same moment can leave two active cares. All phones have to be updated together.
@@ -840,3 +840,5 @@ Paths below are relative to the repository root and link to the reviewed version
 - `d9ba4c3` Count a worker who joins while a sync is under way
 - `df42957` Line up the rows of choices with the page on the feed and task screens
 - `5584a3c` Let two people save at the same moment on a real server in the tests
+- `1eb44f6` Record the simultaneous-save evidence and the 0022 upgrade step
+- `7feec45` Say on the checklist when a health card and its task give another "Do not sell until" day
