@@ -1,6 +1,6 @@
 # Farm Management — offline data integrity review
 
-**Migrations 0012–0022 are on the hosted project, and version 0.2.0 of the app was sent out for the first phone on 2026-12-24. It has not been seen on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`. The app needs migrations 0012–0022 and SQLite v14. The hosted project has 0012–0021 since 2026-12-22 and 0022 since 2026-12-24. There are no new packages or native modules.
+**Migrations 0012–0023 are on the hosted project, and version 0.2.0 of the app was sent out for the first phone on 2026-12-24. It has not been seen on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`. The app needs migrations 0012–0022 and SQLite v14. The hosted project has 0012–0021 since 2026-12-22, and 0022 and 0023 since 2026-12-24. There are no new packages or native modules.
 
 ## Deployment of 2026-12-24
 
@@ -20,6 +20,58 @@ Migrations 0012–0021 and the `send-reminders` function are on the hosted proje
 - **After.** Every record is still there. Only the update moments of three completed checklists changed, as step 2 below foresees, and the new columns are empty. The functions, tables, columns, constraints, indexes, triggers, policies and access rights are the same as in the tested database; the one extra function, `rls_auto_enable`, comes with the project. The preflight finds nothing. The security advisor has no errors and no new warnings; it notes the four private tables without a policy, which is intended, as no API role reaches them. The public types were generated again: `sale_id` may be left out of a new animal, and nothing else differs.
 - **Reminders.** Version 3 of `send-reminders` is active and refuses a call without credentials. The daily job at 07:00 UTC is unchanged.
 - **Still open.** Physical phones and the release of the app. Two people who save at the same moment on a real PostgreSQL have since been tested on this computer, not on the hosted project (see the next section). The versions already installed show a stopped feed as still in use and do not ask the questions about care dates.
+
+## Many phones for a while, at `a97c734`
+
+The owner asked to test how stable the server is before the next version of the app is built. The hosted project was only watched and read: nothing was written there, and it got no load. The rough part ran on this computer, on a whole Supabase server with made-up animals.
+
+Until now the tests played one situation at a time. The new one, [`many-phones.test.mjs`](../supabase/tests/many-phones.test.mjs), lets the people of several farms do whatever comes to mind on phones of their own, while requests are lost, arrive late, or are answered by something else than the server. It showed three faults, all in the app alone. They are **FIXED AND VERIFIED** on simulated phones, and need no migration. Version 0.2.0 has issues 37 and 38, and issue 36 on the health card; they go with the next version. The fixes are in `aa4fdc6` (issue 36), `21ed6cd` (issue 37) and `96bfe92` (issue 38), the tests on the server in `3645fb4`.
+
+| Check                                               |           At `a97c734` |               After |
+| --------------------------------------------------- | ---------------------: | ------------------: |
+| Database (`npm.cmd run test:db`)                    |             839 passed |          839 passed |
+| Application (`npm.cmd run test:local`)              |           1,078 passed |        1,094 passed |
+| Two people at once (`npm.cmd run test:concurrency`) |    88 of 89 situations | 89 of 89 situations |
+| Many phones (`npm.cmd run test:many-phones`)        | Shows issues 37 and 38 |              Passed |
+| TypeScript, `npm.cmd run lint`, Prettier            |                 Passed |              Passed |
+
+Of the 16 new application tests, 11 failed before their fix; the other five are the orders and cases that were right already. No existing test was removed. Two were adapted to issue 36: the rule that a phone never sends the moment a row was made now names the two tables that do, and the imitation of an old app leaves that moment out, as that app did.
+
+### 36. Of two notes of one day, the phone that synced last decided which one counted
+
+- **Reproduction.** A tool is broken. One person repairs it at noon and another finds it broken again in the evening, both without a connection. When the evening's phone synced first, the tool counted as repaired on every phone and in the morning summary, and nobody was reminded. In the same way, two people note the same vaccine for one animal on one day, one with the day of the next dose and one without: the order of the syncs decided whether there was a reminder.
+- **Change and evidence.** Two notes of one day are ordered by the moment they were noted. The phone kept that moment and did not send it, and the server put the moment of arrival in its place. It now goes with a note of the equipment and with an entry of the health card. Tested in both orders and with both contents, on both phones and in the order the morning summary reads. The care of a tick on a checklist is still dated by the server.
+- **Limit.** The clock of a phone can be wrong. A note about the equipment that is written after having seen another one always comes after it; two notes that knew nothing of each other are ordered by the two clocks.
+
+### 37. An undo could take away a care that its phone had not read
+
+- **Reproduction.** A phone reads the farm table by table: first the care, later the checklists. When someone ticks an animal in between, the line of the checklist arrives without the care it names. The checklist said done, the card of the animal had no "Do not sell" warning until the next sync, and this sync said that all was well. When the person took the tick back there, the undo did not say that its care had never been seen. The farm removed that care, also when someone had made its withdrawal longer in the meantime, and nobody was asked.
+- **Change and evidence.** A sync that finds a line whose care is missing reads the care again before it ends. When the connection is gone by then, the undo names only the version of the line. The server, with the rules it has, then refuses it when anybody has changed that care since it was given, and the person is asked. A care that nobody touched is removed as before. Tested with a tick that arrives between the two readings, with the connection cut after it, with and without a correction. Many phones over bad connections met this in two of the first six runs.
+
+### 38. Something written on the care of a refused tick waited for ever
+
+- **Reproduction.** Someone ticks an animal and writes a note on its care, or another date, while the farm is refusing that tick because the animal has just left the flock. The tick was marked as refused and its care stayed among what waits for a connection. The care of a tick only goes together with the tick, so it was never sent, and the phone said "1 change waiting" and tried again every minute. Nothing was lost: settling the refused tick ended it. The same happened when the care of a refused tick was corrected on its card and could not be recorded by itself.
+- **Change and evidence.** The care is refused with its tick, with what was written on it. A correction of the care of a refused tick gives both another try, together. Tested with a note and with a date, kept on the card or given up, and with an animal that comes back to the flock. The run with many phones that showed it now says which row waits, and why.
+
+### What ran on the server on this computer
+
+- **Two people at once.** Fifteen new situations make 89: the equipment, the cleaning and the supplies (12), and a purchase of fuel over a bad connection (3).
+- **Many phones.** Five phones per farm, and a vet who works on all of them. The longest run with the final code: 31 phones on six farms for eight minutes, 28,195 requests. 2,295 of them went wrong on the way, the app was closed 314 times in the middle, and the database was ended once and started again three seconds later. All phones were in step after one more sync each. 59,968 last words were looked up, and nothing was lost. Then 100 new phones read a whole farm each at the same moment: half of the 1,923 answers came within 25 milliseconds, the slowest after half a second. Three shorter runs with other choices passed as well, one of them with the choices that had shown issue 38.
+- **What is checked in the end.** Each phone holds what the server holds. The last thing a person said of every row has been on the server, or stands in a question, or is refused in view of that person. The server holds nothing that nobody said, and no row twice. Every refusal can be settled, and then all phones show the same lists, reminders and stocks; what is left of each feed and supply equals a sum made by the server.
+- **With the version that is out.** Every second phone ran the code of version 0.2.0 (`f399e09`) in the same farms, on the server with 0023: 21 phones for three minutes, 14,213 requests, the same checks, nothing found. That run is not kept as a test.
+- **The screens** did not change. The browser checks of the checklists, the health cards and the equipment ran again with the new code, in English and in French: 572 passed. The exports for Android, iOS and the web passed.
+
+### What was seen of the hosted project on 2026-12-24
+
+- It has been running since 2026-12-12 without a restart, with 7 or 8 of its 60 connections in use. No two requests have ever blocked each other for good since the counting began on 2026-11-19, and nothing waits for a lock. The database has 13.4 MB. The 31,158 questions of the app until now took half a millisecond on average.
+- The daily job ran nine times out of nine. The [preflight](../supabase/tests/stabilization-preflight.sql) finds nothing to settle.
+- Seen from the owner's PC, the server answers in 0.2 to 0.6 seconds, and some new connections are cut before they begin. So are those to other sites in the same second: it is the internet connection of that PC, not the server. The app then says that there is no connection, keeps what was typed, and sends it at the next sync.
+
+### Limits
+
+- No physical phone was used, and nobody signed in to the hosted project: a sync of the new tables with a real account has not been seen there.
+- **The plan of the hosted project.** It is the Free plan of Supabase. A project with little use for a week is paused, and then answers no phone until its owner resumes it; the owner gets an email a week before. Supabase makes no backup of it either. The phones keep what is typed while the server is away.
+- The many phones share one clock and take no pictures. The database was ended by stopping its program, not by a power cut of the machine.
 
 ## Two people at the same moment, at `cda7eb8`
 
@@ -791,7 +843,9 @@ Paths below are relative to the repository root and link to the reviewed version
 ### `supabase/tests`
 
 - [`supabase/tests/concurrency.test.mjs`](../supabase/tests/concurrency.test.mjs)
+- [`supabase/tests/held-records.mjs`](../supabase/tests/held-records.mjs)
 - [`supabase/tests/local-server.mjs`](../supabase/tests/local-server.mjs)
+- [`supabase/tests/many-phones.test.mjs`](../supabase/tests/many-phones.test.mjs)
 - [`supabase/tests/migrations.test.mjs`](../supabase/tests/migrations.test.mjs)
 - [`supabase/tests/server-database.mjs`](../supabase/tests/server-database.mjs)
 - [`supabase/tests/stabilization-preflight.sql`](../supabase/tests/stabilization-preflight.sql)
