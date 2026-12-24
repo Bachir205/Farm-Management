@@ -6183,3 +6183,78 @@ test("a supply entered while a sync is running goes with its first purchase, in 
     ],
   );
 });
+
+// Someone ticks an animal while this phone reads the farm: after it has read
+// the care, and before it reads the checklists. With `cut` the connection is
+// gone once it has the checklists.
+async function readsWhile(phone, meanwhile, { cut = false } = {}) {
+  const pages = pagesFor(server, phone.user);
+  let readings = 0;
+  const fetchPage = async (request) => {
+    if (request.feed.table !== "sheep_health_records") return pages(request);
+    readings += 1;
+    if (readings > 1) return cut ? { ok: false, error: "offline" } : pages(request);
+    const page = await pages(request);
+    await meanwhile();
+    return page;
+  };
+  return syncAccount(phone.db, { sendChange: phone.send, fetchPage }, phone.user);
+}
+// Both phones have a checklist with a treatment and its "Do not sell until".
+async function withATreatment() {
+  const all = await fixture({ checklist: true });
+  await server.query(
+    "update public.farm_tasks set health_kind = 'treatment', health_title = 'Oxytetracycline', health_withdrawal_until = '2026-12-22' where id = $1",
+    [all.task],
+  );
+  for (const phone of [all.a, all.b]) await phone.connect();
+  const ticks = async () => {
+    assert.ok((await all.a.tick([all.items[0]])).ok);
+    await all.a.connect();
+  };
+  const isDone = async (phone) => (await phone.entry()).list.find((line) => line.id === all.items[0]).doneAt !== null;
+  const warning = async (phone) => (await readHealthFlags(phone.db, all.farm, day))[all.ewe] ?? null;
+  return { ...all, ticks, isDone, warning };
+}
+
+test("a tick that arrives while the farm is read comes with its care and its warning", async () => {
+  const { b, ticks, isDone, warning } = await withATreatment();
+  assert.deepEqual(await readsWhile(b, ticks), { ok: true });
+  assert.equal(await isDone(b), true);
+  assert.deepEqual(await warning(b), { kind: "withdrawal", until: "2026-12-22" });
+});
+
+for (const corrected of [true, false]) {
+  test(`a tick is taken back on a phone that has not read its care, corrected since: ${corrected}`, async () => {
+    const { a, b, farm, items, rows, converge, ticks, isDone, warning } = await withATreatment();
+    await readsWhile(b, ticks, { cut: true });
+    assert.equal(await isDone(b), true);
+    assert.deepEqual(await b.local("sheep_health_records"), [], "the line is on the phone, its care is not");
+    const [{ id }] = await rows("sheep_health_records");
+    if (corrected) {
+      const opened = await readHealthEntry(a.db, farm, id);
+      assert.ok((await correctHealth(a.db, farm, id, { ...opened, withdrawalUntil: "2027-01-05", opened })).ok);
+      await a.connect();
+    }
+
+    assert.ok((await untickAnimal(b.db, farm, items[0])).ok);
+    await b.connect();
+    await b.connect();
+    const [care] = await rows("sheep_health_records");
+    if (corrected) {
+      // Nobody has said that the longer withdrawal can go: the person is asked.
+      assert.deepEqual([care.deleted_at, care.withdrawal_until], [null, "2027-01-05"]);
+      assert.deepEqual(await b.waiting(), { waiting: 0, refused: 1 });
+      const conflict = await reviewConflict(b.db, farm, false);
+      assert.deepEqual([conflict.type, conflict.reported], ["check", 1]);
+      assert.equal(await restoreConflict(b.db, farm, conflict), true);
+    } else {
+      assert.notEqual(care.deleted_at, null);
+    }
+    await converge("sheep_health_records", "farm_task_animals");
+    for (const phone of [a, b]) {
+      assert.equal(await isDone(phone), corrected);
+      assert.deepEqual(await warning(phone), corrected ? { kind: "withdrawal", until: "2027-01-05" } : null);
+    }
+  });
+}

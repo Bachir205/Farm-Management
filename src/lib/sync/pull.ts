@@ -252,8 +252,19 @@ export async function pullClaimed(database: LocalDatabase, fetchPage: FetchPage,
     return { ok: false, error: "stopped" };
   }
   for (const farm of farms) {
-    for (const feed of feedsOfFarm(farm.id, farm.isOwner)) {
+    const feeds = feedsOfFarm(farm.id, farm.isOwner);
+    for (const feed of feeds) {
       const pulled = await pullFeed(database, fetchPage, userId, feed, options);
+      if (!pulled.ok) {
+        return pulled;
+      }
+    }
+    // Someone can tick an animal after the care was read here and before the
+    // checklists were. Its line has then arrived without the care it names, and
+    // without the day until which the animal is not to be sold: read it now.
+    const care = feeds.find((feed) => feed.table === "sheep_health_records");
+    if (care && (await missesCare(database, farm.id))) {
+      const pulled = await pullFeed(database, fetchPage, userId, care, options);
       if (!pulled.ok) {
         return pulled;
       }
@@ -261,6 +272,14 @@ export async function pullClaimed(database: LocalDatabase, fetchPage: FetchPage,
   }
   return { ok: true };
 }
+
+// Whether a checklist of the farm names care that this phone does not have.
+const missesCare = async (database: LocalDatabase, farmId: string) =>
+  (await database.first(
+    `select 1 from farm_task_animals a where a.farm_id = ? and a.health_record_id is not null and a.deleted_at is null
+     and not exists (select 1 from sheep_health_records h where h.id = a.health_record_id) limit 1`,
+    [farmId],
+  )) !== null;
 
 // The same, on a phone that may hold another account's data: the database is
 // made this account's first.

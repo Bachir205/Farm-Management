@@ -14,11 +14,12 @@ import { syncedTables } from "./tables.ts";
 // the checklist's row, null when the farm had given it none. The server takes
 // the undo only of that care: one that someone corrected since, or reported as
 // well, does not go with it. An undo that waits since an earlier version of the
-// app names no version.
+// app names no version. One of a care that this phone has not read yet names
+// nothing else.
 export type RemovedCare = {
-  kind: string;
-  title: string;
-  day: string;
+  kind: string | null;
+  title: string | null;
+  day: string | null;
   due: string | null;
   until: string | null;
   review: string | null;
@@ -108,7 +109,9 @@ async function careInView(tx: DatabaseCalls, item: ChecklistRow, asked: Attempt 
     [item.health_record_id],
   );
   if (!event) {
-    return null;
+    // The connection ended after the farm's line had been read, and before the
+    // care it names: the person takes a tick back without having seen its care.
+    return item.updated_at === null ? null : { kind: null, title: null, day: null, due: null, until: null, review: null, version: item.updated_at };
   }
   const care = event.updated_at === null ? asked?.check?.event : { ...event, ...readChanges(event.local_changes, table) };
   if (!care || care.id !== event.id) {
