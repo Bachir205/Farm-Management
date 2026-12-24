@@ -1,21 +1,23 @@
 // What the farm has to do, as the Tasks tab shows it, read from the phone's own
 // database: the tasks someone entered, by their day, and what the app reminds
 // of by itself from what it already knows (a vaccine or a deworming due, a
-// lambing expected, a feed that runs out). And what a person enters there: a
-// task, for one thing or for several animals, ticked one by one, with the
-// health event each tick writes when the task says so. Like every
+// lambing expected, a feed that runs out, a cleaning or a service due, a tool
+// to repair). And what a person enters there: a task, for one thing or for
+// several animals, ticked one by one, with the health event each tick writes
+// when the task says so. Like every
 // "...-records.ts" file, this one is run by the tests in Node on a real SQLite:
 // it imports types with "import type", and values from files named by their
 // path with the ".ts" at the end.
 import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
-import { dayAfter, dayFromParts, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
+import { dayAfter, dayFromParts, dayOf, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
 import { addRow, changeRow, changeRowIn, dropChanges, tryAgainIn } from "../../lib/sync/local-changes.ts";
 import { isMadeHere, readChanges } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 import { removedCareOf, tickedAgain, undoTick, type ChecklistRow } from "../../lib/sync/task-checks.ts";
 import { readFeedOverview, type FeedSpecies } from "../farm/feed/feed-records.ts";
+import { readUpkeepDone, readUpkeepDue, upkeepTables, type UpkeepDone, type UpkeepDue } from "../farm/upkeep/upkeep-records.ts";
 import { gestationOf, lambingSoonDays } from "../sheep/breeding-records.ts";
 import {
   careKey,
@@ -32,7 +34,7 @@ import {
 import { compareTags, type SheepSex } from "../sheep/sheep-records.ts";
 
 // The tables the tasks depend on: read them again when one changes. The
-// reminders come from the animals, their health, their matings and the feed.
+// reminders come from the animals, their health, their matings, the feed and the upkeep.
 export const taskTables = [
   "farm_tasks",
   "farm_task_animals",
@@ -42,6 +44,7 @@ export const taskTables = [
   "feed_items",
   "feed_movements",
   "feed_purchase_costs",
+  ...upkeepTables,
 ] as const;
 
 export type TaskKind = "health" | "breeding" | "feed" | "cleaning" | "maintenance" | "general";
@@ -330,7 +333,9 @@ export type Reminder =
       daysOfStock: number | null;
       // The day it runs out; today when it is out.
       day: string;
-    };
+    }
+  // A cleaning or a service on the day it is due, or a tool to repair, for today.
+  | ({ source: "upkeep" } & UpkeepDue);
 
 type DueRow = HealthRow & { tag_number: string; name: string | null };
 const comesAgain: readonly HealthKind[] = ["vaccination", "deworming"];
@@ -420,13 +425,16 @@ export type Board = {
   upcoming: BoardItem[];
   // The tasks that were done, the latest first.
   done: Task[];
+  // The cleanings, the services and the repairs of the last weeks, the latest first.
+  upkeepDone: UpkeepDone[];
   // The tasks the server refused, to be dealt with first.
   refused: Task[];
 };
 
 // Whether a task or a reminder is for the animals looked at.
 const inFilter = (species: TaskSpecies | null, filter: TaskFilter) => filter === "all" || species === null || species === filter;
-const speciesOf = (item: BoardItem): TaskSpecies | null => (item.source === "task" ? item.task.species : item.source === "feed" ? item.species : "sheep");
+const speciesOf = (item: BoardItem): TaskSpecies | null =>
+  item.source === "task" ? item.task.species : item.source === "feed" || item.source === "upkeep" ? item.species : "sheep";
 
 // The board of the farm on `today`: the tasks to do and the reminders in
 // their four parts, the tasks done, and those the server refused.
@@ -436,12 +444,14 @@ export async function readBoard(database: LocalDatabase, farmId: string, today: 
     ...(await readHealthReminders(database, farmId)),
     ...(await readLambingReminders(database, farmId, today)),
     ...(await readFeedReminders(database, farmId, today)),
+    ...(await readUpkeepDue(database, farmId, today)).map((due): Reminder => ({ source: "upkeep", ...due })),
   ];
   const placed = (item: { source: "task"; task: Task } | Reminder, day: string): BoardItem => ({
     ...item,
     day,
     daysLeft: daysBetween(today, day) ?? 0,
-    bucket: bucketOf(day, today),
+    // What was done today is not asked for again today: until tomorrow the next time is for later, however near it is.
+    bucket: item.source === "upkeep" && item.need === "done" && item.doneToday ? "upcoming" : bucketOf(day, today),
   });
   const items = [
     ...tasks.filter((task) => task.completedAt === null && task.refused === null).map((task) => placed({ source: "task", task }, task.dueOn)),
@@ -455,6 +465,7 @@ export async function readBoard(database: LocalDatabase, farmId: string, today: 
     done: tasks
       .filter((task) => task.completedAt !== null && task.refused === null)
       .sort((first, second) => (second.completedAt ?? "").localeCompare(first.completedAt ?? "")),
+    upkeepDone: await readUpkeepDone(database, farmId, today),
     refused: tasks.filter((task) => task.refused !== null),
   };
 }
@@ -471,8 +482,22 @@ export function boardFor(board: Board, filter: TaskFilter): Board {
     week: kept(board.week),
     upcoming: kept(board.upcoming),
     done: board.done.filter((task) => inFilter(task.species, filter)),
+    upkeepDone: board.upkeepDone.filter((done) => inFilter(done.species, filter)),
     refused: board.refused.filter((task) => inFilter(task.species, filter)),
   };
+}
+
+// What was done, as one list, the latest day first: the tasks, and the upkeep.
+export type DoneItem = { source: "task"; task: Task; day: string; at: string } | ({ source: "upkeep" } & UpkeepDone);
+
+export function doneOf(board: Board): DoneItem[] {
+  const tasks = board.done.map((task): DoneItem => {
+    const at = task.completedAt ?? "";
+    return { source: "task", task, day: at === "" ? task.dueOn : dayOf(new Date(at)), at };
+  });
+  const upkeep = board.upkeepDone.map((done): DoneItem => ({ source: "upkeep", ...done }));
+  // Of one day, what was noted last. Moments are written by the phone and by the server: they compare as moments.
+  return [...tasks, ...upkeep].sort((first, second) => second.day.localeCompare(first.day) || Date.parse(second.at) - Date.parse(first.at));
 }
 
 // What the Tasks tab counts on its badge: what is late and what is for today, whatever the animals.

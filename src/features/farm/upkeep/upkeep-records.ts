@@ -1,0 +1,723 @@
+// The upkeep of a farm as the screens show it, read from the phone's own
+// database, and what a person enters about it there: the equipment, with its
+// services, what breaks and what is repaired, and the cleaning, of a shelter or
+// of anything else. When an entry is due, and whether a tool is to repair, is
+// never stored: both are worked out here from what was noted, as the server
+// does for the morning summary. Like every "...-records.ts" file, this one is
+// run by the tests in Node on a real SQLite: it imports types with "import
+// type", and values from files named by their path with the ".ts" at the end.
+import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
+
+import { dayAfter, dayFromParts, daysBetween, partsOfDay } from "../../../lib/calendar-date.ts";
+import { belongsTo } from "../../../lib/db/account.ts";
+import { addRow, changeRowIn, dropChanges, dropChangesIn, ownAnswers, tryAgainIn } from "../../../lib/sync/local-changes.ts";
+import { isMadeHere } from "../../../lib/sync/rows.ts";
+import { syncedTables } from "../../../lib/sync/tables.ts";
+import { inSpecies, type FeedFilter, type FeedSpecies } from "../feed/feed-records.ts";
+
+// The tables the upkeep depends on: read it again when one of them changes.
+export const upkeepTables = ["upkeep_items", "upkeep_records"] as const;
+
+export type UpkeepKind = "equipment" | "cleaning";
+
+// What a record says of its entry:
+//   done     the service of a tool, or the cleaning itself
+//   problem  the tool broke
+//   repair   the tool was put right
+export type UpkeepAct = "done" | "problem" | "repair";
+
+// The limits the forms hold to. The server has the same rules.
+export const longestUpkeepName = 60;
+export const longestUpkeepNotes = 1000;
+export const mostEveryDays = 730;
+// A service is spoken of from this many days before it is due, as in the morning summary.
+export const serviceSoonDays = 3;
+// How many days back the Tasks tab lists what was done: a farm that cleans
+// five things every day would otherwise have hundreds of rows there.
+export const doneListDays = 14;
+
+// Why the server would not take what this phone said of a row.
+export type RefusedUpkeep = {
+  // The server never had this row: giving it up takes it off the phone.
+  isNew: boolean;
+  // The row is removed on this phone, and the server keeps it.
+  removal: boolean;
+};
+
+// Something the farm looks after again and again, and where it stands.
+export type Upkeep = {
+  id: string;
+  kind: UpkeepKind;
+  name: string;
+  // Which animals it is for. Null is the whole farm.
+  species: FeedSpecies | null;
+  // The days after which it is due again. Null for a tool without a service of its own.
+  everyDays: number | null;
+  // The day it is due as long as it was never done.
+  firstDueOn: string;
+  notes: string | null;
+  // The day the farm stopped using it, in the server's words. Null while it is in use.
+  stoppedOn: string | null;
+  // The last day it was done, and the day it is due next with the whole days
+  // until then, less than 0 when it is late. Nothing when it is never due.
+  lastDoneOn: string | null;
+  dueOn: string | null;
+  daysLeft: number | null;
+  // What broke and was not repaired since.
+  problem: { recordId: string; day: string; notes: string | null } | null;
+  // Set when the server refused what this phone said of this entry.
+  refused: RefusedUpkeep | null;
+  // How many of its records the server refused: they wait in its log.
+  toReview: number;
+  // The entry is deleted, and only here until what was refused of it is settled.
+  removed: boolean;
+};
+
+type ItemRow = {
+  id: string;
+  kind: string;
+  name: string;
+  species: string | null;
+  every_days: number | null;
+  first_due_on: string;
+  notes: string | null;
+  stopped_on: string | null;
+  updated_at: string | null;
+  deleted_at: string | null;
+  local_state: string;
+  last_done: string | null;
+  fault_id: string | null;
+  fault_kind: string | null;
+  fault_day: string | null;
+  fault_notes: string | null;
+  refused_records: number;
+};
+
+// The words of the index on the rows that wait come first: SQLite then does not read the whole table.
+const refusedRecord = "r.local_state <> 'synced' and r.local_state = 'refused'";
+
+// The last of the problems and the repairs of an entry says whether it is to
+// repair. Of one day, the one that was noted last.
+const lastFault = `select r.id from upkeep_records r where r.item_id = i.id and r.deleted_at is null and r.kind in ('problem', 'repair')
+  order by r.done_on desc, r.created_at desc, r.id desc limit 1`;
+
+const itemSelect = `select i.id, i.kind, i.name, i.species, i.every_days, i.first_due_on, i.notes, i.stopped_on, i.updated_at, i.deleted_at, i.local_state,
+    (select max(r.done_on) from upkeep_records r where r.item_id = i.id and r.deleted_at is null and r.kind = 'done') as last_done,
+    f.id as fault_id, f.kind as fault_kind, f.done_on as fault_day, f.notes as fault_notes,
+    (select count(*) from upkeep_records r where r.item_id = i.id and ${refusedRecord}) as refused_records
+  from upkeep_items i left join upkeep_records f on f.id = (${lastFault})`;
+
+// What a screen can show: an entry that is not deleted, or that still has
+// something the server refused, of itself or of its records.
+const isShown = `(i.deleted_at is null or i.local_state = 'refused' or exists (select 1 from upkeep_records r where r.item_id = i.id and ${refusedRecord}))`;
+
+const speciesOf = (species: string | null): FeedSpecies | null => (species === "sheep" || species === "poultry" ? species : null);
+const kindOf = (kind: string): UpkeepKind => (kind === "equipment" ? "equipment" : "cleaning");
+const actOf = (kind: string): UpkeepAct => (kind === "problem" ? "problem" : kind === "repair" ? "repair" : "done");
+
+function upkeepOf(row: ItemRow, today: string): Upkeep {
+  const kind = kindOf(row.kind);
+  const dueOn = row.every_days === null ? null : row.last_done === null ? row.first_due_on : dayAfter(row.last_done, row.every_days);
+  const isBroken = kind === "equipment" && row.fault_kind === "problem";
+  return {
+    id: row.id,
+    kind,
+    name: row.name,
+    species: speciesOf(row.species),
+    everyDays: row.every_days,
+    firstDueOn: row.first_due_on,
+    notes: row.notes,
+    stoppedOn: row.stopped_on,
+    lastDoneOn: row.last_done,
+    dueOn,
+    daysLeft: dueOn === null ? null : daysBetween(today, dueOn),
+    problem: isBroken && row.fault_id !== null && row.fault_day !== null ? { recordId: row.fault_id, day: row.fault_day, notes: row.fault_notes } : null,
+    refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.upkeep_items, row), removal: row.deleted_at !== null } : null,
+    toReview: row.refused_records,
+    removed: row.deleted_at !== null,
+  };
+}
+
+// Names compare as a person reads them, whatever the capitals.
+const compareNames = (one: string, other: string) => one.localeCompare(other, undefined, { sensitivity: "base" }) || (one < other ? -1 : one > other ? 1 : 0);
+
+// What asks for someone first: what the server refused, then what is to
+// repair, then what is due soonest. What is never due comes last.
+const rankOf = (upkeep: Upkeep) => (upkeep.refused !== null ? 0 : upkeep.toReview > 0 ? 1 : upkeep.problem !== null ? 2 : upkeep.dueOn !== null ? 3 : 4);
+const byUrgency = (one: Upkeep, other: Upkeep) =>
+  rankOf(one) - rankOf(other) || (rankOf(one) === 3 ? (one.dueOn ?? "").localeCompare(other.dueOn ?? "") : 0) || compareNames(one.name, other.name);
+
+export type UpkeepOverview = {
+  // What the farm uses and cleans, the most urgent first.
+  inUse: Upkeep[];
+  // What it no longer uses or cleans, by name. Nobody is reminded of it, and its log stays.
+  stopped: Upkeep[];
+};
+
+async function readItems(database: LocalDatabase, farmId: string, today: string, kind?: UpkeepKind): Promise<Upkeep[]> {
+  const rows = await database.all<ItemRow>(
+    `${itemSelect} where i.farm_id = ? ${kind ? "and i.kind = ?" : ""} and ${isShown}`,
+    kind ? [farmId, kind] : [farmId],
+  );
+  return rows.map((row) => upkeepOf(row, today)).sort(byUrgency);
+}
+
+// The equipment of the farm, or its cleaning, as the screen of that name shows
+// it on `today` (in the server's words, see dayOf). An entry with something
+// the server refused is in the first list whatever it says, to be put right.
+export async function readUpkeepOverview(database: LocalDatabase, farmId: string, kind: UpkeepKind, today: string): Promise<UpkeepOverview> {
+  const items = await readItems(database, farmId, today, kind);
+  const isStopped = (upkeep: Upkeep) => upkeep.stoppedOn !== null && upkeep.refused === null && upkeep.toReview === 0;
+  return { inUse: items.filter((upkeep) => !isStopped(upkeep)), stopped: items.filter(isStopped).sort((one, other) => compareNames(one.name, other.name)) };
+}
+
+// The entries a screen shows under one choice of species.
+export const upkeepFor = (list: readonly Upkeep[], filter: FeedFilter) => list.filter((upkeep) => inSpecies(upkeep.species, filter));
+
+// The entries that count: without those that wait for someone to settle them.
+export const countedUpkeep = (overview: UpkeepOverview) => overview.inUse.filter((upkeep) => upkeep.refused === null && !upkeep.removed);
+
+// How many entries and records of the farm the server refused and that still
+// wait for someone, on the screen where they are.
+export async function countRefusedUpkeep(database: LocalDatabase, farmId: string): Promise<Record<UpkeepKind, number>> {
+  const rows = await database.all<{ kind: string; refused: number }>(
+    `select i.kind, count(*) as refused from upkeep_items i where i.local_state <> 'synced' and i.local_state = 'refused' and i.farm_id = ? group by i.kind
+     union all
+     select i.kind, count(*) as refused from upkeep_records r join upkeep_items i on i.id = r.item_id where ${refusedRecord} and r.farm_id = ? group by i.kind`,
+    [farmId, farmId],
+  );
+  const counts: Record<UpkeepKind, number> = { equipment: 0, cleaning: 0 };
+  for (const { kind, refused } of rows) {
+    counts[kindOf(kind)] += refused;
+  }
+  return counts;
+}
+
+// --- The log of an entry ------------------------------------------------------------------
+
+export type UpkeepRecord = {
+  id: string;
+  act: UpkeepAct;
+  // The day, in the server's words.
+  day: string;
+  notes: string | null;
+  refused: RefusedUpkeep | null;
+};
+
+type RecordRow = {
+  id: string;
+  item_id: string;
+  kind: string;
+  done_on: string;
+  notes: string | null;
+  updated_at: string | null;
+  deleted_at: string | null;
+  local_state: string;
+};
+
+const recordColumns = "r.id, r.item_id, r.kind, r.done_on, r.notes, r.updated_at, r.deleted_at, r.local_state";
+
+const recordOf = (row: RecordRow): UpkeepRecord => ({
+  id: row.id,
+  act: actOf(row.kind),
+  day: row.done_on,
+  notes: row.notes,
+  refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.upkeep_records, row), removal: row.deleted_at !== null } : null,
+});
+
+// One entry with all that was noted of it, the latest day first, and within a
+// day what was noted last. A record that was taken back is gone, unless the
+// server refused that. Null when the farm has no such entry (any more).
+export type UpkeepEntry = Upkeep & { records: UpkeepRecord[] };
+
+export async function readUpkeepEntry(database: LocalDatabase, farmId: string, itemId: string, today: string): Promise<UpkeepEntry | null> {
+  const row = await database.first<ItemRow>(`${itemSelect} where i.id = ? and i.farm_id = ? and ${isShown}`, [itemId, farmId]);
+  if (!row) {
+    return null;
+  }
+  const records = await database.all<RecordRow>(
+    `select ${recordColumns} from upkeep_records r
+     where r.item_id = ? and (r.deleted_at is null or r.local_state = 'refused')
+     order by r.done_on desc, r.created_at desc, r.id desc`,
+    [itemId],
+  );
+  return { ...upkeepOf(row, today), records: records.map(recordOf) };
+}
+
+// One record, for the form that corrects it, with what it is of. Null when
+// the farm has no such record (any more), or its entry is gone.
+export type UpkeepRecordEntry = UpkeepRecord & { item: { id: string; kind: UpkeepKind; name: string } };
+
+export async function readUpkeepRecord(database: LocalDatabase, farmId: string, recordId: string): Promise<UpkeepRecordEntry | null> {
+  const row = await database.first<RecordRow & { item_kind: string; item_name: string }>(
+    `select ${recordColumns}, i.kind as item_kind, i.name as item_name
+     from upkeep_records r join upkeep_items i on i.id = r.item_id
+     where r.id = ? and r.farm_id = ? and ((r.deleted_at is null and i.deleted_at is null) or r.local_state = 'refused')`,
+    [recordId, farmId],
+  );
+  return row ? { ...recordOf(row), item: { id: row.item_id, kind: kindOf(row.item_kind), name: row.item_name } } : null;
+}
+
+// --- What the Tasks tab takes from here ------------------------------------------------------
+
+// Something to do for the upkeep: the cleaning or the service of an entry, on
+// the day it is due, or the repair of a tool, which is for today until it is done.
+export type UpkeepDue = {
+  itemId: string;
+  kind: UpkeepKind;
+  need: "done" | "repair";
+  name: string;
+  species: FeedSpecies | null;
+  everyDays: number | null;
+  // It was done today: what is due is the next time.
+  doneToday: boolean;
+  // What is to repair, and since when.
+  problem: { day: string; notes: string | null } | null;
+  day: string;
+};
+
+export async function readUpkeepDue(database: LocalDatabase, farmId: string, today: string): Promise<UpkeepDue[]> {
+  const items = await readItems(database, farmId, today);
+  return items
+    .filter((upkeep) => upkeep.stoppedOn === null && upkeep.refused === null && !upkeep.removed)
+    .flatMap(({ id, kind, name, species, everyDays, lastDoneOn, problem, dueOn }) => {
+      const entry = { itemId: id, kind, name, species, everyDays, doneToday: lastDoneOn === today };
+      const due: UpkeepDue[] = [];
+      if (problem) {
+        due.push({ ...entry, need: "repair", problem: { day: problem.day, notes: problem.notes }, day: today });
+      }
+      if (dueOn !== null) {
+        due.push({ ...entry, need: "done", problem: null, day: dueOn });
+      }
+      return due;
+    });
+}
+
+// What was done of the upkeep on a day: once, also when two people noted it.
+export type UpkeepDone = {
+  itemId: string;
+  kind: UpkeepKind;
+  act: "done" | "repair";
+  name: string;
+  species: FeedSpecies | null;
+  day: string;
+  // The moment it was noted.
+  at: string;
+  // It is what the entry stands on: taken back, the entry is to do again.
+  last: boolean;
+};
+
+// What was done in the last weeks (doneListDays), the latest first.
+export async function readUpkeepDone(database: LocalDatabase, farmId: string, today: string): Promise<UpkeepDone[]> {
+  const rows = await database.all<{
+    item_id: string;
+    item_kind: string;
+    name: string;
+    species: string | null;
+    kind: string;
+    done_on: string;
+    noted_at: string;
+    is_last: number;
+  }>(
+    `select r.item_id, i.kind as item_kind, i.name, i.species, r.kind, r.done_on, max(r.created_at) as noted_at,
+        i.stopped_on is null and case r.kind
+          when 'repair' then f.kind = 'repair' and f.done_on = r.done_on
+          else not exists (select 1 from upkeep_records n where n.item_id = r.item_id and n.deleted_at is null and n.kind = 'done' and n.done_on > r.done_on)
+        end as is_last
+     from upkeep_records r join upkeep_items i on i.id = r.item_id left join upkeep_records f on f.id = (${lastFault})
+     where r.farm_id = ? and r.deleted_at is null and r.kind in ('done', 'repair') and r.done_on >= ? and i.deleted_at is null
+     group by r.item_id, r.kind, r.done_on
+     order by r.done_on desc, noted_at desc`,
+    [farmId, dayAfter(today, -doneListDays) ?? today],
+  );
+  return rows.map((row) => ({
+    itemId: row.item_id,
+    kind: kindOf(row.item_kind),
+    act: row.kind === "repair" ? "repair" : "done",
+    name: row.name,
+    species: speciesOf(row.species),
+    day: row.done_on,
+    at: row.noted_at,
+    last: row.is_last === 1,
+  }));
+}
+
+// --- Writing ------------------------------------------------------------------------
+
+// notHere        the phone's database is no longer this person's, they are no
+//                longer in this farm, or the phone has no such entry or record
+// changed        the entry is no longer what the form was opened with
+// beforeProblem  the repair would be from before what it puts right
+export type UpkeepResult = { ok: true } | { ok: false; error: "notHere" | "changed" | "beforeProblem" };
+
+export type UpkeepValues = {
+  name: string;
+  species: FeedSpecies | null;
+  everyDays: number | null;
+  // In the server's words ("2026-12-15"), see dayFromParts.
+  firstDueOn: string;
+  notes: string | null;
+};
+
+const isDay = (day: string) => dayFromParts(partsOfDay(day)) === day;
+
+function checkedDay(day: string): string {
+  if (!isDay(day)) {
+    throw new Error("The day is not a day of the calendar, written as the server writes one.");
+  }
+  return day;
+}
+
+function checkedNotes(typed: string | null): string | null {
+  const notes = typed?.trim() || null;
+  if (notes !== null && [...notes].length > longestUpkeepNotes) {
+    throw new Error(`The notes have at most ${longestUpkeepNotes} characters.`);
+  }
+  return notes;
+}
+
+// What the forms check first, in the columns of the table; the server has the same rules.
+function columnsOf(kind: UpkeepKind, values: UpkeepValues) {
+  const name = values.name.trim();
+  if ([...name].length === 0 || [...name].length > longestUpkeepName) {
+    throw new Error(`The name has 1 to ${longestUpkeepName} characters.`);
+  }
+  const { everyDays } = values;
+  if (everyDays === null ? kind === "cleaning" : !Number.isInteger(everyDays) || everyDays < 1 || everyDays > mostEveryDays) {
+    throw new Error(`It is due again after 1 to ${mostEveryDays} days. Only a tool can do without.`);
+  }
+  return { name, species: values.species, every_days: everyDays, first_due_on: checkedDay(values.firstDueOn), notes: checkedNotes(values.notes) };
+}
+
+// Whether this phone is still this person's, and they still in the farm.
+const stillTheirs = async (calls: DatabaseCalls, farmId: string, userId: string) =>
+  (await belongsTo(calls, userId)) &&
+  (await calls.first("select 1 as member from farm_members where farm_id = ? and user_id = ? and deleted_at is null", [farmId, userId])) !== null;
+
+export type NewUpkeep = UpkeepValues & {
+  // Made on the phone, see newId.
+  id: string;
+  farmId: string;
+  kind: UpkeepKind;
+  // Who enters it: nothing is written when the phone is no longer theirs.
+  userId: string;
+  // The moment by the phone's clock.
+  at?: string;
+};
+
+// Enters a tool, or something to clean, on the phone: it shows at once, with
+// or without a connection, and the sync sends it when it can.
+//
+// It throws for what the screen checks first (see columnsOf).
+export async function createUpkeepItem(database: LocalDatabase, item: NewUpkeep): Promise<UpkeepResult> {
+  const columns = columnsOf(item.kind, item);
+  return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
+    if (!(await stillTheirs(transaction, item.farmId, item.userId))) {
+      return { ok: false, error: "notHere" };
+    }
+    await addRow(transaction, "upkeep_items", {
+      id: item.id,
+      farm_id: item.farmId,
+      kind: item.kind,
+      ...columns,
+      stopped_on: null,
+      created_at: item.at ?? new Date().toISOString(),
+      deleted_at: null,
+    });
+    return { ok: true };
+  });
+}
+
+// Corrects what is said of an entry. One the server refused gets another try,
+// and so does what was refused with it because the server did not have the
+// entry (23503). With `opened`, the entry as the form showed it, what the
+// person left as it was is not written (see ownAnswers).
+export async function correctUpkeepItem(
+  database: LocalDatabase,
+  farmId: string,
+  itemId: string,
+  { opened, ...typed }: UpkeepValues & { opened?: UpkeepValues },
+): Promise<UpkeepResult> {
+  return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
+    const found = await transaction.first<Record<string, unknown> & { kind: string }>(
+      "select kind, name, species, every_days, first_due_on, notes from upkeep_items where id = ? and farm_id = ? and deleted_at is null",
+      [itemId, farmId],
+    );
+    if (!found) {
+      return { ok: false, error: "notHere" };
+    }
+    const kind = kindOf(found.kind);
+    const mine = ownAnswers(found, opened && columnsOf(kind, opened), columnsOf(kind, typed));
+    if (mine === null) {
+      return { ok: false, error: "changed" };
+    }
+    await changeRowIn(transaction, "upkeep_items", { id: itemId }, mine);
+    await tryAgainIn(transaction, "upkeep_items", { id: itemId });
+    const withoutEntry = await transaction.all<{ id: string }>(
+      `select r.id from upkeep_records r where r.item_id = ? and ${refusedRecord} and json_valid(r.local_error) and json_extract(r.local_error, '$.code') = '23503'`,
+      [itemId],
+    );
+    for (const { id } of withoutEntry) {
+      await tryAgainIn(transaction, "upkeep_records", { id });
+    }
+    return { ok: true };
+  });
+}
+
+// Notes that the farm no longer uses a tool, or no longer cleans a place, from
+// that day on. Nobody is reminded of it any more, its log stays, and it is
+// there to be used again. One that is stopped already keeps its first day.
+export async function stopUpkeepItem(database: LocalDatabase, farmId: string, itemId: string, day: string): Promise<UpkeepResult> {
+  return setStopped(database, farmId, itemId, checkedDay(day));
+}
+
+// Takes it back, as it was.
+export const resumeUpkeepItem = (database: LocalDatabase, farmId: string, itemId: string): Promise<UpkeepResult> => setStopped(database, farmId, itemId, null);
+
+function setStopped(database: LocalDatabase, farmId: string, itemId: string, stoppedOn: string | null): Promise<UpkeepResult> {
+  return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
+    const item = await transaction.first<{ stopped_on: string | null }>(
+      "select stopped_on from upkeep_items where id = ? and farm_id = ? and deleted_at is null",
+      [itemId, farmId],
+    );
+    if (!item) {
+      return { ok: false, error: "notHere" };
+    }
+    if ((item.stopped_on === null) !== (stoppedOn === null)) {
+      await changeRowIn(transaction, "upkeep_items", { id: itemId }, { stopped_on: stoppedOn });
+    }
+    return { ok: true };
+  });
+}
+
+// Removes an entry that was made by mistake (one the farm no longer uses is
+// stopped, see stopUpkeepItem). It leaves the phone's screens at once, and the
+// others' when the sync has sent it: the server keeps the row, marked as
+// deleted, and its log goes with it. What the server had refused of that log
+// is no question any more.
+export async function removeUpkeepItem(database: LocalDatabase, farmId: string, itemId: string, at: string = new Date().toISOString()): Promise<UpkeepResult> {
+  return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
+    if ((await transaction.first("select 1 as found from upkeep_items where id = ? and farm_id = ? and deleted_at is null", [itemId, farmId])) === null) {
+      return { ok: false, error: "notHere" };
+    }
+    const refused = await transaction.all<{ id: string }>(`select r.id from upkeep_records r where r.item_id = ? and ${refusedRecord}`, [itemId]);
+    for (const { id } of refused) {
+      await dropChangesIn(transaction, "upkeep_records", { id });
+    }
+    await changeRowIn(transaction, "upkeep_items", { id: itemId }, { deleted_at: at });
+    return { ok: true };
+  });
+}
+
+// --- What was done, what broke, what was repaired ---------------------------------------------
+
+type Fault = { act: UpkeepAct; day: string; at: string };
+
+// The last problem or repair of an entry, `except` one record.
+async function lastFaultOf(calls: DatabaseCalls, itemId: string, except: string | null): Promise<Fault | null> {
+  const row = await calls.first<{ kind: string; done_on: string; created_at: string }>(
+    `select kind, done_on, created_at from upkeep_records
+     where item_id = ? and id is not ? and deleted_at is null and kind in ('problem', 'repair')
+     order by done_on desc, created_at desc, id desc limit 1`,
+    [itemId, except],
+  );
+  return row && { act: actOf(row.kind), day: row.done_on, at: row.created_at };
+}
+
+export type UpkeepRecordValues = {
+  // In the server's words, see dayFromParts.
+  day: string;
+  notes: string | null;
+};
+
+export type NewUpkeepRecord = UpkeepRecordValues & {
+  // Made on the phone, see newId.
+  id: string;
+  farmId: string;
+  itemId: string;
+  act: UpkeepAct;
+  // Who notes it: nothing is written when the phone is no longer theirs.
+  userId: string;
+  // The moment by the phone's clock.
+  at?: string;
+};
+
+async function writeRecord(transaction: DatabaseCalls, record: NewUpkeepRecord, last: Fault | null): Promise<void> {
+  const now = record.at ?? new Date().toISOString();
+  // Of one day, the problem or the repair that was noted last counts. The
+  // moment of the other one can be the server's, ahead of this phone's clock.
+  const isAfter = record.act === "done" || last === null || last.day !== record.day || Date.parse(last.at) < Date.parse(now);
+  await addRow(transaction, "upkeep_records", {
+    id: record.id,
+    farm_id: record.farmId,
+    item_id: record.itemId,
+    kind: record.act,
+    done_on: record.day,
+    notes: record.notes,
+    created_at: isAfter ? now : new Date(Date.parse(last.at) + 1).toISOString(),
+    deleted_at: null,
+  });
+}
+
+// The kind of an entry someone may note something of. Null when there is none here for them.
+async function kindHere(
+  transaction: DatabaseCalls,
+  { farmId, itemId, userId }: { farmId: string; itemId: string; userId: string },
+): Promise<UpkeepKind | null> {
+  if (!(await stillTheirs(transaction, farmId, userId))) {
+    return null;
+  }
+  const item = await transaction.first<{ kind: string }>("select kind from upkeep_items where id = ? and farm_id = ? and deleted_at is null", [itemId, farmId]);
+  return item && kindOf(item.kind);
+}
+
+// Notes a service, a cleaning, a problem or a repair, on the phone: it shows
+// at once, with or without a connection, and the sync sends it when it can. A
+// repair from before the problem that stands would change nothing: the person
+// is asked for another day.
+//
+// It throws for what the screen checks first: a day that is not one, notes
+// that are too long, a cleaning that breaks.
+export async function recordUpkeep(database: LocalDatabase, typed: NewUpkeepRecord): Promise<UpkeepResult> {
+  const record = { ...typed, day: checkedDay(typed.day), notes: checkedNotes(typed.notes) };
+  return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
+    const kind = await kindHere(transaction, record);
+    if (kind === null) {
+      return { ok: false, error: "notHere" };
+    }
+    if (kind === "cleaning" && record.act !== "done") {
+      throw new Error("A cleaning is done: it neither breaks nor is repaired.");
+    }
+    const last = await lastFaultOf(transaction, record.itemId, null);
+    if (record.act === "repair" && last?.act === "problem" && last.day > record.day) {
+      return { ok: false, error: "beforeProblem" };
+    }
+    await writeRecord(transaction, record, last);
+    return { ok: true };
+  });
+}
+
+// Says in one press that a cleaning or a service was done, or a tool
+// repaired, on `day`. What is already said is not said again: a second press,
+// or the press of someone else that the sync brought in the meantime, adds
+// nothing. A repair is of the problem that stands: another phone, by its own
+// clock, can have dated it a day later than this one.
+export async function markUpkeepDone(
+  database: LocalDatabase,
+  { need, ...one }: Omit<NewUpkeepRecord, "act" | "notes"> & { need: UpkeepDue["need"] },
+): Promise<UpkeepResult> {
+  const day = checkedDay(one.day);
+  return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
+    if ((await kindHere(transaction, one)) === null) {
+      return { ok: false, error: "notHere" };
+    }
+    const last = await lastFaultOf(transaction, one.itemId, null);
+    if (need === "repair") {
+      if (last?.act === "problem") {
+        await writeRecord(transaction, { ...one, act: "repair", day: last.day > day ? last.day : day, notes: null }, last);
+      }
+      return { ok: true };
+    }
+    const already = await transaction.first(
+      "select 1 as found from upkeep_records where item_id = ? and kind = 'done' and done_on = ? and deleted_at is null",
+      [one.itemId, day],
+    );
+    if (!already) {
+      await writeRecord(transaction, { ...one, act: "done", day, notes: null }, last);
+    }
+    return { ok: true };
+  });
+}
+
+// Takes back what markUpkeepDone said, from the list of what was done: every
+// record of that day goes, also when two people noted the same thing.
+export async function undoUpkeepDone(
+  database: LocalDatabase,
+  { farmId, itemId, act, day, at = new Date().toISOString() }: { farmId: string; itemId: string; act: UpkeepDone["act"]; day: string; at?: string },
+): Promise<UpkeepResult> {
+  return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
+    const records = await transaction.all<{ id: string }>(
+      "select id from upkeep_records where item_id = ? and farm_id = ? and kind = ? and done_on = ? and deleted_at is null",
+      [itemId, farmId, act, day],
+    );
+    for (const { id } of records) {
+      await changeRowIn(transaction, "upkeep_records", { id }, { deleted_at: at });
+    }
+    return records.length > 0 ? { ok: true } : { ok: false, error: "notHere" };
+  });
+}
+
+// Corrects the day or the notes of a record. One the server refused gets
+// another try, also as it is. With `opened`, the record as the form showed it,
+// what the person left as it was is not written (see ownAnswers).
+export async function correctUpkeepRecord(
+  database: LocalDatabase,
+  farmId: string,
+  recordId: string,
+  { opened, ...typed }: UpkeepRecordValues & { opened?: UpkeepRecordValues },
+): Promise<UpkeepResult> {
+  const values = { done_on: checkedDay(typed.day), notes: checkedNotes(typed.notes) };
+  return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
+    const found = await transaction.first<{ item_id: string; kind: string; done_on: string; notes: string | null }>(
+      "select item_id, kind, done_on, notes from upkeep_records where id = ? and farm_id = ? and deleted_at is null",
+      [recordId, farmId],
+    );
+    if (!found) {
+      return { ok: false, error: "notHere" };
+    }
+    const mine = ownAnswers(found, opened && { done_on: opened.day, notes: opened.notes }, values);
+    if (mine === null) {
+      return { ok: false, error: "changed" };
+    }
+    if (found.kind === "repair" && mine.done_on !== undefined && mine.done_on < found.done_on) {
+      const last = await lastFaultOf(transaction, found.item_id, recordId);
+      if (last?.act === "problem" && last.day > mine.done_on) {
+        return { ok: false, error: "beforeProblem" };
+      }
+    }
+    await changeRowIn(transaction, "upkeep_records", { id: recordId }, mine);
+    await tryAgainIn(transaction, "upkeep_records", { id: recordId });
+    return { ok: true };
+  });
+}
+
+// Removes a record that was made by mistake: the entry then stands on the
+// others. It leaves the phone's screens at once, and the others' when the sync
+// has sent it: the server keeps the row, marked as deleted.
+export async function removeUpkeepRecord(
+  database: LocalDatabase,
+  farmId: string,
+  recordId: string,
+  at: string = new Date().toISOString(),
+): Promise<UpkeepResult> {
+  return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
+    if ((await transaction.first("select 1 as found from upkeep_records where id = ? and farm_id = ? and deleted_at is null", [recordId, farmId])) === null) {
+      return { ok: false, error: "notHere" };
+    }
+    await changeRowIn(transaction, "upkeep_records", { id: recordId }, { deleted_at: at });
+    return { ok: true };
+  });
+}
+
+// Gives up what the server has not accepted about an entry: it is again as
+// the server has it. One that was entered on this phone and never taken by the
+// server leaves the phone: it was nowhere else, and neither was what was noted
+// of it, which goes with it. False when the phone has no such entry.
+export async function undoUpkeepItemChange(database: LocalDatabase, itemId: string): Promise<boolean> {
+  return database.inOneTransaction(async (transaction) => {
+    const item = await transaction.first<{ updated_at: string | null; local_state: string }>("select updated_at, local_state from upkeep_items where id = ?", [
+      itemId,
+    ]);
+    if (item && isMadeHere(syncedTables.upkeep_items, item)) {
+      const unsent = await transaction.all<{ id: string }>("select id from upkeep_records where item_id = ? and updated_at is null", [itemId]);
+      for (const { id } of unsent) {
+        await dropChangesIn(transaction, "upkeep_records", { id });
+      }
+    }
+    return dropChangesIn(transaction, "upkeep_items", { id: itemId });
+  });
+}
+
+// The same for a record.
+export const undoUpkeepRecordChange = (database: LocalDatabase, recordId: string): Promise<boolean> =>
+  dropChanges(database, "upkeep_records", { id: recordId });

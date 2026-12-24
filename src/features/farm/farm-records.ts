@@ -220,14 +220,17 @@ export async function discardRefusedFarm(database: LocalDatabase, farmId: string
   });
 }
 
-// Onboarding suggestions do not gate the day's work. A task alone also
-// counts, even for a farmer who has no animals or feed in the app yet.
+// The tables whose first row gives a farm its day's work on Home.
+export const dashboardTables = ["sheep", "feed_items", "farm_tasks", "upkeep_items"] as const;
+
+// Onboarding suggestions do not gate the day's work. A task, a tool or
+// something to clean alone also counts, even for a farmer who has no animals
+// or feed in the app yet.
 export async function dashboardReady(db: DatabaseCalls, farmId: string, dismissed: boolean) {
   if (dismissed) return true;
+  const found = dashboardTables.map((table) => `exists(select 1 from ${table} where farm_id=? and deleted_at is null)`);
   return !!(await db.first(
-    `select 1 where exists(select 1 from sheep where farm_id=? and deleted_at is null)
-     or exists(select 1 from feed_items where farm_id=? and deleted_at is null)
-     or exists(select 1 from farm_tasks where farm_id=? and deleted_at is null)`,
-    [farmId, farmId, farmId],
+    `select 1 where ${found.join(" or ")}`,
+    dashboardTables.map(() => farmId),
   ));
 }

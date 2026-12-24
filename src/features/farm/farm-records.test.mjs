@@ -16,7 +16,7 @@ import { addRow, countWaiting } from "../../lib/sync/local-changes.ts";
 import { pullAccount } from "../../lib/sync/pull.ts";
 import { syncAccount } from "../../lib/sync/sync.ts";
 import { changesFor, newServer, pagesFor, phoneRows, serverRows } from "../../lib/sync/testing/phone-and-server.mjs";
-import { chooseFarm, createFarm, discardRefusedFarm, farmTables, longestFarmName, readMyFarms } from "./farm-records.ts";
+import { chooseFarm, createFarm, dashboardReady, dashboardTables, discardRefusedFarm, farmTables, longestFarmName, readMyFarms } from "./farm-records.ts";
 import { membersTables, readMembers, removeMember, renameMember, undoMemberChange } from "./members/members-records.ts";
 
 const awa = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -578,6 +578,33 @@ describe("a farm created on this phone", () => {
     });
     assert.deepEqual(await readMembers(database, baobab), [{ userId: awa, role: "owner", name: null, refused: false }]);
     await server.close();
+  });
+});
+
+describe("what Home shows of a farm", () => {
+  const noon = "2026-12-13T12:00:00.000Z";
+  // The first thing of each kind that a farm can have, as the phone keeps it.
+  const id = "f1450000-0000-4000-8000-000000000001";
+  const firsts = {
+    sheep: { tag_number: "0231", sex: "female", status: "alive" },
+    feed_items: { name: "Hay", unit: "kg", low_stock_days: 14 },
+    farm_tasks: { title: "Fix the gate", kind: "general", due_on: "2026-12-15" },
+    upkeep_items: { kind: "cleaning", name: "Shelter A", every_days: 14, first_due_on: "2026-12-15" },
+  };
+
+  test("is the day's work as soon as there is an animal, a feed, a task, a tool or something to clean", async () => {
+    assert.deepEqual([...dashboardTables].sort(), Object.keys(firsts).sort(), "and it is read again when one of them changes");
+    for (const [table, values] of Object.entries(firsts)) {
+      const database = await openPhone();
+      await addFarm(database, { id: baobab, name: "Baobab Farm" });
+      await addFarm(database, { id: niayes, name: "Ferme des Niayes" });
+      assert.equal(await dashboardReady(database, baobab, false), false, "nothing yet");
+      await addRow(database, table, { id, farm_id: baobab, ...values, created_at: noon, deleted_at: null });
+      assert.equal(await dashboardReady(database, baobab, false), true, table);
+      assert.equal(await dashboardReady(database, niayes, false), false, "of that farm alone");
+      await database.run(`update ${table} set deleted_at = ? where id = ?`, [noon, id]);
+      assert.equal(await dashboardReady(database, baobab, false), false, `${table}: what was deleted does not count`);
+    }
   });
 });
 

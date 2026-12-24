@@ -1,6 +1,6 @@
 // Checks what the Tasks tab reads and writes in the phone's database, on a
 // real SQLite (Node's own): the tasks by their day, the reminders read from
-// the health, the matings and the feed, a task entered, corrected, done and
+// the health, the matings, the feed and the upkeep, a task entered, corrected, done and
 // removed, the animals of a task ticked with their health events, and the
 // same sent to a real Postgres in memory.
 // Run with: npm run test:local
@@ -32,6 +32,7 @@ import {
   correctTask,
   countToDo,
   createTask,
+  doneOf,
   otherWithdrawalOf,
   readBoard,
   readTaskEntry,
@@ -146,6 +147,30 @@ const feedMovement = (database, itemId, values) =>
     updated_at: noon,
     ...values,
   });
+const upkeepItem = (database, values) =>
+  written(database, "upkeep_items", {
+    id: nextId(),
+    farm_id: baobab,
+    kind: "cleaning",
+    name: "Shelter A",
+    species: null,
+    every_days: 14,
+    first_due_on: today,
+    created_at: noon,
+    updated_at: noon,
+    ...values,
+  });
+const upkeepRecord = (database, itemId, values) =>
+  written(database, "upkeep_records", {
+    id: nextId(),
+    farm_id: baobab,
+    item_id: itemId,
+    kind: "done",
+    done_on: today,
+    created_at: noon,
+    updated_at: noon,
+    ...values,
+  });
 const taskFromServer = (database, values) =>
   written(database, "farm_tasks", {
     id: nextId(),
@@ -187,7 +212,9 @@ const said = (items) =>
         ? `${item.source} ${item.title} x${item.animals.length}`
         : item.source === "lambing"
           ? `lambing ${item.ewe.tag}`
-          : `feed ${item.name}`,
+          : item.source === "upkeep"
+            ? `upkeep ${item.need} ${item.name}`
+            : `feed ${item.name}`,
   );
 
 describe("the board of the farm", () => {
@@ -295,8 +322,63 @@ describe("the board of the farm", () => {
     assert.deepEqual(said(boardFor(board, "poultry").upcoming), ["feed Hay"]);
   });
 
+  test("reminds of the cleaning and the services on their day, of a tool to repair today, and lists what was done of them", async () => {
+    const database = await phoneWithFarm();
+    const shelter = await upkeepItem(database, { name: "Shelter A", species: "sheep", first_due_on: "2026-12-07" });
+    const coop = await upkeepItem(database, { name: "Coop", species: "poultry", first_due_on: today });
+    const pump = await upkeepItem(database, { kind: "equipment", name: "Water pump", every_days: 90, first_due_on: "2026-12-16" });
+    await upkeepItem(database, { kind: "equipment", name: "Generator", every_days: 90, first_due_on: "2027-02-01" });
+    await upkeepRecord(database, pump, { kind: "problem", done_on: "2026-12-05", notes: "No water comes up" });
+    await upkeepItem(database, { name: "Old shelter", first_due_on: "2026-12-01", stopped_on: "2026-12-02" });
+    await taskFromServer(database, { title: "Pay the vet", kind: "general", due_on: today });
+
+    const board = await readBoard(database, baobab, today);
+
+    assert.deepEqual(said(board.late), ["upkeep done Shelter A"]);
+    assert.deepEqual(said(board.today), ["upkeep done Coop", "task Pay the vet", "upkeep repair Water pump"]);
+    assert.deepEqual(said(board.week), ["upkeep done Water pump"]);
+    assert.deepEqual(said(board.upcoming), ["upkeep done Generator"]);
+    assert.deepEqual([board.late[0].itemId, board.late[0].kind, board.late[0].everyDays, board.late[0].daysLeft], [shelter, "cleaning", 14, -2]);
+    assert.equal(countToDo(board), 4);
+    assert.deepEqual(said(boardFor(board, "sheep").late), ["upkeep done Shelter A"]);
+    assert.deepEqual(said(boardFor(board, "sheep").today), ["task Pay the vet", "upkeep repair Water pump"]);
+    assert.deepEqual(said(boardFor(board, "poultry").late), []);
+
+    // Cleaned: it leaves what is to do, and is among what was done, with the tasks, the latest first.
+    await upkeepRecord(database, shelter, { done_on: today, created_at: "2026-12-09T09:00:00.000Z" });
+    await upkeepRecord(database, coop, { done_on: "2026-12-08", created_at: "2026-12-09T11:00:00.000Z" });
+    await taskFromServer(database, { title: "Buy hay", kind: "feed", due_on: today, completed_at: "2026-12-09T10:00:00.000Z" });
+    await taskFromServer(database, { title: "Count the flock", kind: "general", due_on: today, completed_at: "2026-12-07T10:00:00.000Z" });
+    const after = await readBoard(database, baobab, today);
+    const done = (list) => doneOf(list).map((item) => (item.source === "task" ? `task ${item.task.title}` : `upkeep ${item.act} ${item.name} ${item.day}`));
+    assert.deepEqual([said(after.late), after.done.length, after.upkeepDone.length], [[], 2, 2]);
+    assert.deepEqual(done(after), ["task Buy hay", `upkeep done Shelter A ${today}`, "upkeep done Coop 2026-12-08", "task Count the flock"]);
+    assert.deepEqual(done(boardFor(after, "sheep")), ["task Buy hay", `upkeep done Shelter A ${today}`, "task Count the flock"]);
+  });
+
+  test("does not ask again today for what was done today, even when it is due again within the week", async () => {
+    const database = await phoneWithFarm();
+    const troughs = await upkeepItem(database, { name: "Troughs", every_days: 7, first_due_on: "2026-12-07" });
+    const coop = await upkeepItem(database, { name: "Coop", every_days: 1, first_due_on: today });
+    await upkeepRecord(database, troughs, {});
+    await upkeepRecord(database, coop, {});
+    const board = await readBoard(database, baobab, today);
+    assert.deepEqual([said(board.late), said(board.today), said(board.week)], [[], [], []]);
+    assert.deepEqual(
+      board.upcoming.map((item) => [item.name, item.day, item.daysLeft, item.doneToday]),
+      [
+        ["Coop", "2026-12-10", 1, true],
+        ["Troughs", "2026-12-16", 7, true],
+      ],
+    );
+    // The next day each is where its day puts it.
+    const tomorrow = await readBoard(database, baobab, "2026-12-10");
+    assert.deepEqual([said(tomorrow.today), said(tomorrow.week)], [["upkeep done Coop"], ["upkeep done Troughs"]]);
+  });
+
   test("says what the board depends on", () => {
     assert.ok(taskTables.includes("farm_tasks") && taskTables.includes("sheep_health_records") && taskTables.includes("feed_movements"));
+    assert.ok(taskTables.includes("upkeep_items") && taskTables.includes("upkeep_records"));
   });
 });
 
