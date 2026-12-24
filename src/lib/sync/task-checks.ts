@@ -380,10 +380,12 @@ export async function refuseCheck(tx: DatabaseCalls, check: TaskCheck, refusal: 
   }
   const reason = JSON.stringify(refusal);
   if (check.event && item.local_state !== "synced") {
+    // Also when the person has written on it since it was sent. It only goes
+    // with its tick: left waiting by itself, it would wait for ever.
     await tx.run(
       `update sheep_health_records set local_state = 'refused', local_error = ?
-       where id = ? and local_revision = ? and not (local_state = 'synced' and deleted_at is not null)`,
-      [reason, check.event.id, check.event.local_revision],
+       where id = ? and not (local_state = 'synced' and deleted_at is not null)`,
+      [reason, check.event.id],
     );
   }
   if (check.removed !== null) {

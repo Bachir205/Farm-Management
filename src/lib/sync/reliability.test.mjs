@@ -6258,3 +6258,85 @@ for (const corrected of [true, false]) {
     }
   });
 }
+
+// The care of a tick goes with it. Something written on that care while the
+// farm refuses the tick has nothing left to go with: it waits for the person
+// like the tick, not for a connection.
+for (const settled of ["kept on the card", "given up"]) {
+  for (const [what, typed] of [
+    ["a note", { notes: "Left leg" }],
+    ["another date", { withdrawalUntil: "2027-01-05" }],
+  ]) {
+    test(`${what} typed on the care of a tick while the farm refuses it, then ${settled}`, async () => {
+      const { a, b, farm, ewe, items, rows, warning } = await withATreatment();
+      assert.ok((await recordLeaving(a.db, farm, ewe, { kind: "dead", day })).ok);
+      await a.connect();
+      assert.ok((await b.tick([items[0]])).ok);
+      const [{ id }] = await b.local("sheep_health_records");
+      let wasTyped = false;
+      const result = await b.sync(async (request) => {
+        const answer = await b.send(request);
+        if (request.check && !wasTyped) {
+          wasTyped = true;
+          assert.equal(answer.ok, false);
+          const opened = await readHealthEntry(b.db, farm, id);
+          assert.ok((await correctHealth(b.db, farm, id, { ...opened, ...typed, opened })).ok);
+        }
+        return answer;
+      });
+      assert.deepEqual([wasTyped, result], [true, { ok: true }]);
+      assert.deepEqual(await b.waiting(), { waiting: 0, refused: 1 });
+      await b.connect();
+      assert.deepEqual(await b.waiting(), { waiting: 0, refused: 1 });
+
+      const conflict = await reviewConflict(b.db, farm, false);
+      assert.equal(conflict.type, "check");
+      if (settled === "given up") {
+        assert.equal(await restoreConflict(b.db, farm, conflict), true);
+        await b.connect();
+        assert.deepEqual(await rows("sheep_health_records"), []);
+      } else {
+        assert.equal(await keepReportedCare(b.db, farm, conflict), true);
+        await b.connect();
+        const [care, ...others] = await rows("sheep_health_records");
+        assert.deepEqual([others.length, care.id, care.notes, care.withdrawal_until], [0, id, typed.notes ?? null, typed.withdrawalUntil ?? "2026-12-22"]);
+      }
+      assert.deepEqual(await b.waiting(), clear);
+      assert.equal(await warning(a), null, "it has left the flock");
+    });
+  }
+}
+
+test("a note typed on the care of a refused tick gives both another try, together", async () => {
+  const { a, b, farm, ewe, rows } = await fixture();
+  // A checklist that the farm has never had, for an animal that has left the flock there.
+  const [task, line] = [uuid(), uuid()];
+  const plan = { title: "Treat", kind: "health", species: "sheep", dueOn: day, notes: null };
+  const health = { kind: "treatment", title: "Oxytetracycline", nextDueOn: null, withdrawalUntil: "2026-12-22" };
+  assert.ok((await createTask(b.db, { ...plan, health, id: task, farmId: farm, userId: b.user, animals: [{ id: line, sheepId: ewe }] })).ok);
+  assert.ok((await tickAnimals(b.db, { farmId: farm, userId: b.user, taskId: task, rowIds: [line], today: day, newId: uuid })).ok);
+  assert.ok((await recordLeaving(a.db, farm, ewe, { kind: "dead", day })).ok);
+  await a.connect();
+  await b.connect();
+  assert.deepEqual(await b.waiting(), { waiting: 0, refused: 1 });
+
+  const types = async (notes) => {
+    const [{ id }] = await b.local("sheep_health_records");
+    const opened = await readHealthEntry(b.db, farm, id);
+    assert.ok((await correctHealth(b.db, farm, id, { ...opened, notes, opened })).ok);
+  };
+  await types("Left leg");
+  assert.deepEqual(await b.waiting(), { waiting: 1, refused: 0 }, "one thing to send, not one that waits and one that is refused");
+  await b.connect();
+  assert.deepEqual(await b.waiting(), { waiting: 0, refused: 1 }, "the animal is still gone");
+
+  // It comes back: the same tick is taken now, with what was typed since.
+  assert.ok((await putBackInFlock(a.db, farm, ewe, { clearSalePrice: true })).ok);
+  await a.connect();
+  await types("Left leg, twice");
+  await b.connect();
+  assert.deepEqual(await b.waiting(), clear);
+  const [care, ...others] = await rows("sheep_health_records");
+  assert.deepEqual([others.length, care.notes, care.withdrawal_until], [0, "Left leg, twice", "2026-12-22"]);
+  assert.equal((await rows("farm_task_animals"))[0].health_record_id, care.id);
+});

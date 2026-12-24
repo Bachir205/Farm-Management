@@ -612,8 +612,12 @@ export async function correctHealth(database: LocalDatabase, farmId: string, rec
     if (!(await changeRowIn(transaction, "sheep_health_records", { id: recordId }, answered))) {
       return { ok: false, error: "notHere" };
     }
-    if (!(await transaction.first("select 1 from task_checks where health_id = ?", [recordId]))) {
-      await tryAgainIn(transaction, "sheep_health_records", { id: recordId });
+    // What the server refused gets another try. The care of a tick that cannot
+    // go by itself goes with that tick again, never alone.
+    await tryAgainIn(transaction, "sheep_health_records", { id: recordId });
+    const tick = await transaction.first<{ item_id: string }>("select item_id from task_checks where health_id = ?", [recordId]);
+    if (tick) {
+      await tryAgainIn(transaction, "farm_task_animals", { id: tick.item_id });
     }
     return { ok: true };
   });
