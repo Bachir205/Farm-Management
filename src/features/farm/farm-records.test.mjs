@@ -15,8 +15,19 @@ import { openNodeDatabase } from "../../lib/db/testing/node-sqlite.mjs";
 import { addRow, countWaiting } from "../../lib/sync/local-changes.ts";
 import { pullAccount } from "../../lib/sync/pull.ts";
 import { syncAccount } from "../../lib/sync/sync.ts";
+import { feedsOfFarm } from "../../lib/sync/tables.ts";
 import { changesFor, newServer, pagesFor, phoneRows, serverRows } from "../../lib/sync/testing/phone-and-server.mjs";
-import { chooseFarm, createFarm, dashboardReady, dashboardTables, discardRefusedFarm, farmTables, longestFarmName, readMyFarms } from "./farm-records.ts";
+import {
+  chooseFarm,
+  createFarm,
+  dashboardReady,
+  dashboardTables,
+  discardRefusedFarm,
+  farmTables,
+  isWhole,
+  longestFarmName,
+  readMyFarms,
+} from "./farm-records.ts";
 import { membersTables, readMembers, removeMember, renameMember, undoMemberChange } from "./members/members-records.ts";
 
 const awa = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -197,6 +208,78 @@ describe("the farm the app opens on", () => {
       asked: true,
       removed: false,
     });
+  });
+
+  test("a new phone opens the farm once it has read all of it, or with what came when the connection drops", async () => {
+    const onServer = { memberships: [membershipOf(baobab)], farms: [farmCalled(baobab, "Baobab Farm")] };
+    const requests = 1 + feedsOfFarm(baobab, true).length;
+
+    for (let dropped = 1; dropped <= requests + 1; dropped += 1) {
+      const database = await openPhone();
+      let number = 0;
+      const fetchPage = async (request) => {
+        number += 1;
+        // Opened now, the app would show a farm without animals and with nothing to do.
+        assert.deepEqual(await readMyFarms(database, awa), { farm: null, farms: [], asked: false, removed: false }, `before request ${number}`);
+        return number === dropped ? { ok: false, error: "offline" } : serverWith(onServer)(request);
+      };
+      assert.deepEqual(await pullAccount(database, fetchPage, awa), dropped > requests ? { ok: true } : { ok: false, error: "offline" });
+
+      // The first two requests say that there is a farm, and which one.
+      const { farm, asked } = await readMyFarms(database, awa);
+      assert.deepEqual([farm?.name, asked], dropped <= 2 ? [undefined, false] : ["Baobab Farm", true], `request ${dropped} is lost`);
+      if (farm) {
+        assert.equal(await isWhole(database, farm), dropped > requests, `request ${dropped} is lost: the screens say that something may be missing`);
+        assert.deepEqual(await pullAccount(database, serverWith(onServer), awa), { ok: true });
+        assert.equal(await isWhole(database, farm), true, "and no longer once the rest has come");
+      }
+    }
+  });
+
+  test("a farm that takes long to come opens on what is there, and the rest follows", async () => {
+    const onServer = { memberships: [membershipOf(baobab)], farms: [farmCalled(baobab, "Baobab Farm")] };
+    const database = await openPhone();
+    const opened = [];
+    const fetchPage = async (request) => {
+      const { farm } = await readMyFarms(database, awa);
+      opened.push(farm ? await isWhole(database, farm) : null);
+      return serverWith(onServer)(request);
+    };
+    assert.deepEqual(await pullAccount(database, fetchPage, awa, { longestWait: 0 }), { ok: true });
+    // The memberships, the farm and its people come first. The farm is then open, and not whole before the end.
+    assert.deepEqual(opened, [
+      null,
+      null,
+      null,
+      ...feedsOfFarm(baobab, true)
+        .slice(2)
+        .map(() => false),
+    ]);
+    assert.equal(await isWhole(database, { id: baobab, role: "owner" }), true);
+  });
+
+  test("a farm is whole on a phone that was asked to keep everything it may have", async () => {
+    // A worker's phone never has the money of the farm: nothing is missing there.
+    const onServer = { memberships: [{ ...membershipOf(baobab), role: "worker", name: "Awa" }], farms: [farmCalled(baobab, "Baobab Farm")] };
+    const database = await openPhone();
+    assert.deepEqual(await pullAccount(database, serverWith(onServer), awa), { ok: true });
+    const { farm } = await readMyFarms(database, awa);
+    assert.deepEqual([farm.role, await isWhole(database, farm)], ["worker", true]);
+    assert.equal(await isWhole(database, { ...farm, role: "owner" }), false, "made an owner, she has not had the prices yet");
+
+    // A new version of the app also keeps something that the one before did not know.
+    await database.run("delete from sync_cursors where table_name in ('upkeep_items', 'upkeep_records')");
+    assert.equal(await isWhole(database, farm), false);
+    assert.deepEqual(await pullAccount(database, serverWith(onServer), awa), { ok: true });
+    assert.equal(await isWhole(database, farm), true);
+  });
+
+  test("a farm that only this phone has is whole", async () => {
+    const database = await openPhone();
+    await pullAccount(database, serverWithNothing, awa);
+    await createFarm(database, { id: baobab, name: "Baobab Farm", ownerId: awa });
+    const { farm } = await readMyFarms(database, awa);
+    assert.equal(await isWhole(database, farm), true);
   });
 
   test("with two farms, the one that arrived opens while the other is still on its way", async () => {

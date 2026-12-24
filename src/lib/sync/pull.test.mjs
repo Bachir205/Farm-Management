@@ -49,12 +49,12 @@ const aWorkerAsks = [
   "farm_members where farm_id",
   "sheep where farm_id",
   "sheep_weight_records where farm_id",
-  "feed_items where farm_id",
-  "feed_movements where farm_id",
   "sheep_health_records where farm_id",
   "sheep_matings where farm_id",
   "farm_tasks where farm_id",
   "farm_task_animals where farm_id",
+  "feed_items where farm_id",
+  "feed_movements where farm_id",
   "upkeep_items where farm_id",
   "upkeep_records where farm_id",
 ];
@@ -64,13 +64,13 @@ const theOwnerAsks = [
   "sheep where farm_id",
   "sheep_weight_records where farm_id",
   "sheep_prices where farm_id",
-  "feed_items where farm_id",
-  "feed_movements where farm_id",
-  "feed_purchase_costs where farm_id",
   "sheep_health_records where farm_id",
   "sheep_matings where farm_id",
   "farm_tasks where farm_id",
   "farm_task_animals where farm_id",
+  "feed_items where farm_id",
+  "feed_purchase_costs where farm_id",
+  "feed_movements where farm_id",
   "upkeep_items where farm_id",
   "upkeep_records where farm_id",
 ];
@@ -168,7 +168,11 @@ describe("what is asked of the server", () => {
     }
     for (const feed of farmFeeds) {
       assert.ok(!feed.ownRows || syncedTables[feed.table].columns.includes(feed.ownRows));
+      // What belongs to an entry is read with it: the entry is in the list, and belongs to nothing itself.
+      const entry = farmFeeds.find((one) => one.table === feed.of);
+      assert.ok(!feed.of || (entry && !entry.of && !entry.ownerOnly), `${feed.table} belongs to ${feed.of}`);
     }
+    assert.equal(farmFeeds[0].table, "farms", "the farm itself is asked for first");
     assert.deepEqual([...new Set(feeds.map((feed) => feed.table))].sort(), Object.keys(syncedTables).sort(), "every table of the phone is asked for");
   });
 
@@ -187,12 +191,12 @@ describe("what is asked of the server", () => {
       "farm_members",
       "sheep",
       "sheep_weight_records",
-      "feed_items",
-      "feed_movements",
       "sheep_health_records",
       "sheep_matings",
       "farm_tasks",
       "farm_task_animals",
+      "feed_items",
+      "feed_movements",
       "upkeep_items",
       "upkeep_records",
     ]);
@@ -261,13 +265,13 @@ describe("an owner's phone", () => {
       "sheep where farm_id: beginning",
       "sheep_weight_records where farm_id: beginning",
       "sheep_prices where farm_id: beginning",
-      "feed_items where farm_id: beginning",
-      "feed_movements where farm_id: beginning",
-      "feed_purchase_costs where farm_id: beginning",
       "sheep_health_records where farm_id: beginning",
       "sheep_matings where farm_id: beginning",
       "farm_tasks where farm_id: beginning",
       "farm_task_animals where farm_id: beginning",
+      "feed_items where farm_id: beginning",
+      "feed_purchase_costs where farm_id: beginning",
+      "feed_movements where farm_id: beginning",
       "upkeep_items where farm_id: beginning",
       "upkeep_records where farm_id: beginning",
     ]);
@@ -1229,4 +1233,139 @@ describe("the equipment, the cleaning and the supplies of the farm", () => {
     }
     await server.close();
   });
+});
+
+// What the screens say of an entry is worked out from the rows that belong to
+// it: the stock of a supply from what was bought and used, whether an animal
+// may be sold from its care. They come in several requests, and a phone is
+// looked at in between.
+describe("a phone that is looked at while it reads", () => {
+  // Which rows belong to which entry, from the links between the tables of the
+  // server: a table that is added later is among them by itself.
+  async function linksOf(server) {
+    const found = await server.query(
+      `select child.relname as rows, linked.attname as column, entry.relname as entry
+       from pg_constraint link
+       join pg_class child on child.oid = link.conrelid
+       join pg_class entry on entry.oid = link.confrelid
+       cross join lateral unnest(link.conkey) as own(number)
+       join pg_attribute linked on linked.attrelid = link.conrelid and linked.attnum = own.number
+       where link.contype = 'f' and link.connamespace = 'public'::regnamespace and linked.attname <> 'farm_id'
+       order by 1, 2`,
+    );
+    return found.rows.filter((link) => link.rows in syncedTables && link.entry in syncedTables && link.rows !== link.entry && link.entry !== "farms");
+  }
+  // An animal is shown without the tasks it is on, and its care without the
+  // task that asked for it: these rows belong to their task.
+  const apart = ["farm_task_animals of sheep", "farm_task_animals of sheep_health_records"];
+  const named = (link) => `${link.rows} of ${link.entry}`;
+
+  // One entry of each kind, with one row or more of everything that can belong to it.
+  async function addOneOfEach(server, farmId, tag) {
+    const ewe = await addSheep(server, userA, farmId, { tag_number: `${tag}1` });
+    const ram = await addSheep(server, userA, farmId, { tag_number: `${tag}2`, sex: "male" });
+    await addWeight(server, userB, farmId, ewe, { measured_on: "2026-12-01", weight_kg: 54 });
+    await setPrices(server, userA, farmId, ewe, { purchase_price: 350000 });
+    await addHealthRecord(server, userB, farmId, ewe, { kind: "treatment", title: "Oxytetracycline", withdrawal_until: "2027-01-05" });
+    await addMating(server, userB, farmId, ewe, { ram_id: ram });
+    const task = await addTask(server, userA, farmId, { title: `Hooves ${tag}`, kind: "health" });
+    await addTaskAnimal(server, userA, farmId, task, ewe);
+    const hay = await addFeedItem(server, userA, farmId, { name: `Hay ${tag}` });
+    const bought = await addFeedMovement(server, userA, farmId, hay, { kind: "purchase", quantity: 500 });
+    await setFeedCost(server, userA, farmId, bought, 96000);
+    await addFeedMovement(server, userB, farmId, hay, { quantity: 23 });
+    const diesel = await addUpkeep(server, userA, farmId, { kind: "supply", name: `Diesel ${tag}`, every_days: null, unit: "L" });
+    await addUpkeepRecord(server, userA, farmId, diesel, { kind: "purchase", quantity: 100 });
+    await addUpkeepRecord(server, userB, farmId, diesel, { kind: "usage", quantity: 5.5 });
+  }
+
+  // A look at the phone: the entries it has gained since `before` that lack something the server has of them.
+  async function misread(database, links, onServer, before) {
+    const wrong = new Set();
+    for (const link of links) {
+      const { key } = syncedTables[link.rows];
+      const here = new Set((await phoneRows(database, link.rows)).map((row) => key.map((column) => row[column]).join(" ")));
+      const gained = new Set((await phoneRows(database, link.entry)).map((row) => row.id).filter((id) => !before.has(id)));
+      for (const row of onServer[link.rows]) {
+        if (gained.has(row[link.column]) && !here.has(key.map((column) => row[column]).join(" "))) {
+          wrong.add(`${link.entry} without its ${link.rows}`);
+        }
+      }
+    }
+    return [...wrong];
+  }
+
+  for (const [who, userId] of [
+    ["the owner", userA],
+    ["a worker", userB],
+  ]) {
+    test(`never shows an entry without what belongs to it, wherever the connection drops: ${who}`, async () => {
+      const server = await newServer();
+      const farmId = await createFarm(server, userA, "Baobab Farm");
+      await join(server, userA, farmId, userB, "Moussa");
+      const asked = feedsOfFarm(farmId, userId === userA).map((feed) => feed.table);
+      const links = (await linksOf(server)).filter((link) => asked.includes(link.rows) && !apart.includes(named(link)));
+      assert.ok(links.length > 6, "the links of the server's tables are found");
+
+      const phones = [];
+      for (const tag of ["A", "B"]) {
+        await addOneOfEach(server, farmId, tag);
+        const onServer = Object.fromEntries(await Promise.all(asked.map(async (table) => [table, await serverRows(server, table)])));
+        // The first time on new phones, then what is new since on the phones that have the rest.
+        const requests = 1 + asked.length;
+        for (let dropped = 1; dropped <= requests + 1; dropped += 1) {
+          const database = phones[dropped] ?? (await openPhone());
+          phones[dropped] = database;
+          const before = new Set((await Promise.all(asked.map((table) => phoneRows(database, table)))).flat().map((row) => row.id));
+          const look = async (when) => assert.deepEqual(await misread(database, links, onServer, before), [], `${tag}, request ${dropped} is lost, ${when}`);
+
+          const { call: fetchPage, answerInstead } = watched(pagesFor(server, userId));
+          answerInstead(async (request, number) => {
+            await look(`before request ${number}`);
+            return number === dropped ? { ok: false, error: "offline" } : null;
+          });
+          assert.deepEqual(await pullAccount(database, fetchPage, userId), dropped > requests ? { ok: true } : { ok: false, error: "offline" });
+          await look("at the end");
+
+          answerInstead((request, number) => look(`the time after, before request ${number}`).then(() => null));
+          assert.deepEqual(await pullAccount(database, fetchPage, userId), { ok: true });
+          for (const table of asked) {
+            assert.deepEqual(await phoneRows(database, table), onServer[table], `${table} is whole in the end`);
+          }
+        }
+      }
+      await server.close();
+    });
+  }
+
+  // Another phone sends an entry, then what belongs to it.
+  for (const apartBy of [0, 1]) {
+    test(`an entry that is entered while the phone reads never comes alone, sent ${apartBy} requests before what belongs to it`, async () => {
+      const server = await newServer();
+      const farmId = await createFarm(server, userA, "Baobab Farm");
+      const requests = 1 + farmFeeds.length;
+      for (let at = 1; at <= requests; at += 1) {
+        const database = await openPhone();
+        const { call: fetchPage, answerInstead } = watched(pagesFor(server, userA));
+        let diesel;
+        answerInstead(async (request, number) => {
+          if (number === at) {
+            diesel = await addUpkeep(server, userA, farmId, { kind: "supply", name: `Diesel ${apartBy} ${at}`, every_days: null, unit: "L" });
+          }
+          if (number === at + apartBy) {
+            await addUpkeepRecord(server, userA, farmId, diesel, { kind: "purchase", quantity: 100 });
+          }
+          return null;
+        });
+        assert.deepEqual(await pullAccount(database, fetchPage, userA), { ok: true });
+        const alone = await database.all("select name from upkeep_items i where not exists (select 1 from upkeep_records r where r.item_id = i.id)");
+        assert.deepEqual(alone, [], `entered at request ${at}`);
+        // Of a supply whose purchase was sent after the last request, the rest of the test needs it all.
+        if (at + apartBy > requests) {
+          await addUpkeepRecord(server, userA, farmId, diesel, { kind: "purchase", quantity: 100 });
+        }
+      }
+      await server.close();
+    });
+  }
 });

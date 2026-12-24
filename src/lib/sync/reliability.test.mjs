@@ -42,8 +42,15 @@ import {
   removeTask,
 } from "../../features/tasks/task-records.ts";
 import { saveSheepPhotoLocally, uploadWaitingPhotos } from "../../features/sheep/sheep-photos.ts";
-import { correctMating, readMatingEntry, recordBirth, recordMating } from "../../features/sheep/breeding-records.ts";
-import { correctFeedItem, correctMovement, readFeedItem, readFeedMovement } from "../../features/farm/feed/feed-records.ts";
+import { correctMating, readMatingEntry, readMatings, recordBirth, recordMating } from "../../features/sheep/breeding-records.ts";
+import {
+  correctFeedItem,
+  correctMovement,
+  readFeedItem,
+  readFeedMovement,
+  readFeedMovements,
+  readFeedOverview,
+} from "../../features/farm/feed/feed-records.ts";
 import {
   correctUpkeepItem,
   correctUpkeepRecord,
@@ -6339,4 +6346,79 @@ test("a note typed on the care of a refused tick gives both another try, togethe
   const [care, ...others] = await rows("sheep_health_records");
   assert.deepEqual([others.length, care.notes, care.withdrawal_until], [0, "Left leg, twice", "2026-12-22"]);
   assert.equal((await rows("farm_task_animals"))[0].health_record_id, care.id);
+});
+
+// --- A phone that is looked at while it reads -------------------------------------------------------
+
+// All that the screens of a phone say of the farm, one text for each entry they show.
+async function saidOn(db, farm) {
+  const flags = await readHealthFlags(db, farm, day);
+  const upkeep = await Promise.all(["equipment", "cleaning", "supply"].map((kind) => readUpkeepOverview(db, farm, kind, day)));
+  return [
+    ...(await readFlock(db, farm)).map((animal) => ({ ...animal, flag: flags[animal.id] ?? null })),
+    ...(await readWeighing(db, farm, day)),
+    ...(await readMatings(db, farm)),
+    ...(await readFeedOverview(db, farm, day)).stocks,
+    ...(await readFeedMovements(db, farm)),
+    ...upkeep.flatMap((overview) => overview.inUse),
+    ...Object.values(await readBoard(db, farm, day)).flat(),
+  ].map((entry) => JSON.stringify(entry));
+}
+
+test("a new phone says nothing it has to take back while it reads the farm, wherever the connection drops", async () => {
+  const { a, farm, ewe, lamb, ram } = await fixture();
+  await addWeight(server, userA, farm, ewe, { measured_on: day, weight_kg: 54 });
+  await addHealthRecord(server, userA, farm, ewe, { kind: "treatment", title: "Oxytetracycline", recorded_on: day, withdrawal_until: "2027-01-05" });
+  // Its vaccine was due, and it had it since.
+  await addHealthRecord(server, userA, farm, lamb, { title: "PPR", recorded_on: "2026-06-01", next_due_on: "2026-12-01" });
+  await addHealthRecord(server, userA, farm, lamb, { title: "PPR", recorded_on: "2026-12-10" });
+  await addMating(server, userA, farm, ewe, { ram_id: ram, mated_on: "2026-07-20", expected_lambing_on: "2026-12-17" });
+  const hooves = await addTask(server, userA, farm, { title: "Trim the hooves", kind: "health", due_on: day });
+  for (const animal of [ewe, lamb]) await addTaskAnimal(server, userA, farm, hooves, animal);
+  const hay = await addFeedItem(server, userA, farm, { name: "Hay" });
+  await addFeedMovement(server, userA, farm, hay, { kind: "purchase", quantity: 500, recorded_on: day });
+  const diesel = await addUpkeep(server, userA, farm, { kind: "supply", name: "Diesel", every_days: null, unit: "L", low_stock: 5 });
+  await addUpkeepRecord(server, userA, farm, diesel, { kind: "purchase", quantity: 94.5, done_on: day });
+  // Cleaned today, and repaired since it broke.
+  const shelter = await addUpkeep(server, userA, farm, { name: "Shelter A", first_due_on: "2026-12-01" });
+  await addUpkeepRecord(server, userA, farm, shelter, { done_on: day });
+  const pump = await addUpkeep(server, userA, farm, { kind: "equipment", name: "Water pump", every_days: null });
+  await addUpkeepRecord(server, userA, farm, pump, { kind: "problem", done_on: "2026-12-10" });
+  await addUpkeepRecord(server, userA, farm, pump, { kind: "repair", done_on: "2026-12-14" });
+  await a.connect();
+  const whole = new Set(await saidOn(a.db, farm));
+  assert.equal(
+    whole.size,
+    3 + 3 + 1 + 1 + 1 + 3 + 5,
+    "the animals and their weighing, a mating, a feed and its purchase, the upkeep, and what the board says of them",
+  );
+
+  const pages = pagesFor(server, userA);
+  let isDone = false;
+  for (let dropped = 1; !isDone; dropped += 1) {
+    const db = await openPhone();
+    const look = async (when) => {
+      for (const said of await saidOn(db, farm)) assert.ok(whole.has(said), `request ${dropped} is lost, ${when}: ${said}`);
+    };
+    let number = 0;
+    const read = () =>
+      syncAccount(
+        db,
+        {
+          sendChange: changesFor(server, userA),
+          fetchPage: async (request) => {
+            number += 1;
+            await look(`before request ${number}`);
+            return number === dropped ? { ok: false, error: "offline" } : pages(request);
+          },
+        },
+        userA,
+      );
+    const first = await read();
+    await look("at the end");
+    // Nothing was lost: every place where the connection can drop was tried.
+    isDone = first.ok;
+    if (!isDone) assert.deepEqual(await read(), { ok: true });
+    assert.deepEqual(new Set(await saidOn(db, farm)), whole);
+  }
 });

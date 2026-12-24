@@ -336,6 +336,8 @@ export type Feed = {
   // in one request has the same updated_at). With the column of the scope it
   // holds the whole key of the table, so no two rows share a place.
   orderedBy: string;
+  // The table of the entries that the rows belong to (see FarmFeed).
+  of?: SyncedTableName;
 };
 
 // The farms this person belongs to, or has belonged to: a membership that the
@@ -347,29 +349,39 @@ export const membershipsOf = (userId: string): Feed => ({
 });
 
 // What a farm is made of, in the order it is asked for. A new table of the
-// farm goes here. `ownRows` names the column that holds a person when the
-// table has rows of the person's own that outlive the farm on their phone:
-// their membership, which says that it has ended. `ownerOnly` is for what
-// only the owner of the farm may have: money (the prices of the animals, what
-// the feed cost). A worker's phone never asks for those rows and never holds
-// one (the server would not give them either).
-export type FarmFeed = { table: SyncedTableName; scopeColumn: string; orderedBy: string; ownRows?: string; ownerOnly?: true };
+// farm goes here.
+//
+// `of` names the entries that the rows belong to, when the screens would
+// misread an entry without them: whether an animal may be sold is in its care,
+// what is left of a feed is in its movements. They come right after their
+// entries here, and such an entry is put on the phone once they are there (see
+// pullEntries in pull.ts). What a purchase cost comes before the purchases, so
+// that none is shown without its cost.
+//
+// `ownRows` names the column that holds a person when the table has rows of
+// the person's own that outlive the farm on their phone: their membership,
+// which says that it has ended. `ownerOnly` is for what only the owner of the
+// farm may have: money (the prices of the animals, what the feed cost). A
+// worker's phone never asks for those rows and never holds one (the server
+// would not give them either).
+export type FarmFeed = { table: SyncedTableName; scopeColumn: string; orderedBy: string; of?: SyncedTableName; ownRows?: string; ownerOnly?: true };
 
 export const farmFeeds: readonly FarmFeed[] = [
   { table: "farms", scopeColumn: "id", orderedBy: "id" },
   { table: "farm_members", scopeColumn: "farm_id", orderedBy: "user_id", ownRows: "user_id" },
   { table: "sheep", scopeColumn: "farm_id", orderedBy: "id" },
-  { table: "sheep_weight_records", scopeColumn: "farm_id", orderedBy: "id" },
-  { table: "sheep_prices", scopeColumn: "farm_id", orderedBy: "sheep_id", ownerOnly: true },
-  { table: "feed_items", scopeColumn: "farm_id", orderedBy: "id" },
-  { table: "feed_movements", scopeColumn: "farm_id", orderedBy: "id" },
-  { table: "feed_purchase_costs", scopeColumn: "farm_id", orderedBy: "movement_id", ownerOnly: true },
-  { table: "sheep_health_records", scopeColumn: "farm_id", orderedBy: "id" },
-  { table: "sheep_matings", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "sheep_weight_records", scopeColumn: "farm_id", orderedBy: "id", of: "sheep" },
+  { table: "sheep_prices", scopeColumn: "farm_id", orderedBy: "sheep_id", of: "sheep", ownerOnly: true },
+  { table: "sheep_health_records", scopeColumn: "farm_id", orderedBy: "id", of: "sheep" },
+  { table: "sheep_matings", scopeColumn: "farm_id", orderedBy: "id", of: "sheep" },
+  // After the animals and their care, which the rows of a checklist name.
   { table: "farm_tasks", scopeColumn: "farm_id", orderedBy: "id" },
-  { table: "farm_task_animals", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "farm_task_animals", scopeColumn: "farm_id", orderedBy: "id", of: "farm_tasks" },
+  { table: "feed_items", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "feed_purchase_costs", scopeColumn: "farm_id", orderedBy: "movement_id", of: "feed_items", ownerOnly: true },
+  { table: "feed_movements", scopeColumn: "farm_id", orderedBy: "id", of: "feed_items" },
   { table: "upkeep_items", scopeColumn: "farm_id", orderedBy: "id" },
-  { table: "upkeep_records", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "upkeep_records", scopeColumn: "farm_id", orderedBy: "id", of: "upkeep_items" },
 ];
 
 // The feeds of a farm for someone who is its owner, or a worker in it. Whoever
@@ -381,4 +393,5 @@ export const feedsOfFarm = (farmId: string, isOwner: boolean): Feed[] =>
       table: feed.table,
       scope: { column: feed.scopeColumn, value: farmId },
       orderedBy: feed.orderedBy,
+      ...(feed.of ? { of: feed.of } : {}),
     }));

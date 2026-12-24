@@ -46,8 +46,9 @@ export const farmTables = ["farms", "farm_members", "local_meta", "sync_cursors"
 const currentFarmKey = "current-farm";
 
 // The server answers in several requests: this person's memberships first,
-// then each farm. A connection that drops in between leaves a phone that knows
-// of a farm and does not have it. That is not "no farm": someone who signs in
+// then each farm, which is put on the phone once the rest of it was read (see
+// pullFarm in pull.ts). A connection that drops in between leaves a phone that
+// knows of a farm and does not have it. That is not "no farm": someone who signs in
 // on a new phone with a bad connection must be told that the app could not
 // check, never be offered to create the farm they already have. So the server
 // has only "said" once it has also been asked for the farm of every membership
@@ -104,6 +105,26 @@ export async function readMyFarms(database: LocalDatabase, userId: string): Prom
     );
     return { farm, farms: mine, asked: await serverHasSaid(transaction, userId), removed: farm === null && last != null && last.deleted_at !== null };
   });
+}
+
+// The tables that say whether the phone has had the whole farm.
+export const wholeFarmTables = ["farms", "sync_cursors"] as const;
+
+// True once the server has been asked for everything the farm is made of. Until
+// then the farm may have more than this phone shows: it was read for the first
+// time on a slow connection, or one that dropped, or the app was updated to a
+// version that keeps more than the one before. A farm that was made here and
+// that the server does not have yet is all on this phone.
+export async function isWhole(database: LocalDatabase, farm: Pick<Farm, "id" | "role">): Promise<boolean> {
+  if (await database.first("select 1 as only_here from farms where id = ? and updated_at is null", [farm.id])) {
+    return true;
+  }
+  for (const feed of feedsOfFarm(farm.id, farm.role === "owner")) {
+    if (!(await wasPulled(database, feed))) {
+      return false;
+    }
+  }
+  return true;
 }
 
 const chooseFarmSql = "insert into local_meta (key, value) values (?, ?) on conflict (key) do update set value = excluded.value";
