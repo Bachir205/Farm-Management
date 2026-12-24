@@ -3,26 +3,36 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
+import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "@/features/farm/feed/feed-records";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
+import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
 import { useGoBack } from "@/lib/navigation";
-import { AboveKeyboard, BackHeader, Banner, BroughtIntoView, Button, DateField, EmptyState, FormScrollView, Screen, TextField } from "@/lib/ui";
+import { AboveKeyboard, AppText, BackHeader, Banner, BroughtIntoView, Button, DateField, EmptyState, FormScrollView, Screen, TextField } from "@/lib/ui";
 
 import { upkeepIcons, upkeepPaths } from "./upkeep-paths";
 import { longestUpkeepNotes, type UpkeepAct, type UpkeepKind, type UpkeepRecordEntry } from "./upkeep-records";
-import { actName } from "./upkeep-words";
+import { actName, useQuantityWords } from "./upkeep-words";
 import { useUpkeepEntry, useUpkeepRecordEntry, useUpkeepWriter } from "./use-upkeep";
 
 type Problems = {
+  quantity?: "quantityRequired" | "quantityInvalid" | "quantityTooLarge";
   day?: "dayRequired" | "dayInvalid" | "dayInFuture" | "beforeProblem";
   form?: "changed" | "unknown";
 };
 
-// What was done, what broke or what was repaired, on a day: a new line of the
-// history, with its entry (`item`) and what it says (`act`) in the address, or
-// one that is corrected, with its id (`id`). The day, which is today unless
-// another is typed, and notes.
+// What can be noted of each kind of entry from its page. The first is what an address without a word means.
+const askedActs: Record<UpkeepKind, readonly UpkeepAct[]> = {
+  equipment: ["done", "problem", "repair"],
+  cleaning: ["done"],
+  supply: ["usage", "purchase"],
+};
+
+// What was done, what broke, what was repaired, bought or used, on a day: a new
+// line of the history, with its entry (`item`) and what it says (`act`) in the
+// address, or one that is corrected, with its id (`id`). The quantity of what
+// was bought or used, the day, which is today unless another is typed, and notes.
 export function UpkeepRecordScreen({ kind }: { kind: UpkeepKind }) {
   const { t } = useTranslation("upkeep");
   const { t: tCommon } = useTranslation("common");
@@ -32,8 +42,7 @@ export function UpkeepRecordScreen({ kind }: { kind: UpkeepKind }) {
   const { id, item, act } = useLocalSearchParams<{ id?: string | string[]; item?: string | string[]; act?: string | string[] }>();
   const recordId = typeof id === "string" && id !== "" ? id : null;
   const itemId = typeof item === "string" && item !== "" ? item : null;
-  // A cleaning neither breaks nor is repaired.
-  const askedAct: UpkeepAct = kind === "equipment" && (act === "problem" || act === "repair") ? act : "done";
+  const askedAct = askedActs[kind].find((one) => one === act) ?? askedActs[kind][0];
   const [today] = useState(() => dayOf(new Date()));
   const record = useUpkeepRecordEntry(recordId);
   const entry = useUpkeepEntry(recordId === null ? itemId : null, today);
@@ -61,6 +70,8 @@ export function UpkeepRecordScreen({ kind }: { kind: UpkeepKind }) {
           itemId={about.id}
           act={record?.act ?? askedAct}
           name={name}
+          unit={about.unit}
+          left={entry?.stock ?? null}
           editing={record ?? undefined}
           onRemoving={setRemoving}
           onDone={goBack}
@@ -74,20 +85,28 @@ type RecordFormProps = {
   itemId: string;
   act: UpkeepAct;
   name: ReturnType<typeof actName>;
+  // Of a supply: how it is counted, and what is left of it, which helps to note what comes next.
+  unit: string | null;
+  left: number | null;
   // The record that is corrected. Without one the form notes a new one.
   editing?: UpkeepRecordEntry;
   onRemoving: (removing: boolean) => void;
   onDone: () => void;
 };
 
-function RecordForm({ itemId, act, name, editing, onRemoving, onDone }: RecordFormProps) {
-  const { t } = useTranslation("upkeep");
+function RecordForm({ itemId, act, name, unit, left, editing, onRemoving, onDone }: RecordFormProps) {
+  const { t, i18n } = useTranslation("upkeep");
+  const quantityWords = useQuantityWords();
   const { record, correctRecord, removeRecord } = useUpkeepWriter();
+  // What is bought or used has a quantity: the rest is a day and a few words.
+  const asksQuantity = act === "purchase" || act === "usage";
 
   // As this form was opened with it: only what the person changed from here is theirs to write.
   const [opened] = useState(editing);
   // Most often it is noted the day it is done: today is there, to be changed.
   const [day, setDay] = useState<DateParts>(() => partsOfDay(editing ? editing.day : dayOf(new Date())));
+  // As typed, with the comma or the point of the keyboard.
+  const [quantity, setQuantity] = useState(() => (editing?.quantity == null ? "" : quantityToType(editing.quantity, decimalSignOf(i18n.language))));
   const [notes, setNotes] = useState(editing?.notes ?? "");
   const [problems, setProblems] = useState<Problems>({});
   const [saving, setSaving] = useState(false);
@@ -98,19 +117,26 @@ function RecordForm({ itemId, act, name, editing, onRemoving, onDone }: RecordFo
     if (inFlight.current) {
       return;
     }
+    const found: Problems = {};
     const typedDay = dayFromParts(day);
     // Days written this way compare as texts.
-    const problem = isEmptyDate(day) ? "dayRequired" : typedDay === null ? "dayInvalid" : typedDay > dayOf(new Date()) ? "dayInFuture" : undefined;
-    if (typedDay === null || problem) {
+    if (typedDay === null || typedDay > dayOf(new Date())) {
+      found.day = isEmptyDate(day) ? "dayRequired" : typedDay === null ? "dayInvalid" : "dayInFuture";
+    }
+    const typedQuantity = asksQuantity ? quantityFrom(quantity) : null;
+    if (asksQuantity && (typedQuantity === null || typedQuantity > largestQuantity)) {
+      found.quantity = quantity.trim() === "" ? "quantityRequired" : typedQuantity === null ? "quantityInvalid" : "quantityTooLarge";
+    }
+    if (typedDay === null || Object.keys(found).length > 0) {
       Keyboard.dismiss();
-      setProblems({ day: problem });
+      setProblems(found);
       return;
     }
     setProblems({});
 
     inFlight.current = true;
     setSaving(true);
-    const values = { day: typedDay, notes };
+    const values = { day: typedDay, quantity: typedQuantity, notes };
     const result = opened ? await correctRecord(opened.id, { ...values, opened }) : await record(itemId, act, values);
     inFlight.current = false;
     setSaving(false);
@@ -126,13 +152,40 @@ function RecordForm({ itemId, act, name, editing, onRemoving, onDone }: RecordFo
   return (
     <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
       <AboveKeyboard className="gap-3">
-        <BroughtIntoView>
+        <BroughtIntoView className="gap-3">
+          {asksQuantity ? (
+            <TextField
+              label={t("record.quantity")}
+              variant="number"
+              value={quantity}
+              onChangeText={(typed) => {
+                setQuantity(quantityAsTyped(typed));
+                setProblems((current) => ({ day: current.day }));
+              }}
+              placeholder="0"
+              keyboardType="decimal-pad"
+              inputMode="decimal"
+              // The one thing to say: the number keys are there when it opens.
+              autoFocus={!editing}
+              autoCorrect={false}
+              autoComplete="off"
+              returnKeyType="done"
+              maxLength={9}
+              trailing={
+                <AppText variant="heading" color="muted" className="max-w-[45%] pr-2" numberOfLines={1}>
+                  {unit}
+                </AppText>
+              }
+              hint={left === null ? undefined : t("left", { quantity: quantityWords(Math.max(left, 0), unit) })}
+              error={problems.quantity ? t(`record.errors.${problems.quantity}`, { max: formatNumber(largestQuantity, i18n.language, 2) }) : undefined}
+            />
+          ) : null}
           <DateField
             label={t("record.day")}
             value={day}
             onChange={(changed) => {
               setDay(changed);
-              setProblems({});
+              setProblems((current) => ({ quantity: current.quantity }));
             }}
             error={problems.day ? t(`record.errors.${problems.day}`) : undefined}
           />
@@ -143,8 +196,8 @@ function RecordForm({ itemId, act, name, editing, onRemoving, onDone }: RecordFo
           value={notes}
           onChangeText={(changed) => {
             setNotes(changed);
-            // What was wrong with the day still is.
-            setProblems((current) => ({ day: current.day }));
+            // What was wrong with the day or the quantity still is.
+            setProblems((current) => ({ day: current.day, quantity: current.quantity }));
           }}
           placeholder={t(`record.${name}.notesPlaceholder`)}
           // The day is there already: what is wrong with a tool is the thing to say.
@@ -163,7 +216,7 @@ function RecordForm({ itemId, act, name, editing, onRemoving, onDone }: RecordFo
           action={t("record.remove.action")}
           hint={t("record.remove.hint")}
           question={t("record.remove.question")}
-          text={t("record.remove.text")}
+          text={t(asksQuantity ? "record.remove.stockText" : "record.remove.text")}
           keep={t("record.remove.keep")}
           confirm={t("record.remove.confirm")}
           failed={t("record.remove.failed")}

@@ -44,6 +44,18 @@ import {
 import { saveSheepPhotoLocally, uploadWaitingPhotos } from "../../features/sheep/sheep-photos.ts";
 import { correctMating, readMatingEntry, recordBirth, recordMating } from "../../features/sheep/breeding-records.ts";
 import { correctFeedItem, correctMovement, readFeedItem, readFeedMovement } from "../../features/farm/feed/feed-records.ts";
+import {
+  correctUpkeepItem,
+  correctUpkeepRecord,
+  countRefusedUpkeep,
+  createUpkeepItem,
+  readUpkeepEntry,
+  readUpkeepOverview,
+  readUpkeepRecord,
+  recordUpkeep,
+  removeUpkeepRecord,
+  undoUpkeepItemChange,
+} from "../../features/farm/upkeep/upkeep-records.ts";
 import * as members from "../../features/farm/members/members-records.ts";
 import { asRole } from "../../../supabase/tests/server-database.mjs";
 import { dayAfter, dayOf } from "../calendar-date.ts";
@@ -64,6 +76,8 @@ import {
   addHealthRecord,
   addTask,
   addTaskAnimal,
+  addUpkeep,
+  addUpkeepRecord,
   changesFor,
   createFarm,
   join,
@@ -6003,4 +6017,167 @@ test("20 pictures of a farm left behind go with its other rows", async () => {
   assert.equal((await a.waiting()).refused, 0);
   await sendPictures(b);
   assert.deepEqual(await b.waiting(), clear);
+});
+
+// --- What is left of a supply -----------------------------------------------------------------------
+
+// The diesel of the farm, of which 20 litres were bought, on two phones whose
+// databases outlive a restart. What is left is never stored: it is worked out
+// on each phone from the purchases and the usages that arrived there.
+async function withDiesel() {
+  const found = await fixture({ onDisk: true });
+  const { a, b, farm, rows } = found;
+  const diesel = await addUpkeep(server, userA, farm, { kind: "supply", name: "Diesel", every_days: null, unit: "L", low_stock: 5 });
+  await addUpkeepRecord(server, userA, farm, diesel, { kind: "purchase", quantity: 20, done_on: day });
+  for (const phone of [a, b]) await phone.connect();
+  const left = async (phone) => (await readUpkeepOverview(phone.db, farm, "supply", day)).inUse.map((supply) => [supply.name, supply.stock]);
+  const note = async (phone, act, quantity) => {
+    const id = uuid();
+    assert.ok((await recordUpkeep(phone.db, { id, farmId: farm, itemId: diesel, userId: phone.user, act, day, quantity, notes: null })).ok);
+    return id;
+  };
+  const correct = async (phone, id, quantity) => {
+    const opened = await readUpkeepRecord(phone.db, farm, id);
+    return correctUpkeepRecord(phone.db, farm, id, { day: opened.day, notes: opened.notes, quantity, opened });
+  };
+  // Every phone and the farm hold the same rows, and the phones say the same.
+  const agree = async (phones, expected) => {
+    for (const phone of [...phones, ...phones]) await phone.connect();
+    for (const phone of phones) {
+      assert.deepEqual(await phone.waiting(), clear);
+      for (const table of ["upkeep_items", "upkeep_records"]) assert.deepEqual(await phone.local(table), await rows(table), table);
+      assert.deepEqual(await left(phone), expected);
+    }
+  };
+  // Everything of the farm is read, while nothing of the upkeep can be sent.
+  const onlyReads = (phone) => phone.sync(async (request) => (request.table.startsWith("upkeep_") ? { ok: false, error: "unknown" } : phone.send(request)));
+  return { ...found, diesel, left, note, correct, agree, onlyReads };
+}
+
+for (const read of [false, true]) {
+  for (const restarted of [false, true]) {
+    const label = `everything read in between: ${read}, restart: ${restarted}`;
+
+    test(`a purchase of fuel whose reply was lost counts once, ${label}`, async () => {
+      const { a, b, rows, left, note, agree, onlyReads } = await withDiesel();
+      await note(b, "purchase", 10);
+      await loseReply(b, "upkeep_records");
+      assert.equal((await rows("upkeep_records")).length, 2, "it had arrived");
+      if (read) await onlyReads(b);
+      const again = restarted ? await b.restart() : b;
+      assert.deepEqual(await left(again), [["Diesel", 30]], "it is not counted beside itself in the meantime");
+      await agree([again, a], [["Diesel", 30]]);
+      assert.equal((await rows("upkeep_records")).length, 2);
+    });
+
+    test(`a quantity someone corrected since is not put back by a purchase sent again, ${label}`, async () => {
+      const { a, b, note, correct, agree, onlyReads } = await withDiesel();
+      const bought = await note(b, "purchase", 10);
+      await loseReply(b, "upkeep_records");
+      await a.connect();
+      assert.deepEqual(await correct(a, bought, 15), { ok: true });
+      await a.connect();
+      if (read) await onlyReads(b);
+      const again = restarted ? await b.restart() : b;
+      await agree([again, a], [["Diesel", 35]]);
+    });
+
+    test(`a usage taken back after its reply was lost does not come back, ${label}`, async () => {
+      const { a, b, farm, rows, note, agree, onlyReads } = await withDiesel();
+      const used = await note(b, "usage", 8);
+      await loseReply(b, "upkeep_records");
+      if (read) await onlyReads(b);
+      const again = restarted ? await b.restart() : b;
+      assert.ok((await removeUpkeepRecord(again.db, farm, used)).ok);
+      await agree([again, a], [["Diesel", 20]]);
+      assert.notEqual((await rows("upkeep_records")).find((row) => row.id === used).deleted_at, null);
+    });
+  }
+}
+
+test("a purchase corrected on both phones after a lost reply is a question for the second person, not a silent choice", async () => {
+  const { a, b, farm, left, note, correct, agree } = await withDiesel();
+  const bought = await note(b, "purchase", 10);
+  await loseReply(b, "upkeep_records");
+  await a.connect();
+  assert.deepEqual(await correct(a, bought, 15), { ok: true });
+  await a.connect();
+  assert.deepEqual(await correct(b, bought, 12), { ok: true });
+  await b.connect();
+  assert.deepEqual(await b.waiting(), refusedOne);
+  assert.deepEqual(await countRefusedUpkeep(b.db, farm), { equipment: 0, cleaning: 0, supply: 1 });
+  assert.deepEqual([await left(a), await left(b)], [[["Diesel", 35]], [["Diesel", 32]]]);
+  // Saved as it is, the person has decided.
+  assert.deepEqual(await correct(b, bought, 12), { ok: true });
+  await agree([b, a], [["Diesel", 32]]);
+});
+
+for (const workerFirst of [false, true]) {
+  test(`the unit of a supply changed on one phone and its warning on the other both stay, worker first: ${workerFirst}`, async () => {
+    const { a, b, farm, diesel, rows, agree } = await withDiesel();
+    const change = async (phone, values) => {
+      const opened = await readUpkeepEntry(phone.db, farm, diesel, day);
+      const { name, species, everyDays, firstDueOn, unit, lowStock, notes } = opened;
+      return correctUpkeepItem(phone.db, farm, diesel, { name, species, everyDays, firstDueOn, unit, lowStock, notes, ...values, opened });
+    };
+    assert.deepEqual(await change(a, { unit: "litres" }), { ok: true });
+    assert.deepEqual(await change(b, { lowStock: null, notes: "Behind the store" }), { ok: true });
+    await agree(workerFirst ? [b, a] : [a, b], [["Diesel", 20]]);
+    const [saved] = await rows("upkeep_items");
+    assert.deepEqual([saved.unit, saved.low_stock, saved.notes], ["litres", null, "Behind the store"]);
+  });
+}
+
+for (const discard of [false, true]) {
+  test(`a new supply the server refuses keeps its first purchase with it, given up: ${discard}`, async () => {
+    const { a, b, farm, rows, agree } = await withDiesel();
+    const oil = uuid();
+    const values = { name: "Engine oil", species: null, everyDays: null, firstDueOn: day, lowStock: null, notes: null };
+    const openingStock = { recordId: uuid(), quantity: 3, day };
+    assert.ok((await createUpkeepItem(b.db, { ...values, unit: "cans", id: oil, farmId: farm, userId: b.user, kind: "supply", openingStock })).ok);
+    // No form writes a blank unit: the server refuses the entry, then what is of it.
+    await b.db.run("update upkeep_items set unit = ' ' where id = ?", [oil]);
+    await b.connect();
+    assert.deepEqual(await b.waiting(), { waiting: 0, refused: 2 });
+    assert.deepEqual(await countRefusedUpkeep(b.db, farm), { equipment: 0, cleaning: 0, supply: 2 });
+    assert.equal((await rows("upkeep_items")).length, 1);
+
+    if (discard) {
+      assert.equal(await undoUpkeepItemChange(b.db, oil), true);
+      await agree([b, a], [["Diesel", 20]]);
+    } else {
+      assert.deepEqual(await correctUpkeepItem(b.db, farm, oil, { ...values, unit: "cans" }), { ok: true });
+      await agree(
+        [b, a],
+        [
+          ["Diesel", 20],
+          ["Engine oil", 3],
+        ],
+      );
+    }
+  });
+}
+
+test("a supply entered while a sync is running goes with its first purchase, in the right order", async () => {
+  const { a, b, farm, note, agree } = await withDiesel();
+  await note(b, "usage", 4);
+  let made = false;
+  await b.sync(async (request) => {
+    if (!made && request.table === "upkeep_records") {
+      made = true;
+      const entry = { name: "Engine oil", species: null, everyDays: null, firstDueOn: day, unit: "cans", lowStock: 1, notes: null };
+      const openingStock = { recordId: uuid(), quantity: 3, day };
+      await createUpkeepItem(b.db, { ...entry, id: uuid(), farmId: farm, userId: b.user, kind: "supply", openingStock });
+    }
+    return b.send(request);
+  });
+  assert.ok(made);
+  assert.deepEqual(await b.waiting(), { waiting: 2, refused: 0 }, "nothing was refused for coming too early");
+  await agree(
+    [b, a],
+    [
+      ["Diesel", 16],
+      ["Engine oil", 3],
+    ],
+  );
 });

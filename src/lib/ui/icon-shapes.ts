@@ -121,6 +121,11 @@ export const iconShapes = {
       d: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z",
     },
   ],
+  fuel: [
+    { kind: "rect", x: 4, y: 4, width: 10, height: 16, rx: 2 },
+    { kind: "path", d: "M7 8h4M2.5 20h13" },
+    { kind: "path", d: "M14 11h2a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0V9l-3-3" },
+  ],
   wallet: [
     { kind: "rect", x: 3, y: 6, width: 18, height: 13, rx: 3 },
     { kind: "path", d: "M3 10h18M16 15h2" },

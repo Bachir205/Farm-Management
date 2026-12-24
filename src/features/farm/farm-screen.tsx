@@ -17,7 +17,8 @@ import { useFeedOverview } from "./feed/use-feed";
 import { useMembers } from "./members/members-context";
 import { RefusedChanges } from "./refused-changes";
 import { upkeepPaths } from "./upkeep/upkeep-paths";
-import { countedUpkeep, serviceSoonDays, type UpkeepOverview } from "./upkeep/upkeep-records";
+import { countedUpkeep, serviceSoonDays, supplyStateOf, type UpkeepOverview } from "./upkeep/upkeep-records";
+import { useQuantityWords } from "./upkeep/upkeep-words";
 import { useUpkeepOverview } from "./upkeep/use-upkeep";
 
 type ModuleKey = "feed" | "equipment" | "cleaning" | "finance" | "reports" | "members";
@@ -54,6 +55,7 @@ export function FarmScreen() {
   const feed = useFeedOverview(today);
   const feedWords = useFeedTileWords();
   const equipment = useUpkeepOverview("equipment", today);
+  const supplies = useUpkeepOverview("supply", today);
   const equipmentWords = useEquipmentTileWords();
   const cleaning = useUpkeepOverview("cleaning", today);
   const cleaningWords = useCleaningTileWords();
@@ -102,13 +104,11 @@ export function FarmScreen() {
                     onPress={() => router.push("/farm/feed")}
                   />
                 ) : module.key === "equipment" ? (
-                  <Tile
+                  <EquipmentTile
                     key={module.key}
-                    className="flex-1"
                     icon={module.icon}
                     title={t("modules.equipment")}
-                    {...(equipment ? equipmentWords(equipment) : {})}
-                    onPress={() => router.push(upkeepPaths.equipment.list)}
+                    says={equipment && supplies ? equipmentWords(equipment, supplies) : null}
                   />
                 ) : module.key === "cleaning" ? (
                   <Tile
@@ -179,25 +179,50 @@ function useFeedTileWords() {
 
 type TileWords = Pick<TileProps, "status" | "statusTone" | "statusIcon">;
 
-// What the Equipment tile says: what is to repair, else the services that are
-// near or late, else how much of it is in use.
+// What the Equipment tile says, and of which of its two sections: what is to
+// repair, else a supply that is used up, else the services that are near or
+// late, else a supply that runs low, else how much of it is in use.
+type EquipmentSays = { section: "equipment" | "supply"; words: TileWords };
+
 function useEquipmentTileWords() {
   const { t } = useTranslation("upkeep");
+  const quantityWords = useQuantityWords();
 
-  return (overview: UpkeepOverview): TileWords => {
-    const inUse = countedUpkeep(overview);
-    const toRepair = inUse.filter((tool) => tool.problem !== null).length;
-    const due = inUse.filter((tool) => tool.daysLeft !== null && tool.daysLeft <= serviceSoonDays).length;
+  return (equipment: UpkeepOverview, supplies: UpkeepOverview): EquipmentSays => {
+    const tools = countedUpkeep(equipment);
+    // The most urgent first: what is used up, then what runs low.
+    const inStock = countedUpkeep(supplies);
+    const empty = inStock.find((supply) => supplyStateOf(supply) === "empty");
+    const low = inStock.find((supply) => supplyStateOf(supply) === "low");
+    const toRepair = tools.filter((tool) => tool.problem !== null).length;
+    const due = tools.filter((tool) => tool.daysLeft !== null && tool.daysLeft <= serviceSoonDays).length;
     if (toRepair > 0) {
-      return { status: t("equipment.tile.toRepair", { count: toRepair }), statusTone: "danger", statusIcon: "alert" };
+      return { section: "equipment", words: { status: t("equipment.tile.toRepair", { count: toRepair }), statusTone: "danger", statusIcon: "alert" } };
+    }
+    if (empty) {
+      return { section: "supply", words: { status: t("supply.tile.empty", { name: empty.name }), statusTone: "danger", statusIcon: "alert" } };
     }
     if (due > 0) {
-      return { status: t("equipment.tile.due", { count: due }), statusTone: "warn", statusIcon: "clock" };
+      return { section: "equipment", words: { status: t("equipment.tile.due", { count: due }), statusTone: "warn", statusIcon: "clock" } };
     }
-    return inUse.length === 0
-      ? { status: t("equipment.tile.none") }
-      : { status: t("equipment.tile.items", { count: inUse.length }), statusTone: "ok", statusIcon: "check-circle" };
+    if (low) {
+      const status = t("supply.tile.low", { name: low.name, quantity: quantityWords(low.stock ?? 0, low.unit) });
+      return { section: "supply", words: { status, statusTone: "warn", statusIcon: "trending-down" } };
+    }
+    if (tools.length > 0) {
+      return { section: "equipment", words: { status: t("equipment.tile.items", { count: tools.length }), statusTone: "ok", statusIcon: "check-circle" } };
+    }
+    return inStock.length > 0
+      ? { section: "supply", words: { status: t("supply.tile.items", { count: inStock.length }), statusTone: "ok", statusIcon: "check-circle" } }
+      : { section: "equipment", words: { status: t("equipment.tile.none") } };
   };
+}
+
+// The tile of the equipment opens the section it speaks of.
+function EquipmentTile({ icon, title, says }: { icon: IconName; title: string; says: EquipmentSays | null }) {
+  const router = useRouter();
+
+  return <Tile className="flex-1" icon={icon} title={title} {...says?.words} onPress={() => router.push(upkeepPaths[says?.section ?? "equipment"].list)} />;
 }
 
 // What the Cleaning tile says: the one that is due first, and when.

@@ -1,8 +1,8 @@
 // What the farm has to do, as the Tasks tab shows it, read from the phone's own
 // database: the tasks someone entered, by their day, and what the app reminds
 // of by itself from what it already knows (a vaccine or a deworming due, a
-// lambing expected, a feed that runs out, a cleaning or a service due, a tool
-// to repair). And what a person enters there: a task, for one thing or for
+// lambing expected, a feed or a supply that runs out, a cleaning or a service
+// due, a tool to repair). And what a person enters there: a task, for one thing or for
 // several animals, ticked one by one, with the health event each tick writes
 // when the task says so. Like every
 // "...-records.ts" file, this one is run by the tests in Node on a real SQLite:
@@ -334,7 +334,7 @@ export type Reminder =
       // The day it runs out; today when it is out.
       day: string;
     }
-  // A cleaning or a service on the day it is due, or a tool to repair, for today.
+  // A cleaning or a service on the day it is due, a tool to repair, for today, or a supply to buy.
   | ({ source: "upkeep" } & UpkeepDue);
 
 type DueRow = HealthRow & { tag_number: string; name: string | null };

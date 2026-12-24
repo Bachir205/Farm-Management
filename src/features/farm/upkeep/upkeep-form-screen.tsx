@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
-import { QuestionAtEnd } from "@/features/sheep/question-at-end";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayAfter, dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { useGoBack } from "@/lib/navigation";
@@ -25,8 +24,10 @@ import {
   type Segment,
 } from "@/lib/ui";
 
+import { SupplyForm } from "./supply-form";
+import { UpkeepEntryEnd, type EntryFormProps } from "./upkeep-entry-end";
 import { upkeepIcons, upkeepPaths } from "./upkeep-paths";
-import { longestUpkeepName, longestUpkeepNotes, mostEveryDays, type Upkeep, type UpkeepEntry, type UpkeepKind } from "./upkeep-records";
+import { longestUpkeepName, longestUpkeepNotes, mostEveryDays, type Upkeep, type UpkeepKind } from "./upkeep-records";
 import { useUpkeepEntry, useUpkeepWriter } from "./use-upkeep";
 
 // Which animals an entry is for, as the choice names it: the whole farm, or one species.
@@ -60,11 +61,10 @@ function daysFrom(typed: string): number | null {
   return typed.trim() !== "" && Number.isInteger(days) && days >= 1 && days <= mostEveryDays ? days : null;
 }
 
-// A tool, or something to clean: a new one, or one that is corrected, with
-// its id in the address. Its name, the days after which it is due again, the
-// day it is due first as long as it was never done, which animals it is for,
-// and notes. The form that corrects one is also where the farm stops using or
-// cleaning it, and where one entered by mistake is deleted.
+// A tool, something to clean or a supply: a new one, or one that is
+// corrected, with its id in the address. The form that corrects one is also
+// where the farm stops using or cleaning it, and where one entered by mistake
+// is deleted.
 export function UpkeepFormScreen({ kind }: { kind: UpkeepKind }) {
   const { t } = useTranslation("upkeep");
   const { t: tCommon } = useTranslation("common");
@@ -83,6 +83,15 @@ export function UpkeepFormScreen({ kind }: { kind: UpkeepKind }) {
 
   const reading = itemId !== null && entry === undefined;
   const isGone = itemId !== null && entry === null;
+  const form: EntryFormProps = {
+    today,
+    editing: entry ?? undefined,
+    onRemoving: setRemoving,
+    // A new entry ends on the list, wherever the form was opened from.
+    onDone: itemId ? goBack : () => router.dismissTo(paths.list),
+    // The page of the entry is under this form, and has nothing left to show.
+    onRemoved: () => router.dismissTo(paths.list),
+  };
 
   return (
     <Screen>
@@ -92,39 +101,24 @@ export function UpkeepFormScreen({ kind }: { kind: UpkeepKind }) {
         <EmptyState icon={upkeepIcons[kind]} title={t(`${kind}.goneTitle`)} text={t("gone")}>
           <Button variant="soft" label={t(`${kind}.back`)} onPress={() => router.dismissTo(paths.list)} />
         </EmptyState>
+      ) : kind === "supply" ? (
+        // A form keeps what is typed: a new reading of the entry does not take its place.
+        <SupplyForm key={itemId ?? "new"} {...form} />
       ) : (
-        // The form keeps what is typed: a new reading of the entry does not take its place.
-        <UpkeepForm
-          key={itemId ?? "new"}
-          kind={kind}
-          today={today}
-          editing={entry ?? undefined}
-          onRemoving={setRemoving}
-          // A new entry ends on the list, wherever the form was opened from.
-          onDone={itemId ? goBack : () => router.dismissTo(paths.list)}
-          // The page of the entry is under this form, and has nothing left to show.
-          onRemoved={() => router.dismissTo(paths.list)}
-        />
+        <DueForm key={itemId ?? "new"} kind={kind} {...form} />
       )}
     </Screen>
   );
 }
 
-type UpkeepFormProps = {
-  kind: UpkeepKind;
-  today: string;
-  // The entry that is corrected. Without one the form enters a new one.
-  editing?: UpkeepEntry;
-  onRemoving: (removing: boolean) => void;
-  onDone: () => void;
-  onRemoved: () => void;
-};
-
-function UpkeepForm({ kind, today, editing, onRemoving, onDone, onRemoved }: UpkeepFormProps) {
+// What is due again and again: the name of the tool or of what is cleaned, the
+// days after which it is due, the day it is due first as long as it was never
+// done, which animals it is for, and notes.
+function DueForm({ kind, today, editing, onRemoving, onDone, onRemoved }: EntryFormProps & { kind: Exclude<UpkeepKind, "supply"> }) {
   const { t } = useTranslation("upkeep");
   const { t: tSpecies } = useTranslation("species");
   const { t: tCommon } = useTranslation("common");
-  const { createItem, correctItem, stopItem, removeItem } = useUpkeepWriter();
+  const { createItem, correctItem } = useUpkeepWriter();
 
   // As this form was opened with it: only what the person changed from here is theirs to write.
   const [opened] = useState(editing);
@@ -282,47 +276,7 @@ function UpkeepForm({ kind, today, editing, onRemoving, onDone, onRemoved }: Upk
           <Button label={t("form.save")} loading={saving} onPress={() => void save()} />
         </View>
       </AboveKeyboard>
-      {editing && editing.stoppedOn === null ? (
-        <QuestionAtEnd
-          action={t(`${kind}.form.stop.action`)}
-          hint={t(`${kind}.form.stop.hint`)}
-          question={t(`${kind}.form.stop.question`, { name: editing.name })}
-          text={t(`${kind}.form.stop.text`)}
-          keep={t(`${kind}.form.stop.keep`)}
-          confirm={t(`${kind}.form.stop.confirm`)}
-          failed={t("failed")}
-          icon={upkeepIcons[kind]}
-          tone="warn"
-          onConfirm={async () => {
-            const { ok } = await stopItem(editing.id);
-            if (ok) {
-              onDone();
-            }
-            return ok;
-          }}
-        />
-      ) : null}
-      {editing ? (
-        <QuestionAtEnd
-          action={t(`${kind}.form.remove.action`)}
-          hint={t(`${kind}.form.remove.hint`)}
-          question={t("form.remove.question", { name: editing.name })}
-          text={t("form.remove.text", { count: editing.records.length })}
-          keep={t("form.remove.keep")}
-          confirm={t("form.remove.confirm")}
-          failed={t("failed")}
-          icon="alert"
-          onConfirm={async () => {
-            onRemoving(true);
-            if ((await removeItem(editing.id)).ok) {
-              onRemoved();
-              return true;
-            }
-            onRemoving(false);
-            return false;
-          }}
-        />
-      ) : null}
+      {editing ? <UpkeepEntryEnd entry={editing} onRemoving={onRemoving} onDone={onDone} onRemoved={onRemoved} /> : null}
     </FormScrollView>
   );
 }

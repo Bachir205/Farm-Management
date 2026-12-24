@@ -26,15 +26,14 @@ import {
   upkeepTables,
   type UpkeepAct,
   type UpkeepDone,
-  type UpkeepDue,
   type UpkeepKind,
   type UpkeepRecordValues,
   type UpkeepResult,
   type UpkeepValues,
 } from "./upkeep-records";
 
-// The equipment or the cleaning of the current farm on that day (see
-// readUpkeepOverview), read from the phone's own database and kept up to date:
+// The equipment, the cleaning or the supplies of the current farm on that day
+// (see readUpkeepOverview), read from the phone's own database and kept up to date:
 // what is noted on this phone, or brought by the sync, counts at once.
 // Undefined for the moment the first reading takes.
 export function useUpkeepOverview(kind: UpkeepKind, today: string) {
@@ -73,9 +72,9 @@ export function useUpkeepRecordEntry(recordId: string | null) {
   ).data;
 }
 
-const noneRefused: Record<UpkeepKind, number> = { equipment: 0, cleaning: 0 };
+const noneRefused: Record<UpkeepKind, number> = { equipment: 0, cleaning: 0, supply: 0 };
 
-// How many entries and records of the current farm the server refused and that wait for someone, on each of the two screens.
+// How many entries and records of the current farm the server refused and that wait for someone, of each kind.
 export function useRefusedUpkeepCount(): Record<UpkeepKind, number> {
   const { farm } = useFarm();
   const farmId = farm?.id ?? null;
@@ -113,9 +112,12 @@ export function useUpkeepWriter() {
   };
 
   return {
-    // Enters a tool, or something to clean, under an id made here that it keeps on the server.
-    createItem: (kind: UpkeepKind, values: UpkeepValues) =>
-      written((farmId, userId) => createUpkeepItem(database, { ...values, id: newId(), farmId, userId, kind })),
+    // Enters a tool, something to clean or a supply, under an id made here that it keeps on the server. What there is of a supply is bought today.
+    createItem: (kind: UpkeepKind, values: UpkeepValues, inStock: number | null = null) =>
+      written((farmId, userId) => {
+        const openingStock = inStock === null ? undefined : { recordId: newId(), quantity: inStock, day: dayOf(new Date()) };
+        return createUpkeepItem(database, { ...values, id: newId(), farmId, userId, kind, openingStock });
+      }),
     // Corrects an entry, or a record, from what the form was opened with.
     correctItem: (itemId: string, values: UpkeepValues & { opened: UpkeepValues }) => written((farmId) => correctUpkeepItem(database, farmId, itemId, values)),
     // The farm no longer uses it, from today on: its log stays. Or uses it again.
@@ -124,11 +126,11 @@ export function useUpkeepWriter() {
     removeItem: (itemId: string) => written((farmId) => removeUpkeepItem(database, farmId, itemId)),
     // Gives up what the server refused of an entry: a change is taken back, and an entry the server never had leaves the phone.
     giveUpItem: (itemId: string) => undoUpkeepItemChange(database, itemId),
-    // Notes a service, a cleaning, a problem or a repair, under an id made here.
+    // Notes a service, a cleaning, a problem, a repair, a purchase or a usage, under an id made here.
     record: (itemId: string, act: UpkeepAct, values: UpkeepRecordValues) =>
       written((farmId, userId) => recordUpkeep(database, { ...values, id: newId(), farmId, itemId, act, userId })),
     // The same in one press, for today: done, or repaired.
-    markDone: ({ itemId, need }: Pick<UpkeepDue, "itemId" | "need">) =>
+    markDone: ({ itemId, need }: { itemId: string; need: "done" | "repair" }) =>
       written((farmId, userId) => markUpkeepDone(database, { id: newId(), farmId, itemId, userId, need, day: dayOf(new Date()) })),
     // Takes that back, from the list of what was done.
     toDoAgain: ({ itemId, act, day }: Pick<UpkeepDone, "itemId" | "act" | "day">) =>

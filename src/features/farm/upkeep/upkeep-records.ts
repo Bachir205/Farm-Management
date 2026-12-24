@@ -1,30 +1,41 @@
 // The upkeep of a farm as the screens show it, read from the phone's own
 // database, and what a person enters about it there: the equipment, with its
-// services, what breaks and what is repaired, and the cleaning, of a shelter or
-// of anything else. When an entry is due, and whether a tool is to repair, is
-// never stored: both are worked out here from what was noted, as the server
-// does for the morning summary. Like every "...-records.ts" file, this one is
-// run by the tests in Node on a real SQLite: it imports types with "import
-// type", and values from files named by their path with the ".ts" at the end.
+// services, what breaks and what is repaired; the cleaning, of a shelter or of
+// anything else; and the supplies, such as the fuel and the oil, with what is
+// bought and what is used. When an entry is due, whether a tool is to repair
+// and what is left of a supply are never stored: they are worked out here from
+// what was noted, as the server does for the morning summary. Like every
+// "...-records.ts" file, this one is run by the tests in Node on a real SQLite:
+// it imports types with "import type", and values from files named by their
+// path with the ".ts" at the end.
 import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayAfter, dayFromParts, daysBetween, partsOfDay } from "../../../lib/calendar-date.ts";
 import { belongsTo } from "../../../lib/db/account.ts";
 import { addRow, changeRowIn, dropChanges, dropChangesIn, ownAnswers, tryAgainIn } from "../../../lib/sync/local-changes.ts";
-import { isMadeHere } from "../../../lib/sync/rows.ts";
+import { isMadeHere, readChanges } from "../../../lib/sync/rows.ts";
 import { syncedTables } from "../../../lib/sync/tables.ts";
-import { inSpecies, type FeedFilter, type FeedSpecies } from "../feed/feed-records.ts";
+import { inSpecies, largestQuantity, longestUnit, toHundredths, usageWindowDays, type FeedFilter, type FeedSpecies } from "../feed/feed-records.ts";
 
 // The tables the upkeep depends on: read it again when one of them changes.
 export const upkeepTables = ["upkeep_items", "upkeep_records"] as const;
 
-export type UpkeepKind = "equipment" | "cleaning";
+export type UpkeepKind = "equipment" | "cleaning" | "supply";
 
 // What a record says of its entry:
-//   done     the service of a tool, or the cleaning itself
-//   problem  the tool broke
-//   repair   the tool was put right
-export type UpkeepAct = "done" | "problem" | "repair";
+//   done      the service of a tool, or the cleaning itself
+//   problem   the tool broke
+//   repair    the tool was put right
+//   purchase  so much of a supply was bought
+//   usage     so much of it was used
+export type UpkeepAct = "done" | "problem" | "repair" | "purchase" | "usage";
+
+// What can be noted of each kind of entry.
+const actsOf: Record<UpkeepKind, readonly UpkeepAct[]> = {
+  equipment: ["done", "problem", "repair"],
+  cleaning: ["done"],
+  supply: ["purchase", "usage"],
+};
 
 // The limits the forms hold to. The server has the same rules.
 export const longestUpkeepName = 60;
@@ -32,6 +43,8 @@ export const longestUpkeepNotes = 1000;
 export const mostEveryDays = 730;
 // A service is spoken of from this many days before it is due, as in the morning summary.
 export const serviceSoonDays = 3;
+// A supply that runs low is to buy within so many days.
+export const buyWithinDays = 7;
 // How many days back the Tasks tab lists what was done: a farm that cleans
 // five things every day would otherwise have hundreds of rows there.
 export const doneListDays = 14;
@@ -43,6 +56,13 @@ export type RefusedUpkeep = {
   // The row is removed on this phone, and the server keeps it.
   removal: boolean;
 };
+
+// What the farm has of an entry, or of a record, whose correction or removal
+// was refused: someone else's version as a rule, to compare with this phone's.
+// "removed" when it is gone from there.
+export type FarmsVersion<Version> = Version | "removed";
+export type ItemVersion = Pick<Upkeep, "name" | "everyDays" | "unit" | "lowStock" | "notes">;
+export type RecordVersion = Pick<UpkeepRecord, "day" | "quantity" | "notes">;
 
 // Something the farm looks after again and again, and where it stands.
 export type Upkeep = {
@@ -65,8 +85,15 @@ export type Upkeep = {
   daysLeft: number | null;
   // What broke and was not repaired since.
   problem: { recordId: string; day: string; notes: string | null } | null;
+  // Of a supply: how it is counted, what is left of it when it is time to buy
+  // (null: once nothing is left), and what is left now, which is what was
+  // bought minus what was used. Nothing for the others.
+  unit: string | null;
+  lowStock: number | null;
+  stock: number | null;
   // Set when the server refused what this phone said of this entry.
   refused: RefusedUpkeep | null;
+  accepted?: FarmsVersion<ItemVersion>;
   // How many of its records the server refused: they wait in its log.
   toReview: number;
   // The entry is deleted, and only here until what was refused of it is settled.
@@ -80,12 +107,16 @@ type ItemRow = {
   species: string | null;
   every_days: number | null;
   first_due_on: string;
+  unit: string | null;
+  low_stock: number | null;
   notes: string | null;
   stopped_on: string | null;
   updated_at: string | null;
   deleted_at: string | null;
   local_state: string;
+  local_changes: string | null;
   last_done: string | null;
+  stock: number | null;
   fault_id: string | null;
   fault_kind: string | null;
   fault_day: string | null;
@@ -101,8 +132,11 @@ const refusedRecord = "r.local_state <> 'synced' and r.local_state = 'refused'";
 const lastFault = `select r.id from upkeep_records r where r.item_id = i.id and r.deleted_at is null and r.kind in ('problem', 'repair')
   order by r.done_on desc, r.created_at desc, r.id desc limit 1`;
 
-const itemSelect = `select i.id, i.kind, i.name, i.species, i.every_days, i.first_due_on, i.notes, i.stopped_on, i.updated_at, i.deleted_at, i.local_state,
+const itemSelect = `select i.id, i.kind, i.name, i.species, i.every_days, i.first_due_on, i.unit, i.low_stock, i.notes, i.stopped_on,
+    i.updated_at, i.deleted_at, i.local_state, i.local_changes,
     (select max(r.done_on) from upkeep_records r where r.item_id = i.id and r.deleted_at is null and r.kind = 'done') as last_done,
+    (select sum(case r.kind when 'purchase' then r.quantity else -r.quantity end) from upkeep_records r
+     where r.item_id = i.id and r.deleted_at is null and r.kind in ('purchase', 'usage')) as stock,
     f.id as fault_id, f.kind as fault_kind, f.done_on as fault_day, f.notes as fault_notes,
     (select count(*) from upkeep_records r where r.item_id = i.id and ${refusedRecord}) as refused_records
   from upkeep_items i left join upkeep_records f on f.id = (${lastFault})`;
@@ -112,10 +146,19 @@ const itemSelect = `select i.id, i.kind, i.name, i.species, i.every_days, i.firs
 const isShown = `(i.deleted_at is null or i.local_state = 'refused' or exists (select 1 from upkeep_records r where r.item_id = i.id and ${refusedRecord}))`;
 
 const speciesOf = (species: string | null): FeedSpecies | null => (species === "sheep" || species === "poultry" ? species : null);
-const kindOf = (kind: string): UpkeepKind => (kind === "equipment" ? "equipment" : "cleaning");
-const actOf = (kind: string): UpkeepAct => (kind === "problem" ? "problem" : kind === "repair" ? "repair" : "done");
+const kindOf = (kind: string): UpkeepKind => (kind === "equipment" || kind === "supply" ? kind : "cleaning");
+const actOf = (kind: string): UpkeepAct => (kind === "problem" || kind === "repair" || kind === "purchase" || kind === "usage" ? kind : "done");
+
+// The row as the farm has it, when what this phone says of it was refused:
+// what the phone changed is kept beside what the farm has there. Null when the
+// farm has nothing else to say.
+function farmsRow<Row extends { local_state: string; local_changes: string | null }>(tableName: "upkeep_items" | "upkeep_records", row: Row): Row | null {
+  const theirs = readChanges(row.local_changes, syncedTables[tableName]);
+  return row.local_state === "refused" && Object.keys(theirs).length > 0 ? { ...row, ...theirs } : null;
+}
 
 function upkeepOf(row: ItemRow, today: string): Upkeep {
+  const farms = farmsRow("upkeep_items", row);
   const kind = kindOf(row.kind);
   const dueOn = row.every_days === null ? null : row.last_done === null ? row.first_due_on : dayAfter(row.last_done, row.every_days);
   const isBroken = kind === "equipment" && row.fault_kind === "problem";
@@ -132,7 +175,16 @@ function upkeepOf(row: ItemRow, today: string): Upkeep {
     dueOn,
     daysLeft: dueOn === null ? null : daysBetween(today, dueOn),
     problem: isBroken && row.fault_id !== null && row.fault_day !== null ? { recordId: row.fault_id, day: row.fault_day, notes: row.fault_notes } : null,
+    unit: row.unit,
+    lowStock: row.low_stock,
+    stock: kind === "supply" ? toHundredths(row.stock ?? 0) : null,
     refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.upkeep_items, row), removal: row.deleted_at !== null } : null,
+    ...(farms && {
+      accepted:
+        farms.deleted_at !== null
+          ? "removed"
+          : { name: farms.name, everyDays: farms.every_days, unit: farms.unit, lowStock: farms.low_stock, notes: farms.notes },
+    }),
     toReview: row.refused_records,
     removed: row.deleted_at !== null,
   };
@@ -141,14 +193,31 @@ function upkeepOf(row: ItemRow, today: string): Upkeep {
 // Names compare as a person reads them, whatever the capitals.
 const compareNames = (one: string, other: string) => one.localeCompare(other, undefined, { sensitivity: "base" }) || (one < other ? -1 : one > other ? 1 : 0);
 
-// What asks for someone first: what the server refused, then what is to
-// repair, then what is due soonest. What is never due comes last.
-const rankOf = (upkeep: Upkeep) => (upkeep.refused !== null ? 0 : upkeep.toReview > 0 ? 1 : upkeep.problem !== null ? 2 : upkeep.dueOn !== null ? 3 : 4);
+// Where a supply stands: nothing is left of it, it is time to buy, or there is
+// enough. Null for a tool or a cleaning.
+export type SupplyState = "empty" | "low" | "ok";
+
+export function supplyStateOf({ stock, lowStock }: Pick<Upkeep, "stock" | "lowStock">): SupplyState | null {
+  if (stock === null) {
+    return null;
+  }
+  return stock <= 0 ? "empty" : lowStock !== null && stock <= lowStock ? "low" : "ok";
+}
+
+// What asks for someone first: what the server refused, then what is to repair
+// or used up, then what is due soonest or runs low. What asks for nothing comes last.
+function rankOf(upkeep: Upkeep): number {
+  const state = supplyStateOf(upkeep);
+  if (upkeep.refused !== null) return 0;
+  if (upkeep.toReview > 0) return 1;
+  if (upkeep.problem !== null || state === "empty") return 2;
+  return upkeep.dueOn !== null || state === "low" ? 3 : 4;
+}
 const byUrgency = (one: Upkeep, other: Upkeep) =>
   rankOf(one) - rankOf(other) || (rankOf(one) === 3 ? (one.dueOn ?? "").localeCompare(other.dueOn ?? "") : 0) || compareNames(one.name, other.name);
 
 export type UpkeepOverview = {
-  // What the farm uses and cleans, the most urgent first.
+  // What the farm uses, cleans or keeps in stock, the most urgent first.
   inUse: Upkeep[];
   // What it no longer uses or cleans, by name. Nobody is reminded of it, and its log stays.
   stopped: Upkeep[];
@@ -162,8 +231,8 @@ async function readItems(database: LocalDatabase, farmId: string, today: string,
   return rows.map((row) => upkeepOf(row, today)).sort(byUrgency);
 }
 
-// The equipment of the farm, or its cleaning, as the screen of that name shows
-// it on `today` (in the server's words, see dayOf). An entry with something
+// The equipment of the farm, its cleaning or its supplies, as the screen shows
+// them on `today` (in the server's words, see dayOf). An entry with something
 // the server refused is in the first list whatever it says, to be put right.
 export async function readUpkeepOverview(database: LocalDatabase, farmId: string, kind: UpkeepKind, today: string): Promise<UpkeepOverview> {
   const items = await readItems(database, farmId, today, kind);
@@ -186,7 +255,7 @@ export async function countRefusedUpkeep(database: LocalDatabase, farmId: string
      select i.kind, count(*) as refused from upkeep_records r join upkeep_items i on i.id = r.item_id where ${refusedRecord} and r.farm_id = ? group by i.kind`,
     [farmId, farmId],
   );
-  const counts: Record<UpkeepKind, number> = { equipment: 0, cleaning: 0 };
+  const counts: Record<UpkeepKind, number> = { equipment: 0, cleaning: 0, supply: 0 };
   for (const { kind, refused } of rows) {
     counts[kindOf(kind)] += refused;
   }
@@ -200,8 +269,11 @@ export type UpkeepRecord = {
   act: UpkeepAct;
   // The day, in the server's words.
   day: string;
+  // How much of a supply was bought or used, in its unit. Null for the others.
+  quantity: number | null;
   notes: string | null;
   refused: RefusedUpkeep | null;
+  accepted?: FarmsVersion<RecordVersion>;
 };
 
 type RecordRow = {
@@ -209,21 +281,28 @@ type RecordRow = {
   item_id: string;
   kind: string;
   done_on: string;
+  quantity: number | null;
   notes: string | null;
   updated_at: string | null;
   deleted_at: string | null;
   local_state: string;
+  local_changes: string | null;
 };
 
-const recordColumns = "r.id, r.item_id, r.kind, r.done_on, r.notes, r.updated_at, r.deleted_at, r.local_state";
+const recordColumns = "r.id, r.item_id, r.kind, r.done_on, r.quantity, r.notes, r.updated_at, r.deleted_at, r.local_state, r.local_changes";
 
-const recordOf = (row: RecordRow): UpkeepRecord => ({
-  id: row.id,
-  act: actOf(row.kind),
-  day: row.done_on,
-  notes: row.notes,
-  refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.upkeep_records, row), removal: row.deleted_at !== null } : null,
-});
+function recordOf(row: RecordRow): UpkeepRecord {
+  const farms = farmsRow("upkeep_records", row);
+  return {
+    id: row.id,
+    act: actOf(row.kind),
+    day: row.done_on,
+    quantity: row.quantity,
+    notes: row.notes,
+    refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.upkeep_records, row), removal: row.deleted_at !== null } : null,
+    ...(farms && { accepted: farms.deleted_at !== null ? "removed" : { day: farms.done_on, quantity: farms.quantity, notes: farms.notes } }),
+  };
+}
 
 // One entry with all that was noted of it, the latest day first, and within a
 // day what was noted last. A record that was taken back is gone, unless the
@@ -244,28 +323,39 @@ export async function readUpkeepEntry(database: LocalDatabase, farmId: string, i
   return { ...upkeepOf(row, today), records: records.map(recordOf) };
 }
 
+// What was used of a supply in the last days (usageWindowDays), `today` included.
+export function usedLately(records: readonly UpkeepRecord[], today: string): number {
+  const first = dayAfter(today, -(usageWindowDays - 1)) ?? today;
+  // One that is removed is only in the list until the server's refusal of that is settled.
+  const counted = records.filter((record) => record.act === "usage" && record.day >= first && record.refused?.removal !== true);
+  return toHundredths(counted.reduce((sum, record) => sum + (record.quantity ?? 0), 0));
+}
+
 // One record, for the form that corrects it, with what it is of. Null when
 // the farm has no such record (any more), or its entry is gone.
-export type UpkeepRecordEntry = UpkeepRecord & { item: { id: string; kind: UpkeepKind; name: string } };
+export type UpkeepRecordEntry = UpkeepRecord & { item: { id: string; kind: UpkeepKind; name: string; unit: string | null } };
 
 export async function readUpkeepRecord(database: LocalDatabase, farmId: string, recordId: string): Promise<UpkeepRecordEntry | null> {
-  const row = await database.first<RecordRow & { item_kind: string; item_name: string }>(
-    `select ${recordColumns}, i.kind as item_kind, i.name as item_name
+  const row = await database.first<RecordRow & { item_kind: string; item_name: string; item_unit: string | null }>(
+    `select ${recordColumns}, i.kind as item_kind, i.name as item_name, i.unit as item_unit
      from upkeep_records r join upkeep_items i on i.id = r.item_id
      where r.id = ? and r.farm_id = ? and ((r.deleted_at is null and i.deleted_at is null) or r.local_state = 'refused')`,
     [recordId, farmId],
   );
-  return row ? { ...recordOf(row), item: { id: row.item_id, kind: kindOf(row.item_kind), name: row.item_name } } : null;
+  return row ? { ...recordOf(row), item: { id: row.item_id, kind: kindOf(row.item_kind), name: row.item_name, unit: row.item_unit } } : null;
 }
 
 // --- What the Tasks tab takes from here ------------------------------------------------------
 
 // Something to do for the upkeep: the cleaning or the service of an entry, on
-// the day it is due, or the repair of a tool, which is for today until it is done.
-export type UpkeepDue = {
+// the day it is due; the repair of a tool, which is for today until it is done;
+// or a supply to buy, today when nothing is left, within the week when it runs
+// low, with what is left of it.
+export type UpkeepDue = DueEntry & ({ need: "done" | "repair" } | { need: "buy"; left: { quantity: number; unit: string } });
+
+type DueEntry = {
   itemId: string;
   kind: UpkeepKind;
-  need: "done" | "repair";
   name: string;
   species: FeedSpecies | null;
   everyDays: number | null;
@@ -280,9 +370,15 @@ export async function readUpkeepDue(database: LocalDatabase, farmId: string, tod
   const items = await readItems(database, farmId, today);
   return items
     .filter((upkeep) => upkeep.stoppedOn === null && upkeep.refused === null && !upkeep.removed)
-    .flatMap(({ id, kind, name, species, everyDays, lastDoneOn, problem, dueOn }) => {
+    .flatMap((upkeep) => {
+      const { id, kind, name, species, everyDays, lastDoneOn, problem, dueOn } = upkeep;
       const entry = { itemId: id, kind, name, species, everyDays, doneToday: lastDoneOn === today };
       const due: UpkeepDue[] = [];
+      const state = supplyStateOf(upkeep);
+      if (state === "empty" || state === "low") {
+        const left = { quantity: upkeep.stock ?? 0, unit: upkeep.unit ?? "" };
+        due.push({ ...entry, need: "buy", problem: null, left, day: state === "empty" ? today : (dayAfter(today, buyWithinDays) ?? today) });
+      }
       if (problem) {
         due.push({ ...entry, need: "repair", problem: { day: problem.day, notes: problem.notes }, day: today });
       }
@@ -356,6 +452,9 @@ export type UpkeepValues = {
   everyDays: number | null;
   // In the server's words ("2026-12-15"), see dayFromParts.
   firstDueOn: string;
+  // For a supply alone, which always has its unit.
+  unit?: string | null;
+  lowStock?: number | null;
   notes: string | null;
 };
 
@@ -376,6 +475,13 @@ function checkedNotes(typed: string | null): string | null {
   return notes;
 }
 
+function checkedQuantity(quantity: number): number {
+  if (!(quantity > 0) || quantity > largestQuantity || toHundredths(quantity) !== quantity) {
+    throw new Error(`A quantity is more than 0 and at most ${largestQuantity}, to a hundredth.`);
+  }
+  return quantity;
+}
+
 // What the forms check first, in the columns of the table; the server has the same rules.
 function columnsOf(kind: UpkeepKind, values: UpkeepValues) {
   const name = values.name.trim();
@@ -383,10 +489,24 @@ function columnsOf(kind: UpkeepKind, values: UpkeepValues) {
     throw new Error(`The name has 1 to ${longestUpkeepName} characters.`);
   }
   const { everyDays } = values;
-  if (everyDays === null ? kind === "cleaning" : !Number.isInteger(everyDays) || everyDays < 1 || everyDays > mostEveryDays) {
-    throw new Error(`It is due again after 1 to ${mostEveryDays} days. Only a tool can do without.`);
+  const isSupply = kind === "supply";
+  if (everyDays === null ? kind === "cleaning" : isSupply || !Number.isInteger(everyDays) || everyDays < 1 || everyDays > mostEveryDays) {
+    throw new Error(`A cleaning is due again after 1 to ${mostEveryDays} days, a tool can do without, and a supply is never due.`);
   }
-  return { name, species: values.species, every_days: everyDays, first_due_on: checkedDay(values.firstDueOn), notes: checkedNotes(values.notes) };
+  const unit = values.unit?.trim() || null;
+  const lowStock = values.lowStock ?? null;
+  if (isSupply ? unit === null || [...unit].length > longestUnit : unit !== null || lowStock !== null) {
+    throw new Error(`A supply has a unit of 1 to ${longestUnit} characters, and nothing else has one.`);
+  }
+  return {
+    name,
+    species: values.species,
+    every_days: everyDays,
+    first_due_on: checkedDay(values.firstDueOn),
+    unit,
+    low_stock: lowStock === null ? null : checkedQuantity(lowStock),
+    notes: checkedNotes(values.notes),
+  };
 }
 
 // Whether this phone is still this person's, and they still in the farm.
@@ -401,16 +521,25 @@ export type NewUpkeep = UpkeepValues & {
   kind: UpkeepKind;
   // Who enters it: nothing is written when the phone is no longer theirs.
   userId: string;
+  // What there is of a supply as it is entered, written as a purchase of that
+  // day. The record has an id of the phone's making too.
+  openingStock?: { recordId: string; quantity: number; day: string };
   // The moment by the phone's clock.
   at?: string;
 };
 
-// Enters a tool, or something to clean, on the phone: it shows at once, with
-// or without a connection, and the sync sends it when it can.
+// Enters a tool, something to clean or a supply, on the phone: it shows at
+// once, with or without a connection, and the sync sends it when it can. With
+// an opening stock the purchase is written with it: both, or neither.
 //
 // It throws for what the screen checks first (see columnsOf).
 export async function createUpkeepItem(database: LocalDatabase, item: NewUpkeep): Promise<UpkeepResult> {
   const columns = columnsOf(item.kind, item);
+  const { openingStock: opening } = item;
+  if (opening && item.kind !== "supply") {
+    throw new Error("Only a supply has a stock.");
+  }
+  const bought = opening && { id: opening.recordId, act: "purchase" as const, ...checkedRecord("purchase", { ...opening, notes: null }) };
   return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
     if (!(await stillTheirs(transaction, item.farmId, item.userId))) {
       return { ok: false, error: "notHere" };
@@ -424,6 +553,9 @@ export async function createUpkeepItem(database: LocalDatabase, item: NewUpkeep)
       created_at: item.at ?? new Date().toISOString(),
       deleted_at: null,
     });
+    if (bought) {
+      await writeRecord(transaction, { ...bought, farmId: item.farmId, itemId: item.id, userId: item.userId, at: item.at }, null);
+    }
     return { ok: true };
   });
 }
@@ -440,7 +572,7 @@ export async function correctUpkeepItem(
 ): Promise<UpkeepResult> {
   return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
     const found = await transaction.first<Record<string, unknown> & { kind: string }>(
-      "select kind, name, species, every_days, first_due_on, notes from upkeep_items where id = ? and farm_id = ? and deleted_at is null",
+      "select kind, name, species, every_days, first_due_on, unit, low_stock, notes from upkeep_items where id = ? and farm_id = ? and deleted_at is null",
       [itemId, farmId],
     );
     if (!found) {
@@ -509,7 +641,7 @@ export async function removeUpkeepItem(database: LocalDatabase, farmId: string, 
   });
 }
 
-// --- What was done, what broke, what was repaired ---------------------------------------------
+// --- What was done, what broke, what was repaired, bought or used -------------------------------
 
 type Fault = { act: UpkeepAct; day: string; at: string };
 
@@ -527,8 +659,18 @@ async function lastFaultOf(calls: DatabaseCalls, itemId: string, except: string 
 export type UpkeepRecordValues = {
   // In the server's words, see dayFromParts.
   day: string;
+  // How much of a supply was bought or used, in its unit: always for those two, never for the others.
+  quantity?: number | null;
   notes: string | null;
 };
+
+// What was typed for a record; the server has the same rules.
+function checkedRecord(act: UpkeepAct, { day, quantity = null, notes }: UpkeepRecordValues) {
+  if (actsOf.supply.includes(act) !== (quantity !== null)) {
+    throw new Error("What is bought or used of a supply has a quantity, and nothing else has one.");
+  }
+  return { day: checkedDay(day), quantity: quantity === null ? null : checkedQuantity(quantity), notes: checkedNotes(notes) };
+}
 
 export type NewUpkeepRecord = UpkeepRecordValues & {
   // Made on the phone, see newId.
@@ -553,6 +695,7 @@ async function writeRecord(transaction: DatabaseCalls, record: NewUpkeepRecord, 
     item_id: record.itemId,
     kind: record.act,
     done_on: record.day,
+    quantity: record.quantity ?? null,
     notes: record.notes,
     created_at: isAfter ? now : new Date(Date.parse(last.at) + 1).toISOString(),
     deleted_at: null,
@@ -571,22 +714,22 @@ async function kindHere(
   return item && kindOf(item.kind);
 }
 
-// Notes a service, a cleaning, a problem or a repair, on the phone: it shows
-// at once, with or without a connection, and the sync sends it when it can. A
-// repair from before the problem that stands would change nothing: the person
-// is asked for another day.
+// Notes a service, a cleaning, a problem, a repair, or what was bought or used
+// of a supply, on the phone: it shows at once, with or without a connection,
+// and the sync sends it when it can. A repair from before the problem that
+// stands would change nothing: the person is asked for another day.
 //
 // It throws for what the screen checks first: a day that is not one, notes
-// that are too long, a cleaning that breaks.
+// that are too long, a quantity out of bounds, a cleaning that breaks.
 export async function recordUpkeep(database: LocalDatabase, typed: NewUpkeepRecord): Promise<UpkeepResult> {
-  const record = { ...typed, day: checkedDay(typed.day), notes: checkedNotes(typed.notes) };
+  const record = { ...typed, ...checkedRecord(typed.act, typed) };
   return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
     const kind = await kindHere(transaction, record);
     if (kind === null) {
       return { ok: false, error: "notHere" };
     }
-    if (kind === "cleaning" && record.act !== "done") {
-      throw new Error("A cleaning is done: it neither breaks nor is repaired.");
+    if (!actsOf[kind].includes(record.act)) {
+      throw new Error(`"${record.act}" is not something to note of the kind "${kind}".`);
     }
     const last = await lastFaultOf(transaction, record.itemId, null);
     if (record.act === "repair" && last?.act === "problem" && last.day > record.day) {
@@ -604,12 +747,16 @@ export async function recordUpkeep(database: LocalDatabase, typed: NewUpkeepReco
 // clock, can have dated it a day later than this one.
 export async function markUpkeepDone(
   database: LocalDatabase,
-  { need, ...one }: Omit<NewUpkeepRecord, "act" | "notes"> & { need: UpkeepDue["need"] },
+  { need, ...one }: Omit<NewUpkeepRecord, "act" | "quantity" | "notes"> & { need: "done" | "repair" },
 ): Promise<UpkeepResult> {
   const day = checkedDay(one.day);
   return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
-    if ((await kindHere(transaction, one)) === null) {
+    const kind = await kindHere(transaction, one);
+    if (kind === null) {
       return { ok: false, error: "notHere" };
+    }
+    if (kind === "supply") {
+      throw new Error("A supply is bought or used with its quantity, not in one press.");
     }
     const last = await lastFaultOf(transaction, one.itemId, null);
     if (need === "repair") {
@@ -647,25 +794,25 @@ export async function undoUpkeepDone(
   });
 }
 
-// Corrects the day or the notes of a record. One the server refused gets
-// another try, also as it is. With `opened`, the record as the form showed it,
-// what the person left as it was is not written (see ownAnswers).
+// Corrects the day, the quantity or the notes of a record. One the server
+// refused gets another try, also as it is. With `opened`, the record as the
+// form showed it, what the person left as it was is not written (see ownAnswers).
 export async function correctUpkeepRecord(
   database: LocalDatabase,
   farmId: string,
   recordId: string,
   { opened, ...typed }: UpkeepRecordValues & { opened?: UpkeepRecordValues },
 ): Promise<UpkeepResult> {
-  const values = { done_on: checkedDay(typed.day), notes: checkedNotes(typed.notes) };
+  const columns = ({ day, quantity = null, notes }: UpkeepRecordValues) => ({ done_on: day, quantity, notes });
   return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
-    const found = await transaction.first<{ item_id: string; kind: string; done_on: string; notes: string | null }>(
-      "select item_id, kind, done_on, notes from upkeep_records where id = ? and farm_id = ? and deleted_at is null",
+    const found = await transaction.first<{ item_id: string; kind: string; done_on: string; quantity: number | null; notes: string | null }>(
+      "select item_id, kind, done_on, quantity, notes from upkeep_records where id = ? and farm_id = ? and deleted_at is null",
       [recordId, farmId],
     );
     if (!found) {
       return { ok: false, error: "notHere" };
     }
-    const mine = ownAnswers(found, opened && { done_on: opened.day, notes: opened.notes }, values);
+    const mine = ownAnswers(found, opened && columns(opened), columns(checkedRecord(actOf(found.kind), typed)));
     if (mine === null) {
       return { ok: false, error: "changed" };
     }

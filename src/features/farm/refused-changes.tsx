@@ -19,6 +19,9 @@ import { upkeepPaths } from "./upkeep/upkeep-paths";
 import type { UpkeepKind } from "./upkeep/upkeep-records";
 import { useRefusedUpkeepCount } from "./upkeep/use-upkeep";
 
+// Where the entries of each kind are reviewed.
+const reviewWords = { equipment: "reviewEquipment", cleaning: "reviewCleaning", supply: "reviewSupply" } as const satisfies Record<UpkeepKind, string>;
+
 type RefusedChangesProps = {
   // The screen this banner is on already lists what was refused, in red: the
   // banner then points below instead of leading there.
@@ -101,15 +104,15 @@ export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = 
       />
     );
   }
-  // On one of the two screens, its own entries are spoken of first.
-  const upkeep = [inUpkeep, "equipment" as const, "cleaning" as const].find((kind) => kind && refusedUpkeep[kind] > 0);
+  // On the screen of one kind, its own entries are spoken of first.
+  const upkeep = [inUpkeep, "equipment" as const, "cleaning" as const, "supply" as const].find((kind) => kind && refusedUpkeep[kind] > 0);
   if (upkeep) {
     return (
       <Banner
         tone="danger"
         icon="alert"
         title={title}
-        text={t(upkeep === inUpkeep ? "reviewEntriesBelow" : upkeep === "equipment" ? "reviewEquipment" : "reviewCleaning")}
+        text={t(upkeep === inUpkeep ? "reviewEntriesBelow" : reviewWords[upkeep])}
         onPress={upkeep === inUpkeep ? undefined : () => router.push(upkeepPaths[upkeep].list, { withAnchor: true })}
       />
     );

@@ -2,24 +2,56 @@ import { useTranslation } from "react-i18next";
 
 import { bucketOf, weekDays } from "@/features/tasks/task-records";
 import { useDayChip } from "@/features/tasks/tasks-screen";
-import { formatNearDay } from "@/lib/i18n/format";
+import { formatNearDay, formatNumber } from "@/lib/i18n/format";
 import type { ChipProps } from "@/lib/ui";
 
-import { serviceSoonDays, type Upkeep, type UpkeepAct, type UpkeepKind } from "./upkeep-records";
+import type { RefusedVersions } from "./refused-upkeep";
+import {
+  serviceSoonDays,
+  supplyStateOf,
+  type FarmsVersion,
+  type ItemVersion,
+  type RecordVersion,
+  type Upkeep,
+  type UpkeepAct,
+  type UpkeepKind,
+  type UpkeepRecord,
+} from "./upkeep-records";
 
 // What a record is called: what is done of a tool is its service, what is done of a place its cleaning.
 export const actName = (kind: UpkeepKind, act: UpkeepAct) => (act !== "done" ? act : kind === "equipment" ? "service" : "cleaned");
+
+// A quantity in the unit of its supply, as the language writes numbers: "12.5 L", "12,5 L".
+export function useQuantityWords() {
+  const { t, i18n } = useTranslation("upkeep");
+
+  return (quantity: number, unit: string | null) => t("quantity", { quantity: formatNumber(quantity, i18n.language, 2), unit: unit ?? "" });
+}
+
+// How the state of a supply shows: an icon and words in its tone.
+const supplyChips = {
+  empty: { tone: "danger", icon: "alert", label: "outOfStock" },
+  low: { tone: "warn", icon: "trending-down", label: "lowStock" },
+  ok: { tone: "ok", icon: "check-circle", label: "inStock" },
+} as const;
 
 // Where an entry stands: in a chip, and in the line of words of its row. Never by the colour alone.
 export function useUpkeepState() {
   const { t, i18n } = useTranslation("upkeep");
   const dayChip = useDayChip();
+  const quantityWords = useQuantityWords();
 
   return (upkeep: Upkeep, today: string): { chip: ChipProps; line: string } => {
     const { kind, problem, dueOn, daysLeft, lastDoneOn } = upkeep;
     const count = upkeep.everyDays ?? 0;
     const date = (day: string) => formatNearDay(day, i18n.language, today);
 
+    const stock = supplyStateOf(upkeep);
+    if (stock !== null) {
+      const { tone, icon, label } = supplyChips[stock];
+      // Of a supply that more was used of than bought, there is nothing left, not less.
+      return { chip: { tone, icon, label: t(label) }, line: t("left", { quantity: quantityWords(Math.max(upkeep.stock ?? 0, 0), upkeep.unit) }) };
+    }
     if (problem) {
       return { chip: { tone: "danger", icon: "alert", label: t("toRepair") }, line: problem.notes ?? t("reported", { date: date(problem.day) }) };
     }
@@ -40,4 +72,35 @@ export function useUpkeepState() {
     }
     return { chip: { tone: "ok", icon: "check-circle", label: t("works") }, line: t("nextService", { date: date(dueOn) }) };
   };
+}
+
+// What this phone says of an entry, or of a record, beside what the farm has:
+// two lines to compare, when someone else changed it too.
+export function useRefusedVersions() {
+  const { t, i18n } = useTranslation("upkeep");
+  const quantityWords = useQuantityWords();
+  const inOneLine = (parts: (string | null)[]) => parts.filter((part) => part !== null).join(" · ");
+
+  const itemWords = (kind: UpkeepKind, { name, everyDays, unit, lowStock, notes }: ItemVersion) => {
+    const often = everyDays === null ? t("noService") : t("every", { count: everyDays });
+    const reminder = lowStock === null ? t("reminderAtNothing") : t("reminderAt", { quantity: quantityWords(lowStock, unit) });
+    return inOneLine(kind === "supply" ? [name, unit, reminder, notes] : [name, often, notes]);
+  };
+  const recordWords = ({ day, quantity, notes }: RecordVersion, unit: string | null, today: string) =>
+    inOneLine([quantity === null ? null : quantityWords(quantity, unit), formatNearDay(day, i18n.language, today), notes]);
+
+  return {
+    versionsOfItem: (upkeep: Upkeep) => compared(upkeep, upkeep.accepted, (version) => itemWords(upkeep.kind, version)),
+    versionsOfRecord: (record: UpkeepRecord, unit: string | null, today: string) =>
+      compared(record, record.accepted, (version) => recordWords(version, unit, today)),
+  };
+}
+
+function compared<Version>(mine: Version, farms: FarmsVersion<Version> | undefined, inWords: (version: Version) => string): RefusedVersions | null {
+  if (farms === undefined) {
+    return null;
+  }
+  const versions = { mine: inWords(mine), farms: farms === "removed" ? null : inWords(farms) };
+  // Two lines that say the same would explain nothing: what differs is not among what they tell.
+  return versions.mine === versions.farms ? null : versions;
 }

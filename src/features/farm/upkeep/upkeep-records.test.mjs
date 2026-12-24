@@ -1,7 +1,8 @@
-// Checks what the screens read and write about the equipment and the cleaning
-// of a farm, on a real SQLite (Node's own): when each is due again, what is to
-// repair, the forms, and what the Tasks tab takes from here. The last part has
-// a real Postgres in memory as the server, with an owner's phone and a worker's.
+// Checks what the screens read and write about the equipment, the cleaning and
+// the supplies of a farm, on a real SQLite (Node's own): when each is due again,
+// what is to repair, what is left in stock, the forms, and what the Tasks tab
+// takes from here. The last part has a real Postgres in memory as the server,
+// with an owner's phone and a worker's.
 // Run with: npm run test:local
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
@@ -38,10 +39,12 @@ import {
   removeUpkeepRecord,
   resumeUpkeepItem,
   stopUpkeepItem,
+  supplyStateOf,
   undoUpkeepDone,
   undoUpkeepItemChange,
   undoUpkeepRecordChange,
   upkeepFor,
+  usedLately,
 } from "./upkeep-records.ts";
 
 const awa = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -228,8 +231,8 @@ describe("the lists of the equipment and of the cleaning", () => {
       ],
     );
     assert.deepEqual(stopped, []);
-    assert.deepEqual(await countRefusedUpkeep(database, baobab), { equipment: 0, cleaning: 4 });
-    assert.deepEqual(await countRefusedUpkeep(database, niayes), { equipment: 0, cleaning: 0 });
+    assert.deepEqual(await countRefusedUpkeep(database, baobab), { equipment: 0, cleaning: 4, supply: 0 });
+    assert.deepEqual(await countRefusedUpkeep(database, niayes), { equipment: 0, cleaning: 0, supply: 0 });
 
     // The refused record is in the log of its entry, to be dealt with there.
     const entry = await readUpkeepEntry(database, baobab, coop, today);
@@ -596,6 +599,206 @@ describe("what the Tasks tab takes from here", () => {
   });
 });
 
+describe("the supplies", () => {
+  // A supply as the server gave it, with what was bought (more than 0) and used (less than 0) of it.
+  const supply = async (database, values, ...quantities) => {
+    const id = await itemFromServer(database, { kind: "supply", name: "Diesel", every_days: null, unit: "L", ...values });
+    for (const quantity of quantities) {
+      await recordFromServer(database, id, { kind: quantity > 0 ? "purchase" : "usage", quantity: Math.abs(quantity) });
+    }
+    return id;
+  };
+  const stockOf = (upkeep) => `${upkeep.name}: ${upkeep.stock} ${upkeep.unit}, ${supplyStateOf(upkeep)}`;
+  const inStock = async (database) => (await readUpkeepOverview(database, baobab, "supply", today)).inUse.map(stockOf);
+  const typed = { farmId: baobab, userId: awa, at: noon };
+  const newSupply = (values) => ({
+    ...typed,
+    id: nextId(),
+    kind: "supply",
+    name: "Diesel",
+    species: null,
+    everyDays: null,
+    firstDueOn: today,
+    unit: "L",
+    lowStock: 5,
+    notes: null,
+    ...values,
+  });
+  const newMovement = (itemId, act, quantity, values) => ({ ...typed, id: nextId(), itemId, act, day: today, quantity, notes: null, ...values });
+
+  test("what is left is what was bought minus what was used, and says when it is time to buy", async () => {
+    const database = await phoneWithFarm();
+    await supply(database, { name: "Diesel", low_stock: 5 }, 20, -12.5, -2.5);
+    await supply(database, { name: "Engine oil", unit: "cans", low_stock: 1 }, 3, -1);
+    await supply(database, { name: "Grease", unit: "kg" }, 0.1, 0.2, -0.29);
+    await supply(database, { name: "Petrol" }, 10, -10);
+    await supply(database, { name: "Adblue" }, 1, -2.5);
+    // What was taken back does not count, and nothing was bought of the last one yet.
+    const coolant = await supply(database, { name: "Coolant", low_stock: 5 }, 6);
+    await recordFromServer(database, coolant, { kind: "usage", quantity: 4, deleted_at: noon });
+    await supply(database, { name: "Brake fluid" });
+
+    // Used up first, then what is at its warning or under it, then the rest, each by name.
+    assert.deepEqual(await inStock(database), [
+      "Adblue: -1.5 L, empty",
+      "Brake fluid: 0 L, empty",
+      "Petrol: 0 L, empty",
+      "Diesel: 5 L, low",
+      "Coolant: 6 L, ok",
+      "Engine oil: 2 cans, ok",
+      "Grease: 0.01 kg, ok",
+    ]);
+  });
+
+  test("a supply is in its own list, and a tool or a cleaning has no stock", async () => {
+    const database = await phoneWithFarm();
+    await supply(database, {}, 20);
+    await supply(database, { name: "Old oil", stopped_on: "2026-12-01" });
+    await itemFromServer(database, { kind: "equipment", name: "Water pump", every_days: null });
+    await itemFromServer(database, { name: "Shelter A" });
+    assert.deepEqual(await listed(database, "supply"), { inUse: ["Diesel: never due"], stopped: ["Old oil"] });
+    for (const kind of ["equipment", "cleaning"]) {
+      const { inUse } = await readUpkeepOverview(database, baobab, kind, today);
+      assert.deepEqual(
+        inUse.map((upkeep) => [upkeep.unit, upkeep.lowStock, upkeep.stock, supplyStateOf(upkeep)]),
+        [[null, null, null, null]],
+        kind,
+      );
+    }
+  });
+
+  test("its page has every purchase and usage with its quantity, and what was used in the last 30 days", async () => {
+    const database = await phoneWithFarm();
+    const diesel = await supply(database, { low_stock: 5, notes: "Behind the store" });
+    await recordFromServer(database, diesel, { kind: "purchase", quantity: 40, done_on: "2026-11-10", notes: "At the station" });
+    await recordFromServer(database, diesel, { kind: "usage", quantity: 8, done_on: "2026-11-15" });
+    await recordFromServer(database, diesel, { kind: "usage", quantity: 2.5, done_on: "2026-11-16" });
+    await recordFromServer(database, diesel, { kind: "purchase", quantity: 3, done_on: "2026-12-01" });
+    await recordFromServer(database, diesel, { kind: "usage", quantity: 1.25, notes: "For the pump" });
+    // Its removal waits for someone: it is in the log, and does not count.
+    const removed = await recordFromServer(database, diesel, { kind: "usage", quantity: 7, done_on: "2026-12-14", deleted_at: noon });
+    await database.run("update upkeep_records set local_state = 'refused', local_changes = ? where id = ?", ['{"deleted_at":null}', removed]);
+
+    const entry = await readUpkeepEntry(database, baobab, diesel, today);
+    assert.deepEqual([entry.unit, entry.lowStock, entry.stock, entry.notes, entry.toReview], ["L", 5, 31.25, "Behind the store", 1]);
+    assert.deepEqual(
+      entry.records.map((record) => [record.act, record.day, record.quantity, record.notes]),
+      [
+        ["usage", today, 1.25, "For the pump"],
+        ["usage", "2026-12-14", 7, null],
+        ["purchase", "2026-12-01", 3, null],
+        ["usage", "2026-11-16", 2.5, null],
+        ["usage", "2026-11-15", 8, null],
+        ["purchase", "2026-11-10", 40, "At the station"],
+      ],
+    );
+    assert.equal(usedLately(entry.records, today), 3.75);
+    const record = await readUpkeepRecord(database, baobab, entry.records[0].id);
+    assert.deepEqual([record.quantity, record.item.kind, record.item.unit], [1.25, "supply", "L"]);
+  });
+
+  test("is entered with what there is of it, written as a purchase of that day: both, or neither", async () => {
+    const database = await phoneWithFarm();
+    const diesel = newSupply({ unit: " L ", openingStock: { recordId: nextId(), quantity: 12.5, day: today } });
+    assert.deepEqual(await createUpkeepItem(database, diesel), { ok: true });
+    assert.deepEqual(await createUpkeepItem(database, newSupply({ name: "Oil", unit: "cans", lowStock: null })), { ok: true });
+    const [first, second] = await database.all("select * from upkeep_items order by name");
+    assert.deepEqual([first.kind, first.unit, first.low_stock, first.every_days, first.local_state], ["supply", "L", 5, null, "pending"]);
+    assert.deepEqual([second.unit, second.low_stock], ["cans", null]);
+    const records = await rowsOf(database, "upkeep_records");
+    assert.deepEqual(
+      records.map((record) => [record.id, record.item_id, record.kind, record.done_on, record.quantity, record.created_at]),
+      [[diesel.openingStock.recordId, diesel.id, "purchase", today, 12.5, noon]],
+    );
+    assert.deepEqual(await inStock(database), ["Oil: 0 cans, empty", "Diesel: 12.5 L, ok"]);
+
+    await database.run("create trigger full before insert on upkeep_records begin select raise(abort, 'the phone is full'); end");
+    await assert.rejects(createUpkeepItem(database, newSupply({ openingStock: { recordId: nextId(), quantity: 1, day: today } })), /the phone is full/);
+    assert.equal((await rowsOf(database, "upkeep_items")).length, 2, "the entry did not stay without its stock");
+  });
+
+  test("refuses what the screen checks first", async () => {
+    const database = await phoneWithFarm();
+    for (const unit of [null, " ", "x".repeat(21)]) {
+      await assert.rejects(createUpkeepItem(database, newSupply({ unit })), /unit/, `the unit ${unit}`);
+    }
+    for (const quantity of [0, -1, 1.005, 1_000_000, Number.NaN]) {
+      await assert.rejects(createUpkeepItem(database, newSupply({ lowStock: quantity })), /quantity/, `a warning of ${quantity}`);
+      const openingStock = { recordId: nextId(), quantity, day: today };
+      await assert.rejects(createUpkeepItem(database, newSupply({ openingStock })), /quantity/, `a stock of ${quantity}`);
+    }
+    await assert.rejects(createUpkeepItem(database, newSupply({ everyDays: 30 })), /never due/);
+    const tool = { kind: "equipment", unit: null, lowStock: null };
+    await assert.rejects(createUpkeepItem(database, newSupply({ ...tool, unit: "L" })), /unit/, "a tool is not counted");
+    await assert.rejects(createUpkeepItem(database, newSupply({ ...tool, lowStock: 5 })), /unit/);
+    await assert.rejects(createUpkeepItem(database, newSupply({ ...tool, openingStock: { recordId: nextId(), quantity: 1, day: today } })), /stock/);
+    assert.deepEqual([await rowsOf(database, "upkeep_items"), await rowsOf(database, "upkeep_records")], [[], []], "nothing was written on the way");
+
+    const diesel = await supply(database, {});
+    const pump = await itemFromServer(database, { kind: "equipment", name: "Water pump" });
+    await assert.rejects(recordUpkeep(database, newMovement(diesel, "usage", null)), /quantity/);
+    await assert.rejects(recordUpkeep(database, newMovement(diesel, "purchase", 0)), /quantity/);
+    await assert.rejects(recordUpkeep(database, newMovement(pump, "done", 3)), /quantity/);
+    await assert.rejects(recordUpkeep(database, newMovement(pump, "purchase", 3)), /purchase/, "a tool is not bought by the litre");
+    await assert.rejects(recordUpkeep(database, newMovement(diesel, "done", null)), /done/);
+    await assert.rejects(markUpkeepDone(database, { ...typed, id: nextId(), itemId: diesel, need: "done", day: today }), /quantity/);
+    assert.equal((await rowsOf(database, "upkeep_records")).length, 0);
+  });
+
+  test("a usage and a purchase count at once, corrected and taken back too", async () => {
+    const database = await phoneWithFarm();
+    const diesel = await supply(database, { low_stock: 5 }, 20);
+    const used = newMovement(diesel, "usage", 16.5, { notes: " For the generator " });
+    assert.deepEqual(await recordUpkeep(database, used), { ok: true });
+    assert.deepEqual(await inStock(database), ["Diesel: 3.5 L, low"]);
+    const opened = await readUpkeepRecord(database, baobab, used.id);
+    assert.deepEqual([opened.quantity, opened.notes], [16.5, "For the generator"]);
+
+    // The day alone was changed elsewhere in the meantime: the quantity typed here goes beside it.
+    await database.run("update upkeep_records set done_on = '2026-12-14' where id = ?", [used.id]);
+    const correct = (values) => correctUpkeepRecord(database, baobab, used.id, { day: opened.day, notes: opened.notes, ...values, opened });
+    assert.deepEqual(await correct({ quantity: 6.5 }), { ok: true });
+    assert.deepEqual(await inStock(database), ["Diesel: 13.5 L, ok"]);
+    assert.equal((await readUpkeepRecord(database, baobab, used.id)).day, "2026-12-14");
+    assert.deepEqual(await correct({ quantity: 7 }), { ok: false, error: "changed" });
+    await assert.rejects(correct({ quantity: null }), /quantity/);
+
+    assert.deepEqual(await recordUpkeep(database, newMovement(diesel, "purchase", 10)), { ok: true });
+    assert.deepEqual(await removeUpkeepRecord(database, baobab, used.id, noon), { ok: true });
+    assert.deepEqual(await inStock(database), ["Diesel: 30 L, ok"]);
+  });
+
+  test("a correction of a supply writes what the person changed of its unit and its warning", async () => {
+    const database = await phoneWithFarm();
+    const diesel = await supply(database, { low_stock: 5 }, 20);
+    const opened = await readUpkeepEntry(database, baobab, diesel, today);
+    const values = { name: "Diesel", species: null, everyDays: null, firstDueOn: opened.firstDueOn, unit: "L", lowStock: 25, notes: null };
+    assert.deepEqual(await correctUpkeepItem(database, baobab, diesel, { ...values, opened }), { ok: true });
+    assert.deepEqual(JSON.parse((await rowsOf(database, "upkeep_items"))[0].local_changes), { low_stock: 5 });
+    assert.deepEqual(await inStock(database), ["Diesel: 20 L, low"]);
+    // Without a warning it is only asked for once nothing is left.
+    assert.deepEqual(await correctUpkeepItem(database, baobab, diesel, { ...values, unit: "litres", lowStock: null }), { ok: true });
+    assert.deepEqual(await inStock(database), ["Diesel: 20 litres, ok"]);
+    await assert.rejects(correctUpkeepItem(database, baobab, diesel, { ...values, unit: null }), /unit/);
+  });
+
+  test("is to buy today when nothing is left, and within the week when it runs low", async () => {
+    const database = await phoneWithFarm();
+    const oil = await supply(database, { name: "Engine oil", unit: "cans" }, 1, -1);
+    const diesel = await supply(database, { low_stock: 5 }, 20, -16);
+    await supply(database, { name: "Petrol", low_stock: 5 }, 20);
+    await supply(database, { name: "Old oil", stopped_on: "2026-12-01" });
+    await supply(database, { name: "Refused", local_state: "refused", local_revision: 1, updated_at: null });
+    await supply(database, { name: "Mistake", deleted_at: noon });
+    const toBuy = { kind: "supply", need: "buy", species: null, everyDays: null, doneToday: false, problem: null };
+    assert.deepEqual(await readUpkeepDue(database, baobab, today), [
+      { ...toBuy, itemId: oil, name: "Engine oil", left: { quantity: 0, unit: "cans" }, day: today },
+      { ...toBuy, itemId: diesel, name: "Diesel", left: { quantity: 4, unit: "L" }, day: "2026-12-22" },
+    ]);
+    assert.deepEqual(await readUpkeepDone(database, baobab, today), [], "a purchase is not one of the things done");
+  });
+});
+
 describe("what the server refused", () => {
   const refuse = (database, table, id, error = { code: "23514" }) =>
     database.run(`update ${table} set local_state = 'refused', local_error = ? where id = ?`, [JSON.stringify(error), id]);
@@ -637,6 +840,41 @@ describe("what the server refused", () => {
     assert.deepEqual(await statesOf(database, "upkeep_records"), ["pending"], "saved as it is, it gets another try");
   });
 
+  test("says what the farm has instead, when it has another version", async () => {
+    const database = await phoneWithFarm();
+    const refused = { local_state: "refused", local_error: '{"code":"conflict"}', local_revision: 1 };
+    const before = (values) => JSON.stringify(values);
+    const supply = { kind: "supply", every_days: null, unit: "L", low_stock: 10 };
+    const diesel = await itemFromServer(database, { ...supply, name: "Diesel", ...refused, local_changes: before({ low_stock: 5 }) });
+    await itemFromServer(database, { ...supply, name: "Petrol", deleted_at: noon, ...refused, local_changes: before({ deleted_at: null }) });
+    await itemFromServer(database, { ...supply, name: "Oil", ...refused, local_changes: before({ unit: "cans", deleted_at: noon }) });
+    await itemFromServer(database, { ...supply, name: "Grease", updated_at: null, ...refused });
+    const { inUse } = await readUpkeepOverview(database, baobab, "supply", today);
+    const version = { everyDays: null, unit: "L", lowStock: 10, notes: null };
+    assert.deepEqual(
+      inUse.map((upkeep) => [upkeep.name, upkeep.accepted]),
+      [
+        ["Diesel", { ...version, name: "Diesel", lowStock: 5 }],
+        // The server never had it: there is nothing to compare.
+        ["Grease", undefined],
+        ["Oil", "removed"],
+        ["Petrol", { ...version, name: "Petrol" }],
+      ],
+    );
+
+    const used = { kind: "usage", quantity: 7, notes: "Pump" };
+    await recordFromServer(database, diesel, { ...used, ...refused, local_changes: before({ quantity: 5, notes: null }) });
+    await recordFromServer(database, diesel, { ...used, done_on: "2026-12-14" });
+    const { records } = await readUpkeepEntry(database, baobab, diesel, today);
+    assert.deepEqual(
+      records.map((record) => [record.quantity, record.accepted]),
+      [
+        [7, { day: today, quantity: 5, notes: null }],
+        [7, undefined],
+      ],
+    );
+  });
+
   test("giving up an entry the server never had takes its new records with it; one it has is put back", async () => {
     const database = await phoneWithFarm();
     const { id } = await newShelter(database);
@@ -673,7 +911,7 @@ describe("what the server refused", () => {
     // Deleted on another phone: the banner counts the refused record, so there is a way to it.
     const coop = await itemFromServer(database, { name: "Coop", deleted_at: noon, first_due_on: "2026-12-01" });
     const record = await recordFromServer(database, coop, { local_state: "refused", local_error: '{"code":"conflict"}', local_changes: '{"notes":"By hand"}' });
-    assert.deepEqual(await countRefusedUpkeep(database, baobab), { equipment: 0, cleaning: 1 });
+    assert.deepEqual(await countRefusedUpkeep(database, baobab), { equipment: 0, cleaning: 1, supply: 0 });
     const overview = await readUpkeepOverview(database, baobab, "cleaning", today);
     assert.deepEqual(
       overview.inUse.map((upkeep) => [upkeep.name, upkeep.toReview, upkeep.removed]),
@@ -684,7 +922,7 @@ describe("what the server refused", () => {
     assert.equal((await readUpkeepRecord(database, baobab, record)).item.name, "Coop");
     await undoUpkeepRecordChange(database, record);
     assert.deepEqual(await listed(database, "cleaning"), { inUse: [], stopped: [] });
-    assert.deepEqual(await countRefusedUpkeep(database, baobab), { equipment: 0, cleaning: 0 });
+    assert.deepEqual(await countRefusedUpkeep(database, baobab), { equipment: 0, cleaning: 0, supply: 0 });
   });
 
   test("a record is given up in the same way", async () => {
@@ -840,6 +1078,73 @@ describe("with the server", () => {
     });
   }
 
+  const addDiesel = async ({ server, farmId, owner, worker }) => {
+    const diesel = await addUpkeep(server, userA, farmId, { kind: "supply", name: "Diesel", every_days: null, unit: "L", low_stock: 5 });
+    const bought = await addUpkeepRecord(server, userA, farmId, diesel, { kind: "purchase", quantity: 20, done_on: "2026-12-10" });
+    await sync(owner);
+    await sync(worker);
+    return { diesel, bought };
+  };
+  const stockOn = async (phone, farmId) =>
+    (await readUpkeepOverview(phone.database, farmId, "supply", today)).inUse.map(
+      (upkeep) => `${upkeep.name}: ${upkeep.stock} ${upkeep.unit}, ${supplyStateOf(upkeep)}`,
+    );
+
+  for (const ownerFirst of [true, false]) {
+    test(`fuel used and bought on both phones without a connection (${ownerFirst ? "owner" : "worker"} first): both agree on what is left`, async () => {
+      const both = await twoPhones();
+      const { server, farmId, owner, worker } = both;
+      const { diesel } = await addDiesel(both);
+      const note = (phone, act, quantity) =>
+        recordUpkeep(phone.database, { id: nextId(), farmId, itemId: diesel, userId: phone.id, act, day: today, quantity, notes: null });
+      await note(owner, "usage", 9.5);
+      // The same quantity of the same day, by someone else: it was used twice.
+      await note(worker, "usage", 9.5);
+      await note(worker, "purchase", 3.25);
+      // A new supply with what there is of it: the entry goes before its first purchase.
+      const oil = { id: nextId(), farmId, userId: userB, kind: "supply", name: "Engine oil", species: null, everyDays: null, firstDueOn: today, unit: "cans" };
+      await createUpkeepItem(worker.database, { ...oil, notes: null, openingStock: { recordId: nextId(), quantity: 2, day: today } });
+
+      const [first, last] = ownerFirst ? [owner, worker] : [worker, owner];
+      for (const phone of [first, last, first]) {
+        await sync(phone);
+      }
+      for (const phone of [owner, worker]) {
+        assert.deepEqual(await stockOn(phone, farmId), ["Diesel: 4.25 L, low", "Engine oil: 2 cans, ok"]);
+      }
+      assert.equal((await serverRows(server, "upkeep_records")).length, 5);
+      await settled(owner, worker);
+      await server.close();
+    });
+  }
+
+  test("a purchase corrected to two quantities: the second person is told, and can take the farm's or keep their own", async () => {
+    const both = await twoPhones();
+    const { server, farmId, owner, worker } = both;
+    const { bought } = await addDiesel(both);
+    const correct = async (phone, quantity) => {
+      const opened = await readUpkeepRecord(phone.database, farmId, bought);
+      return correctUpkeepRecord(phone.database, farmId, bought, { day: opened.day, notes: opened.notes, quantity, opened });
+    };
+    await correct(owner, 25);
+    await correct(worker, 30);
+    await sync(owner);
+    await sync(worker);
+    assert.deepEqual(await countRefusedUpkeep(worker.database, farmId), { equipment: 0, cleaning: 0, supply: 1 });
+    assert.deepEqual([await stockOn(owner, farmId), await stockOn(worker, farmId)], [["Diesel: 25 L, ok"], ["Diesel: 30 L, ok"]]);
+    // Both quantities are there to compare.
+    const { quantity, refused, accepted } = await readUpkeepRecord(worker.database, farmId, bought);
+    assert.deepEqual([quantity, refused, accepted], [30, { isNew: false, removal: false }, { day: "2026-12-10", quantity: 25, notes: null }]);
+
+    // Saved again as it is, the person has decided: theirs goes.
+    assert.deepEqual(await correct(worker, 30), { ok: true });
+    await sync(worker);
+    await sync(owner);
+    assert.deepEqual([await stockOn(owner, farmId), await stockOn(worker, farmId)], [["Diesel: 30 L, ok"], ["Diesel: 30 L, ok"]]);
+    await settled(owner, worker);
+    await server.close();
+  });
+
   test("the same record corrected to two days: the second person is told, and can take the farm's day", async () => {
     const { server, farmId, owner, worker, shelter } = await twoPhones();
     const cleaned = await addUpkeepRecord(server, userA, farmId, shelter, { done_on: "2026-12-10" });
@@ -852,9 +1157,11 @@ describe("with the server", () => {
 
     assert.equal((await serverRows(server, "upkeep_records"))[0].done_on, "2026-12-11");
     assert.deepEqual(await countWaiting(worker.database, userB), { waiting: 0, refused: 1 });
-    assert.deepEqual(await countRefusedUpkeep(worker.database, farmId), { equipment: 0, cleaning: 1 });
+    assert.deepEqual(await countRefusedUpkeep(worker.database, farmId), { equipment: 0, cleaning: 1, supply: 0 });
     const [upkeep] = (await readUpkeepOverview(worker.database, farmId, "cleaning", today)).inUse;
     assert.equal(upkeep.toReview, 1);
+    const { day, accepted } = await readUpkeepRecord(worker.database, farmId, cleaned);
+    assert.deepEqual([day, accepted], ["2026-12-13", { day: "2026-12-11", quantity: null, notes: null }]);
 
     await undoUpkeepRecordChange(worker.database, cleaned);
     assert.deepEqual(await seenOn(worker, farmId, "cleaning"), ["Shelter A: due 2026-12-25, in 10 days, last 2026-12-11"]);
@@ -916,6 +1223,13 @@ describe("with the server", () => {
     await add({ kind: "equipment", every_days: null }, ["problem", -2]);
     await add({ kind: "equipment", every_days: null }, ["problem", -2], ["repair", -1]);
     await add({ kind: "equipment", every_days: 90 }, ["problem", -2], ["done", 0]);
+    // Supplies: nothing bought, used up, at the warning, over it, and one without a warning.
+    for (const [low_stock, ...quantities] of [[5], [null, 20, -20], [5, 20, -15], [5, 20, -14.99], [null, 20, -19.99]]) {
+      const id = await addUpkeep(server, userA, farmId, { kind: "supply", every_days: null, unit: "L", low_stock });
+      for (const quantity of quantities) {
+        await addUpkeepRecord(server, userA, farmId, id, { kind: quantity > 0 ? "purchase" : "usage", quantity: Math.abs(quantity), done_on: day });
+      }
+    }
     await server.query(
       "insert into public.push_tokens (user_id, farm_id, device_id, token, platform) values ($1, $2, 'phone', 'ExponentPushToken[test]', 'android')",
       [userA, farmId],
@@ -927,10 +1241,11 @@ describe("with the server", () => {
     const counted = {
       cleaning: due.filter((one) => one.kind === "cleaning" && one.day <= day).length,
       equipment: new Set(due.filter((one) => one.kind === "equipment" && one.day <= soon).map((one) => one.itemId)).size,
+      feed: due.filter((one) => one.need === "buy").length,
     };
-    const summary = (await server.query("select cleaning, equipment from public.daily_reminders()")).rows[0];
-    assert.deepEqual({ cleaning: Number(summary.cleaning), equipment: Number(summary.equipment) }, counted);
-    assert.deepEqual(counted, { cleaning: 3, equipment: 3 });
+    const summary = (await server.query("select cleaning, equipment, feed from public.daily_reminders()")).rows[0];
+    assert.deepEqual({ cleaning: Number(summary.cleaning), equipment: Number(summary.equipment), feed: Number(summary.feed) }, counted);
+    assert.deepEqual(counted, { cleaning: 3, equipment: 3, feed: 3 });
     await server.close();
   });
 });

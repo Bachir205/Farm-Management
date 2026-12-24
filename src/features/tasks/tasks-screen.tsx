@@ -12,7 +12,7 @@ import { useCareWords } from "@/features/sheep/sheep-health";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
 import { dayOf } from "@/lib/calendar-date";
-import { formatCalendarDay, formatNearDay } from "@/lib/i18n/format";
+import { formatCalendarDay, formatNearDay, formatNumber } from "@/lib/i18n/format";
 import { useOnScreenFocus, useCloseAboveWhenChanged } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { AppText, Badge, Button, Card, Chip, EmptyState, Icon, IconButton, Row, Screen, ScreenHeader, Tabs, type ChipProps, type IconName } from "@/lib/ui";
@@ -294,11 +294,12 @@ export function TaskRow({ item, task, today, onOpen, onDone }: { item: BoardItem
 }
 
 // What the app reminds of: a vaccine or a product due, a lambing expected,
-// a feed that runs out, a cleaning, a service or a repair. A press leads to
-// what it is about.
+// a feed or a supply that runs out, a cleaning, a service or a repair. A press
+// leads to what it is about.
 export function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation("tasks");
   const { t: tSheep } = useTranslation("sheep");
+  const { t: tUpkeep } = useTranslation("upkeep");
   const dayChip = useDayChip();
   const chip = dayChip(item, today);
   const badgeTone = chip.tone === "danger" || chip.tone === "warn" ? chip.tone : "neutral";
@@ -361,16 +362,34 @@ export function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: s
       </View>
     );
   }
+  if (item.source === "upkeep" && item.need === "buy") {
+    // It is bought with its quantity, on its own page: not in one press from here.
+    const out = item.left.quantity <= 0;
+    const quantity = tUpkeep("quantity", { quantity: formatNumber(item.left.quantity, i18n.language, 2), unit: item.left.unit });
+    return (
+      <View testID="reminder-row">
+        <Row
+          leading={<Badge tone={out ? "danger" : "warn"} icon={upkeepIcons.supply} />}
+          title={t(out ? "reminders.feedOut" : "reminders.buy", { name: item.name })}
+          description={out ? t("reminders.noStock") : tUpkeep("left", { quantity })}
+          trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+          onPress={onOpen}
+        />
+      </View>
+    );
+  }
   return item.source === "upkeep" ? <UpkeepReminderRow item={item} today={today} onOpen={onOpen} /> : null;
 }
 
 // What a cleaning, a service or a repair is called among the tasks: "Clean: Shelter A".
-const upkeepTitle = ({ kind, need }: { kind: UpkeepDue["kind"]; need: UpkeepDue["need"] }) =>
+const upkeepTitle = ({ kind, need }: { kind: UpkeepDue["kind"]; need: UpkeepDone["act"] }) =>
   need === "repair" ? "reminders.repair" : kind === "cleaning" ? "reminders.clean" : "reminders.service";
+
+type UpkeepToDo = Extract<BoardItem, { source: "upkeep"; need: "done" | "repair" }>;
 
 // A cleaning or a service due, or a tool to repair: one thing to do, done in
 // one press like a task that was entered. The next one is counted from then.
-function UpkeepReminderRow({ item, today, onOpen }: { item: Extract<BoardItem, { source: "upkeep" }>; today: string; onOpen: () => void }) {
+function UpkeepReminderRow({ item, today, onOpen }: { item: UpkeepToDo; today: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation("tasks");
   const dayChip = useDayChip();
   const { markDone } = useUpkeepWriter();

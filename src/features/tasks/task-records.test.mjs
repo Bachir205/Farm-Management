@@ -376,6 +376,33 @@ describe("the board of the farm", () => {
     assert.deepEqual([said(tomorrow.today), said(tomorrow.week)], [["upkeep done Coop"], ["upkeep done Troughs"]]);
   });
 
+  test("asks today for a supply that is used up, and in the week for one that runs low", async () => {
+    const database = await phoneWithFarm();
+    const supply = async (name, values, ...quantities) => {
+      const id = await upkeepItem(database, { kind: "supply", name, every_days: null, unit: "L", ...values });
+      for (const quantity of quantities) {
+        await upkeepRecord(database, id, { kind: quantity > 0 ? "purchase" : "usage", quantity: Math.abs(quantity) });
+      }
+    };
+    await supply("Diesel", { low_stock: 5 }, 20, -16);
+    await supply("Engine oil", {}, 1, -1);
+    await supply("Petrol", { low_stock: 5 }, 20);
+    await taskFromServer(database, { title: "Pay the vet", kind: "general", due_on: "2026-12-12" });
+
+    const board = await readBoard(database, baobab, today);
+    assert.deepEqual([said(board.late), said(board.today), said(board.upcoming)], [[], ["upkeep buy Engine oil"], []]);
+    assert.deepEqual(said(board.week), ["task Pay the vet", "upkeep buy Diesel"], "after what has a day of its own");
+    assert.deepEqual(
+      [board.today[0].left, board.week[1].left],
+      [
+        { quantity: 0, unit: "L" },
+        { quantity: 4, unit: "L" },
+      ],
+    );
+    assert.equal(countToDo(board), 1, "the badge counts the one that is used up");
+    assert.deepEqual(said(boardFor(board, "poultry").today), ["upkeep buy Engine oil"], "for the whole farm");
+  });
+
   test("says what the board depends on", () => {
     assert.ok(taskTables.includes("farm_tasks") && taskTables.includes("sheep_health_records") && taskTables.includes("feed_movements"));
     assert.ok(taskTables.includes("upkeep_items") && taskTables.includes("upkeep_records"));
