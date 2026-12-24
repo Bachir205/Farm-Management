@@ -37,3 +37,7 @@ GoogleService-Info.plist
 /skills-lock.json
 /docs/
 /supabase/
+
+# Presentation files kept beside the project
+/Farm-Management-*.pdf
+/Farm-Management-*.pptx
