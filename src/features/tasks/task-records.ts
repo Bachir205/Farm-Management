@@ -23,6 +23,8 @@ import {
   healthColumnsOf,
   latestOfEachCare,
   recordOf,
+  standingCare,
+  withdrawalOf,
   type HealthKind,
   type HealthRecord,
   type HealthRow,
@@ -173,7 +175,15 @@ export type TaskAnimal = {
   doneAt: string | null;
   healthRecordId: string | null;
   reviewDates?: boolean;
+  // What its card has from this task, to set beside what the task says by now
+  // (see otherWithdrawalOf). Null when the tick wrote nothing there and
+  // nothing else holds the animal back as long as the task says. Not there for
+  // an animal still to do, one that has left the flock, and an event that has
+  // a question of its own or has not reached this phone.
+  onCard?: CardCare | null;
 };
+
+type CardCare = Pick<HealthRecord, "kind" | "title" | "day"> & { until: string | null };
 
 export type TaskEntry = Task & { list: TaskAnimal[] };
 
@@ -186,7 +196,7 @@ type TaskAnimalRow = {
   birth_date: string | null;
   done_at: string | null;
   health_record_id: string | null;
-  needs_review: number;
+  in_flock: number;
 };
 
 export async function readTaskEntry(database: LocalDatabase, farmId: string, taskId: string): Promise<TaskEntry | null> {
@@ -196,28 +206,97 @@ export async function readTaskEntry(database: LocalDatabase, farmId: string, tas
   }
   const animals = await database.all<TaskAnimalRow>(
     `select a.id, a.sheep_id, s.tag_number, s.name, s.sex, s.birth_date, a.done_at, a.health_record_id,
-       (h.plan_review is not null and json_extract(h.plan_review,'$.answer') is null) as needs_review
+       (s.status = 'alive' and s.deleted_at is null) as in_flock
      from farm_task_animals a join sheep s on s.id = a.sheep_id
-       left join sheep_health_records h on h.id=a.health_record_id and h.sheep_id=s.id and h.farm_id=a.farm_id and h.deleted_at is null
      where a.task_id = ? and a.deleted_at is null and s.farm_id=a.farm_id and ${eligible}`,
     [taskId],
   );
+  // The cards of the animals that were ticked.
+  const events = await database.all<HealthRow>(
+    `select ${healthColumnsOf("h")} from sheep_health_records h
+     where h.farm_id = ? and ${countingRows("h")}
+       and h.sheep_id in (select sheep_id from farm_task_animals where task_id = ? and deleted_at is null and done_at is not null)`,
+    [farmId, taskId],
+  );
+  const cards = new Map<string, HealthRecord[]>();
+  for (const event of events) {
+    cards.set(event.sheep_id, [...(cards.get(event.sheep_id) ?? []), recordOf(event)]);
+  }
+  const task = taskOf(row);
   return {
-    ...taskOf(row),
+    ...task,
     list: animals
-      .map((animal): TaskAnimal => ({
-        id: animal.id,
-        sheepId: animal.sheep_id,
-        tag: animal.tag_number,
-        name: animal.name,
-        sex: animal.sex === "male" ? "male" : "female",
-        birthDay: animal.birth_date,
-        doneAt: animal.done_at,
-        healthRecordId: animal.health_record_id,
-        ...(animal.needs_review ? { reviewDates: true } : {}),
-      }))
+      .map((animal): TaskAnimal => {
+        const card = cards.get(animal.sheep_id) ?? [];
+        const event = card.find((record) => record.id === animal.health_record_id && !record.refused?.removal);
+        const onCard = animal.done_at !== null && animal.in_flock ? cardCareOf(task, animal.health_record_id, event, card) : undefined;
+        return {
+          id: animal.id,
+          sheepId: animal.sheep_id,
+          tag: animal.tag_number,
+          name: animal.name,
+          sex: animal.sex === "male" ? "male" : "female",
+          birthDay: animal.birth_date,
+          doneAt: animal.done_at,
+          healthRecordId: animal.health_record_id,
+          ...(event?.review ? { reviewDates: true } : {}),
+          ...(onCard !== undefined ? { onCard } : {}),
+        };
+      })
       .sort((first, second) => compareTags(first.tag, second.tag)),
   };
+}
+
+// What the card of a ticked animal has from its task: the event of the tick as
+// it counts for the animal, or null for a tick that wrote nothing there.
+function cardCareOf(task: Task, eventId: string | null, event: HealthRecord | undefined, card: readonly HealthRecord[]): CardCare | null | undefined {
+  if (eventId === null) {
+    // Noted by hand since, the care may hold the animal back as long as the task says.
+    const planned = task.health?.withdrawalUntil ?? null;
+    return planned !== null && withdrawalOf(card, planned) ? undefined : null;
+  }
+  const [care] = event ? standingCare([event]) : [];
+  return care && !care.review ? { kind: care.kind, title: care.title, day: care.day, until: care.withdrawalUntil } : undefined;
+}
+
+// The day until which an animal must not be sold, as its card or its task says
+// it: null for none. What was given is named where the two do not agree on it.
+export type SaleDay = { until: string | null; kind?: HealthKind; title?: string };
+
+export type OtherWithdrawal = {
+  // Null when the tick wrote nothing on the card.
+  card: SaleDay | null;
+  task: SaleDay;
+  // The card lets the animal go before the task does.
+  early: boolean;
+};
+
+// An animal that is ticked keeps what its card got then: a task changed after
+// that speaks for the animals still to do. Nobody would be told that a ticked
+// one may be sold sooner than the task now says, or is held back longer. Both
+// days are given here for the checklist, as long as one of them still holds
+// the animal. Nothing is changed by itself: a person decides on the card.
+export function otherWithdrawalOf({ health }: Pick<Task, "health">, { onCard }: Pick<TaskAnimal, "onCard">, today: string): OtherWithdrawal | null {
+  if (health === null || onCard === undefined) {
+    return null;
+  }
+  // As at the tick, a day of the task before the day of the care is none.
+  const planned = health.withdrawalUntil !== null && health.withdrawalUntil >= (onCard?.day ?? today) ? health.withdrawalUntil : null;
+  const given = onCard?.until ?? null;
+  const early = planned !== null && (given === null || given < planned);
+  const last = early ? planned : given;
+  if (given === planned || last === null || last < today) {
+    return null;
+  }
+  const sameCare = onCard === null || careKey(onCard) === careKey(health);
+  // The card has the day of what the animal was given. Another product on the
+  // task only matters when it would hold the animal longer: its name may be
+  // all that was corrected.
+  if (!sameCare && !early) {
+    return null;
+  }
+  const named = ({ kind, title }: Pick<TaskHealth, "kind" | "title">) => (sameCare ? {} : { kind, title });
+  return { card: onCard === null ? null : { until: given, ...named(onCard) }, task: { until: planned, ...named(health) }, early };
 }
 
 // --- What the app reminds of by itself ---------------------------------------------------------

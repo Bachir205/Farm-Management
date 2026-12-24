@@ -38,6 +38,7 @@ import {
   readBoard,
   countToDo,
   correctTask,
+  otherWithdrawalOf,
   removeTask,
 } from "../../features/tasks/task-records.ts";
 import { saveSheepPhotoLocally, uploadWaitingPhotos } from "../../features/sheep/sheep-photos.ts";
@@ -2910,6 +2911,80 @@ test("a task removed after its care was ticked leaves the care on the animal", a
   const [event] = await rows("sheep_health_records");
   assert.deepEqual([event.withdrawal_until, event.deleted_at, event.plan_review], [long, null, null]);
   for (const phone of [a, b]) assert.equal(withdrawalOf(await readHealth(phone.db, farm, ewe), dec24)?.until, long);
+});
+
+// What the checklist of a phone says under each animal, on December 24, where
+// the card and the task do not give the same "Do not sell until" day.
+const noticed = async (phone) => {
+  const entry = await phone.entry();
+  return entry.list.map((animal) => otherWithdrawalOf(entry, animal, dec24));
+};
+
+// A changed plan is for the animals still to do. Nobody is asked about one that
+// was ticked before: its card keeps what it was given, and the checklist of
+// every phone has both days until a person decides on the card.
+async function changedAfterTick(given, planned) {
+  const kit = await fixture({ checklist: true });
+  const { a, b, farm, task, items, rows, converge } = kit;
+  assert.ok((await correctTask(a.db, farm, task, treatment(given, null))).ok);
+  await converge("farm_tasks");
+  assert.ok((await b.tick([items[0]])).ok);
+  await converge(...care);
+  for (const phone of [a, b]) assert.deepEqual(await noticed(phone), [null, null]);
+
+  assert.ok((await correctTask(a.db, farm, task, treatment(planned, null))).ok);
+  await converge(...care);
+  const [event, ...others] = await rows("sheep_health_records");
+  assert.deepEqual(others, []);
+  assert.deepEqual([event.withdrawal_until, event.plan_review], [given, null], "the card keeps what the animal was given");
+  const both = { card: { until: given }, task: { until: planned }, early: planned > given };
+  for (const phone of [a, b]) assert.deepEqual(await noticed(phone), [both, null]);
+  const correct = async (phone, withdrawalUntil) => {
+    const opened = await readHealthEntry(phone.db, farm, event.id);
+    assert.ok((await correctHealth(phone.db, farm, event.id, { ...opened, withdrawalUntil, opened })).ok);
+  };
+  return { ...kit, correct };
+}
+
+for (const [given, planned] of [
+  [short, long],
+  [long, short],
+]) {
+  test(`a task moved from ${given} to ${planned} after a tick has both days on both phones, until the card follows`, async () => {
+    const { a, b, rows, converge, correct } = await changedAfterTick(given, planned);
+    await correct(b, planned);
+    assert.deepEqual(await noticed(b), [null, null]);
+    await converge(...care);
+    assert.equal((await rows("sheep_health_records"))[0].withdrawal_until, planned);
+    for (const phone of [a, b]) assert.deepEqual(await noticed(phone), [null, null]);
+  });
+
+  test(`a tick the farm hears of after the task moved from ${given} to ${planned} is a question, which takes the place of the notice`, async () => {
+    const { a, b, farm, task, items, rows, converge } = await fixture({ checklist: true });
+    assert.ok((await correctTask(a.db, farm, task, treatment(given, null))).ok);
+    await converge("farm_tasks");
+    // One person ticks and then changes the task, with nothing sent in between.
+    assert.ok((await b.tick([items[0]])).ok);
+    assert.ok((await correctTask(b.db, farm, task, treatment(planned, null))).ok);
+    assert.deepEqual(await noticed(b), [{ card: { until: given }, task: { until: planned }, early: planned > given }, null]);
+    await converge(...care);
+    const [event] = await rows("sheep_health_records");
+    assert.equal(event.withdrawal_until, long, "held until the later day while nobody has decided");
+    for (const phone of [a, b]) {
+      assert.equal((await phone.entry()).list[0].reviewDates, true);
+      assert.deepEqual(await noticed(phone), [null, null]);
+    }
+  });
+}
+
+test("a card that two people corrected differently is set beside the task by the day that holds the animal longer", async () => {
+  const { a, b, correct } = await changedAfterTick(short, long);
+  await correct(a, "2026-12-30");
+  await correct(b, "2026-12-26");
+  await a.connect();
+  await b.connect();
+  assert.deepEqual(await b.waiting(), { waiting: 0, refused: 1 });
+  for (const phone of [a, b]) assert.deepEqual((await noticed(phone))[0], { card: { until: "2026-12-30" }, task: { until: long }, early: true });
 });
 
 for (const removedEvent of [false, true]) {

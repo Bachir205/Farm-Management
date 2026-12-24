@@ -1209,6 +1209,18 @@ export const en = {
       markOthers_other: "Mark the {{count}} others done",
       allDone: "Everything is done",
       noAnimals: { title: "No animal on this task", text: "The animals it was for are no longer in the flock." },
+      // Under an animal that was ticked, when its health card and the task do not give the same "Do not sell until" day by now.
+      otherDay: {
+        title: "Do not sell: dates differ",
+        card: "Health card: {{says}}",
+        task: "Task now: {{says}}",
+        noDay: "no date",
+        // The task wrote nothing on the cards yet when the animal was ticked.
+        unwritten: "nothing from this task",
+        // At the top of the list: for how many animals.
+        count_one: "{{count}} date differs",
+        count_other: "{{count}} dates differ",
+      },
       edit: "Edit task",
       untick: "Undo for #{{tag}}",
       tick: "Done for #{{tag}}",

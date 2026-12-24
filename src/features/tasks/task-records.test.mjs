@@ -23,7 +23,8 @@ import {
   pagesFor,
   serverRows,
 } from "../../lib/sync/testing/phone-and-server.mjs";
-import { readHealth } from "../sheep/health-records.ts";
+import { correctHealth, readHealth, readHealthEntry, recordHealth } from "../sheep/health-records.ts";
+import { recordLeaving } from "../sheep/sheep-records.ts";
 import {
   boardFor,
   bucketOf,
@@ -31,6 +32,7 @@ import {
   correctTask,
   countToDo,
   createTask,
+  otherWithdrawalOf,
   readBoard,
   readTaskEntry,
   readTasks,
@@ -553,5 +555,172 @@ describe("a task entered on this phone", () => {
     assert.deepEqual(await syncAccount(database, calls, userB), { ok: true });
     assert.equal((await readTaskEntry(database, farmId, hay)).animals.total, 1);
     await server.close();
+  });
+});
+
+// An animal that is ticked keeps what its card got then. A task changed after
+// that speaks for the animals still to do, and the checklist says where the
+// two "Do not sell until" days are not the same.
+describe("a task whose withdrawal day is changed after an animal was ticked", () => {
+  const short = "2026-12-22";
+  const long = "2027-01-05";
+  const treatment = (withdrawalUntil, title = "Oxytetracycline") => ({ kind: "treatment", title, nextDueOn: null, withdrawalUntil });
+
+  // A checklist for two ewes, #0231 ticked on `day` and #0187 still to do.
+  async function halfDone(health, { day = today } = {}) {
+    const database = await phoneWithFarm();
+    const ewe = await fromServer(database, {});
+    const fatou = await fromServer(database, { tag_number: "0187", name: "Fatou" });
+    const rows = [
+      { id: nextId(), sheepId: ewe },
+      { id: nextId(), sheepId: fatou },
+    ];
+    const task = newTask({ title: "Treat the ewes", health, animals: rows });
+    await createTask(database, task);
+    const tick = async (row, on = day) =>
+      assert.deepEqual(await tickAnimals(database, { farmId: baobab, taskId: task.id, rowIds: [row.id], userId: awa, today: on, newId: nextId }), { ok: true });
+    await tick(rows[0]);
+    const entry = () => readTaskEntry(database, baobab, task.id);
+    const plan = async (planned) => {
+      const { title, kind, species, dueOn, notes } = await entry();
+      assert.deepEqual(await correctTask(database, baobab, task.id, { title, kind, species, dueOn, notes, health: planned }), { ok: true });
+    };
+    // What the checklist says on a day: under #0231, then under #0187.
+    const said = async (on = today) => {
+      const read = await entry();
+      return ["0231", "0187"].map((tag) =>
+        otherWithdrawalOf(
+          read,
+          read.list.find((animal) => animal.tag === tag),
+          on,
+        ),
+      );
+    };
+    const onCard = async () => readHealthEntry(database, baobab, (await entry()).list.find((animal) => animal.tag === "0231").healthRecordId);
+    const correct = async (values) => {
+      const { id, kind, title, day: given, nextDueOn, withdrawalUntil, notes } = await onCard();
+      const care = { kind, title, day: given, nextDueOn, withdrawalUntil, notes, ...values };
+      assert.deepEqual(await correctHealth(database, baobab, id, care), { ok: true });
+    };
+    return { database, ewe, fatou, rows, task, tick, entry, plan, said, onCard, correct };
+  }
+
+  test("has both days under that animal alone, until its card follows", async () => {
+    const { rows, tick, plan, said, onCard, correct } = await halfDone(treatment(short));
+    assert.deepEqual(await said(), [null, null], "the card has what the task says");
+
+    await plan(treatment(long));
+
+    assert.deepEqual(await said(), [{ card: { until: short }, task: { until: long }, early: true }, null]);
+    assert.equal((await onCard()).withdrawalUntil, short, "nothing is changed on the card by itself");
+    await tick(rows[1]);
+    assert.deepEqual((await said())[1], null, "an animal ticked from here on gets the day of the task");
+
+    await correct({ withdrawalUntil: long });
+    assert.deepEqual(await said(), [null, null]);
+  });
+
+  for (const [label, given, now, expected] of [
+    ["a shorter day", long, short, { card: { until: long }, task: { until: short }, early: false }],
+    ["no day any more", long, null, { card: { until: long }, task: { until: null }, early: false }],
+    ["a day where it had none", null, long, { card: { until: null }, task: { until: long }, early: true }],
+    ["the same day", long, long, null],
+    ["no day, as before", null, null, null],
+  ]) {
+    test(`is compared with the card when it gets ${label}`, async () => {
+      const { plan, said } = await halfDone(treatment(given));
+      await plan(treatment(now));
+      assert.deepEqual(await said(), [expected, null]);
+    });
+  }
+
+  test("is compared as well when it is the card that was changed", async () => {
+    const { said, correct } = await halfDone(treatment(short));
+    await correct({ withdrawalUntil: "2026-12-15" });
+    assert.deepEqual((await said())[0], { card: { until: "2026-12-15" }, task: { until: short }, early: true });
+    await correct({ withdrawalUntil: long });
+    assert.deepEqual((await said())[0], { card: { until: long }, task: { until: short }, early: false });
+  });
+
+  for (const [given, now] of [
+    [short, long],
+    [long, short],
+    [null, long],
+    [long, null],
+  ]) {
+    test(`is compared as long as one of the two days holds the animal: ${given} on the card, ${now} on the task`, async () => {
+      const { plan, said } = await halfDone(treatment(given));
+      await plan(treatment(now));
+      assert.notEqual((await said(long))[0], null, "the last day");
+      assert.equal((await said("2027-01-06"))[0], null, "both have passed");
+    });
+  }
+
+  test("counts as having none when its day is before the day of the care, as at the tick", async () => {
+    const { plan, said, onCard } = await halfDone(treatment(short), { day: "2026-12-23" });
+    assert.equal((await onCard()).withdrawalUntil, null);
+    assert.deepEqual((await said())[0], null);
+    await plan(treatment("2026-12-20"));
+    assert.deepEqual((await said())[0], null);
+    await plan(treatment("2026-12-23"));
+    assert.deepEqual((await said("2026-12-23"))[0], { card: { until: null }, task: { until: "2026-12-23" }, early: true });
+  });
+
+  test("names both products when it plans another one that holds longer, and says nothing of one that does not", async () => {
+    const { plan, said } = await halfDone(treatment(short));
+    await plan(treatment(long, "Ivermectin"));
+    assert.deepEqual((await said())[0], {
+      card: { until: short, kind: "treatment", title: "Oxytetracycline" },
+      task: { until: long, kind: "treatment", title: "Ivermectin" },
+      early: true,
+    });
+    await plan(treatment("2026-12-15", "Ivermectin"));
+    assert.equal((await said())[0], null, "the day of the card is that of what the animal was given");
+    await plan(treatment(long, " oxytetracycline "));
+    assert.deepEqual((await said())[0], { card: { until: short }, task: { until: long }, early: true }, "the same product, written another way");
+    await plan(null);
+    assert.equal((await said())[0], null, "a task that writes nothing on the cards");
+  });
+
+  test("leaves an event that waits for a check to the notice it has", async () => {
+    const { database, entry, plan, said, onCard } = await halfDone(treatment(short));
+    const { id } = await onCard();
+    const question = { id: nextId(), wasDue: null, nowDue: null, wasUntil: short, nowUntil: "2026-12-28" };
+    await database.run("update sheep_health_records set plan_review = ? where id = ?", [JSON.stringify(question), id]);
+    await plan(treatment(long));
+    assert.equal((await entry()).list.find((animal) => animal.tag === "0231").reviewDates, true);
+    assert.equal((await said())[0], null);
+  });
+
+  test("says nothing of an animal that has left the flock", async () => {
+    const { database, ewe, plan, said } = await halfDone(treatment(short));
+    await plan(treatment(long));
+    assert.notEqual((await said())[0], null);
+    assert.ok((await recordLeaving(database, baobab, ewe, { kind: "sold", day: today })).ok);
+    assert.equal((await said())[0], null);
+  });
+
+  test("wrote nothing on the card of an animal that was ticked before it wrote on the cards", async () => {
+    const { database, ewe, plan, said } = await halfDone(null);
+    assert.deepEqual(await said(), [null, null]);
+    await plan(treatment(null));
+    assert.deepEqual(await said(), [null, null], "no day to hold the animal");
+    await plan(treatment(long));
+    const unwritten = { card: null, task: { until: long }, early: true };
+    assert.deepEqual(await said(), [unwritten, null]);
+    assert.equal((await said("2027-01-06"))[0], null);
+
+    const byHand = (withdrawalUntil) => ({ ...treatment(withdrawalUntil), id: nextId(), farmId: baobab, sheepId: ewe, userId: awa, day: today, notes: null });
+    assert.deepEqual(await recordHealth(database, byHand(short)), { ok: true });
+    assert.deepEqual((await said())[0], unwritten, "the card still lets the animal go before the task does");
+    assert.deepEqual(await recordHealth(database, byHand(long)), { ok: true });
+    assert.equal((await said())[0], null, "noted by hand, the animal is held as long as the task says");
+  });
+
+  test("does not take an event that has not reached this phone yet for one that is missing", async () => {
+    const { database, rows, plan, said } = await halfDone(treatment(short));
+    await plan(treatment(long));
+    await database.run("update farm_task_animals set health_record_id = ? where id = ?", [nextId(), rows[0].id]);
+    assert.equal((await said())[0], null);
   });
 });

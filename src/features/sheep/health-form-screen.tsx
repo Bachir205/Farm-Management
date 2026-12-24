@@ -54,9 +54,10 @@ type Problems = {
 // A health event of an animal: a new one, with the animal's id in the address,
 // or one that is corrected, with its own id beside it (`record`). What was
 // done, the vaccine or the product, the day, when the next is due, until when
-// the animal must not be sold, and notes. Opened from the profile, and from
-// the quick add sheet once the animal is picked.
-export function HealthFormScreen() {
+// the animal must not be sold, and notes. Opened from the profile, from the
+// quick add sheet once the animal is picked, and from the checklist that wrote
+// the event (`overChecklist`), which is then the screen under this one.
+export function HealthFormScreen({ overChecklist = false }: { overChecklist?: boolean }) {
   const { t } = useTranslation("sheep");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();
@@ -93,7 +94,14 @@ export function HealthFormScreen() {
         </EmptyState>
       ) : (
         // The form keeps what is typed: a new reading does not take its place.
-        <HealthForm key={recordId ?? "new"} profile={profile} editing={entry ?? undefined} onRemoving={setRemoving} onDone={goBack} />
+        <HealthForm
+          key={recordId ?? "new"}
+          profile={profile}
+          editing={entry ?? undefined}
+          overChecklist={overChecklist}
+          onRemoving={setRemoving}
+          onDone={goBack}
+        />
       )}
     </Screen>
   );
@@ -103,11 +111,12 @@ type HealthFormProps = {
   profile: SheepProfile;
   // The event that is corrected. Without one the form records a new event.
   editing?: HealthRecord;
+  overChecklist: boolean;
   onRemoving: (removing: boolean) => void;
   onDone: () => void;
 };
 
-function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
+function HealthForm({ profile, editing, overChecklist, onRemoving, onDone }: HealthFormProps) {
   const { t, i18n } = useTranslation("sheep");
   const router = useRouter();
   const checklistId = editing?.checklistId;
@@ -365,7 +374,7 @@ function HealthForm({ profile, editing, onRemoving, onDone }: HealthFormProps) {
               variant="soft"
               label={t("health.openChecklist")}
               disabled={saving !== null}
-              onPress={() => router.push({ pathname: "/tasks/batch", params: { id: checklistId } }, { withAnchor: true })}
+              onPress={() => (overChecklist ? onDone() : router.push({ pathname: "/tasks/batch", params: { id: checklistId } }, { withAnchor: true }))}
             />
           </View>
         ) : editing ? (
