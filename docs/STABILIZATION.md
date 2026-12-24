@@ -70,7 +70,7 @@ Of the 16 new application tests, 11 failed before their fix; the other five are 
 ### Limits
 
 - No physical phone was used, and nobody signed in to the hosted project: a sync of the new tables with a real account has not been seen there.
-- **The plan of the hosted project.** It is the Free plan of Supabase. A project with little use for a week is paused, and then answers no phone until its owner resumes it; the owner gets an email a week before. Supabase makes no backup of it either. The phones keep what is typed while the server is away.
+- **The plan of the hosted project.** It is the Free plan of Supabase. A project with little use for a week is paused, and then answers no phone until its owner resumes it; the owner gets an email a week before. Supabase makes no backup of it either. The phones keep what is typed while the server is away. The owner decided on 2026-12-24 to stay on this plan for now. A paused project is woken up in the Supabase dashboard with "Resume project", for up to a year, with all its data. A copy of the farm tables is made by hand on the owner's PC, at least before each change of the hosted project; the pictures are not in it.
 - The many phones share one clock and take no pictures. The database was ended by stopping its program, not by a power cut of the machine.
 
 ## Two people at the same moment, at `cda7eb8`
