@@ -792,6 +792,121 @@ export type Database = {
           },
         ]
       }
+      upkeep_items: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          every_days: number | null
+          farm_id: string
+          first_due_on: string
+          id: string
+          kind: string
+          low_stock: number | null
+          name: string
+          notes: string | null
+          species: string | null
+          stopped_on: string | null
+          unit: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          every_days?: number | null
+          farm_id: string
+          first_due_on?: string
+          id?: string
+          kind: string
+          low_stock?: number | null
+          name: string
+          notes?: string | null
+          species?: string | null
+          stopped_on?: string | null
+          unit?: string | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          every_days?: number | null
+          farm_id?: string
+          first_due_on?: string
+          id?: string
+          kind?: string
+          low_stock?: number | null
+          name?: string
+          notes?: string | null
+          species?: string | null
+          stopped_on?: string | null
+          unit?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "upkeep_items_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      upkeep_records: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          done_on: string
+          farm_id: string
+          id: string
+          item_id: string
+          kind: string
+          notes: string | null
+          quantity: number | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          done_on?: string
+          farm_id: string
+          id?: string
+          item_id: string
+          kind: string
+          notes?: string | null
+          quantity?: number | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          done_on?: string
+          farm_id?: string
+          id?: string
+          item_id?: string
+          kind?: string
+          notes?: string | null
+          quantity?: number | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "upkeep_records_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "upkeep_records_item_fkey"
+            columns: ["item_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "upkeep_items"
+            referencedColumns: ["id", "farm_id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -804,6 +919,8 @@ export type Database = {
         Returns: {
           births: number
           care: number
+          cleaning: number
+          equipment: number
           farm_name: string
           feed: number
           language: string
