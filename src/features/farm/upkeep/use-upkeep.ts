@@ -1,0 +1,141 @@
+import { useAuth } from "@/features/auth/auth-context";
+import { useFarm } from "@/features/farm/farm-context";
+import { useSync } from "@/features/sync/sync-context";
+import { dayOf } from "@/lib/calendar-date";
+import { useDatabase } from "@/lib/db/database-context";
+import { newId } from "@/lib/db/new-id";
+import { useLocalQuery } from "@/lib/db/use-local-query";
+
+import {
+  correctUpkeepItem,
+  correctUpkeepRecord,
+  countRefusedUpkeep,
+  createUpkeepItem,
+  markUpkeepDone,
+  readUpkeepEntry,
+  readUpkeepOverview,
+  readUpkeepRecord,
+  recordUpkeep,
+  removeUpkeepItem,
+  removeUpkeepRecord,
+  resumeUpkeepItem,
+  stopUpkeepItem,
+  undoUpkeepDone,
+  undoUpkeepItemChange,
+  undoUpkeepRecordChange,
+  upkeepTables,
+  type UpkeepAct,
+  type UpkeepDone,
+  type UpkeepDue,
+  type UpkeepKind,
+  type UpkeepRecordValues,
+  type UpkeepResult,
+  type UpkeepValues,
+} from "./upkeep-records";
+
+// The equipment or the cleaning of the current farm on that day (see
+// readUpkeepOverview), read from the phone's own database and kept up to date:
+// what is noted on this phone, or brought by the sync, counts at once.
+// Undefined for the moment the first reading takes.
+export function useUpkeepOverview(kind: UpkeepKind, today: string) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(
+    upkeepTables,
+    (local) => (farmId ? readUpkeepOverview(local, farmId, kind, today) : Promise.resolve(null)),
+    `${farmId ?? "no farm"} ${kind} ${today}`,
+  ).data;
+}
+
+// One entry with its log. Undefined for the moment the reading takes, null
+// when the farm has no such entry (any more).
+export function useUpkeepEntry(itemId: string | null, today: string) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(
+    upkeepTables,
+    (local) => (farmId && itemId ? readUpkeepEntry(local, farmId, itemId, today) : Promise.resolve(null)),
+    `${farmId ?? "no farm"} ${itemId ?? "no entry"} ${today}`,
+  ).data;
+}
+
+// One record, for the form that corrects it. The same undefined and null.
+export function useUpkeepRecordEntry(recordId: string | null) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(
+    upkeepTables,
+    (local) => (farmId && recordId ? readUpkeepRecord(local, farmId, recordId) : Promise.resolve(null)),
+    `${farmId ?? "no farm"} ${recordId ?? "no record"}`,
+  ).data;
+}
+
+const noneRefused: Record<UpkeepKind, number> = { equipment: 0, cleaning: 0 };
+
+// How many entries and records of the current farm the server refused and that wait for someone, on each of the two screens.
+export function useRefusedUpkeepCount(): Record<UpkeepKind, number> {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return (
+    useLocalQuery(upkeepTables, (local) => (farmId ? countRefusedUpkeep(local, farmId) : Promise.resolve(noneRefused)), farmId ?? "no farm").data ?? noneRefused
+  );
+}
+
+// What the screens write about the upkeep. All of it is written on this
+// phone, shows at once and is sent when there is a connection: nothing waits
+// for one.
+export function useUpkeepWriter() {
+  const database = useDatabase();
+  const { user } = useAuth();
+  const { farm } = useFarm();
+  const { syncAfterChange } = useSync();
+
+  const written = async (write: (farmId: string, userId: string) => Promise<UpkeepResult>): Promise<UpkeepResult> => {
+    if (!farm || !user) {
+      return { ok: false, error: "notHere" };
+    }
+    let result: UpkeepResult;
+    try {
+      result = await write(farm.id, user.id);
+    } catch {
+      // The phone could not write it.
+      return { ok: false, error: "notHere" };
+    }
+    if (result.ok) {
+      // On its way to the server, which nobody waits for.
+      void syncAfterChange();
+    }
+    return result;
+  };
+
+  return {
+    // Enters a tool, or something to clean, under an id made here that it keeps on the server.
+    createItem: (kind: UpkeepKind, values: UpkeepValues) =>
+      written((farmId, userId) => createUpkeepItem(database, { ...values, id: newId(), farmId, userId, kind })),
+    // Corrects an entry, or a record, from what the form was opened with.
+    correctItem: (itemId: string, values: UpkeepValues & { opened: UpkeepValues }) => written((farmId) => correctUpkeepItem(database, farmId, itemId, values)),
+    // The farm no longer uses it, from today on: its log stays. Or uses it again.
+    stopItem: (itemId: string) => written((farmId) => stopUpkeepItem(database, farmId, itemId, dayOf(new Date()))),
+    resumeItem: (itemId: string) => written((farmId) => resumeUpkeepItem(database, farmId, itemId)),
+    removeItem: (itemId: string) => written((farmId) => removeUpkeepItem(database, farmId, itemId)),
+    // Gives up what the server refused of an entry: a change is taken back, and an entry the server never had leaves the phone.
+    giveUpItem: (itemId: string) => undoUpkeepItemChange(database, itemId),
+    // Notes a service, a cleaning, a problem or a repair, under an id made here.
+    record: (itemId: string, act: UpkeepAct, values: UpkeepRecordValues) =>
+      written((farmId, userId) => recordUpkeep(database, { ...values, id: newId(), farmId, itemId, act, userId })),
+    // The same in one press, for today: done, or repaired.
+    markDone: ({ itemId, need }: Pick<UpkeepDue, "itemId" | "need">) =>
+      written((farmId, userId) => markUpkeepDone(database, { id: newId(), farmId, itemId, userId, need, day: dayOf(new Date()) })),
+    // Takes that back, from the list of what was done.
+    toDoAgain: ({ itemId, act, day }: Pick<UpkeepDone, "itemId" | "act" | "day">) =>
+      written((farmId) => undoUpkeepDone(database, { farmId, itemId, act, day })),
+    correctRecord: (recordId: string, values: UpkeepRecordValues & { opened: UpkeepRecordValues }) =>
+      written((farmId) => correctUpkeepRecord(database, farmId, recordId, values)),
+    removeRecord: (recordId: string) => written((farmId) => removeUpkeepRecord(database, farmId, recordId)),
+    giveUpRecord: (recordId: string) => undoUpkeepRecordChange(database, recordId),
+  };
+}

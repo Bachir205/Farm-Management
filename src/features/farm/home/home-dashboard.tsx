@@ -12,6 +12,7 @@ import { formatNumber } from "@/lib/i18n/format";
 import { AppText, Button, EmptyState, StatCard } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
+import { upkeepPaths } from "../upkeep/upkeep-paths";
 
 // How many tasks and reminders Home shows before "See all" leads to the Tasks tab.
 const shownLimit = 5;
@@ -50,6 +51,8 @@ export function HomeDashboard({ today }: { today: string }) {
       openElsewhere({ pathname: "/animals/sheep/profile", params: { id: item.ewe.id, tab: "breeding" } });
     } else if (item.source === "feed") {
       openElsewhere("/farm/feed");
+    } else if (item.source === "upkeep") {
+      openElsewhere({ pathname: upkeepPaths[item.kind].item, params: { id: item.itemId } });
     }
   };
 

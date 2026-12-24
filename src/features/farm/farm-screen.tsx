@@ -4,7 +4,9 @@ import { useTranslation } from "react-i18next";
 import { ScrollView, View } from "react-native";
 
 import { SyncBanner } from "@/features/sync/sync-banner";
+import { weekDays } from "@/features/tasks/task-records";
 import { dayOf } from "@/lib/calendar-date";
+import { formatNearDay } from "@/lib/i18n/format";
 import { useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { Badge, Icon, Row, Screen, ScreenHeader, Tile, type IconName, type TileProps } from "@/lib/ui";
@@ -14,6 +16,9 @@ import { soonestOut, type FeedOverview } from "./feed/feed-records";
 import { useFeedOverview } from "./feed/use-feed";
 import { useMembers } from "./members/members-context";
 import { RefusedChanges } from "./refused-changes";
+import { upkeepPaths } from "./upkeep/upkeep-paths";
+import { countedUpkeep, serviceSoonDays, type UpkeepOverview } from "./upkeep/upkeep-records";
+import { useUpkeepOverview } from "./upkeep/use-upkeep";
 
 type ModuleKey = "feed" | "equipment" | "cleaning" | "finance" | "reports" | "members";
 
@@ -44,12 +49,16 @@ export function FarmScreen() {
   const { farm, farms } = useFarm();
   const { status, members, refresh } = useMembers();
   const openFarms = () => router.push("/farm/farms");
-  // The stock of feed is counted on the day the tab is looked at.
+  // The stock of feed, and what is due, are counted on the day the tab is looked at.
   const [today, setToday] = useState(() => dayOf(new Date()));
   const feed = useFeedOverview(today);
   const feedWords = useFeedTileWords();
+  const equipment = useUpkeepOverview("equipment", today);
+  const equipmentWords = useEquipmentTileWords();
+  const cleaning = useUpkeepOverview("cleaning", today);
+  const cleaningWords = useCleaningTileWords();
 
-  // The number of people, and the stock of feed, may have changed since this tab was last looked at.
+  // The number of people, the stock of feed and what is due may have changed since this tab was last looked at.
   useOnScreenFocus(() => {
     setToday(dayOf(new Date()));
     void refresh();
@@ -92,6 +101,24 @@ export function FarmScreen() {
                     {...(feed ? feedWords(feed) : {})}
                     onPress={() => router.push("/farm/feed")}
                   />
+                ) : module.key === "equipment" ? (
+                  <Tile
+                    key={module.key}
+                    className="flex-1"
+                    icon={module.icon}
+                    title={t("modules.equipment")}
+                    {...(equipment ? equipmentWords(equipment) : {})}
+                    onPress={() => router.push(upkeepPaths.equipment.list)}
+                  />
+                ) : module.key === "cleaning" ? (
+                  <Tile
+                    key={module.key}
+                    className="flex-1"
+                    icon={module.icon}
+                    title={t("modules.cleaning")}
+                    {...(cleaning ? cleaningWords(cleaning, today) : {})}
+                    onPress={() => router.push(upkeepPaths.cleaning.list)}
+                  />
                 ) : (
                   <Tile key={module.key} className="flex-1" icon={module.icon} title={t(`modules.${module.key}`)} status={tCommon("soon")} />
                 ),
@@ -130,7 +157,7 @@ export function FarmScreen() {
 function useFeedTileWords() {
   const { t } = useTranslation("feed");
 
-  return (feed: FeedOverview): Pick<TileProps, "status" | "statusTone" | "statusIcon"> => {
+  return (feed: FeedOverview): TileWords => {
     const stocks = feed.stocks.filter((stock) => stock.item.refused === null);
     if (stocks.length === 0) {
       return { status: t("tile.none") };
@@ -147,5 +174,55 @@ function useFeedTileWords() {
       statusTone: "warn",
       statusIcon: "clock",
     };
+  };
+}
+
+type TileWords = Pick<TileProps, "status" | "statusTone" | "statusIcon">;
+
+// What the Equipment tile says: what is to repair, else the services that are
+// near or late, else how much of it is in use.
+function useEquipmentTileWords() {
+  const { t } = useTranslation("upkeep");
+
+  return (overview: UpkeepOverview): TileWords => {
+    const inUse = countedUpkeep(overview);
+    const toRepair = inUse.filter((tool) => tool.problem !== null).length;
+    const due = inUse.filter((tool) => tool.daysLeft !== null && tool.daysLeft <= serviceSoonDays).length;
+    if (toRepair > 0) {
+      return { status: t("equipment.tile.toRepair", { count: toRepair }), statusTone: "danger", statusIcon: "alert" };
+    }
+    if (due > 0) {
+      return { status: t("equipment.tile.due", { count: due }), statusTone: "warn", statusIcon: "clock" };
+    }
+    return inUse.length === 0
+      ? { status: t("equipment.tile.none") }
+      : { status: t("equipment.tile.items", { count: inUse.length }), statusTone: "ok", statusIcon: "check-circle" };
+  };
+}
+
+// What the Cleaning tile says: the one that is due first, and when.
+function useCleaningTileWords() {
+  const { t, i18n } = useTranslation("upkeep");
+
+  return (overview: UpkeepOverview, today: string): TileWords => {
+    const [first] = countedUpkeep(overview).sort((one, other) => (one.daysLeft ?? 0) - (other.daysLeft ?? 0));
+    if (!first || first.dueOn === null || first.daysLeft === null) {
+      return { status: t("cleaning.tile.none") };
+    }
+    const { name, dueOn, daysLeft } = first;
+    const said = (state: string) => t("cleaning.tile.first", { name, state });
+    if (daysLeft < 0) {
+      return { status: said(t("cleaning.tile.late", { count: -daysLeft })), statusTone: "danger", statusIcon: "alert" };
+    }
+    if (daysLeft === 0) {
+      return { status: said(t("cleaning.tile.today")), statusTone: "warn", statusIcon: "clock" };
+    }
+    const state =
+      daysLeft === 1
+        ? t("cleaning.tile.tomorrow")
+        : daysLeft <= weekDays
+          ? t("cleaning.tile.inDays", { count: daysLeft })
+          : t("cleaning.tile.on", { date: formatNearDay(dueOn, i18n.language, today) });
+    return { status: said(state), statusIcon: "calendar" };
   };
 }

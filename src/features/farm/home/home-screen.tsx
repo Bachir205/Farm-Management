@@ -12,7 +12,7 @@ import { Button, Screen, ScreenHeader } from "@/lib/ui";
 
 import { useAuth } from "@/features/auth/auth-context";
 import { useLocalQuery } from "@/lib/db/use-local-query";
-import { dashboardReady } from "../farm-records";
+import { dashboardReady, dashboardTables } from "../farm-records";
 import { useFarm } from "../farm-context";
 import { RefusedChanges } from "../refused-changes";
 import { useSetupProgress } from "../setup-progress";
@@ -33,11 +33,7 @@ export function HomeScreen() {
   const preference = `farm.setup.${user?.id}.${farm?.id}`;
   const [preferenceChange, updatePreference] = useState<{ key: string; hidden: boolean }>();
   const hidden = preferenceChange?.key === preference ? preferenceChange.hidden : localStorage.getItem(preference) === "hidden";
-  const dashboard = useLocalQuery(
-    ["sheep", "feed_items", "farm_tasks"],
-    (db) => (farm ? dashboardReady(db, farm.id, false) : Promise.resolve(false)),
-    preference,
-  );
+  const dashboard = useLocalQuery(dashboardTables, (db) => (farm ? dashboardReady(db, farm.id, false) : Promise.resolve(false)), preference);
   const toggle = () => {
     if (hidden) localStorage.removeItem(preference);
     else localStorage.setItem(preference, "hidden");

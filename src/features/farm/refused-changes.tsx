@@ -15,6 +15,9 @@ import { AppText, Badge, Banner, Button, Card } from "@/lib/ui";
 
 import { useFarm } from "./farm-context";
 import { useMembers } from "./members/members-context";
+import { upkeepPaths } from "./upkeep/upkeep-paths";
+import type { UpkeepKind } from "./upkeep/upkeep-records";
+import { useRefusedUpkeepCount } from "./upkeep/use-upkeep";
 
 type RefusedChangesProps = {
   // The screen this banner is on already lists what was refused, in red: the
@@ -22,11 +25,12 @@ type RefusedChangesProps = {
   inMembers?: boolean;
   inAnimals?: boolean;
   inFeed?: boolean;
+  inUpkeep?: UpkeepKind;
 };
 
 // First in the scrolling content: the question that opens here must fit even
 // on small phones. A refusal is separate from any other changes being sent.
-export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = false }: RefusedChangesProps) {
+export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = false, inUpkeep }: RefusedChangesProps) {
   const { t } = useTranslation("sync");
   const router = useRouter();
   const { refused: count } = useSync();
@@ -34,6 +38,7 @@ export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = 
   const { members } = useMembers();
   const refusedSheep = useRefusedSheepCount();
   const refusedFeed = useRefusedFeedCount();
+  const refusedUpkeep = useRefusedUpkeepCount();
   const { data: conflict } = useLocalQuery(
     conflictTables,
     (db) => (farm && count ? reviewConflict(db, farm.id, farm.role === "owner") : Promise.resolve(null)),
@@ -91,13 +96,26 @@ export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = 
         tone="danger"
         icon="alert"
         title={title}
-        text={inFeed ? t("reviewFeedBelow") : t("reviewFeed")}
+        text={inFeed ? t("reviewEntriesBelow") : t("reviewFeed")}
         onPress={inFeed ? undefined : () => router.push("/farm/feed", { withAnchor: true })}
       />
     );
   }
+  // On one of the two screens, its own entries are spoken of first.
+  const upkeep = [inUpkeep, "equipment" as const, "cleaning" as const].find((kind) => kind && refusedUpkeep[kind] > 0);
+  if (upkeep) {
+    return (
+      <Banner
+        tone="danger"
+        icon="alert"
+        title={title}
+        text={t(upkeep === inUpkeep ? "reviewEntriesBelow" : upkeep === "equipment" ? "reviewEquipment" : "reviewCleaning")}
+        onPress={upkeep === inUpkeep ? undefined : () => router.push(upkeepPaths[upkeep].list, { withAnchor: true })}
+      />
+    );
+  }
   // The count is for the whole account. Do not direct someone to the people,
-  // the animals or the feed of this farm for a change that does not belong to them.
+  // the animals, the feed or the upkeep of this farm for a change that does not belong to them.
   return <Banner tone="danger" icon="alert" title={title} text={t("notAccepted")} />;
 }
 
