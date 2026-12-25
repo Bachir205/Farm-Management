@@ -1,6 +1,16 @@
 # Farm Management — offline data integrity review
 
-**Migrations 0012–0023 are on the hosted project, and version 0.2.0 of the app was sent out for the first phone on 2026-12-24. It has not been seen on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`; the first reading of a farm through `a19d6ad`; the room of words on a small phone in `628ccfb`. The app needs migrations 0012–0022 and SQLite v14. The hosted project has 0012–0021 since 2026-12-22, and 0022 and 0023 since 2026-12-24. There are no new packages or native modules.
+**Migrations 0012–0023 are on the hosted project, and version 0.3.0 of the app was sent to the owner on 2026-12-25. No version has been seen on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`; the first reading of a farm through `a19d6ad`; the room of words on a small phone in `628ccfb`. The app needs migrations 0012–0023 and SQLite v16. The hosted project has 0012–0021 since 2026-12-22, and 0022 and 0023 since 2026-12-24. There are no new packages or native modules.
+
+## Deployment of 2026-12-25
+
+Version 0.3.0 of the app, with the owner's approval. Nothing changed on the hosted project: it has had migration 0023 and version 4 of `send-reminders` since the day before.
+
+- **What it brings.** The equipment, the cleaning, the fuel and oil, and the fixes of issues 36 to 41.
+- **The build.** Version 0.3.0 (code 4) was built from `3a4bda7` with the `preview` profile. What was going to be uploaded was compared with that commit first: the same files, and nothing private. The file that came back has the signature and the permissions of 0.2.0.
+- **The update.** On the virtual phone of this computer (Android 17, without a connection) it was installed over 0.2.0. It opened without an error, also after a restart, and kept the language chosen in the old version. Nobody signed in there.
+- **Sent.** The same file went through Firebase App Distribution to the owner alone. The reviewer keeps 0.1.0.
+- **Still open.** A physical phone: the first opening after the update with farm data on it, and what the [device test plan](DEVICE-TESTS.md) would show. Version 0.2.0 still works with the hosted project, with issues 36 to 41 and without the equipment.
 
 ## Deployment of 2026-12-24
 
@@ -39,7 +49,7 @@ The owner agreed to one short test there with two throwaway accounts, an owner a
 
 ### 39. A phone said false things while it read a farm
 
-**FIXED AND VERIFIED** on simulated phones, in the browser and on the Android emulator, in `fce2f86`, `1e274f7` and `5be1a93`. It needs no migration and goes with the next version. Version 0.2.0 has it, for the animals, the tasks and the feed.
+**FIXED AND VERIFIED** on simulated phones, in the browser and on the Android emulator, in `fce2f86`, `1e274f7` and `5be1a93`. It needs no migration and is in version 0.3.0. Version 0.2.0 has the fault, for the animals, the tasks and the feed.
 
 - **Reproduction.** Right after signing in, the app said that the diesel was out of stock. There were 94.5 litres. A phone reads a farm table by table: the diesel had arrived, its purchases had not. The same gap was in every part of the farm. An animal was shown without its "Do not sell" and without its vaccine, a cleaning done today was 20 days late, a checklist looked like one thing to do, with its "Done" button, and before the animals came the app said "Nothing urgent" and "Add your first sheep". It lasted a second or more at each first sign-in and each time someone else entered something new, and for as long as the phone stayed offline when the connection dropped right there.
 - **Change.** An entry is put on the phone once all that belongs to it is there. A new phone opens the farm at the end of its first reading, or after 20 seconds, or when the connection drops, with what has come. The app then says that a part of the farm may be missing, an empty list says so too in place of its usual words, and Home suggests no first steps. Someone who joins one more farm stays on the farm they are on until the new one is there; before, the app went to the first of their farms meanwhile.
@@ -48,14 +58,14 @@ The owner agreed to one short test there with two throwaway accounts, an owner a
 
 ### 40. On Home, the three numbers of the herd were empty strips
 
-**FIXED AND VERIFIED** on the Android emulator, in `a19d6ad`. It goes with the next version. Version 0.2.0 has it.
+**FIXED AND VERIFIED** on the Android emulator, in `a19d6ad`, and in version 0.3.0. Version 0.2.0 has the fault.
 
 - **Reproduction.** On an Android phone of the usual width, the three cards on Home (sheep, lambs, pregnant) were as high as their margins, without a number or a word. It came with the layout for small phones, in `e3a7150`. A browser gives the cards their height, and a small phone or large letters use the other layout, so neither the browser checks nor the small phones of the emulator showed it. It was seen while issue 39 was checked on the emulator.
 - **Change and evidence.** The cards have their height at every size. A check on the emulator now reads the three numbers. To look for the same fault elsewhere, 27 screens of the app were opened on the emulator with a farm that has something of everything, at the usual size as the owner and on the smallest phone with large letters as a worker, and looked at one by one. No other box was without its height; issue 41 was seen there.
 
 ### 41. In French or on a small phone, what stood beside a name took its room
 
-**FIXED AND VERIFIED** in the browser and on the Android emulator, in `628ccfb`. It needs no migration and goes with the next version. Version 0.2.0 has it, on the screens of the animals, the tasks and the feed.
+**FIXED AND VERIFIED** in the browser and on the Android emulator, in `628ccfb`. It needs no migration and is in version 0.3.0. Version 0.2.0 has the fault, on the screens of the animals, the tasks and the feed.
 
 - **Reproduction.** On the form of a mating, the tag number of the ram was written one letter under the other, and the card was as tall as the screen: the answer about the pair ("No known shared ancestor") stood between it and the cross. In French this was so on a phone of the usual width. In the list the ram is picked from, the tag numbers were cut to "#01…". On a phone 360 wide, a vaccine or a product was broken in two ("Oxytetracyclin-e"), as was the button "Distributio-n", and "Toute la ferme" ran out of its button. With large letters the same happened to the tasks, the breeding of the herd and the members. With letters twice as large, the most a phone offers, the Farm tab at the bottom left the screen.
 - **Change.** A chip or a button stands beside the words of a row while they keep their room, and goes under them otherwise. The answer about a pair is under the ram. Two buttons at the bottom of a screen first lose their icons, and then go one under the other. A chip, a title and the words of a button go on to a second line instead of being cut. The four tabs at the bottom share the width of the phone. At the usual width with normal letters the screens look as before. How much room a word needs is counted from the widths of the letters, because a phone does not say it before the word is drawn.
@@ -65,7 +75,7 @@ The owner agreed to one short test there with two throwaway accounts, an owner a
 
 The owner asked to test how stable the server is before the next version of the app is built. The hosted project was only watched and read: nothing was written there, and it got no load. The rough part ran on this computer, on a whole Supabase server with made-up animals.
 
-Until now the tests played one situation at a time. The new one, [`many-phones.test.mjs`](../supabase/tests/many-phones.test.mjs), lets the people of several farms do whatever comes to mind on phones of their own, while requests are lost, arrive late, or are answered by something else than the server. It showed three faults, all in the app alone. They are **FIXED AND VERIFIED** on simulated phones, and need no migration. Version 0.2.0 has issues 37 and 38, and issue 36 on the health card; they go with the next version. The fixes are in `aa4fdc6` (issue 36), `21ed6cd` (issue 37) and `96bfe92` (issue 38), the tests on the server in `3645fb4`.
+Until now the tests played one situation at a time. The new one, [`many-phones.test.mjs`](../supabase/tests/many-phones.test.mjs), lets the people of several farms do whatever comes to mind on phones of their own, while requests are lost, arrive late, or are answered by something else than the server. It showed three faults, all in the app alone. They are **FIXED AND VERIFIED** on simulated phones, and need no migration. Version 0.2.0 has issues 37 and 38, and issue 36 on the health card; version 0.3.0 has none of them. The fixes are in `aa4fdc6` (issue 36), `21ed6cd` (issue 37) and `96bfe92` (issue 38), the tests on the server in `3645fb4`.
 
 | Check                                               |           At `a97c734` |               After |
 | --------------------------------------------------- | ---------------------: | ------------------: |
@@ -952,3 +962,26 @@ Paths below are relative to the repository root and link to the reviewed version
 - `0939426` Number the next version 0.2.0 (3)
 - `f399e09` Leave the presentation files out of the build upload
 - `fd701b0` Record the build of version 0.2.0 and what it waits for
+- `75b6b79` Record the upgrade of the hosted project to 0022 and version 0.2.0 sent out
+- `09e5cf4` Keep the equipment and the cleaning on the server and on the phone
+- `cf78e5a` Work out what is due, what is to repair and what was done
+- `4235ca5` Add the Equipment and Cleaning screens, and their reminders on Home and in Tasks
+- `c10a339` Describe the equipment and the cleaning, and what their release waits for
+- `3721536` Take the decimal sign of a language from one place
+- `0c16547` Keep the supplies of the equipment on the server and on the phone
+- `bf2db82` Add the stock of fuel and oil under Equipment
+- `8c8d28b` Describe the stock of fuel and oil, and renew the pictures
+- `a97c734` Record 0023 and the new daily summary on the hosted project
+- `aa4fdc6` Order two notes of one day by the moment they were noted
+- `21ed6cd` Read the care of a tick that came without it, and undo none that nobody has read
+- `96bfe92` Refuse the care of a tick with its tick, and try both again together
+- `3645fb4` Let many phones do as they please on a real server in the tests
+- `55ef88a` Record the stability of the server and what many phones showed
+- `aaa3bef` Record that the hosted project stays on the Free plan for now
+- `fce2f86` Put an entry on the phone once what belongs to it is there
+- `1e274f7` Say when part of the farm may still be missing
+- `5be1a93` Stay on the farm the app is on until a joined one is there
+- `a19d6ad` Give the three numbers of Home their height on a phone
+- `628ccfb` Give words their room on a small phone, with large letters and in French
+- `a650bc7` Record the test with a real account and what the screens of a phone showed
+- `3a4bda7` Number the next version 0.3.0 (4)

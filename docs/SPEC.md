@@ -29,7 +29,7 @@ Design: mockups, tokens and components are in `docs/design/`. The navigation is 
 
 ## Offline and sync
 
-The rules below describe version 0.2.0 of the app. Its server checks for animal integrity, checklist care, disputed dates and sale decisions are in migrations 0012 through 0022, on the hosted project since 2026-12-24. The equipment, the cleaning and the supplies come after that version: they need migration 0023, on the hosted project since 2026-12-24 too, with the `send-reminders` that counts them. Version 0.2.0 does not ask for the two tables and works as before. How a farm is put on the phone while it is read, and what the app says meanwhile, also comes after that version. Upgrade all writers together. See [Stabilization](STABILIZATION.md) for the upgrade, recovery and remaining tests.
+The rules below describe version 0.3.0 of the app, sent to the owner on 2026-12-25. Its server checks for animal integrity, checklist care, disputed dates and sale decisions are in migrations 0012 through 0022, and the equipment, the cleaning and the supplies in 0023, all on the hosted project since 2026-12-24, with the `send-reminders` that counts them. Version 0.2.0 works with the same server: it does not ask for the two tables of the equipment, and it does not yet put a farm on the phone, or say what may be missing, as described here. Upgrade all writers together. See [Stabilization](STABILIZATION.md) for the upgrade, recovery and remaining tests.
 
 - Every screen works without a connection. Data is saved in the phone's database first and sent to the server when a connection is available.
 - Method: our own sync on top of the local SQLite database. It pushes the local changes, then pulls what changed on the server since the last sync.
