@@ -10,16 +10,15 @@ export type ChipProps = {
   label: string;
 };
 
-// Status chip: icon and label on a soft fill.
+// Status chip: icon and label on a soft fill. A label longer than its place is
+// wide goes on to the next line, and is never cut.
 export function Chip({ tone, icon, label }: ChipProps) {
   const style = toneStyles[tone];
 
   return (
-    <View className={`min-h-7 flex-row items-center gap-1 rounded-full pl-2 pr-2.5 ${style.fill}`}>
+    <View className={`min-h-7 max-w-full flex-row items-center gap-1 rounded-full py-1 pl-2 pr-2.5 ${style.fill}`}>
       <Icon name={icon} size={16} color={style.iconColor} />
-      <Text className={`font-semibold text-label ${style.text}`} numberOfLines={1}>
-        {label}
-      </Text>
+      <Text className={`shrink font-semibold text-label ${style.text}`}>{label}</Text>
     </View>
   );
 }

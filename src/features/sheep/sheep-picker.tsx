@@ -5,7 +5,7 @@ import { FlatList, KeyboardAvoidingView, View } from "react-native";
 import { NothingYet } from "@/features/farm/nothing-yet";
 import { usePhoneBackButton } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { BackHeader, EmptyState, Icon, IconButton, Row, TextField, Thumb } from "@/lib/ui";
+import { BackHeader, Chip, EmptyState, Icon, IconButton, Row, TextField, Thumb, type ChipProps } from "@/lib/ui";
 
 import { findAnimals, type FlockAnimal } from "./sheep-records";
 import { useLeftWords, useStageWords } from "./sheep-words";
@@ -29,7 +29,9 @@ export type SheepPickerProps<Animal extends PickedAnimal> = {
   animals: readonly Animal[] | undefined;
   // Ages count from this day, in the server's words.
   today: string;
-  // What shows at the end of the row of an animal, if anything.
+  // What there is to know of an animal before it is picked, if anything.
+  chipOf?: (animal: Animal) => ChipProps | undefined;
+  // A value at the end of its row, if it has one.
   trailingOf?: (animal: Animal) => ReactNode;
   // The cursor is in the search when the list opens, with the keyboard: for a
   // list from which one animal after another is picked by typing its tag number.
@@ -50,6 +52,7 @@ export function SheepPicker<Animal extends PickedAnimal>({
   banner,
   animals,
   today,
+  chipOf,
   trailingOf,
   autoFocus = false,
   emptyTitle,
@@ -109,20 +112,24 @@ export function SheepPicker<Animal extends PickedAnimal>({
               </View>
             ) : undefined
           }
-          renderItem={({ item: animal }) => (
-            <Row
-              leading={<Thumb icon="sheep" />}
-              title={`#${animal.tag}`}
-              titleEnd={animal.name ? `· ${animal.name}` : undefined}
-              shortenTitleAtStart
-              // An animal that was sold or died says so, with the day, in place of its age.
-              description={
-                (animal.status ? leftWords({ sex: animal.sex, status: animal.status, leftOn: animal.leftOn ?? null }) : null) ?? stageWords(animal, today)
-              }
-              trailing={trailingOf?.(animal)}
-              onPress={() => onPick(animal)}
-            />
-          )}
+          renderItem={({ item: animal }) => {
+            const chip = chipOf?.(animal);
+            return (
+              <Row
+                leading={<Thumb icon="sheep" />}
+                title={`#${animal.tag}`}
+                titleEnd={animal.name ? `· ${animal.name}` : undefined}
+                shortenTitleAtStart
+                // An animal that was sold or died says so, with the day, in place of its age.
+                description={
+                  (animal.status ? leftWords({ sex: animal.sex, status: animal.status, leftOn: animal.leftOn ?? null }) : null) ?? stageWords(animal, today)
+                }
+                beside={chip ? <Chip {...chip} /> : undefined}
+                trailing={trailingOf?.(animal)}
+                onPress={() => onPick(animal)}
+              />
+            );
+          }}
           ListFooterComponent={
             animals === undefined ? undefined : choices.length === 0 ? (
               <NothingYet icon="sheep" title={emptyTitle} text={emptyText} />

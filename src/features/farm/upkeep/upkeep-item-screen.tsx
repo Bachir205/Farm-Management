@@ -297,13 +297,13 @@ function Actions({ entry, today, onNote }: { entry: UpkeepEntry; today: string; 
       <ActionBar>
         {entry.problem ? (
           <>
-            <Button className="flex-1" icon="wrench" label={t("noteRepair")} onPress={() => onNote("repair")} />
-            <Button className="flex-1" variant="soft" icon="plus" label={t("noteService")} onPress={() => onNote("done")} />
+            <Button sharesLine icon="wrench" label={t("noteRepair")} onPress={() => onNote("repair")} />
+            <Button sharesLine variant="soft" icon="plus" label={t("noteService")} onPress={() => onNote("done")} />
           </>
         ) : (
           <>
-            <Button className="flex-1" icon="plus" label={t("noteService")} onPress={() => onNote("done")} />
-            <Button className="flex-1" variant="soft" icon="alert" label={t("noteProblem")} onPress={() => onNote("problem")} />
+            <Button sharesLine icon="plus" label={t("noteService")} onPress={() => onNote("done")} />
+            <Button sharesLine variant="soft" icon="alert" label={t("noteProblem")} onPress={() => onNote("problem")} />
           </>
         )}
       </ActionBar>
@@ -312,18 +312,9 @@ function Actions({ entry, today, onNote }: { entry: UpkeepEntry; today: string; 
   if (entry.kind === "supply") {
     // Once nothing is left, the next thing to note is a purchase.
     const isEmpty = supplyStateOf(entry) === "empty";
-    const used = (
-      <Button key="usage" className="flex-1" variant={isEmpty ? "soft" : "primary"} label={t("noteUsage")} icon="fuel" onPress={() => onNote("usage")} />
-    );
+    const used = <Button key="usage" sharesLine variant={isEmpty ? "soft" : "primary"} label={t("noteUsage")} icon="fuel" onPress={() => onNote("usage")} />;
     const bought = (
-      <Button
-        key="purchase"
-        className="flex-1"
-        variant={isEmpty ? "primary" : "soft"}
-        label={t("notePurchase")}
-        icon="plus"
-        onPress={() => onNote("purchase")}
-      />
+      <Button key="purchase" sharesLine variant={isEmpty ? "primary" : "soft"} label={t("notePurchase")} icon="plus" onPress={() => onNote("purchase")} />
     );
     return <ActionBar>{isEmpty ? [bought, used] : [used, bought]}</ActionBar>;
   }
@@ -336,8 +327,8 @@ function Actions({ entry, today, onNote }: { entry: UpkeepEntry; today: string; 
         </View>
       ) : null}
       <ActionBar>
-        <Button className="flex-1" icon="check" label={t("doneToday")} disabled={entry.lastDoneOn === today} onPress={() => void clean()} />
-        <Button className="flex-1" variant="soft" label={t("anotherDay")} onPress={() => onNote("done")} />
+        <Button sharesLine icon="check" label={t("doneToday")} disabled={entry.lastDoneOn === today} onPress={() => void clean()} />
+        <Button sharesLine variant="soft" label={t("anotherDay")} onPress={() => onNote("done")} />
       </ActionBar>
     </>
   );

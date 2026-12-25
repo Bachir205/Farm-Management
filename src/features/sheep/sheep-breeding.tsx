@@ -4,7 +4,7 @@ import { View } from "react-native";
 import { NothingYet } from "@/features/farm/nothing-yet";
 import { formatNearDay } from "@/lib/i18n/format";
 import colors from "@/lib/theme/colors.json";
-import { AppText, Badge, Button, Card, Chip, EmptyState, Icon, ProgressBar, Row, StatCard, type ChipProps } from "@/lib/ui";
+import { AppText, Badge, Button, Card, Chip, EmptyState, Icon, ProgressBar, Row, SectionTitle, StatCards, type ChipProps } from "@/lib/ui";
 
 import {
   breedingSummary,
@@ -111,11 +111,13 @@ export function BreedingSection({ matings, today, onOpenEwe, onBirth, onHistory,
 
   return (
     <View className="gap-3">
-      <View className="flex-row gap-2.5">
-        <StatCard value={String(summary.pregnant)} label={t("breeding.stats.pregnant")} />
-        <StatCard value={String(summary.lambingSoon)} label={t("breeding.stats.lambingSoon")} />
-        <StatCard value={String(summary.ramsInUse)} label={t("breeding.stats.ramsInUse")} />
-      </View>
+      <StatCards
+        stats={[
+          { value: String(summary.pregnant), label: t("breeding.stats.pregnant") },
+          { value: String(summary.lambingSoon), label: t("breeding.stats.lambingSoon") },
+          { value: String(summary.ramsInUse), label: t("breeding.stats.ramsInUse") },
+        ]}
+      />
       {refused.map((mating) => (
         <RefusedMatingCard
           key={mating.id}
@@ -126,14 +128,9 @@ export function BreedingSection({ matings, today, onOpenEwe, onBirth, onHistory,
           onGiveUp={() => onGiveUp(mating.id)}
         />
       ))}
-      <View className="flex-row items-center justify-between gap-2">
-        <AppText variant="subtitle" accessibilityRole="header">
-          {t("breeding.upcoming")}
-        </AppText>
-        <View className="-mr-3">
-          <Button variant="ghost" size="small" label={t("breeding.history")} onPress={onHistory} />
-        </View>
-      </View>
+      <SectionTitle title={t("breeding.upcoming")}>
+        <Button variant="ghost" size="small" label={t("breeding.history")} onPress={onHistory} />
+      </SectionTitle>
       {upcoming.length === 0 ? (
         <NothingYet icon="heart" title={t("breeding.noUpcoming.title")} text={t("breeding.noUpcoming.text")} />
       ) : (
@@ -174,12 +171,8 @@ export function BreedingRow({ matings, sex, today, onOpen }: { matings: readonly
       leading={<Badge tone={chip?.tone === "danger" || chip?.tone === "warn" ? chip.tone : "neutral"} icon="heart" />}
       title={t("breeding.entry")}
       description={description}
-      trailing={
-        <View className="flex-row items-center gap-2">
-          {chip ? <Chip {...chip} /> : null}
-          <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
-        </View>
-      }
+      beside={chip ? <Chip {...chip} /> : undefined}
+      trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
       onPress={onOpen}
     />
   );

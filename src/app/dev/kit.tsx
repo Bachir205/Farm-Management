@@ -29,7 +29,7 @@ import {
   Screen,
   ScreenHeader,
   SegmentedControl,
-  StatCard,
+  StatCards,
   Tabs,
   TextField,
   Thumb,
@@ -128,15 +128,21 @@ export default function KitScreen() {
             leading={<Badge tone="danger" icon="pill" />}
             title="Deworm 4 ewes"
             description="Planned for Dec 7"
-            trailing={<Chip tone="danger" icon="alert" label="2 days late" />}
+            beside={<Chip tone="danger" icon="alert" label="2 days late" />}
             onPress={() => {}}
           />
           <Row
             leading={<Badge tone="warn" icon="syringe" />}
             title="Vacciner 6 agneaux"
             description="Rappel PPR · 2 sur 6"
-            trailing={<Chip tone="warn" icon="clock" label="Aujourd'hui" />}
+            beside={<Chip tone="warn" icon="clock" label="Aujourd'hui" />}
             onPress={() => {}}
+          />
+          <Row
+            leading={<Badge tone="neutral" icon="tree" />}
+            title="Un état trop long pour la ligne passe dessous"
+            beside={<Chip tone="neutral" icon="tree" label="Aucun ancêtre commun connu" />}
+            trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
           />
           <Row
             compact
@@ -239,11 +245,13 @@ export default function KitScreen() {
         </Section>
 
         <Section title="Number cards">
-          <View className="flex-row gap-2.5">
-            <StatCard value="48" label="Sheep" />
-            <StatCard value="12" label="Lambs" />
-            <StatCard value="5" label="Agnelages proches" />
-          </View>
+          <StatCards
+            stats={[
+              { value: "48", label: "Sheep" },
+              { value: "12", label: "Lambs" },
+              { value: "5", label: "Agnelages proches" },
+            ]}
+          />
         </Section>
 
         <Section title="Curve over days: a real axis of time, a scale around the values">
@@ -403,18 +411,18 @@ export default function KitScreen() {
 
         <Section title="Buttons">
           <Button label="Record a vaccination" icon="plus" />
-          <View className="flex-row gap-2.5">
-            <Button className="flex-1" variant="soft" label="Second action" />
-            <Button className="flex-1" variant="soft" label="Saving" loading />
+          <View className="flex-row flex-wrap gap-2.5">
+            <Button sharesLine variant="soft" label="Second action" />
+            <Button sharesLine variant="soft" label="Saving" loading />
           </View>
           <View className="flex-row items-center gap-2.5">
             <Button variant="soft" size="small" icon="plus" label="Add weight" />
             <Button variant="ghost" size="small" label="Text action" />
             <Button size="small" label="Disabled" disabled />
           </View>
-          <View className="flex-row gap-2.5">
-            <Button className="flex-1" variant="soft" label="Keep" />
-            <Button className="flex-1" variant="danger" label="Remove" />
+          <View className="flex-row flex-wrap gap-2.5">
+            <Button sharesLine variant="soft" label="Keep" />
+            <Button sharesLine variant="danger" label="Remove" />
           </View>
         </Section>
 
@@ -464,8 +472,8 @@ export default function KitScreen() {
       </ScrollView>
 
       <ActionBar>
-        <Button className="flex-1" icon="plus" label="Mating" />
-        <Button className="flex-1" variant="soft" icon="plus" label="Birth" />
+        <Button sharesLine icon="plus" label="Mating" />
+        <Button sharesLine variant="soft" icon="plus" label="Birth" />
       </ActionBar>
     </Screen>
   );

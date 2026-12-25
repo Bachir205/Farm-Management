@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { Modal, Pressable, View } from "react-native";
+import { Modal, Pressable, useWindowDimensions, View } from "react-native";
 
 import { useFarm, type Species } from "@/features/farm/farm-context";
 import { useFeedItems } from "@/features/farm/feed/use-feed";
@@ -16,9 +16,15 @@ const speciesIcons: Record<Species, IconName> = {
 
 const actionsPerRow = 3;
 
+// On a phone narrower than this, or with letters larger for its width, the names take the room around them.
+const narrowest = 340;
+
 function ActionGrid({ actions, onDone }: { actions: QuickAction[]; onDone: () => void }) {
   const { t } = useTranslation("quickAdd");
   const router = useRouter();
+  const { width, fontScale } = useWindowDimensions();
+  const isNarrow = width / fontScale < narrowest;
+  const gap = isNarrow ? "gap-1.5" : "gap-2.5";
 
   const rows: QuickAction[][] = [];
   for (let start = 0; start < actions.length; start += actionsPerRow) {
@@ -26,9 +32,9 @@ function ActionGrid({ actions, onDone }: { actions: QuickAction[]; onDone: () =>
   }
 
   return (
-    <View className="gap-2.5">
+    <View className={gap}>
       {rows.map((row) => (
-        <View key={row[0].key} className="flex-row gap-2.5">
+        <View key={row[0].key} className={`flex-row ${gap}`}>
           {row.map((action) => {
             const href = action.href;
             return (
@@ -44,11 +50,12 @@ function ActionGrid({ actions, onDone }: { actions: QuickAction[]; onDone: () =>
                     router.push(href, { withAnchor: true });
                   }
                 }}
-                className={`min-h-[92px] flex-1 items-center justify-center gap-2 rounded-2xl border border-line bg-card px-1.5 py-2.5 active:opacity-80 ${
-                  href ? "" : "opacity-50"
-                }`}>
+                className={`min-h-[92px] flex-1 items-center justify-center gap-2 rounded-2xl border border-line bg-card py-2.5 active:opacity-80 ${
+                  isNarrow ? "px-0.5" : "px-1.5"
+                } ${href ? "" : "opacity-50"}`}>
                 <Badge tone="ok" icon={action.icon} />
-                <AppText variant="label" className="text-center" numberOfLines={2}>
+                {/* Three tiles have to fit on the line: their names grow with the letters of the phone, but not without end. */}
+                <AppText variant="label" className="text-center" numberOfLines={3} maxFontSizeMultiplier={1.3}>
                   {t(`actions.${action.key}`)}
                 </AppText>
               </Pressable>

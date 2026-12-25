@@ -51,9 +51,8 @@ export function FarmsScreen() {
                 title={one.name}
                 description={t(`farms.roles.${one.role}`)}
                 // The farm the app is on says so in words, not only by its colour.
-                trailing={
-                  current ? <Chip tone="ok" icon="check-circle" label={t("farms.open")} /> : <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
-                }
+                beside={current ? <Chip tone="ok" icon="check-circle" label={t("farms.open")} /> : undefined}
+                trailing={current ? undefined : <Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
                 onPress={() => void open(one.id)}
               />
             );

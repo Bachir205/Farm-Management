@@ -239,13 +239,10 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
             leading={<Thumb icon="sheep" />}
             title={titleOf(chosen)}
             trailing={
-              <View className="flex-row items-center gap-2">
-                {which === "ram" && ramCheck ? <Chip {...tieChip(ramCheck, "male")} /> : null}
-                {/* The ewe of a mating that is corrected stays: the mating is hers. */}
-                {editing && which === "ewe" ? null : (
-                  <IconButton icon="x" accessibilityLabel={t("breeding.form.clear")} onPress={() => type({ [which]: null }, [which])} />
-                )}
-              </View>
+              // The ewe of a mating that is corrected stays: the mating is hers.
+              editing && which === "ewe" ? undefined : (
+                <IconButton icon="x" accessibilityLabel={t("breeding.form.clear")} onPress={() => type({ [which]: null }, [which])} />
+              )
             }
           />
         ) : (
@@ -257,6 +254,12 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
             onPress={() => setPicking(which)}
           />
         )}
+        {/* What the check says of the pair, under the ram: in his card, between his name and the cross, it would take the room of the name. */}
+        {which === "ram" && ramCheck ? (
+          <View className="flex-row">
+            <Chip {...tieChip(ramCheck, "male")} />
+          </View>
+        ) : null}
       </FieldGroup>
     );
   };
@@ -342,11 +345,11 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
           subtitle={picking === "ram" && typed.ewe ? titleOf(typed.ewe) : undefined}
           animals={picking === "ewe" ? ewes : rams}
           today={today}
-          trailingOf={
+          chipOf={
             picking === "ram"
               ? (mate) => {
                   const check = checkOf.get(mate.id);
-                  return check ? <Chip {...tieChip(check, "male")} /> : undefined;
+                  return check ? tieChip(check, "male") : undefined;
                 }
               : undefined
           }

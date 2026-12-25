@@ -1,9 +1,12 @@
-import { ActivityIndicator, Pressable, Text } from "react-native";
+import { useContext } from "react";
+import { ActivityIndicator, Pressable, Text, useWindowDimensions } from "react-native";
 
 import colors from "@/lib/theme/colors.json";
 
+import { IconsInBarContext } from "./action-bar";
 import { Icon } from "./icon";
 import type { IconName } from "./icon-shapes";
+import { roomForWords } from "./room-for-words";
 
 const variantStyles = {
   primary: { container: "bg-primary", text: "text-on-primary", iconColor: colors["on-primary"] },
@@ -13,10 +16,14 @@ const variantStyles = {
   danger: { container: "bg-danger-soft", text: "text-danger", iconColor: colors.danger },
 } as const;
 
+// `letters` is the size of the text, and `sides` the room at its left and its right.
 const sizeStyles = {
-  large: { container: "min-h-[52px] px-5 py-2", text: "text-input" },
-  small: { container: "min-h-11 px-4 py-2", text: "text-description" },
+  large: { container: "min-h-[52px] px-5 py-2", text: "text-input", letters: 16, sides: 40 },
+  small: { container: "min-h-11 px-4 py-2", text: "text-description", letters: 14, sides: 32 },
 } as const;
+
+// The icon and the space after it.
+const iconRoom = 28;
 
 export type ButtonProps = {
   label: string;
@@ -27,11 +34,29 @@ export type ButtonProps = {
   disabled?: boolean;
   // Shows a spinner and blocks a second press while something is being saved.
   loading?: boolean;
-  // For layout only, for example "flex-1" inside an action bar.
+  // One of the buttons that share a line, each with the same part of it: an
+  // ActionBar, or a row with "flex-wrap". They go one under the other when a
+  // word of theirs would have no room, as a phone breaks such a word in two.
+  // In a bar their icons give way first.
+  sharesLine?: boolean;
+  // For layout only, for example "grow" in a row with "flex-wrap".
   className?: string;
 };
 
-export function Button({ label, onPress, variant = "primary", size = "large", icon, disabled = false, loading = false, className = "" }: ButtonProps) {
+export function Button({
+  label,
+  onPress,
+  variant = "primary",
+  size = "large",
+  icon,
+  disabled = false,
+  loading = false,
+  sharesLine = false,
+  className = "",
+}: ButtonProps) {
+  const { fontScale } = useWindowDimensions();
+  const iconsFit = useContext(IconsInBarContext);
+  const shownIcon = sharesLine && !iconsFit ? undefined : icon;
   const variantStyle = variantStyles[variant];
   const sizeStyle = sizeStyles[size];
 
@@ -45,12 +70,13 @@ export function Button({ label, onPress, variant = "primary", size = "large", ic
       aria-busy={loading}
       disabled={disabled || loading}
       onPress={onPress}
+      style={sharesLine ? { minWidth: roomForWords(label, sizeStyle.letters) * fontScale + sizeStyle.sides + (shownIcon ? iconRoom : 0) } : undefined}
       className={`flex-row items-center justify-center gap-2 rounded-full active:opacity-80 ${variantStyle.container} ${
         sizeStyle.container
-      } ${disabled ? "opacity-50" : ""} ${className}`}>
+      } ${disabled ? "opacity-50" : ""} ${sharesLine ? "shrink grow basis-[40%]" : ""} ${className}`}>
       {/* The spinner is for the eyes: a screen reader already hears that the button is busy. */}
       {loading ? <ActivityIndicator color={variantStyle.iconColor} accessible={false} importantForAccessibility="no" /> : null}
-      {icon && !loading ? <Icon name={icon} size={20} color={variantStyle.iconColor} /> : null}
+      {shownIcon && !loading ? <Icon name={shownIcon} size={20} color={variantStyle.iconColor} /> : null}
       {/* A long label goes on to a second line, never cut: the phone may show texts twice as large. */}
       <Text className={`shrink text-center font-semibold ${sizeStyle.text} ${variantStyle.text}`}>{label}</Text>
     </Pressable>

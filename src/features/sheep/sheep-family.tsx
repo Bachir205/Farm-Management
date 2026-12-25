@@ -148,7 +148,8 @@ function TreeNode({ place, animal, today, onOpen, keepsRoomOnly = false }: TreeN
 
   const lines = (
     <>
-      <AppText variant="strong" color={own ? "onPrimary" : animal ? "ink" : "muted"} numberOfLines={1} ellipsizeMode="head">
+      {/* The end of a tag number tells two animals apart, and "Unknown" is read from its start. */}
+      <AppText variant="strong" color={own ? "onPrimary" : animal ? "ink" : "muted"} numberOfLines={1} ellipsizeMode={animal ? "head" : "tail"}>
         {animal ? `#${animal.tag}` : t(sex === "male" ? "family.unknownSire" : "family.unknownDam")}
       </AppText>
       <View className="flex-row items-center gap-1">
@@ -325,7 +326,7 @@ export function MatingCard({ animal, mating, today, chosen, onSeeAll }: MatingCa
                   <AppText variant="strong" numberOfLines={1} ellipsizeMode="head">
                     {titleOf(mate)}
                   </AppText>
-                  <AppText variant="description" color="muted" numberOfLines={1}>
+                  <AppText variant="description" color="muted">
                     {stageWords(mate, today)}
                   </AppText>
                 </View>

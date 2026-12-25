@@ -114,12 +114,8 @@ export function HealthRow({ records, today, onOpen }: { records: readonly Health
       leading={<Badge tone={chip?.tone === "danger" || chip?.tone === "warn" ? chip.tone : "neutral"} icon="syringe" />}
       title={t("health.entry")}
       description={description}
-      trailing={
-        <View className="flex-row items-center gap-2">
-          {chip ? <Chip {...chip} /> : null}
-          <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
-        </View>
-      }
+      beside={chip ? <Chip {...chip} /> : undefined}
+      trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
       onPress={onOpen}
     />
   );
@@ -224,12 +220,8 @@ function HealthEvent({ record, records, today, onOpen }: { record: HealthRecord;
       <Row
         title={record.title}
         description={parts.join(" · ")}
-        trailing={
-          <View className="flex-row items-center gap-2">
-            {chip ? <Chip {...chip} /> : null}
-            <Icon name="edit" size={20} color={colors["ink-2"]} />
-          </View>
-        }
+        beside={chip ? <Chip {...chip} /> : undefined}
+        trailing={<Icon name="edit" size={20} color={colors["ink-2"]} />}
         onPress={onOpen}
       />
     </View>

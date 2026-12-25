@@ -2,7 +2,7 @@ import { useSheepPhotoUri } from "./use-sheep-photo-uri";
 import { useRouter } from "expo-router";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FlatList, KeyboardAvoidingView, RefreshControl, ScrollView, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
 import { NothingYet } from "@/features/farm/nothing-yet";
@@ -184,8 +184,8 @@ export function AnimalsScreen() {
           ) : null}
         </ScrollView>
         <ActionBar>
-          <Button className="flex-1" icon="plus" label={t("breeding.mating")} onPress={() => router.push("/animals/sheep/mating")} />
-          <Button className="flex-1" variant="soft" icon="plus" label={t("breeding.birth")} onPress={() => router.push("/animals/sheep/birth")} />
+          <Button sharesLine icon="plus" label={t("breeding.mating")} onPress={() => router.push("/animals/sheep/mating")} />
+          <Button sharesLine variant="soft" icon="plus" label={t("breeding.birth")} onPress={() => router.push("/animals/sheep/birth")} />
         </ActionBar>
       </Screen>
     );
@@ -298,6 +298,9 @@ export function AnimalsScreen() {
   );
 }
 
+// On a phone narrower than this, or with letters larger for its width, the longest chip does not fit beside a name.
+const narrowest = 375;
+
 type AnimalProps = {
   animal: FlockAnimal;
   today: string;
@@ -314,8 +317,11 @@ function Animal({ animal, today, health, pregnant, onOpen }: AnimalProps) {
   const stageWords = useStageWords();
   const leftWords = useLeftWords();
   const { flagChip } = useHealthChips();
-  // An animal that was sold or died says so, with the day, in place of its age and its weight.
+  const { width, fontScale } = useWindowDimensions();
+  // The weight stands over the chip, at the end of the row. On a narrow phone the two go under the name, on one line.
+  const isNarrow = width / fontScale < narrowest;
   const photoUri = useSheepPhotoUri(animal.photoPath);
+  // An animal that was sold or died says so, with the day, in place of its age and its weight.
   const left = leftWords(animal);
   const chips: ChipProps[] = [];
   if (left === null && health) {
@@ -334,9 +340,9 @@ function Animal({ animal, today, health, pregnant, onOpen }: AnimalProps) {
       titleEnd={animal.name ? `· ${animal.name}` : undefined}
       shortenTitleAtStart
       description={left ?? stageWords(animal, today)}
-      trailing={
+      beside={
         (left !== null || animal.lastWeightKg === null) && chips.length === 0 ? undefined : (
-          <View className="items-end gap-1">
+          <View className={`ml-auto gap-x-2 gap-y-1 ${isNarrow ? "shrink flex-row flex-wrap items-center justify-end" : "items-end"}`}>
             {left !== null || animal.lastWeightKg === null ? null : (
               <AppText variant="strong">{t("weight", { weight: formatNumber(animal.lastWeightKg, i18n.language) })}</AppText>
             )}

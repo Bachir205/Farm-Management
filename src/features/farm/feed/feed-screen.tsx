@@ -12,7 +12,7 @@ import { dayOf } from "@/lib/calendar-date";
 import { formatMoney, formatNearDay, formatNumber } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { ActionBar, AppText, BackHeader, Badge, Button, Card, Chip, Icon, ProgressBar, Row, Screen, type ChipProps } from "@/lib/ui";
+import { ActionBar, AppText, BackHeader, Badge, Button, Card, Chip, Icon, ProgressBar, Row, Screen, SectionTitle, type ChipProps } from "@/lib/ui";
 
 import { fedTodayOf, monthlyCostOf, stocksFor, stoppedFor, type FeedOverview, type FeedStock, type RefusedFeed } from "./feed-records";
 import { useFeedOverview, useFeedWriter } from "./use-feed";
@@ -52,15 +52,10 @@ export function FeedScreen() {
             <SpeciesSwitcher includeAll />
             {/* Money is the owner's: a worker's phone holds no cost, and shows no card. What is no longer used was paid for all the same. */}
             {isOwner && overview.stocks.length + overview.stopped.length > 0 ? <CostCard overview={overview} /> : null}
-            <View className="flex-row items-center justify-between gap-2">
-              <AppText variant="subtitle" accessibilityRole="header">
-                {t("inStock")}
-              </AppText>
-              <View className="-mr-3 flex-row">
-                <Button variant="ghost" size="small" label={t("history")} onPress={() => router.push("/farm/feed/history")} />
-                <Button variant="ghost" size="small" icon="plus" label={t("addItem")} onPress={() => openItem()} />
-              </View>
-            </View>
+            <SectionTitle title={t("inStock")}>
+              <Button variant="ghost" size="small" label={t("history")} onPress={() => router.push("/farm/feed/history")} />
+              <Button variant="ghost" size="small" icon="plus" label={t("addItem")} onPress={() => openItem()} />
+            </SectionTitle>
             {overview.stocks.length === 0 ? (
               <NothingYet icon="sack" title={t("empty.title")} text={t("empty.text")}>
                 <Button icon="plus" label={t("empty.button")} onPress={() => openItem()} />
@@ -87,8 +82,8 @@ export function FeedScreen() {
           </ScrollView>
           {overview.stocks.length > 0 ? (
             <ActionBar>
-              <Button className="flex-1" icon="plus" label={t("feeding")} onPress={() => record("usage")} />
-              <Button className="flex-1" variant="soft" icon="plus" label={t("purchase")} onPress={() => record("purchase")} />
+              <Button sharesLine icon="plus" label={t("feeding")} onPress={() => record("usage")} />
+              <Button sharesLine variant="soft" icon="plus" label={t("purchase")} onPress={() => record("purchase")} />
             </ActionBar>
           ) : null}
         </>

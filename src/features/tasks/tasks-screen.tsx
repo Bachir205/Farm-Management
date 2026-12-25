@@ -278,16 +278,8 @@ export function TaskRow({ item, task, today, onOpen, onDone }: { item: BoardItem
         leading={<Badge tone={chip.tone === "danger" || chip.tone === "warn" ? chip.tone : "neutral"} icon={kindIcons[task.kind]} />}
         title={task.title}
         description={described.length > 0 ? described.join(" · ") : t(`kinds.${task.kind}`)}
-        trailing={
-          batch ? (
-            <View className="flex-row items-center gap-2">
-              <Chip {...chip} />
-              <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
-            </View>
-          ) : (
-            <Button variant="soft" size="small" icon="check" label={t("done")} onPress={onDone} />
-          )
-        }
+        beside={batch ? <Chip {...chip} /> : <Button className="ml-auto" variant="soft" size="small" icon="check" label={t("done")} onPress={onDone} />}
+        trailing={batch ? <Icon name="chevron-right" size={20} color={colors["ink-2"]} /> : undefined}
         onPress={onOpen}
       />
     </View>
@@ -313,12 +305,8 @@ export function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: s
           leading={<Badge tone={badgeTone} icon={item.care === "deworming" ? "pill" : "syringe"} />}
           title={t("reminders.health", { care: tSheep(`health.kinds.${item.care}`), title: item.title })}
           description={one ? t("reminders.healthForOne", { tag: one.tag }) : t("reminders.healthFor", { count: item.animals.length })}
-          trailing={
-            <View className="flex-row items-center gap-2">
-              <Chip {...chip} />
-              <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
-            </View>
-          }
+          beside={<Chip {...chip} />}
+          trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
           onPress={onOpen}
         />
       </View>
@@ -333,12 +321,8 @@ export function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: s
           description={t(item.bucket === "late" ? "reminders.lambingOverdue" : "reminders.lambingExpected", {
             date: formatNearDay(item.day, i18n.language, today),
           })}
-          trailing={
-            <View className="flex-row items-center gap-2">
-              <Chip {...chip} />
-              <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
-            </View>
-          }
+          beside={<Chip {...chip} />}
+          trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
           onPress={onOpen}
         />
       </View>
@@ -352,12 +336,8 @@ export function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: s
           leading={<Badge tone={out ? "danger" : "warn"} icon="sack" />}
           title={t(out ? "reminders.feedOut" : "reminders.feedLow", { name: item.name })}
           description={out || item.daysOfStock === null ? t("reminders.noStock") : t("reminders.daysOfStock", { count: item.daysOfStock })}
-          trailing={
-            <View className="flex-row items-center gap-2">
-              {out ? null : <Chip tone="neutral" icon="calendar" label={t("before", { date: formatNearDay(item.day, i18n.language, today) })} />}
-              <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
-            </View>
-          }
+          beside={out ? undefined : <Chip tone="neutral" icon="calendar" label={t("before", { date: formatNearDay(item.day, i18n.language, today) })} />}
+          trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
           onPress={onOpen}
         />
       </View>
@@ -396,6 +376,8 @@ function UpkeepReminderRow({ item, today, onOpen }: { item: UpkeepToDo; today: s
   const { markDone } = useUpkeepWriter();
   const chip = dayChip(item, today);
   const isRepair = item.need === "repair";
+  // Nothing is done twice on one day.
+  const isOver = item.doneToday && !isRepair;
   const tone = isRepair ? "danger" : chip.tone === "danger" || chip.tone === "warn" ? chip.tone : "neutral";
   const parts = isRepair
     ? [item.problem?.notes ?? t("reminders.reported", { date: formatNearDay(item.problem?.day ?? today, i18n.language, today) })]
@@ -407,14 +389,10 @@ function UpkeepReminderRow({ item, today, onOpen }: { item: UpkeepToDo; today: s
         leading={<Badge tone={tone} icon={upkeepIcons[item.kind]} />}
         title={t(upkeepTitle(item), { name: item.name })}
         description={parts.filter((part) => part !== null).join(" · ")}
-        trailing={
-          // Nothing is done twice on one day.
-          item.doneToday && !isRepair ? (
-            <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
-          ) : (
-            <Button variant="soft" size="small" icon="check" label={t("done")} onPress={() => void markDone(item)} />
-          )
+        beside={
+          isOver ? undefined : <Button className="ml-auto" variant="soft" size="small" icon="check" label={t("done")} onPress={() => void markDone(item)} />
         }
+        trailing={isOver ? <Icon name="chevron-right" size={20} color={colors["ink-2"]} /> : undefined}
         onPress={onOpen}
       />
     </View>
@@ -433,13 +411,8 @@ function UpkeepDoneRow({ done, today, onOpen }: { done: UpkeepDone; today: strin
         leading={<Badge tone="ok" icon="check" />}
         title={t(upkeepTitle({ kind: done.kind, need: done.act }), { name: done.name })}
         description={t("doneOn", { date: formatNearDay(done.day, i18n.language, today) })}
-        trailing={
-          done.last ? (
-            <Button variant="ghost" size="small" label={t("toDoAgain")} onPress={() => void toDoAgain(done)} />
-          ) : (
-            <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
-          )
-        }
+        beside={done.last ? <Button className="ml-auto" variant="ghost" size="small" label={t("toDoAgain")} onPress={() => void toDoAgain(done)} /> : undefined}
+        trailing={done.last ? undefined : <Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
         onPress={onOpen}
       />
     </View>
@@ -450,6 +423,7 @@ function UpkeepDoneRow({ done, today, onOpen }: { done: UpkeepDone; today: strin
 function DoneRow({ task, today, onOpen, onToDoAgain }: { task: Task; today: string; onOpen: () => void; onToDoAgain: () => void }) {
   const { t, i18n } = useTranslation("tasks");
   const doneDay = task.completedAt ? dayOf(new Date(task.completedAt)) : task.dueOn;
+  const isChecklist = task.noEligibleAnimals || task.animals.total > 0;
 
   return (
     <View testID="task-row">
@@ -458,13 +432,8 @@ function DoneRow({ task, today, onOpen, onToDoAgain }: { task: Task; today: stri
         leading={<Badge tone="ok" icon="check" />}
         title={task.title}
         description={task.noEligibleAnimals ? t("batch.noneLeft") : t("doneOn", { date: formatNearDay(doneDay, i18n.language, today) })}
-        trailing={
-          task.noEligibleAnimals || task.animals.total > 0 ? (
-            <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
-          ) : (
-            <Button variant="ghost" size="small" label={t("toDoAgain")} onPress={onToDoAgain} />
-          )
-        }
+        beside={isChecklist ? undefined : <Button className="ml-auto" variant="ghost" size="small" label={t("toDoAgain")} onPress={onToDoAgain} />}
+        trailing={isChecklist ? <Icon name="chevron-right" size={20} color={colors["ink-2"]} /> : undefined}
         onPress={onOpen}
       />
     </View>

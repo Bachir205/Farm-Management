@@ -40,7 +40,9 @@ function TasksCount() {
 }
 
 // One tab. The selected tab has a filled shape behind its icon and a bold
-// label, so it does not rely on colour alone.
+// label, so it does not rely on colour alone. The four tabs share the width of
+// the phone, so that none leaves the screen when the letters are large; and the
+// labels grow no further than their place in the bar.
 // TabTrigger also hands over its own row layout in `style`. It is left out:
 // this button stacks its icon above its label. The label comes first in the
 // order of the elements, and the column is reversed to draw the icon above
@@ -53,8 +55,8 @@ function TabButton({ icon, label, badge, isFocused = false, ref, style, ...press
       {...pressableProps}
       accessibilityRole="tab"
       aria-selected={isFocused}
-      className="h-[52px] min-w-16 flex-col-reverse items-center justify-center gap-0.5">
-      <Text className={`text-tab ${isFocused ? "font-bold text-primary" : "font-medium text-ink-2"}`} numberOfLines={1}>
+      className="h-[52px] flex-1 flex-col-reverse items-center justify-center gap-0.5">
+      <Text className={`text-tab ${isFocused ? "font-bold text-primary" : "font-medium text-ink-2"}`} numberOfLines={1} maxFontSizeMultiplier={1.4}>
         {label}
       </Text>
       <View className="h-[30px] w-[54px] items-center justify-center">
@@ -82,7 +84,7 @@ export function TabBar({ onQuickAdd }: { onQuickAdd: () => void }) {
     // that the raised + button can be pressed over its whole surface.
     <View className="pt-3">
       <View className="absolute bottom-0 left-0 right-0 top-3 border-t border-line bg-card" />
-      <View className="h-[60px] flex-row items-center justify-around px-2" style={{ marginBottom: navigationBar }}>
+      <View className="h-[60px] flex-row items-center px-2" style={{ marginBottom: navigationBar }}>
         <TabTrigger name="home" asChild>
           <TabButton icon="home" label={t("home")} />
         </TabTrigger>

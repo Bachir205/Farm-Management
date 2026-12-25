@@ -1,6 +1,6 @@
 import { useRouter, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { useWindowDimensions, View } from "react-native";
+import { View } from "react-native";
 
 import { countFlock } from "@/features/sheep/sheep-records";
 import { usePregnantEwes } from "@/features/sheep/use-breeding";
@@ -9,7 +9,7 @@ import { boardFor, type BoardItem, type Task } from "@/features/tasks/task-recor
 import { reminderKey, ReminderRow, TaskRow } from "@/features/tasks/tasks-screen";
 import { useBoard, useTaskWriter } from "@/features/tasks/use-tasks";
 import { formatNumber } from "@/lib/i18n/format";
-import { AppText, Button, StatCard } from "@/lib/ui";
+import { AppText, Button, StatCards } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
 import { NothingYet } from "../nothing-yet";
@@ -27,10 +27,6 @@ export function HomeDashboard({ today }: { today: string }) {
   const { animals } = useFlock();
   const pregnant = usePregnantEwes();
   const { board } = useBoard(today);
-  const { width, fontScale } = useWindowDimensions();
-  const narrow = width / fontScale < 356;
-  // A card fills its cell along a row. Down a column it would have no height on a phone, though a browser gives it one.
-  const cell = narrow ? "flex-row" : "flex-1 flex-row";
   const { complete } = useTaskWriter();
 
   // The places of the three numbers are kept while the phone's database is read: they do not start at 0.
@@ -63,17 +59,14 @@ export function HomeDashboard({ today }: { today: string }) {
 
   return (
     <>
-      <View className={narrow ? "gap-2" : "flex-row gap-2.5"} testID="home-stats">
-        <View className={cell}>
-          <StatCard value={numberOf(counts?.all)} label={t("dashboard.stats.sheep")} />
-        </View>
-        <View className={cell}>
-          <StatCard value={numberOf(counts?.lambs)} label={t("dashboard.stats.lambs")} />
-        </View>
-        <View className={cell}>
-          <StatCard value={numberOf(counts?.pregnant)} label={t("dashboard.stats.pregnant")} />
-        </View>
-      </View>
+      <StatCards
+        testID="home-stats"
+        stats={[
+          { value: numberOf(counts?.all), label: t("dashboard.stats.sheep") },
+          { value: numberOf(counts?.lambs), label: t("dashboard.stats.lambs") },
+          { value: numberOf(counts?.pregnant), label: t("dashboard.stats.pregnant") },
+        ]}
+      />
 
       <View className="gap-2" testID="home-today">
         <View className="flex-row flex-wrap items-center justify-between gap-2 pt-1">

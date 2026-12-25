@@ -84,9 +84,9 @@ export function RemoveQuestion({ animal, onShown, onKeep, onRemove }: RemoveQues
           </AppText>
         </View>
       </View>
-      <View className="flex-row gap-2.5">
-        <Button className="flex-1" variant="soft" label={t("refused.keep")} disabled={removing} onPress={onKeep} />
-        <Button className="flex-1" variant="danger" label={t("refused.remove")} loading={removing} onPress={remove} />
+      <View className="flex-row flex-wrap gap-2.5">
+        <Button sharesLine variant="soft" label={t("refused.keep")} disabled={removing} onPress={onKeep} />
+        <Button sharesLine variant="danger" label={t("refused.remove")} loading={removing} onPress={remove} />
       </View>
     </Card>
   );

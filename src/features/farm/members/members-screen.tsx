@@ -355,9 +355,9 @@ function Person({ member, isMe, onRename, onRemove, disabled = false }: PersonPr
       leading={<Badge tone={member.role === "owner" ? "ok" : "neutral"} icon={member.role === "owner" ? "key" : "users"} />}
       title={title}
       description={description}
-      trailing={
+      beside={
         onRename || onRemove ? (
-          <View className="flex-row items-center">
+          <View className="ml-auto flex-row items-center">
             {onRename ? <IconButton icon="edit" accessibilityLabel={t("rename.button", { name: title })} disabled={disabled} onPress={onRename} /> : null}
             {onRemove ? <Button variant="ghost" size="small" label={t("remove.button")} disabled={disabled} onPress={onRemove} /> : null}
           </View>
@@ -471,9 +471,9 @@ function RemoveConfirmation({ member, disabled, onClose }: OpenedProps) {
             </AppText>
           </View>
         </View>
-        <View className="flex-row gap-2.5">
-          <Button className="flex-1" variant="soft" label={t("remove.keep")} disabled={disabled || removing} onPress={onClose} />
-          <Button className="flex-1" variant="danger" label={t("remove.confirm")} loading={removing} disabled={disabled} onPress={remove} />
+        <View className="flex-row flex-wrap gap-2.5">
+          <Button sharesLine variant="soft" label={t("remove.keep")} disabled={disabled || removing} onPress={onClose} />
+          <Button sharesLine variant="danger" label={t("remove.confirm")} loading={removing} disabled={disabled} onPress={remove} />
         </View>
       </Card>
     </BroughtIntoView>

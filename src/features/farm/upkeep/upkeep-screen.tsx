@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ScrollView, useWindowDimensions, View } from "react-native";
+import { ScrollView, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
 import { NothingYet } from "@/features/farm/nothing-yet";
@@ -12,7 +12,7 @@ import { dayOf } from "@/lib/calendar-date";
 import { formatNearDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { AppText, BackHeader, Badge, Button, Chip, Icon, Row, Screen, Tabs } from "@/lib/ui";
+import { AppText, BackHeader, Badge, Button, Chip, Icon, Row, Screen, SectionTitle, Tabs } from "@/lib/ui";
 
 import { RefusedUpkeepCard } from "./refused-upkeep";
 import { upkeepIcons, upkeepPaths } from "./upkeep-paths";
@@ -76,14 +76,9 @@ export function UpkeepScreen({ place }: { place: "equipment" | "cleaning" }) {
               </NothingYet>
             ) : (
               <>
-                <View className="flex-row items-center justify-between gap-2">
-                  <AppText variant="subtitle" accessibilityRole="header" className="flex-1">
-                    {t(`${kind}.inUse`)}
-                  </AppText>
-                  <View className="-mr-3">
-                    <Button variant="ghost" size="small" icon="plus" label={t("add")} onPress={add} />
-                  </View>
-                </View>
+                <SectionTitle title={t(`${kind}.inUse`)}>
+                  <Button variant="ghost" size="small" icon="plus" label={t("add")} onPress={add} />
+                </SectionTitle>
                 <View className="gap-2.5">
                   {inUse.map((upkeep) =>
                     upkeep.refused ? (
@@ -122,33 +117,27 @@ export function UpkeepScreen({ place }: { place: "equipment" | "cleaning" }) {
 // have their state in a chip.
 function UpkeepRow({ upkeep, today, onOpen, onDone }: { upkeep: Upkeep; today: string; onOpen: () => void; onDone: () => void }) {
   const { t } = useTranslation("upkeep");
-  const { width, fontScale } = useWindowDimensions();
   const stateOf = useUpkeepState();
   const { chip, line } = stateOf(upkeep, today);
   // Something of its history was refused: that comes first, and is settled on its page.
   const toCheck = upkeep.toReview > 0;
   const tone = toCheck ? "danger" : chip.tone === "danger" || chip.tone === "warn" ? chip.tone : "neutral";
-  const asksForDone = upkeep.kind === "cleaning" && upkeep.lastDoneOn !== today;
-  // On a small phone, or with large letters, the chip would leave the name no
-  // room: it is said in words. "Done today" and "Out of stock" are the longest.
-  const inWords = !asksForDone && width / fontScale < (upkeep.kind === "equipment" ? 356 : 376);
+  const asksForDone = upkeep.kind === "cleaning" && upkeep.lastDoneOn !== today && !toCheck;
 
   return (
     <View testID="upkeep-row">
       <Row
         leading={<Badge tone={tone} icon={toCheck ? "alert" : upkeepIcons[upkeep.kind]} />}
         title={upkeep.name}
-        description={toCheck ? t("toCheck", { count: upkeep.toReview }) : inWords ? `${chip.label} · ${line}` : line}
-        trailing={
-          asksForDone && !toCheck ? (
-            <Button variant="soft" size="small" icon="check" label={t("done")} onPress={onDone} />
-          ) : (
-            <View className="flex-row items-center gap-2">
-              {toCheck || inWords ? null : <Chip {...chip} />}
-              <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
-            </View>
+        description={toCheck ? t("toCheck", { count: upkeep.toReview }) : line}
+        beside={
+          asksForDone ? (
+            <Button className="ml-auto" variant="soft" size="small" icon="check" label={t("done")} onPress={onDone} />
+          ) : toCheck ? undefined : (
+            <Chip {...chip} />
           )
         }
+        trailing={asksForDone ? undefined : <Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
         onPress={onOpen}
       />
     </View>

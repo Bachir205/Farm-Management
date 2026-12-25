@@ -212,9 +212,9 @@ export function SheepProfileScreen() {
           </ActionBar>
         ) : section === "breeding" && canRecordHealth && breeding.matings && breeding.matings.length > 0 ? (
           <ActionBar>
-            <Button className="flex-1" icon="plus" label={t("breeding.mating")} onPress={recordMating} />
+            <Button sharesLine icon="plus" label={t("breeding.mating")} onPress={recordMating} />
             {profile?.sex === "female" && carrying === null ? (
-              <Button className="flex-1" variant="soft" icon="plus" label={t("breeding.birth")} onPress={() => recordBirth(null)} />
+              <Button sharesLine variant="soft" icon="plus" label={t("breeding.birth")} onPress={() => recordBirth(null)} />
             ) : null}
           </ActionBar>
         ) : null}
@@ -225,9 +225,9 @@ export function SheepProfileScreen() {
           subtitle={t("family.mating.pickFor", { animal: titleOf(profile) })}
           animals={mating.choices.map((choice) => choice.mate)}
           today={today}
-          trailingOf={(mate) => {
+          chipOf={(mate) => {
             const check = checkOf.get(mate.id);
-            return check ? <Chip {...tieChip(check, mate.sex)} /> : undefined;
+            return check ? tieChip(check, mate.sex) : undefined;
           }}
           emptyTitle={t("noMatch.title")}
           onPick={(mate) => {

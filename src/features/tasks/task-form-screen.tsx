@@ -18,7 +18,6 @@ import {
   Banner,
   BroughtIntoView,
   Button,
-  Chip,
   DateField,
   Disclosure,
   EmptyState,
@@ -445,7 +444,7 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
           }
           animals={living}
           today={today}
-          trailingOf={(animal) => (chosen.has(animal.id) ? <Chip tone="ok" icon="check" label={t("form.chosen")} /> : undefined)}
+          chipOf={(animal) => (chosen.has(animal.id) ? { tone: "ok", icon: "check", label: t("form.chosen") } : undefined)}
           emptyTitle={t("form.pickEmpty.title")}
           emptyText={t("form.pickEmpty.text")}
           onPick={toggleAnimal}

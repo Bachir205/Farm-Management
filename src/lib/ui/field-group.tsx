@@ -24,7 +24,7 @@ export function FieldGroup({ label, optional = false, hint, error, children }: F
 
   return (
     <View className="gap-1.5">
-      <View className="flex-row items-baseline gap-1.5">
+      <View className="flex-row flex-wrap items-baseline gap-x-1.5">
         <AppText variant="field">{label}</AppText>
         {optional ? (
           <AppText variant="caption" color="muted">

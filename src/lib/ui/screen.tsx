@@ -71,7 +71,7 @@ export function ScreenHeader({ eyebrow, title, onTitlePress, titleAction, traili
 
 export type BackHeaderProps = {
   title: string;
-  // One line under the title: what this screen belongs to.
+  // Under the title: what this screen belongs to.
   subtitle?: string;
   // Read by screen readers on the back button, which shows no text.
   backLabel: string;
@@ -80,17 +80,19 @@ export type BackHeaderProps = {
   trailing?: ReactNode;
 };
 
-// Header of a screen opened from another one: a back button, then the title in the middle.
+// Header of a screen opened from another one: a back button, then the title in
+// the middle. With large letters or in a longer language, a title that does not
+// fit goes on to a second line.
 export function BackHeader({ title, subtitle, backLabel, onBack, trailing }: BackHeaderProps) {
   return (
     <View className="min-h-14 flex-row items-center justify-between px-2">
       <IconButton icon="chevron-left" accessibilityLabel={backLabel} onPress={onBack} />
       <View className="flex-1 items-center">
-        <AppText variant="heading" accessibilityRole="header" numberOfLines={1}>
+        <AppText variant="heading" accessibilityRole="header" className="text-center" numberOfLines={2}>
           {title}
         </AppText>
         {subtitle ? (
-          <AppText variant="description" color="muted" numberOfLines={1}>
+          <AppText variant="description" color="muted" className="text-center" numberOfLines={2}>
             {subtitle}
           </AppText>
         ) : null}
