@@ -231,8 +231,8 @@ describe("the lists of the equipment and of the cleaning", () => {
       ],
     );
     assert.deepEqual(stopped, []);
-    assert.deepEqual(await countRefusedUpkeep(database, baobab), { equipment: 0, cleaning: 4, supply: 0 });
-    assert.deepEqual(await countRefusedUpkeep(database, niayes), { equipment: 0, cleaning: 0, supply: 0 });
+    assert.deepEqual(await countRefusedUpkeep(database, baobab), { equipment: 0, cleaning: 4, supply: 0, washing: 0 });
+    assert.deepEqual(await countRefusedUpkeep(database, niayes), { equipment: 0, cleaning: 0, supply: 0, washing: 0 });
 
     // The refused record is in the log of its entry, to be dealt with there.
     const entry = await readUpkeepEntry(database, baobab, coop, today);
@@ -463,6 +463,7 @@ describe("what the forms write", () => {
     const done = (values) => ({ id: nextId(), farmId: baobab, itemId: shelter, userId: awa, need: "done", day: today, at: noon, ...values });
     assert.deepEqual(await markUpkeepDone(database, done()), { ok: true });
     assert.deepEqual(await markUpkeepDone(database, done()), { ok: true });
+    assert.deepEqual((await readUpkeepDone(database, baobab, today))[0].people, [awa], "under the name of whoever holds the phone, at once");
     assert.deepEqual((await listed(database, "cleaning")).inUse, ["Shelter A: due 2026-12-29, in 14 days, last 2026-12-15"]);
     assert.equal((await rowsOf(database, "upkeep_records")).length, 1);
     // The next day is another day.
@@ -578,6 +579,8 @@ describe("what the Tasks tab takes from here", () => {
       "the one of fifteen days ago is in the log of the shelter",
     );
     assert.deepEqual([done[0].itemId, done[0].kind, done[0].species], [shelter, "cleaning", "sheep"]);
+    // These rows are from before the farm knew who did what.
+    assert.ok(done.every((one) => one.people.length === 0));
 
     // Taken back: both notes of that day go, and the shelter is due again from the day before it.
     const back = (one) => ({ farmId: baobab, itemId: one.itemId, act: one.act, day: one.day, at: noon });
@@ -850,7 +853,7 @@ describe("what the server refused", () => {
     await itemFromServer(database, { ...supply, name: "Oil", ...refused, local_changes: before({ unit: "cans", deleted_at: noon }) });
     await itemFromServer(database, { ...supply, name: "Grease", updated_at: null, ...refused });
     const { inUse } = await readUpkeepOverview(database, baobab, "supply", today);
-    const version = { everyDays: null, unit: "L", lowStock: 10, notes: null };
+    const version = { everyDays: null, flockGroup: null, unit: "L", lowStock: 10, notes: null };
     assert.deepEqual(
       inUse.map((upkeep) => [upkeep.name, upkeep.accepted]),
       [
@@ -911,7 +914,7 @@ describe("what the server refused", () => {
     // Deleted on another phone: the banner counts the refused record, so there is a way to it.
     const coop = await itemFromServer(database, { name: "Coop", deleted_at: noon, first_due_on: "2026-12-01" });
     const record = await recordFromServer(database, coop, { local_state: "refused", local_error: '{"code":"conflict"}', local_changes: '{"notes":"By hand"}' });
-    assert.deepEqual(await countRefusedUpkeep(database, baobab), { equipment: 0, cleaning: 1, supply: 0 });
+    assert.deepEqual(await countRefusedUpkeep(database, baobab), { equipment: 0, cleaning: 1, supply: 0, washing: 0 });
     const overview = await readUpkeepOverview(database, baobab, "cleaning", today);
     assert.deepEqual(
       overview.inUse.map((upkeep) => [upkeep.name, upkeep.toReview, upkeep.removed]),
@@ -922,7 +925,7 @@ describe("what the server refused", () => {
     assert.equal((await readUpkeepRecord(database, baobab, record)).item.name, "Coop");
     await undoUpkeepRecordChange(database, record);
     assert.deepEqual(await listed(database, "cleaning"), { inUse: [], stopped: [] });
-    assert.deepEqual(await countRefusedUpkeep(database, baobab), { equipment: 0, cleaning: 0, supply: 0 });
+    assert.deepEqual(await countRefusedUpkeep(database, baobab), { equipment: 0, cleaning: 0, supply: 0, washing: 0 });
   });
 
   test("a record is given up in the same way", async () => {
@@ -1012,6 +1015,8 @@ describe("with the server", () => {
           done.map((one) => [one.name, one.day, one.last]),
           [["Shelter A", "2026-12-14", true]],
         );
+        assert.deepEqual([...done[0].people].sort(), [userA, userB], "both of them did it");
+        assert.deepEqual((await readUpkeepEntry(phone.database, farmId, shelter, today)).records.map((record) => record.by).sort(), [userA, userB]);
       }
       assert.deepEqual(await undoUpkeepDone(worker.database, { farmId, itemId: shelter, act: "done", day: "2026-12-14" }), { ok: true });
       await sync(worker);
@@ -1187,7 +1192,7 @@ describe("with the server", () => {
     await correct(worker, 30);
     await sync(owner);
     await sync(worker);
-    assert.deepEqual(await countRefusedUpkeep(worker.database, farmId), { equipment: 0, cleaning: 0, supply: 1 });
+    assert.deepEqual(await countRefusedUpkeep(worker.database, farmId), { equipment: 0, cleaning: 0, supply: 1, washing: 0 });
     assert.deepEqual([await stockOn(owner, farmId), await stockOn(worker, farmId)], [["Diesel: 25 L, ok"], ["Diesel: 30 L, ok"]]);
     // Both quantities are there to compare.
     const { quantity, refused, accepted } = await readUpkeepRecord(worker.database, farmId, bought);
@@ -1214,7 +1219,7 @@ describe("with the server", () => {
 
     assert.equal((await serverRows(server, "upkeep_records"))[0].done_on, "2026-12-11");
     assert.deepEqual(await countWaiting(worker.database, userB), { waiting: 0, refused: 1 });
-    assert.deepEqual(await countRefusedUpkeep(worker.database, farmId), { equipment: 0, cleaning: 1, supply: 0 });
+    assert.deepEqual(await countRefusedUpkeep(worker.database, farmId), { equipment: 0, cleaning: 1, supply: 0, washing: 0 });
     const [upkeep] = (await readUpkeepOverview(worker.database, farmId, "cleaning", today)).inUse;
     assert.equal(upkeep.toReview, 1);
     const { day, accepted } = await readUpkeepRecord(worker.database, farmId, cleaned);

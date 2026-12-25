@@ -1,1 +1,5 @@
-export { TaskBatchScreen as default } from "@/features/tasks/task-batch-screen";
+import { TaskBatchScreen } from "@/features/tasks/task-batch-screen";
+
+export default function ChecklistRoute() {
+  return <TaskBatchScreen place="tasks" />;
+}

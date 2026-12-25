@@ -1,10 +1,11 @@
 // What the farm has to do, as the Tasks tab shows it, read from the phone's own
 // database: the tasks someone entered, by their day, and what the app reminds
 // of by itself from what it already knows (a vaccine or a deworming due, a
-// lambing expected, a feed or a supply that runs out, a cleaning or a service
-// due, a tool to repair). And what a person enters there: a task, for one thing or for
-// several animals, ticked one by one, with the health event each tick writes
-// when the task says so. Like every
+// lambing expected, a feed or a supply that runs out, a cleaning, a washing or a
+// service due, a tool to repair). And what a person enters there: a task, for
+// one thing or for several animals, ticked one by one, with the health event
+// each tick writes when the task says so. What is done has the person who did
+// it. Like every
 // "...-records.ts" file, this one is run by the tests in Node on a real SQLite:
 // it imports types with "import type", and values from files named by their
 // path with the ".ts" at the end.
@@ -18,6 +19,7 @@ import { syncedTables } from "../../lib/sync/tables.ts";
 import { removedCareOf, tickedAgain, undoTick, type ChecklistRow } from "../../lib/sync/task-checks.ts";
 import { readFeedOverview, type FeedSpecies } from "../farm/feed/feed-records.ts";
 import { readUpkeepDone, readUpkeepDue, upkeepTables, type UpkeepDone, type UpkeepDue } from "../farm/upkeep/upkeep-records.ts";
+import { readWashingBoard, type WashingDone, type WashingDue } from "../farm/upkeep/washing-records.ts";
 import { gestationOf, lambingSoonDays } from "../sheep/breeding-records.ts";
 import {
   careKey,
@@ -45,6 +47,7 @@ export const taskTables = [
   "feed_movements",
   "feed_purchase_costs",
   ...upkeepTables,
+  "sheep_washes",
 ] as const;
 
 export type TaskKind = "health" | "breeding" | "feed" | "cleaning" | "maintenance" | "general";
@@ -82,6 +85,9 @@ export type Task = {
   dueOn: string;
   // The moment it was done, or null while it waits.
   completedAt: string | null;
+  // The accounts of those who did it: of a task for several animals, everyone
+  // who ticked one, in that order. None when nobody knows.
+  people: string[];
   health: TaskHealth | null;
   notes: string | null;
   // The animals of a task for several animals: how many, and how many are ticked.
@@ -91,6 +97,9 @@ export type Task = {
   // What the farm has of a task whose correction or removal was refused.
   accepted?: Pick<Task, "title" | "dueOn" | "health"> | "removed";
 };
+
+// Whether it is for several animals, ticked one by one, also when none of them is left.
+export const isChecklist = (task: Task) => task.noEligibleAnimals === true || task.animals.total > 0;
 
 type TaskRow = {
   id: string;
@@ -113,7 +122,15 @@ type TaskRow = {
   last_tick: string | null;
   created_at: string;
   animals_done: number;
+  done_by: string | null;
+  ticked_by: string | null;
 };
+
+// Who did it: the server says so of what it has. What was done on this phone
+// and is not sent yet was done by whoever the phone belongs to.
+const doneBy = (row: string, moment: string, person: string) =>
+  `case when ${row}.updated_at is null or json_type(${row}.local_changes, '$.${moment}') is not null
+     then (select value from local_meta where key = 'account') else ${row}.${person} end`;
 
 const eligible = "(a.done_at is not null or (s.status='alive' and s.deleted_at is null))";
 const taskSelect = `select t.id,t.created_at, t.title, t.kind, t.species, t.due_on, t.completed_at, t.health_kind, t.health_title, t.health_next_due_on,
@@ -121,7 +138,11 @@ const taskSelect = `select t.id,t.created_at, t.title, t.kind, t.species, t.due_
     (select count(*) from farm_task_animals a where a.task_id=t.id and a.deleted_at is null) as assigned,
     (select max(a.done_at) from farm_task_animals a where a.task_id=t.id and a.deleted_at is null) as last_tick,
     (select count(*) from farm_task_animals a join sheep s on s.id=a.sheep_id and s.farm_id=t.farm_id where a.task_id=t.id and a.deleted_at is null and ${eligible}) as animals_total,
-    (select count(*) from farm_task_animals a where a.task_id = t.id and a.deleted_at is null and a.done_at is not null) as animals_done
+    (select count(*) from farm_task_animals a where a.task_id = t.id and a.deleted_at is null and a.done_at is not null) as animals_done,
+    ${doneBy("t", "completed_at", "completed_by")} as done_by,
+    (select group_concat(person, ' ') from (
+      select ${doneBy("a", "done_at", "done_by")} as person from farm_task_animals a
+      where a.task_id = t.id and a.deleted_at is null and a.done_at is not null order by a.done_at, a.id)) as ticked_by
   from farm_tasks t`;
 
 type Planned = Pick<TaskRow, "health_kind" | "health_title" | "health_next_due_on" | "health_withdrawal_until">;
@@ -147,6 +168,7 @@ const taskOf = (row: TaskRow): Task => ({
   species: row.species === "sheep" || row.species === "poultry" ? row.species : null,
   dueOn: row.due_on,
   completedAt: !row.assigned ? row.completed_at : row.animals_done === row.animals_total ? (row.last_tick ?? row.completed_at ?? row.created_at) : null,
+  people: [...new Set((row.assigned ? row.ticked_by : row.completed_at !== null ? row.done_by : null)?.split(" ") ?? [])],
   ...(row.assigned && row.animals_total === 0 ? { noEligibleAnimals: true } : {}),
   health: healthIn(row),
   notes: row.notes,
@@ -176,6 +198,8 @@ export type TaskAnimal = {
   sex: SheepSex;
   birthDay: string | null;
   doneAt: string | null;
+  // The account of whoever ticked it. Null for one that is not ticked, and when nobody knows.
+  by: string | null;
   healthRecordId: string | null;
   reviewDates?: boolean;
   // What its card has from this task, to set beside what the task says by now
@@ -198,6 +222,7 @@ type TaskAnimalRow = {
   sex: string;
   birth_date: string | null;
   done_at: string | null;
+  done_by: string | null;
   health_record_id: string | null;
   in_flock: number;
 };
@@ -208,7 +233,7 @@ export async function readTaskEntry(database: LocalDatabase, farmId: string, tas
     return null;
   }
   const animals = await database.all<TaskAnimalRow>(
-    `select a.id, a.sheep_id, s.tag_number, s.name, s.sex, s.birth_date, a.done_at, a.health_record_id,
+    `select a.id, a.sheep_id, s.tag_number, s.name, s.sex, s.birth_date, a.done_at, ${doneBy("a", "done_at", "done_by")} as done_by, a.health_record_id,
        (s.status = 'alive' and s.deleted_at is null) as in_flock
      from farm_task_animals a join sheep s on s.id = a.sheep_id
      where a.task_id = ? and a.deleted_at is null and s.farm_id=a.farm_id and ${eligible}`,
@@ -241,6 +266,7 @@ export async function readTaskEntry(database: LocalDatabase, farmId: string, tas
           sex: animal.sex === "male" ? "male" : "female",
           birthDay: animal.birth_date,
           doneAt: animal.done_at,
+          by: animal.done_at === null ? null : animal.done_by,
           healthRecordId: animal.health_record_id,
           ...(event?.review ? { reviewDates: true } : {}),
           ...(onCard !== undefined ? { onCard } : {}),
@@ -335,7 +361,9 @@ export type Reminder =
       day: string;
     }
   // A cleaning or a service on the day it is due, a tool to repair, for today, or a supply to buy.
-  | ({ source: "upkeep" } & UpkeepDue);
+  | ({ source: "upkeep" } & UpkeepDue)
+  // A washing of the sheep on the day it is due, with how many are washed.
+  | ({ source: "washing" } & WashingDue);
 
 type DueRow = HealthRow & { tag_number: string; name: string | null };
 const comesAgain: readonly HealthKind[] = ["vaccination", "deworming"];
@@ -415,8 +443,12 @@ export function bucketOf(day: string, today: string): Bucket {
   return daysLeft < 0 ? "late" : daysLeft === 0 ? "today" : daysLeft <= weekDays ? "week" : "upcoming";
 }
 
+// A day, the whole days until then, less than 0 when it is late, and the part of the board it is in.
+export type Standing = { day: string; daysLeft: number; bucket: Bucket };
+export const standsOn = (day: string, today: string): Standing => ({ day, daysLeft: daysBetween(today, day) ?? 0, bucket: bucketOf(day, today) });
+
 // One entry of the board: a task, or a reminder, with the day it is due.
-export type BoardItem = ({ source: "task"; task: Task } | Reminder) & { day: string; daysLeft: number; bucket: Bucket };
+export type BoardItem = ({ source: "task"; task: Task } | Reminder) & Standing;
 
 export type Board = {
   late: BoardItem[];
@@ -427,6 +459,8 @@ export type Board = {
   done: Task[];
   // The cleanings, the services and the repairs of the last weeks, the latest first.
   upkeepDone: UpkeepDone[];
+  // The washings that were over in the last weeks.
+  washingDone: WashingDone[];
   // The tasks the server refused, to be dealt with first.
   refused: Task[];
 };
@@ -440,18 +474,21 @@ const speciesOf = (item: BoardItem): TaskSpecies | null =>
 // their four parts, the tasks done, and those the server refused.
 export async function readBoard(database: LocalDatabase, farmId: string, today: string): Promise<Board> {
   const tasks = await readTasks(database, farmId);
+  const washings = await readWashingBoard(database, farmId, today);
   const reminders = [
     ...(await readHealthReminders(database, farmId)),
     ...(await readLambingReminders(database, farmId, today)),
     ...(await readFeedReminders(database, farmId, today)),
     ...(await readUpkeepDue(database, farmId, today)).map((due): Reminder => ({ source: "upkeep", ...due })),
+    ...washings.due.map((due): Reminder => ({ source: "washing", ...due })),
   ];
+  const isDoneToday = (item: { source: "task" } | Reminder) =>
+    item.source === "washing" ? item.doneToday : item.source === "upkeep" && item.need === "done" && item.doneToday;
   const placed = (item: { source: "task"; task: Task } | Reminder, day: string): BoardItem => ({
     ...item,
-    day,
-    daysLeft: daysBetween(today, day) ?? 0,
+    ...standsOn(day, today),
     // What was done today is not asked for again today: until tomorrow the next time is for later, however near it is.
-    bucket: item.source === "upkeep" && item.need === "done" && item.doneToday ? "upcoming" : bucketOf(day, today),
+    ...(isDoneToday(item) ? { bucket: "upcoming" } : {}),
   });
   const items = [
     ...tasks.filter((task) => task.completedAt === null && task.refused === null).map((task) => placed({ source: "task", task }, task.dueOn)),
@@ -466,12 +503,21 @@ export async function readBoard(database: LocalDatabase, farmId: string, today: 
       .filter((task) => task.completedAt !== null && task.refused === null)
       .sort((first, second) => (second.completedAt ?? "").localeCompare(first.completedAt ?? "")),
     upkeepDone: await readUpkeepDone(database, farmId, today),
+    washingDone: washings.done,
     refused: tasks.filter((task) => task.refused !== null),
   };
 }
 
 const titleOf = (item: BoardItem) =>
-  item.source === "task" ? item.task.title : item.source === "health" ? item.title : item.source === "lambing" ? item.ewe.tag : item.name;
+  item.source === "task"
+    ? item.task.title
+    : item.source === "health"
+      ? item.title
+      : item.source === "lambing"
+        ? item.ewe.tag
+        : item.source === "washing"
+          ? (item.ownName ?? item.group)
+          : item.name;
 
 // The board for the animals looked at: a task or a reminder of the whole farm shows under every choice.
 export function boardFor(board: Board, filter: TaskFilter): Board {
@@ -483,12 +529,13 @@ export function boardFor(board: Board, filter: TaskFilter): Board {
     upcoming: kept(board.upcoming),
     done: board.done.filter((task) => inFilter(task.species, filter)),
     upkeepDone: board.upkeepDone.filter((done) => inFilter(done.species, filter)),
+    washingDone: inFilter("sheep", filter) ? board.washingDone : [],
     refused: board.refused.filter((task) => inFilter(task.species, filter)),
   };
 }
 
-// What was done, as one list, the latest day first: the tasks, and the upkeep.
-export type DoneItem = { source: "task"; task: Task; day: string; at: string } | ({ source: "upkeep" } & UpkeepDone);
+// What was done, as one list, the latest day first: the tasks, the upkeep, and the washings.
+export type DoneItem = { source: "task"; task: Task; day: string; at: string } | ({ source: "upkeep" } & UpkeepDone) | ({ source: "washing" } & WashingDone);
 
 export function doneOf(board: Board): DoneItem[] {
   const tasks = board.done.map((task): DoneItem => {
@@ -496,8 +543,9 @@ export function doneOf(board: Board): DoneItem[] {
     return { source: "task", task, day: at === "" ? task.dueOn : dayOf(new Date(at)), at };
   });
   const upkeep = board.upkeepDone.map((done): DoneItem => ({ source: "upkeep", ...done }));
+  const washings = board.washingDone.map((done): DoneItem => ({ source: "washing", ...done }));
   // Of one day, what was noted last. Moments are written by the phone and by the server: they compare as moments.
-  return [...tasks, ...upkeep].sort((first, second) => second.day.localeCompare(first.day) || Date.parse(second.at) - Date.parse(first.at));
+  return [...tasks, ...upkeep, ...washings].sort((first, second) => second.day.localeCompare(first.day) || Date.parse(second.at) - Date.parse(first.at));
 }
 
 // What the Tasks tab counts on its badge: what is late and what is for today, whatever the animals.
@@ -622,6 +670,17 @@ export async function createTask(database: LocalDatabase, task: NewTask): Promis
 // What a person has in view of a task when they open it, the farm's version of it included.
 const inViewOf = ({ title, kind, species, dueOn, health, notes, accepted }: Task) =>
   JSON.stringify([title, kind, species, dueOn, health, notes, accepted ?? null]);
+
+// Whether a task is still what a form showed, and done or not as it was then.
+// Null when the farm has no such task (any more).
+export async function isAsOpened(calls: DatabaseCalls, farmId: string, opened: Task): Promise<boolean | null> {
+  const found = await calls.first<TaskRow>(`${taskSelect} where t.id = ? and t.farm_id = ? and t.deleted_at is null`, [opened.id, farmId]);
+  if (!found) {
+    return null;
+  }
+  const now = taskOf(found);
+  return inViewOf(opened) === inViewOf(now) && (opened.completedAt === null) === (now.completedAt === null);
+}
 
 // Corrects a task that was entered. Its animals stay as they are. `opened` is
 // the task as the form showed it: a version that came since is not written over.

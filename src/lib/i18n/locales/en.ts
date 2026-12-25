@@ -482,8 +482,12 @@ export const en = {
     },
     cleaning: {
       title: "Cleaning",
+      // The parts of its page: tasks and washings to do once, what comes again, and what was done once.
+      once: "To do once",
       inUse: "Cleaned regularly",
-      empty: { title: "Add what you clean", text: "A shelter, the troughs, the store: the app tells you when each is due", button: "Add a cleaning" },
+      doneOnce: "Done once",
+      seeAll: "See all ({{count}})",
+      empty: { title: "Add what you clean", text: "A shelter, the troughs, the sheep: the app tells you when each is due", button: "Add a cleaning" },
       stopped: "No longer cleaned",
       stoppedSince: "Not cleaned any more since {{date}}",
       next: "Next cleaning",
@@ -494,6 +498,18 @@ export const en = {
       form: {
         newTitle: "New cleaning",
         editTitle: "Edit cleaning",
+        // The two choices of a new one: what it is for, and how often.
+        what: "Place or sheep",
+        place: "A place",
+        sheep: "Sheep",
+        often: "How often",
+        once: "Once",
+        regularly: "Regularly",
+        onceHint: "It stays among the tasks until it is done.",
+        // On a task that was to do once.
+        regularHint: "It takes the place of this task, and comes back by itself.",
+        regularDoneHint: "This task stays among what was done.",
+        day: "Day",
         name: "What to clean",
         namePlaceholder: "For example Shelter A",
         every: "Clean every",
@@ -525,6 +541,84 @@ export const en = {
         inDays_one: "in {{count}} day",
         inDays_other: "in {{count}} days",
         on: "{{date}}",
+      },
+    },
+    // The sheep, washed as a group or picked one by one: on the page of the cleaning, beside the places.
+    washing: {
+      title: "Washing",
+      goneTitle: "Washing not found",
+      // In a list: "Wash all sheep". On its own page, the sheep alone.
+      name: "Wash {{sheep}}",
+      sheep: { all: "all sheep", ewes: "ewes", rams: "rams", lambs: "lambs", picked_one: "{{count}} sheep", picked_other: "{{count}} sheep" },
+      group: { all: "All sheep", ewes: "Ewes", rams: "Rams", lambs: "Lambs", picked_one: "{{count}} sheep", picked_other: "{{count}} sheep" },
+      progress: "{{washed}} of {{total}} washed",
+      washed_one: "{{count}} sheep washed",
+      washed_other: "{{count}} sheep washed",
+      nobody: "No sheep to wash now",
+      // Of a version of a washing that is compared: how many are picked is not said.
+      somePicked: "picked sheep",
+      once: "once",
+      stoppedSince: "Not washed any more since {{date}}",
+      resume: { text: "Nobody is reminded of it.", action: "Wash them again" },
+      // The two parts of its page.
+      tabs: { label: "Parts", sheep: "Sheep", history: "History" },
+      over: "Washed {{date}}",
+      overBy: "Washed {{date}} {{by}}",
+      // At the bottom of the page.
+      tick: "#{{tag}} is washed",
+      untick: "#{{tag}} is not washed",
+      markAll: "All washed",
+      markOthers_one: "The other one washed",
+      markOthers_other: "The {{count}} others washed",
+      finish: "Finish",
+      finishQuestion_one: "Finish without the other one?",
+      finishQuestion_other: "Finish without the {{count}} others?",
+      finishText: "The next washing is counted from {{date}}.",
+      finishOnceText: "This washing is then over.",
+      keep: "Not yet",
+      form: {
+        editTitle: "Edit washing",
+        which: "Which sheep",
+        groups: { all: "All sheep", ewes: "Ewes", rams: "Rams", lambs: "Lambs", picked: "Pick them" },
+        pick: "Pick the sheep",
+        name: "Name",
+        namePlaceholder: "For example Before the feast",
+        careHint: "A bath with a product against parasites is noted in Health, as a treatment.",
+        every: "Wash every",
+        everyHint: "Counted from the last day they were washed.",
+        first: "Next washing",
+        firstHint: "After that, counted from the day they were washed.",
+        notesPlaceholder: "Where, with what",
+        stop: {
+          action: "Stop this washing",
+          hint: "For sheep the farm no longer washes together. You can start again later.",
+          question: "Stop this washing?",
+          text: "It leaves the reminders on every phone of the farm. The washes already noted stay.",
+          keep: "Keep it",
+          confirm: "Stop it",
+        },
+        remove: {
+          action: "Delete this washing",
+          hint: "Only if it was entered by mistake.",
+          question: "Delete this washing?",
+          text: "It leaves every phone of the farm. The washes already noted stay on the pages of the sheep.",
+        },
+      },
+      // All of them washed on a day that is not today, or one of the last times that is corrected.
+      day: {
+        title: "Another day",
+        editTitle: "Edit washing day",
+        // Under the day that is typed for all of them.
+        who_zero: "All of them are noted on this day already.",
+        who_one: "{{count}} sheep is noted as washed on this day.",
+        who_other: "{{count}} sheep are noted as washed on this day.",
+        remove: {
+          action: "Remove this washing day",
+          hint: "Only if it was noted by mistake.",
+          question: "Remove this washing day?",
+          text_one: "The sheep washed for it is no longer marked as washed that day.",
+          text_other: "The {{count}} sheep washed for it are no longer marked as washed that day.",
+        },
       },
     },
     // What the equipment runs on, and anything else the farm buys and uses up: under the second tab of Equipment.
@@ -638,6 +732,8 @@ export const en = {
         unitRequired: "Say how it is counted.",
         quantityInvalid: "Enter a quantity, with a comma or a point for the decimals.",
         quantityTooLarge: "At most {{max}}.",
+        nameTooLong: "Shorten the name: at most {{max}} characters.",
+        pickRequired: "Pick at least one sheep.",
         changed: "Someone changed this while it was open. Nothing was saved. Go back and open it again.",
         unknown: "Something went wrong. Try again.",
       },
@@ -1197,6 +1293,53 @@ export const en = {
       pickEmpty: { title: "No animal to care for", text: "The flock has no animal yet. Enter one first." },
     },
     // The breeding of the flock: the matings, the gestations and the births.
+    // The washes of one sheep: a line of the overview, and the page it opens.
+    washing: {
+      entry: "Washing",
+      last: "Last wash {{date}}",
+      lastBy: "Last wash {{date}}, {{by}}",
+      never: "Not washed yet",
+      title: "Washing",
+      lastWash: "Last wash",
+      washedBy: "Washed {{by}}",
+      nextWash: "Next wash",
+      nextOn: "{{date}} · {{often}}",
+      noNext: "No washing planned",
+      history: "History",
+      noHistory: "Nothing noted yet.",
+      // On a line of the history when nobody knows who did it.
+      washed: "Washed",
+      todayMale: "Washed today",
+      todayFemale: "Washed today",
+      anotherDay: "Another day",
+      failed: "It could not be saved. Try again.",
+      form: {
+        newTitle: "Washed another day",
+        editTitle: "Edit wash",
+        day: "Day",
+        notes: "Notes",
+        notesPlaceholder: "For example With soap",
+        save: "Save",
+        errors: {
+          dayRequired: "Enter the day.",
+          dayInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
+          dayInFuture: "The day cannot be after today.",
+          dayBeforeBirth: "The day cannot be before the birth, on {{date}}.",
+          changed: "Someone changed this wash while it was open. Nothing was saved. Go back and open it again.",
+          unknown: "Something went wrong. Try again.",
+        },
+        remove: {
+          action: "Remove this wash",
+          hint: "Only for a wash noted by mistake.",
+          question: "Remove this wash?",
+          text: "It leaves the history on every phone of the farm, and the next wash is counted without it.",
+          keep: "Keep",
+          confirm: "Remove",
+          failed: "The wash could not be removed. Try again.",
+        },
+      },
+      gone: { title: "Wash not found", text: "It may have been removed on another phone." },
+    },
     breeding: {
       // The chip of a ewe that carries, in the list and on her profile.
       pregnant: "Pregnant",
@@ -1433,6 +1576,8 @@ export const en = {
     animals_one: "{{count}} animal",
     animals_other: "{{count}} animals",
     doneOn: "Done {{date}}",
+    // With whoever did it: "Done Dec 25 by Moussa".
+    doneOnBy: "Done {{date}} {{by}}",
     done: "Done",
     toDoAgain: "To do again",
     // The reminders the app reads from what it knows.
@@ -1461,7 +1606,7 @@ export const en = {
     empty: {
       toDo: {
         title: "Nothing to do",
-        text: "What is late, due today or due this week shows here, with what the app reminds you of: vaccines, lambings, feed running low, cleaning and equipment.",
+        text: "What is late, due today or due this week shows here, with what the app reminds you of: vaccines, lambings, feed running low, cleaning, washing and equipment.",
       },
       upcoming: { title: "Nothing planned yet", text: "A task due in more than a week shows here." },
       done: { title: "Nothing done yet", text: "The tasks marked done are kept here, with the cleaning and the services of the last weeks." },
@@ -1490,6 +1635,8 @@ export const en = {
       failed: "Nothing saved. Check the animals and try again.",
       savedOnCards: "Saved on each health card",
       doneAt: "Done at {{time}}",
+      // "Moussa · 10:32 AM"
+      doneBy: "{{name}} · {{time}}",
       markOthers_one: "Mark the other one done",
       markOthers_other: "Mark the {{count}} others done",
       allDone: "Everything is done",
@@ -1594,6 +1741,8 @@ export const en = {
       owner: "Owner",
       worker: "Worker",
     },
+    // Who did something, after the words that say when: "Done Dec 25 by you and Moussa".
+    did: { by: "by {{names}}", and: "{{names}} and {{last}}", you: "you", owner: "the owner" },
     rename: {
       button: "Correct the name of {{name}}",
       title: "Correct the name",

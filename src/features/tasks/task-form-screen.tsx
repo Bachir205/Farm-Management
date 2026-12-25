@@ -3,13 +3,18 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
+import { CleaningForm, isTooLong, OftenField, type Often } from "@/features/farm/upkeep/cleaning-form";
+import { daysFrom, EveryField, type EveryProblem } from "@/features/farm/upkeep/every-field";
+import { oncePaths, type OpenedFrom } from "@/features/farm/upkeep/upkeep-paths";
+import { longestUpkeepName } from "@/features/farm/upkeep/upkeep-records";
+import { useWashingWriter } from "@/features/farm/upkeep/use-washing";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
 import { SheepPicker } from "@/features/sheep/sheep-picker";
 import { stageOf, type FlockAnimal } from "@/features/sheep/sheep-records";
 import { useFlock } from "@/features/sheep/use-flock";
 import { healthKinds, longestHealthTitle, type HealthKind } from "@/features/sheep/health-records";
 import { SyncBanner } from "@/features/sync/sync-banner";
-import { dayFromParts, dayOf, emptyDate, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
+import { dayAfter, dayFromParts, dayOf, emptyDate, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import {
   AboveKeyboard,
@@ -30,7 +35,7 @@ import {
   type Segment,
 } from "@/lib/ui";
 
-import { longestTaskNotes, longestTaskTitle, taskKinds, type TaskEntry, type TaskKind, type TaskSpecies, type TaskValues } from "./task-records";
+import { isChecklist, longestTaskNotes, longestTaskTitle, taskKinds, type TaskEntry, type TaskKind, type TaskSpecies, type TaskValues } from "./task-records";
 import { useBoard, useTaskEntry, useTaskWriter } from "./use-tasks";
 
 type Typed = {
@@ -50,7 +55,8 @@ type Typed = {
 };
 
 type Problems = {
-  title?: "titleRequired";
+  title?: "titleRequired" | "nameTooLong";
+  every?: EveryProblem;
   dueOn?: "dayRequired" | "dayInvalid";
   healthTitle?: "healthTitleRequired";
   healthNextDueOn?: "nextInvalid";
@@ -60,15 +66,19 @@ type Problems = {
 
 type Group = "lambs" | "ewes" | "rams";
 
-// A task: a new one, or one that is corrected (`id` in the address). What to
-// do, its kind, the animals it is for, its day, for a task done animal by
+// A task: a new one, or one that is corrected (`id` in the address). Its kind,
+// what to do, the animals it is for, its day, for a task done animal by
 // animal the animals (a group of the flock, or picked one by one), what each
 // tick writes on the health cards, and notes. A reminder of a vaccine or a
 // product due opens it with the animals it is due for (`care`, `title`, `day`).
-export function TaskFormScreen() {
+// A new cleaning has the form of the page of the cleaning, where one that is to
+// do once is corrected as well (`place`).
+export function TaskFormScreen({ place }: { place: OpenedFrom }) {
   const { t } = useTranslation("tasks");
   const { t: tCommon } = useTranslation("common");
-  const goBack = useGoBack("/tasks");
+  const router = useRouter();
+  const { home } = oncePaths[place];
+  const goBack = useGoBack(home);
   const { id, care, title, day } = useLocalSearchParams<{
     id?: string | string[];
     care?: string | string[];
@@ -82,31 +92,57 @@ export function TaskFormScreen() {
       : null;
   const { animals } = useFlock();
   const entry = useTaskEntry(taskId);
-  const [removing, setRemoving] = useState(false);
+  // The task is leaving the phone from this screen, removed or made regular: it
+  // is gone a moment before the screen is left, and is then not "not found".
+  const [leaving, setLeaving] = useState(false);
+  // What was typed so far of a new task goes with the person to the form of a cleaning, and back.
+  const [typedSoFar, setTypedSoFar] = useState<Typed | null>(null);
 
   const reading = animals === undefined || (taskId !== null && entry === undefined);
   const noSuchTask = taskId !== null && entry == null;
+  // The list the form was opened from: what was under it can be gone with the task.
+  const leave = () => router.dismissTo(home);
+  const header = <BackHeader title={taskId ? t("form.editTitle") : t("form.newTitle")} backLabel={tCommon("back")} onBack={goBack} />;
 
   return (
     <Screen>
-      {reading || (noSuchTask && removing) ? (
-        <BackHeader title={taskId ? t("form.editTitle") : t("form.newTitle")} backLabel={tCommon("back")} onBack={goBack} />
+      {reading || (noSuchTask && leaving) ? (
+        header
       ) : noSuchTask ? (
         <>
-          <BackHeader title={t("form.editTitle")} backLabel={tCommon("back")} onBack={goBack} />
+          {header}
           <SyncBanner />
           <EmptyState icon="tasks" title={t("gone.title")} text={t("gone.text")}>
             <Button variant="soft" label={tCommon("back")} onPress={goBack} />
           </EmptyState>
         </>
+      ) : typedSoFar?.kind === "cleaning" ? (
+        <CleaningForm
+          head={
+            <>
+              {header}
+              <SyncBanner />
+            </>
+          }
+          today={dayOf(new Date())}
+          usually="once"
+          start={{ name: typedSoFar.title, day: typedSoFar.dueOn, notes: typedSoFar.notes, species: typedSoFar.species }}
+          before={({ name, day: dueOn, notes, species }) => (
+            <KindField value="cleaning" onChange={(kind) => setTypedSoFar({ ...typedSoFar, title: name, dueOn, notes, species, kind })} />
+          )}
+          onDone={leave}
+        />
       ) : (
         <TaskForm
           key={taskId ?? "new"}
           animals={animals}
           editing={entry ?? undefined}
           reminder={reminder}
-          onRemoving={setRemoving}
+          start={typedSoFar}
+          onCleaning={setTypedSoFar}
+          onLeaving={setLeaving}
           onDone={goBack}
+          onLeave={leave}
           onBack={goBack}
         />
       )}
@@ -114,22 +150,41 @@ export function TaskFormScreen() {
   );
 }
 
+// The kinds of task. The first thing the form asks: a cleaning has questions of its own.
+function KindField({ value, onChange }: { value: TaskKind; onChange: (kind: TaskKind) => void }) {
+  const { t } = useTranslation("tasks");
+  const filters = taskKinds.map((kind) => ({ value: kind, label: t(`kinds.${kind}`) }));
+
+  return (
+    <FieldGroup label={t("form.kind")}>
+      <FilterChips accessibilityLabel={t("form.kind")} filters={filters} value={value} onChange={onChange} />
+    </FieldGroup>
+  );
+}
+
 type TaskFormProps = {
   animals: readonly FlockAnimal[];
   editing?: TaskEntry;
   reminder: { care: HealthKind; title: string; day: string } | null;
-  onRemoving: (removing: boolean) => void;
+  // What was typed already, for someone who comes back from the form of a cleaning.
+  start: Typed | null;
+  // A new task is a cleaning: what was typed goes to the form of one.
+  onCleaning: (typed: Typed) => void;
+  onLeaving: (leaving: boolean) => void;
   onDone: () => void;
+  // To the list: the task is new, or is no longer there.
+  onLeave: () => void;
   onBack: () => void;
 };
 
-function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: TaskFormProps) {
+function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, onDone, onLeave, onBack }: TaskFormProps) {
   const { t } = useTranslation("tasks");
   const { t: tCommon } = useTranslation("common");
   const { t: tSheep } = useTranslation("sheep");
   const { t: tSpecies } = useTranslation("species");
-  const router = useRouter();
+  const { t: tUpkeep } = useTranslation("upkeep");
   const { create, correct, remove } = useTaskWriter();
+  const { makeRegular } = useWashingWriter();
   // The task as this form was opened with it: what the person has in view.
   const [opened] = useState(editing);
   const [today, setToday] = useState(() => dayOf(new Date()));
@@ -142,34 +197,57 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
         .find((item) => item.source === "health" && item.care === reminder.care && item.title === reminder.title && item.day === reminder.day) ?? null)
     : null;
 
-  const [typed, setTyped] = useState<Typed>(() => ({
-    title: editing ? editing.title : reminder ? t("form.titleFromHealth", { care: tSheep(`health.kinds.${reminder.care}`), title: reminder.title }) : "",
-    kind: editing ? editing.kind : reminder ? "health" : "general",
-    species: editing ? editing.species : reminder ? "sheep" : null,
-    dueOn: partsOfDay(editing ? editing.dueOn : reminder ? reminder.day : dayOf(new Date())),
-    animals: [],
-    writesHealth: editing ? editing.health !== null : reminder !== null,
-    healthKind: editing?.health?.kind ?? reminder?.care ?? "vaccination",
-    healthTitle: editing?.health?.title ?? reminder?.title ?? "",
-    healthNextDueOn: editing?.health?.nextDueOn ? partsOfDay(editing.health.nextDueOn) : emptyDate,
-    healthWithdrawalUntil: editing?.health?.withdrawalUntil ? partsOfDay(editing.health.withdrawalUntil) : emptyDate,
-    notes: editing?.notes ?? "",
-  }));
+  const [typed, setTyped] = useState<Typed>(
+    () =>
+      start ?? {
+        title: editing ? editing.title : reminder ? t("form.titleFromHealth", { care: tSheep(`health.kinds.${reminder.care}`), title: reminder.title }) : "",
+        kind: editing ? editing.kind : reminder ? "health" : "general",
+        species: editing ? editing.species : reminder ? "sheep" : null,
+        dueOn: partsOfDay(editing ? editing.dueOn : reminder ? reminder.day : dayOf(new Date())),
+        animals: [],
+        writesHealth: editing ? editing.health !== null : reminder !== null,
+        healthKind: editing?.health?.kind ?? reminder?.care ?? "vaccination",
+        healthTitle: editing?.health?.title ?? reminder?.title ?? "",
+        healthNextDueOn: editing?.health?.nextDueOn ? partsOfDay(editing.health.nextDueOn) : emptyDate,
+        healthWithdrawalUntil: editing?.health?.withdrawalUntil ? partsOfDay(editing.health.withdrawalUntil) : emptyDate,
+        notes: editing?.notes ?? "",
+      },
+  );
   // The animals of the reminder come once the board is read: they fill the form the first time.
-  const [filledFromReminder, setFilledFromReminder] = useState(false);
+  const [filledFromReminder, setFilledFromReminder] = useState(start !== null);
   if (reminded && reminded.source === "health" && !filledFromReminder) {
     setFilledFromReminder(true);
     setTyped((current) => ({ ...current, animals: reminded.animals.map((animal) => animal.id) }));
   }
   const [problems, setProblems] = useState<Problems>({});
   const [saving, setSaving] = useState(false);
-  const [animalsOpen, setAnimalsOpen] = useState(reminder !== null);
+  const [animalsOpen, setAnimalsOpen] = useState(reminder !== null || typed.animals.length > 0);
   const [healthOpen, setHealthOpen] = useState(editing?.health !== null && editing?.health !== undefined);
   const [picking, setPicking] = useState(false);
   const inFlight = useRef(false);
 
   const living = animals.filter((animal) => animal.status === "alive" && animal.refused === null);
   const chosen = new Set(typed.animals);
+
+  // A cleaning that was to do once can be made regular from here: the days after
+  // which it comes back and, of one that is done, the day of the next one.
+  const [often, setOften] = useState<Often>("once");
+  const [every, setEvery] = useState("");
+  const [nextDay, setNextDay] = useState<DateParts | null>(null);
+  const isDone = opened?.completedAt != null;
+  const isForSheep = opened !== undefined && isChecklist(opened);
+  // The sheep of its list, which is washed as a group from then on.
+  const itsSheep = opened?.list.filter((animal) => living.some((one) => one.id === animal.sheepId)).map((animal) => animal.sheepId) ?? [];
+  // Not while its list is half ticked: what was done of it would be done again.
+  const isHalfTicked = !isDone && (opened?.animals.done ?? 0) > 0;
+  const isSettled = opened !== undefined && opened.refused === null;
+  const canComeBack = isSettled && typed.kind === "cleaning" && !isHalfTicked && (!isForSheep || itsSheep.length > 0);
+  const isRegular = canComeBack && often === "regularly";
+  const regularWords = isForSheep ? "washing.form" : "cleaning.form";
+  // Of one that is done the next time follows its days, until the person says otherwise.
+  const lastDay = opened?.completedAt ? dayOf(new Date(opened.completedAt)) : null;
+  const following = lastDay === null ? null : dayAfter(lastDay, daysFrom(every) ?? 0);
+  const dayField = isRegular && isDone ? (nextDay ?? partsOfDay(following !== null && following > today ? following : today)) : typed.dueOn;
 
   const type = (change: Partial<Typed>, solved: (keyof Problems)[]) => {
     setTyped((current) => ({ ...current, ...change }));
@@ -198,7 +276,13 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
     type({ animals: chosen.has(animal.id) ? typed.animals.filter((id) => id !== animal.id) : [...typed.animals, animal.id] }, []);
   };
 
-  const kindFilters = taskKinds.map((kind) => ({ value: kind, label: t(`kinds.${kind}`) }));
+  const chooseKind = (kind: TaskKind) => {
+    if (kind === "cleaning" && !editing) {
+      onCleaning({ ...typed, kind });
+    } else {
+      type({ kind }, ["title"]);
+    }
+  };
   const speciesSegments: Segment<"all" | "sheep" | "poultry">[] = [
     { value: "all", label: t("form.speciesAll") },
     { value: "sheep", label: tSpecies("sheep"), icon: "sheep" },
@@ -213,9 +297,15 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
     const found: Problems = {};
     if (typed.title.trim() === "") {
       found.title = "titleRequired";
+    } else if (isRegular && isTooLong(typed.title)) {
+      found.title = "nameTooLong";
     }
-    const dueOn = isEmptyDate(typed.dueOn) ? null : dayFromParts(typed.dueOn);
-    if (isEmptyDate(typed.dueOn)) {
+    const everyDays = isRegular ? daysFrom(every) : null;
+    if (isRegular && everyDays === null) {
+      found.every = every === "" ? "daysRequired" : "daysInvalid";
+    }
+    const dueOn = isEmptyDate(dayField) ? null : dayFromParts(dayField);
+    if (isEmptyDate(dayField)) {
       found.dueOn = "dayRequired";
     } else if (dueOn === null) {
       found.dueOn = "dayInvalid";
@@ -256,19 +346,35 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
       health: writesHealth ? { kind: typed.healthKind, title: typed.healthTitle, nextDueOn, withdrawalUntil } : null,
       notes: typed.notes.trim() === "" ? null : typed.notes.trim(),
     };
-    const result = editing ? await correct(editing.id, { ...values, opened }) : await create(values, typed.animals);
+    // Made regular, the task that was to do is replaced.
+    onLeaving(isRegular);
+    const result =
+      isRegular && opened
+        ? await makeRegular(opened, {
+            flockGroup: isForSheep ? "picked" : null,
+            name: typed.title,
+            species: typed.species,
+            everyDays,
+            day: dueOn,
+            picked: itsSheep,
+            notes: values.notes,
+          })
+        : editing
+          ? await correct(editing.id, { ...values, opened })
+          : await create(values, typed.animals);
     inFlight.current = false;
     setSaving(false);
     if (!result.ok) {
       Keyboard.dismiss();
+      onLeaving(false);
       setProblems({ form: result.error === "changed" ? "changed" : "unknown" });
       return;
     }
-    if (editing) {
+    if (editing && !isRegular) {
       onDone();
     } else {
-      // The task is on the board: the tab shows it.
-      router.replace("/tasks");
+      // On the list it was opened from: a new task is there, and one that was made regular has its next day.
+      onLeave();
     }
   };
 
@@ -285,24 +391,26 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
         <SyncBanner />
         <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
           <AboveKeyboard className="gap-3">
+            <KindField value={typed.kind} onChange={chooseKind} />
             <BroughtIntoView className="gap-3">
               <TextField
                 label={t("form.title")}
                 value={typed.title}
                 onChangeText={(title) => type({ title }, ["title"])}
                 placeholder={t("form.titlePlaceholder")}
-                // The first thing this screen asks: the keys are there when it opens.
-                autoFocus={!editing && !reminder}
                 autoCapitalize="sentences"
                 autoCorrect={false}
                 autoComplete="off"
                 maxLength={longestTaskTitle}
                 returnKeyType="next"
-                error={problems.title ? t(`form.errors.${problems.title}`) : undefined}
+                error={
+                  problems.title === "nameTooLong"
+                    ? tUpkeep("form.errors.nameTooLong", { max: longestUpkeepName })
+                    : problems.title
+                      ? t(`form.errors.${problems.title}`)
+                      : undefined
+                }
               />
-              <FieldGroup label={t("form.kind")}>
-                <FilterChips accessibilityLabel={t("form.kind")} filters={kindFilters} value={typed.kind} onChange={(kind) => type({ kind }, [])} />
-              </FieldGroup>
               <FieldGroup label={t("form.species")}>
                 <SegmentedControl
                   accessibilityLabel={t("form.species")}
@@ -311,10 +419,39 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
                   onChange={(species) => type({ species: species === "all" ? null : species }, [])}
                 />
               </FieldGroup>
+              {canComeBack ? (
+                <OftenField
+                  value={often}
+                  onChange={(chosenOften) => {
+                    setOften(chosenOften);
+                    type({}, ["title", "every", "dueOn"]);
+                  }}
+                  hint={isRegular ? tUpkeep(isDone ? "cleaning.form.regularDoneHint" : "cleaning.form.regularHint") : undefined}
+                />
+              ) : null}
+              {isRegular ? (
+                <EveryField
+                  label={tUpkeep(`${regularWords}.every`)}
+                  hint={tUpkeep(`${regularWords}.everyHint`)}
+                  of="cleaning"
+                  value={every}
+                  onChange={(days) => {
+                    setEvery(days);
+                    type({}, ["every", "dueOn"]);
+                  }}
+                  problem={problems.every}
+                />
+              ) : null}
               <DateField
-                label={t("form.dueOn")}
-                value={typed.dueOn}
-                onChange={(dueOn) => type({ dueOn }, ["dueOn"])}
+                label={isRegular ? tUpkeep(`${regularWords}.first`) : t("form.dueOn")}
+                value={dayField}
+                onChange={(day) => {
+                  if (isRegular && isDone) {
+                    setNextDay(day);
+                  }
+                  type(isRegular && isDone ? {} : { dueOn: day }, ["dueOn"]);
+                }}
+                hint={isRegular ? tUpkeep(`${regularWords}.firstHint`) : undefined}
                 error={problems.dueOn ? t(`form.errors.${problems.dueOn}`) : undefined}
               />
             </BroughtIntoView>
@@ -420,13 +557,13 @@ function TaskForm({ animals, editing, reminder, onRemoving, onDone, onBack }: Ta
               failed={t("form.remove.failed")}
               icon="alert"
               onConfirm={async () => {
-                onRemoving(true);
+                onLeaving(true);
                 if ((await remove(editing.id)).ok) {
                   // The task is gone: its checklist, under this form, has nothing to show.
-                  router.replace("/tasks");
+                  onLeave();
                   return true;
                 }
-                onRemoving(false);
+                onLeaving(false);
                 return false;
               }}
             />

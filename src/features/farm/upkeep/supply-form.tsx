@@ -204,7 +204,7 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
           <Button label={t("form.save")} loading={saving} onPress={() => void save()} />
         </View>
       </AboveKeyboard>
-      {editing ? <UpkeepEntryEnd entry={editing} onRemoving={onRemoving} onDone={onDone} onRemoved={onRemoved} /> : null}
+      {editing ? <UpkeepEntryEnd entry={editing} records={editing.records.length} onRemoving={onRemoving} onDone={onDone} onRemoved={onRemoved} /> : null}
     </FormScrollView>
   );
 }

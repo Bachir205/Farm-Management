@@ -38,6 +38,7 @@ import {
   readTaskEntry,
   readTasks,
   removeTask,
+  standsOn,
   taskTables,
   tickAnimals,
   undoTaskChange,
@@ -214,7 +215,9 @@ const said = (items) =>
           ? `lambing ${item.ewe.tag}`
           : item.source === "upkeep"
             ? `upkeep ${item.need} ${item.name}`
-            : `feed ${item.name}`,
+            : item.source === "washing"
+              ? `washing ${item.ownName ?? item.group} ${item.washed}/${item.total}`
+              : `feed ${item.name}`,
   );
 
 describe("the board of the farm", () => {
@@ -246,6 +249,8 @@ describe("the board of the farm", () => {
       [["2026-12-07", -2, "late"]],
     );
     assert.deepEqual([bucketOf("2026-12-16", today), bucketOf("2026-12-17", today), bucketOf("2026-12-08", today)], ["week", "upcoming", "late"]);
+    assert.deepEqual(standsOn("2026-12-08", today), { day: "2026-12-08", daysLeft: -1, bucket: "late" });
+    assert.deepEqual(standsOn("2026-12-19", today), { day: "2026-12-19", daysLeft: 10, bucket: "upcoming" });
   });
 
   test("reminds of the vaccines and dewormings due, grouped by product and day, for the living animals", async () => {
@@ -401,6 +406,53 @@ describe("the board of the farm", () => {
     );
     assert.equal(countToDo(board), 1, "the badge counts the one that is used up");
     assert.deepEqual(said(boardFor(board, "poultry").today), ["upkeep buy Engine oil"], "for the whole farm");
+  });
+
+  test("reminds of the washings on their day, with how far they are, and lists those that were over", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await fromServer(database, { tag_number: "0101" });
+    const ram = await fromServer(database, { tag_number: "0201", sex: "male" });
+    const washing = (values) => upkeepItem(database, { kind: "washing", name: "all", species: "sheep", flock_group: "all", ...values });
+    const everyone = await washing({ first_due_on: "2026-12-08" });
+    await washing({ name: "ewes", flock_group: "ewes", first_due_on: "2026-12-14" });
+    await washing({ name: "Before the feast", every_days: null, first_due_on: "2026-12-24" });
+    await washing({ first_due_on: "2026-12-01", stopped_on: "2026-12-02" });
+    await washing({ name: "lambs", flock_group: "lambs", first_due_on: "2026-12-01" });
+    const wash = (sheepId, values) =>
+      written(database, "sheep_washes", {
+        id: nextId(),
+        farm_id: baobab,
+        sheep_id: sheepId,
+        item_id: everyone,
+        washed_on: today,
+        created_at: noon,
+        updated_at: noon,
+        ...values,
+      });
+    await wash(ewe, { done_by: moussa });
+
+    const board = await readBoard(database, baobab, today);
+    assert.deepEqual(said(board.late), ["washing all 1/2"]);
+    assert.deepEqual(said(board.week), ["washing ewes 0/1"]);
+    assert.deepEqual(said(board.upcoming), ["washing Before the feast 0/2"]);
+    assert.equal(countToDo(board), 1);
+    // A washing is for the sheep, whatever else the farm has.
+    assert.equal(boardFor(board, "sheep").late.length, 1);
+    assert.equal(boardFor(board, "poultry").late.length, 0);
+
+    // With the last one it is done, and today it is not asked for again, however near the next time is.
+    await wash(ram, { done_by: awa });
+    await upkeepRecord(database, everyone, { done_by: awa });
+    await database.run("update upkeep_items set every_days = 3 where id = ?", [everyone]);
+    const later = await readBoard(database, baobab, today);
+    assert.deepEqual(said(later.late), []);
+    assert.deepEqual(said(later.upcoming), ["washing all 0/2", "washing Before the feast 0/2"]);
+    assert.deepEqual(
+      doneOf(later).map((item) => [item.source, item.day, item.washed, item.people]),
+      [["washing", today, 2, [moussa, awa]]],
+    );
+    assert.deepEqual(boardFor(later, "poultry").washingDone, []);
+    assert.deepEqual(said((await readBoard(database, baobab, "2026-12-10")).week), ["washing all 0/2", "washing ewes 0/1"]);
   });
 
   test("says what the board depends on", () => {
@@ -670,6 +722,83 @@ describe("a task entered on this phone", () => {
 // An animal that is ticked keeps what its card got then. A task changed after
 // that speaks for the animals still to do, and the checklist says where the
 // two "Do not sell until" days are not the same.
+describe("who did it", () => {
+  test("a task done on this phone has the name of its person at once, one done elsewhere that of the other, and an old one nobody's", async () => {
+    const database = await phoneWithFarm();
+    const at = "2026-12-09T09:00:00.000Z";
+    const [mine, theirs, old, both] = await Promise.all(
+      [{}, { completed_at: at, completed_by: moussa }, { completed_at: at }, { completed_at: at, completed_by: moussa }].map((values, index) =>
+        taskFromServer(database, { title: `Task ${index}`, ...values }),
+      ),
+    );
+    const fresh = newTask({ kind: "general", title: "Entered and done here" });
+    await createTask(database, fresh);
+    for (const id of [mine, fresh.id]) assert.deepEqual(await completeTask(database, baobab, id, true, at), { ok: true });
+    // Taken back and done again here: it is this person's by now.
+    await completeTask(database, baobab, both, false);
+    assert.deepEqual((await readTasks(database, baobab)).find((task) => task.id === both).people, []);
+    await completeTask(database, baobab, both, true, "2026-12-09T10:00:00.000Z");
+
+    const people = Object.fromEntries((await readTasks(database, baobab)).map((task) => [task.id, task.people]));
+    assert.deepEqual(people, { [mine]: [awa], [theirs]: [moussa], [old]: [], [both]: [awa], [fresh.id]: [awa] });
+    // Taken back for good, it is again what the server has.
+    assert.ok(await undoTaskChange(database, both));
+    assert.deepEqual((await readTasks(database, baobab)).find((task) => task.id === both).people, [moussa]);
+  });
+
+  for (const ownerFirst of [true, false]) {
+    test(`the animals of a task, ticked by two people without a connection (${ownerFirst ? "owner" : "worker"} first), each have their own`, async () => {
+      const server = await newServer();
+      const farmId = await createFarm(server, userA, "Baobab Farm");
+      await join(server, userA, farmId, userB, "Moussa");
+      const rows = [];
+      const task = await addTask(server, userA, farmId, { title: "Trim the hooves", kind: "general", due_on: today });
+      const fence = await addTask(server, userA, farmId, { title: "Mend the fence", kind: "maintenance", due_on: today });
+      for (const tag of ["0101", "0102", "0103"])
+        rows.push(await addTaskAnimal(server, userA, farmId, task, await addSheep(server, userA, farmId, { tag_number: tag })));
+      const phone = async (userId) => {
+        const database = await openPhone();
+        const sync = async () =>
+          assert.deepEqual(await syncAccount(database, { fetchPage: pagesFor(server, userId), sendChange: changesFor(server, userId) }, userId), { ok: true });
+        await sync();
+        return { database, userId, sync };
+      };
+      const owner = await phone(userA);
+      const worker = await phone(userB);
+      const tick = (one, rowIds, at) => tickAnimals(one.database, { farmId, taskId: task, rowIds, userId: one.userId, today, newId: nextId, at });
+      const byTag = async (one) => (await readTaskEntry(one.database, farmId, task)).list.map((animal) => animal.by);
+
+      assert.ok((await tick(owner, [rows[0]], `${today}T08:00:00.000Z`)).ok);
+      assert.ok((await tick(worker, [rows[1], rows[2]], `${today}T09:00:00.000Z`)).ok);
+      assert.deepEqual(await byTag(owner), [userA, null, null], "at once, before anything is sent");
+      assert.deepEqual(await byTag(worker), [null, userB, userB]);
+      // Both mend the fence as well: the one that reaches the server first did it, and the other hears of it.
+      for (const one of [owner, worker]) assert.ok((await completeTask(one.database, farmId, fence, true, `${today}T10:00:00.000Z`)).ok);
+
+      const [first, last] = ownerFirst ? [owner, worker] : [worker, owner];
+      for (const one of [first, last, first, last]) await one.sync();
+      for (const one of [owner, worker]) {
+        assert.deepEqual(await byTag(one), [userA, userB, userB]);
+        const tasks = await readTasks(one.database, farmId);
+        assert.deepEqual(tasks.find((other) => other.id === task).people, [userA, userB]);
+        assert.deepEqual(tasks.find((other) => other.id === fence).people, [first.userId]);
+        assert.deepEqual(await countWaiting(one.database, one.userId), { waiting: 0, refused: 0 });
+      }
+
+      // Taken back by one and ticked by the other, the animal has the name of the last.
+      assert.deepEqual(await untickAnimal(worker.database, farmId, rows[1]), { ok: true });
+      assert.deepEqual(await byTag(worker), [userA, null, userB]);
+      for (const one of [worker, owner]) await one.sync();
+      assert.ok((await tick(owner, [rows[1]], `${today}T11:00:00.000Z`)).ok);
+      for (const one of [owner, worker]) {
+        await one.sync();
+        assert.deepEqual(await byTag(one), [userA, userA, userB]);
+      }
+      await server.close();
+    });
+  }
+});
+
 describe("a task whose withdrawal day is changed after an animal was ticked", () => {
   const short = "2026-12-22";
   const long = "2027-01-05";

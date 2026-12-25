@@ -14,6 +14,7 @@ import {
   Button,
   Card,
   Checkbox,
+  CheckRow,
   Chip,
   DateField,
   Disclosure,
@@ -242,6 +243,26 @@ export default function KitScreen() {
           </Card>
           <Row done leading={<Checkbox checked />} title="Create your farm" description="Baobab Farm" />
           <Row leading={<Checkbox checked={false} />} title="#0306" description="Ewe lamb · 5 m" compact />
+        </Section>
+
+        <Section title="A checklist: who ticked a line, and when, beside its words or under them">
+          <CheckRow
+            title="#0231 · Awa"
+            description="Ewe · 2 y 5 m"
+            checked
+            done="Moussa · Dec 25"
+            accessibilityLabel="#0231 is not washed"
+            onPress={() => {}}
+          />
+          <CheckRow
+            title="#SN-2024-0231 · Coumba Ndiaye Diallo"
+            description="Brebis · 2 a 5 m"
+            checked
+            done="Abdoulaye Ndiaye · 25 déc."
+            accessibilityLabel="#SN-2024-0231 n'est pas lavé"
+            onPress={() => {}}
+          />
+          <CheckRow title="#0306" description="Ewe lamb · 5 m" checked={false} accessibilityLabel="#0306 is washed" onPress={() => {}} />
         </Section>
 
         <Section title="Number cards">

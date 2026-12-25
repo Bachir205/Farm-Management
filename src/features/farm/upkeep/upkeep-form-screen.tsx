@@ -9,7 +9,6 @@ import { dayAfter, dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts 
 import { useGoBack } from "@/lib/navigation";
 import {
   AboveKeyboard,
-  AppText,
   BackHeader,
   Banner,
   BroughtIntoView,
@@ -24,10 +23,11 @@ import {
   type Segment,
 } from "@/lib/ui";
 
+import { daysFrom, EveryField, type EveryProblem } from "./every-field";
 import { SupplyForm } from "./supply-form";
 import { UpkeepEntryEnd, type EntryFormProps } from "./upkeep-entry-end";
 import { upkeepIcons, upkeepPaths } from "./upkeep-paths";
-import { longestUpkeepName, longestUpkeepNotes, mostEveryDays, type Upkeep, type UpkeepKind } from "./upkeep-records";
+import { longestUpkeepName, longestUpkeepNotes, type Upkeep } from "./upkeep-records";
 import { useUpkeepEntry, useUpkeepWriter } from "./use-upkeep";
 
 // Which animals an entry is for, as the choice names it: the whole farm, or one species.
@@ -46,26 +46,16 @@ type Typed = {
 
 type Problems = {
   name?: "nameRequired";
-  every?: "daysRequired" | "daysInvalid";
+  every?: EveryProblem;
   first?: "firstRequired" | "firstInvalid";
   form?: "changed" | "unknown";
 };
 
-// The numbers of days most farms go by, offered under the field: a press fills it in.
-const usualDays = { week: 7, twoWeeks: 14, month: 30, threeMonths: 90, sixMonths: 180, year: 365 } as const;
-const offered = { equipment: ["month", "threeMonths", "sixMonths", "year"], cleaning: ["week", "twoWeeks", "month"] } as const;
-
-// The number of days that was typed. Null for what is not one.
-function daysFrom(typed: string): number | null {
-  const days = Number(typed);
-  return typed.trim() !== "" && Number.isInteger(days) && days >= 1 && days <= mostEveryDays ? days : null;
-}
-
-// A tool, something to clean or a supply: a new one, or one that is
-// corrected, with its id in the address. The form that corrects one is also
-// where the farm stops using or cleaning it, and where one entered by mistake
-// is deleted.
-export function UpkeepFormScreen({ kind }: { kind: UpkeepKind }) {
+// A tool or a supply: a new one, or one that is corrected, with its id in the
+// address. The form that corrects one is also where the farm stops using it,
+// and where one entered by mistake is deleted. What is cleaned has a form of
+// its own (cleaning-form-screen.tsx).
+export function UpkeepFormScreen({ kind }: { kind: "equipment" | "supply" }) {
   const { t } = useTranslation("upkeep");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();
@@ -105,16 +95,15 @@ export function UpkeepFormScreen({ kind }: { kind: UpkeepKind }) {
         // A form keeps what is typed: a new reading of the entry does not take its place.
         <SupplyForm key={itemId ?? "new"} {...form} />
       ) : (
-        <DueForm key={itemId ?? "new"} kind={kind} {...form} />
+        <ToolForm key={itemId ?? "new"} {...form} />
       )}
     </Screen>
   );
 }
 
-// What is due again and again: the name of the tool or of what is cleaned, the
-// days after which it is due, the day it is due first as long as it was never
-// done, which animals it is for, and notes.
-function DueForm({ kind, today, editing, onRemoving, onDone, onRemoved }: EntryFormProps & { kind: Exclude<UpkeepKind, "supply"> }) {
+// A tool: its name, the days after which its service is due, if it has one, the
+// day of the next one as long as it was never done, which animals it is for, and notes.
+function ToolForm({ today, editing, onRemoving, onDone, onRemoved }: EntryFormProps) {
   const { t } = useTranslation("upkeep");
   const { t: tSpecies } = useTranslation("species");
   const { t: tCommon } = useTranslation("common");
@@ -136,10 +125,9 @@ function DueForm({ kind, today, editing, onRemoving, onDone, onRemoved }: EntryF
 
   const everyDays = daysFrom(typed.every);
   // Once it was done, the next day is counted from there: there is none to ask for.
-  const asksFirst = !editing?.lastDoneOn && (kind === "cleaning" || typed.every !== "");
-  // Until the person says otherwise a cleaning starts today, and a service comes after its days.
-  const usualFirst = kind === "cleaning" ? today : (dayAfter(today, everyDays ?? 0) ?? today);
-  const first = typed.first ?? partsOfDay(usualFirst);
+  const asksFirst = !editing?.lastDoneOn && typed.every !== "";
+  // Until the person says otherwise a service comes after its days.
+  const first = typed.first ?? partsOfDay(dayAfter(today, everyDays ?? 0) ?? today);
 
   const speciesSegments: Segment<SpeciesChoice>[] = [
     { value: "farm", label: t("wholeFarm") },
@@ -167,8 +155,8 @@ function DueForm({ kind, today, editing, onRemoving, onDone, onRemoved }: EntryF
     if (typed.name.trim() === "") {
       found.name = "nameRequired";
     }
-    if (typed.every === "" ? kind === "cleaning" : everyDays === null) {
-      found.every = typed.every === "" ? "daysRequired" : "daysInvalid";
+    if (typed.every !== "" && everyDays === null) {
+      found.every = "daysInvalid";
     }
     const firstDueOn = asksFirst ? dayFromParts(first) : (editing?.firstDueOn ?? today);
     if (firstDueOn === null) {
@@ -185,7 +173,7 @@ function DueForm({ kind, today, editing, onRemoving, onDone, onRemoved }: EntryF
     inFlight.current = true;
     setSaving(true);
     const values = { name: typed.name, species: typed.species === "farm" ? null : typed.species, everyDays, firstDueOn, notes: typed.notes };
-    const result = opened ? await correctItem(opened.id, { ...values, opened }) : await createItem(kind, values);
+    const result = opened ? await correctItem(opened.id, { ...values, opened }) : await createItem("equipment", values);
     inFlight.current = false;
     setSaving(false);
 
@@ -202,10 +190,10 @@ function DueForm({ kind, today, editing, onRemoving, onDone, onRemoved }: EntryF
         {/* The fields that can be wrong: a message that appears under one of them is scrolled into view with them. */}
         <BroughtIntoView className="gap-3">
           <TextField
-            label={t(`${kind}.form.name`)}
+            label={t("equipment.form.name")}
             value={typed.name}
             onChangeText={(name) => type({ name }, ["name"])}
-            placeholder={t(`${kind}.form.namePlaceholder`)}
+            placeholder={t("equipment.form.namePlaceholder")}
             // The first thing this screen asks: the keys are there when it opens.
             autoFocus={!editing}
             autoCapitalize="sentences"
@@ -215,45 +203,21 @@ function DueForm({ kind, today, editing, onRemoving, onDone, onRemoved }: EntryF
             returnKeyType="next"
             error={problems.name ? t(`form.errors.${problems.name}`) : undefined}
           />
-          <View className="gap-2">
-            <TextField
-              label={t(`${kind}.form.every`)}
-              optional={kind === "equipment"}
-              value={typed.every}
-              // Digits only: a number of whole days.
-              onChangeText={(every) => type({ every: every.replace(/\D/g, "").slice(0, 3) }, ["every", "first"])}
-              keyboardType="number-pad"
-              inputMode="numeric"
-              autoCorrect={false}
-              autoComplete="off"
-              returnKeyType="done"
-              maxLength={3}
-              trailing={
-                <AppText variant="field" color="muted" className="pr-2">
-                  {t("form.daysUnit")}
-                </AppText>
-              }
-              hint={t(`${kind}.form.everyHint`)}
-              error={problems.every ? t(`form.errors.${problems.every}`, { max: mostEveryDays }) : undefined}
-            />
-            <View className="flex-row flex-wrap gap-2">
-              {offered[kind].map((usual) => (
-                <Button
-                  key={usual}
-                  variant="soft"
-                  size="small"
-                  label={t(`form.usual.${usual}`)}
-                  onPress={() => type({ every: String(usualDays[usual]) }, ["every", "first"])}
-                />
-              ))}
-            </View>
-          </View>
+          <EveryField
+            label={t("equipment.form.every")}
+            hint={t("equipment.form.everyHint")}
+            optional
+            of="service"
+            value={typed.every}
+            onChange={(every) => type({ every }, ["every", "first"])}
+            problem={problems.every}
+          />
           {asksFirst ? (
             <DateField
-              label={t(`${kind}.form.first`)}
+              label={t("equipment.form.first")}
               value={first}
               onChange={(day) => type({ first: day }, ["first"])}
-              hint={t(`${kind}.form.firstHint`)}
+              hint={t("equipment.form.firstHint")}
               error={problems.first ? t(`form.errors.${problems.first}`) : undefined}
             />
           ) : null}
@@ -266,7 +230,7 @@ function DueForm({ kind, today, editing, onRemoving, onDone, onRemoved }: EntryF
           optional
           value={typed.notes}
           onChangeText={(notes) => type({ notes }, [])}
-          placeholder={t(`${kind}.form.notesPlaceholder`)}
+          placeholder={t("equipment.form.notesPlaceholder")}
           maxLength={longestUpkeepNotes}
           multiline
           autoCapitalize="sentences"
@@ -276,7 +240,7 @@ function DueForm({ kind, today, editing, onRemoving, onDone, onRemoved }: EntryF
           <Button label={t("form.save")} loading={saving} onPress={() => void save()} />
         </View>
       </AboveKeyboard>
-      {editing ? <UpkeepEntryEnd entry={editing} onRemoving={onRemoving} onDone={onDone} onRemoved={onRemoved} /> : null}
+      {editing ? <UpkeepEntryEnd entry={editing} records={editing.records.length} onRemoving={onRemoving} onDone={onDone} onRemoved={onRemoved} /> : null}
     </FormScrollView>
   );
 }

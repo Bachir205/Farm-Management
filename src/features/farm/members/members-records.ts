@@ -38,6 +38,18 @@ export async function readMembers(database: LocalDatabase, farmId: string): Prom
   }));
 }
 
+// Someone who is in the farm, or was: work keeps the name of whoever did it
+// after they have left.
+export type Person = Pick<Member, "role" | "name">;
+
+// Everyone the farm has had, by their account.
+export async function readPeople(database: LocalDatabase, farmId: string): Promise<Record<string, Person>> {
+  const rows = await database.all<{ user_id: string; role: string; name: string | null }>("select user_id, role, name from farm_members where farm_id = ?", [
+    farmId,
+  ]);
+  return Object.fromEntries(rows.map((row) => [row.user_id, { role: row.role === "owner" ? "owner" : "worker", name: row.name }]));
+}
+
 const member = (farmId: string, userId: string) => ({ farm_id: farmId, user_id: userId });
 
 // The three things below are written on the phone and sent by the sync: they

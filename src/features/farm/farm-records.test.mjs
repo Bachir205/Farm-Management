@@ -28,7 +28,7 @@ import {
   longestFarmName,
   readMyFarms,
 } from "./farm-records.ts";
-import { membersTables, readMembers, removeMember, renameMember, undoMemberChange } from "./members/members-records.ts";
+import { membersTables, readMembers, readPeople, removeMember, renameMember, undoMemberChange } from "./members/members-records.ts";
 
 const awa = "aaaaaaaa-0000-4000-8000-000000000001";
 const moussa = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -710,6 +710,18 @@ describe("the people of a farm", () => {
       { userId: ibrahima, role: "worker", name: "Ibrahima", refused: false },
     ]);
     assert.deepEqual(await readMembers(database, "33333333-0000-4000-8000-00000000000c"), []);
+  });
+
+  test("someone who has left is no longer in the list, and what they did keeps their name", async () => {
+    const database = await openWithPeople();
+    await removeMember(database, baobab, moussa);
+    assert.equal((await readMembers(database, baobab)).length, 2);
+    assert.deepEqual(await readPeople(database, baobab), {
+      [awa]: { role: "owner", name: null },
+      [moussa]: { role: "worker", name: "Moussa" },
+      [ibrahima]: { role: "worker", name: "Ibrahima" },
+    });
+    assert.deepEqual(await readPeople(database, niayes), { [moussa]: { role: "owner", name: null } });
   });
 
   const names = async (database, farmId = baobab) => (await readMembers(database, farmId)).map((person) => person.name);

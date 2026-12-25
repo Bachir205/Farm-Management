@@ -12,8 +12,8 @@ import { useGoBack } from "@/lib/navigation";
 import { AboveKeyboard, AppText, BackHeader, Banner, BroughtIntoView, Button, DateField, EmptyState, FormScrollView, Screen, TextField } from "@/lib/ui";
 
 import { upkeepIcons, upkeepPaths } from "./upkeep-paths";
-import { longestUpkeepNotes, type UpkeepAct, type UpkeepKind, type UpkeepRecordEntry } from "./upkeep-records";
-import { actName, useQuantityWords } from "./upkeep-words";
+import { longestUpkeepNotes, type UpkeepAct, type UpkeepRecordEntry } from "./upkeep-records";
+import { actName, useQuantityWords, type PageKind } from "./upkeep-words";
 import { useUpkeepEntry, useUpkeepRecordEntry, useUpkeepWriter } from "./use-upkeep";
 
 type Problems = {
@@ -23,7 +23,7 @@ type Problems = {
 };
 
 // What can be noted of each kind of entry from its page. The first is what an address without a word means.
-const askedActs: Record<UpkeepKind, readonly UpkeepAct[]> = {
+const askedActs: Record<PageKind, readonly UpkeepAct[]> = {
   equipment: ["done", "problem", "repair"],
   cleaning: ["done"],
   supply: ["usage", "purchase"],
@@ -33,7 +33,7 @@ const askedActs: Record<UpkeepKind, readonly UpkeepAct[]> = {
 // line of the history, with its entry (`item`) and what it says (`act`) in the
 // address, or one that is corrected, with its id (`id`). The quantity of what
 // was bought or used, the day, which is today unless another is typed, and notes.
-export function UpkeepRecordScreen({ kind }: { kind: UpkeepKind }) {
+export function UpkeepRecordScreen({ kind }: { kind: PageKind }) {
   const { t } = useTranslation("upkeep");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();

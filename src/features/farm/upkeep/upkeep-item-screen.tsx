@@ -1,10 +1,11 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FlatList, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
 import { usageWindowDays } from "@/features/farm/feed/feed-records";
+import { usePeopleWords } from "@/features/farm/members/use-people";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayOf } from "@/lib/calendar-date";
 import { formatNearDay } from "@/lib/i18n/format";
@@ -29,9 +30,10 @@ import {
 } from "@/lib/ui";
 
 import { RefusedUpkeepCard } from "./refused-upkeep";
+import { StoppedCard } from "./stopped-card";
 import { upkeepIcons, upkeepPaths } from "./upkeep-paths";
-import { supplyStateOf, usedLately, type UpkeepAct, type UpkeepEntry, type UpkeepKind, type UpkeepRecord } from "./upkeep-records";
-import { actName, useQuantityWords, useRefusedVersions, useUpkeepState } from "./upkeep-words";
+import { supplyStateOf, usedLately, type UpkeepAct, type UpkeepEntry, type UpkeepRecord } from "./upkeep-records";
+import { actName, useQuantityWords, useRefusedVersions, useUpkeepState, type PageKind } from "./upkeep-words";
 import { useUpkeepEntry, useUpkeepWriter } from "./use-upkeep";
 
 // The space between two lines of the history.
@@ -43,7 +45,7 @@ function BetweenRows() {
 // or what is left of it, and its history, the latest first. From here a
 // service, a problem, a repair, a cleaning, a purchase or a usage is noted, one
 // of them is corrected, and the entry itself is.
-export function UpkeepItemScreen({ kind }: { kind: UpkeepKind }) {
+export function UpkeepItemScreen({ kind }: { kind: PageKind }) {
   const { t } = useTranslation("upkeep");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();
@@ -59,6 +61,7 @@ export function UpkeepItemScreen({ kind }: { kind: UpkeepKind }) {
   const entry = read && read.kind !== kind ? null : read;
   const { giveUpItem, giveUpRecord } = useUpkeepWriter();
   const { versionsOfItem } = useRefusedVersions();
+  const { nameOf } = usePeopleWords();
 
   const correct = () => router.push({ pathname: paths.form, params: { id: itemId ?? "" } });
   const note = (act: UpkeepAct) => router.push({ pathname: paths.record, params: { item: itemId ?? "", act } });
@@ -100,7 +103,7 @@ export function UpkeepItemScreen({ kind }: { kind: UpkeepKind }) {
                   />
                 ) : null}
                 {entry.stoppedOn !== null && settled ? <StoppedCard entry={entry} today={today} /> : null}
-                {entry.kind === "supply" ? <SupplyCard entry={entry} today={today} /> : <DueCard kind={entry.kind} entry={entry} today={today} />}
+                {kind === "supply" ? <SupplyCard entry={entry} today={today} /> : <DueCard kind={kind} entry={entry} today={today} />}
                 <AppText variant="subtitle" accessibilityRole="header" className="pt-1">
                   {t("history")}
                 </AppText>
@@ -112,6 +115,7 @@ export function UpkeepItemScreen({ kind }: { kind: UpkeepKind }) {
                   kind={kind}
                   unit={entry.unit}
                   record={record}
+                  by={nameOf(record.by)}
                   today={today}
                   onOpen={() => router.push({ pathname: paths.record, params: { id: record.id } })}
                   onGiveUp={() => void giveUpRecord(record.id)}
@@ -167,7 +171,7 @@ function StateCard({ head, lines }: { head: { label: string; value: string; deta
 
 // When a tool or a cleaning is due and when it was done last, with what is to
 // repair over it. One that is no longer used is never due.
-function DueCard({ kind, entry, today }: { kind: Exclude<UpkeepKind, "supply">; entry: UpkeepEntry; today: string }) {
+function DueCard({ kind, entry, today }: { kind: Exclude<PageKind, "supply">; entry: UpkeepEntry; today: string }) {
   const { t, i18n } = useTranslation("upkeep");
   const { t: tTasks } = useTranslation("tasks");
   const { t: tSpecies } = useTranslation("species");
@@ -245,19 +249,22 @@ const actBadges: Record<UpkeepAct, Pick<BadgeProps, "tone" | "icon">> = {
   usage: { tone: "neutral", icon: "fuel" },
 };
 
-// One line of the history: what was done, broken, bought or used, the day, and
-// what was said of it. A press opens it to be corrected.
+// One line of the history: what was done, broken, bought or used, the day, by
+// whom, and what was said of it. A press opens it to be corrected.
 function HistoryRow({
   kind,
   unit,
   record,
+  by,
   today,
   onOpen,
   onGiveUp,
 }: {
-  kind: UpkeepKind;
+  kind: PageKind;
   unit: string | null;
   record: UpkeepRecord;
+  // Whoever noted it, when it is known.
+  by: string | null;
   today: string;
   onOpen: () => void;
   onGiveUp: () => void;
@@ -277,7 +284,7 @@ function HistoryRow({
     <Row
       leading={<Badge {...actBadges[record.act]} />}
       title={title}
-      description={record.notes === null ? day : `${day} · ${record.notes}`}
+      description={[day, by, record.notes].filter((part) => part !== null).join(" · ")}
       trailing={<Icon name="edit" size={20} color={colors["ink-2"]} />}
       onPress={onOpen}
     />
@@ -331,44 +338,5 @@ function Actions({ entry, today, onNote }: { entry: UpkeepEntry; today: string; 
         <Button sharesLine variant="soft" label={t("anotherDay")} onPress={() => onNote("done")} />
       </ActionBar>
     </>
-  );
-}
-
-// Over the page of what the farm no longer uses or cleans: since when, and the way to take it back.
-function StoppedCard({ entry, today }: { entry: UpkeepEntry; today: string }) {
-  const { t, i18n } = useTranslation("upkeep");
-  const { resumeItem } = useUpkeepWriter();
-  const [working, setWorking] = useState(false);
-  const [hasFailed, setHasFailed] = useState(false);
-  // A second press that comes before the screen has drawn the first one must not count.
-  const inFlight = useRef(false);
-
-  const resume = async () => {
-    if (inFlight.current) {
-      return;
-    }
-    inFlight.current = true;
-    setHasFailed(false);
-    setWorking(true);
-    // Taken back, this card is gone from the page.
-    setHasFailed(!(await resumeItem(entry.id)).ok);
-    inFlight.current = false;
-    setWorking(false);
-  };
-
-  return (
-    <Card className="gap-3" testID="upkeep-item-stopped">
-      <View className="flex-row items-center gap-3">
-        <Badge tone="neutral" icon={upkeepIcons[entry.kind]} />
-        <View className="flex-1">
-          <AppText variant="strong">{t(`${entry.kind}.stoppedSince`, { date: formatNearDay(entry.stoppedOn ?? today, i18n.language, today) })}</AppText>
-          <AppText variant="description" color="muted">
-            {t(`${entry.kind}.resume.text`)}
-          </AppText>
-        </View>
-      </View>
-      {hasFailed ? <Banner tone="danger" icon="alert" text={t("failed")} /> : null}
-      <Button variant="soft" label={t(`${entry.kind}.resume.action`)} loading={working} onPress={() => void resume()} />
-    </Card>
   );
 }

@@ -16,10 +16,12 @@ import { soonestOut, type FeedOverview } from "./feed/feed-records";
 import { useFeedOverview } from "./feed/use-feed";
 import { useMembers } from "./members/members-context";
 import { RefusedChanges } from "./refused-changes";
+import { firstToClean, isWashing, type CleaningOverview, type Once, type Regular } from "./upkeep/cleaning-records";
 import { upkeepPaths } from "./upkeep/upkeep-paths";
 import { countedUpkeep, serviceSoonDays, supplyStateOf, type UpkeepOverview } from "./upkeep/upkeep-records";
 import { useQuantityWords } from "./upkeep/upkeep-words";
 import { useUpkeepOverview } from "./upkeep/use-upkeep";
+import { useCleaning } from "./upkeep/use-washing";
 
 type ModuleKey = "feed" | "equipment" | "cleaning" | "finance" | "reports" | "members";
 
@@ -57,7 +59,7 @@ export function FarmScreen() {
   const equipment = useUpkeepOverview("equipment", today);
   const supplies = useUpkeepOverview("supply", today);
   const equipmentWords = useEquipmentTileWords();
-  const cleaning = useUpkeepOverview("cleaning", today);
+  const cleaning = useCleaning(today);
   const cleaningWords = useCleaningTileWords();
 
   // The number of people, the stock of feed and what is due may have changed since this tab was last looked at.
@@ -234,18 +236,27 @@ function EquipmentTile({ icon, title, says }: { icon: IconName; title: string; s
   return <Tile className="flex-1" icon={icon} title={title} {...says?.words} onPress={() => router.push(upkeepPaths[says?.section ?? "equipment"].list)} />;
 }
 
-// What the Cleaning tile says: the one that is due first, and when.
+// What the Cleaning tile says: what is due first, to clean or to wash, and when.
 function useCleaningTileWords() {
   const { t, i18n } = useTranslation("upkeep");
   const none = useNoneWords();
-
-  return (overview: UpkeepOverview, today: string): TileWords => {
-    const [first] = countedUpkeep(overview).sort((one, other) => (one.daysLeft ?? 0) - (other.daysLeft ?? 0));
-    if (!first || first.dueOn === null || first.daysLeft === null) {
-      return none(t("cleaning.tile.none"));
+  const nameOf = (entry: Once | Regular): string => {
+    if ("source" in entry) {
+      return entry.source === "task" ? entry.task.title : nameOf(entry.washing);
     }
-    const { name, dueOn, daysLeft } = first;
-    const said = (state: string) => t("cleaning.tile.first", { name, state });
+    // Of a washing without a name the word alone: "Washing: tomorrow".
+    return isWashing(entry) ? (entry.ownName ?? t("washing.title")) : entry.name;
+  };
+
+  return (overview: CleaningOverview, today: string): TileWords => {
+    const first = firstToClean(overview, today);
+    if (first === null) {
+      // With nothing due, a farm that has cleaned something is not told that it has no cleaning.
+      const { once, regular, stopped, done } = overview;
+      return once.length + regular.length + stopped.length + done.length > 0 ? {} : none(t("cleaning.tile.none"));
+    }
+    const { day: dueOn, daysLeft } = first;
+    const said = (state: string) => t("cleaning.tile.first", { name: nameOf(first.entry), state });
     if (daysLeft < 0) {
       return { status: said(t("cleaning.tile.late", { count: -daysLeft })), statusTone: "danger", statusIcon: "alert" };
     }

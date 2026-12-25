@@ -24,6 +24,7 @@ import {
   undoUpkeepItemChange,
   undoUpkeepRecordChange,
   upkeepTables,
+  type PickChanges,
   type UpkeepAct,
   type UpkeepDone,
   type UpkeepKind,
@@ -72,7 +73,7 @@ export function useUpkeepRecordEntry(recordId: string | null) {
   ).data;
 }
 
-const noneRefused: Record<UpkeepKind, number> = { equipment: 0, cleaning: 0, supply: 0 };
+const noneRefused: Record<UpkeepKind, number> = { equipment: 0, cleaning: 0, supply: 0, washing: 0 };
 
 // How many entries and records of the current farm the server refused and that wait for someone, of each kind.
 export function useRefusedUpkeepCount(): Record<UpkeepKind, number> {
@@ -119,7 +120,8 @@ export function useUpkeepWriter() {
         return createUpkeepItem(database, { ...values, id: newId(), farmId, userId, kind, openingStock });
       }),
     // Corrects an entry, or a record, from what the form was opened with.
-    correctItem: (itemId: string, values: UpkeepValues & { opened: UpkeepValues }) => written((farmId) => correctUpkeepItem(database, farmId, itemId, values)),
+    correctItem: (itemId: string, values: UpkeepValues & { opened: UpkeepValues; picks?: PickChanges }) =>
+      written((farmId) => correctUpkeepItem(database, farmId, itemId, values)),
     // The farm no longer uses it, from today on: its log stays. Or uses it again.
     stopItem: (itemId: string) => written((farmId) => stopUpkeepItem(database, farmId, itemId, dayOf(new Date()))),
     resumeItem: (itemId: string) => written((farmId) => resumeUpkeepItem(database, farmId, itemId)),

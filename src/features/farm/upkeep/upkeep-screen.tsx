@@ -9,65 +9,55 @@ import { RefusedChanges } from "@/features/farm/refused-changes";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayOf } from "@/lib/calendar-date";
-import { formatNearDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
-import colors from "@/lib/theme/colors.json";
-import { AppText, BackHeader, Badge, Button, Chip, Icon, Row, Screen, SectionTitle, Tabs } from "@/lib/ui";
+import { BackHeader, Button, Screen, SectionTitle, Tabs } from "@/lib/ui";
 
-import { RefusedUpkeepCard } from "./refused-upkeep";
 import { upkeepIcons, upkeepPaths } from "./upkeep-paths";
-import { upkeepFor, type Upkeep, type UpkeepKind } from "./upkeep-records";
-import { useRefusedVersions, useUpkeepState } from "./upkeep-words";
-import { useUpkeepOverview, useUpkeepWriter } from "./use-upkeep";
+import { upkeepFor } from "./upkeep-records";
+import { EntryRow, Stopped } from "./upkeep-rows";
+import { useUpkeepOverview } from "./use-upkeep";
 
 // The two sections of the equipment: the tools, and what they run on.
 type Section = "equipment" | "supply";
 
-// The equipment of the farm, or its cleaning: each entry with where it stands,
-// what asks for someone first. A press opens one with its history; a cleaning
-// is done in one press, from here. What the farm no longer uses, or no longer
-// cleans, is under the rest, to be found again. The equipment has a second
-// section for the fuel, the oil and the other supplies, named in the address
-// (`tab=supply`).
-export function UpkeepScreen({ place }: { place: "equipment" | "cleaning" }) {
+// The equipment of the farm: each tool with where it stands, what asks for
+// someone first. A press opens one with its history. What the farm no longer
+// uses is under the rest, to be found again. A second section has the fuel, the
+// oil and the other supplies, and is named in the address (`tab=supply`). The
+// cleaning has a screen of its own (cleaning-screen.tsx).
+export function UpkeepScreen() {
   const { t } = useTranslation("upkeep");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();
   const goBack = useGoBack("/farm");
   const { farm, species } = useFarm();
   const { tab } = useLocalSearchParams<{ tab?: string | string[] }>();
-  const kind: UpkeepKind = place === "equipment" && tab === "supply" ? "supply" : place;
+  const kind: Section = tab === "supply" ? "supply" : "equipment";
   // What is due is counted on the day the screen is looked at: today, read when it comes into view.
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
   const overview = useUpkeepOverview(kind, today);
-  const { markDone, giveUpItem } = useUpkeepWriter();
-  const { versionsOfItem } = useRefusedVersions();
 
   const paths = upkeepPaths[kind];
-  const inUse = overview ? upkeepFor(overview.inUse, species) : [];
-  const stopped = overview ? upkeepFor(overview.stopped, species) : [];
   const open = (itemId: string) => router.push({ pathname: paths.item, params: { id: itemId } });
   const add = () => router.push(paths.form);
 
   return (
     <Screen>
-      <BackHeader title={t(`${place}.title`)} subtitle={farm?.name} backLabel={tCommon("back")} onBack={goBack} />
+      <BackHeader title={t("equipment.title")} subtitle={farm?.name} backLabel={tCommon("back")} onBack={goBack} />
       <SyncBanner />
       <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
         <RefusedChanges inUpkeep={kind} />
         <SpeciesSwitcher includeAll />
-        {place === "equipment" ? (
-          <Tabs<Section>
-            accessibilityLabel={t("tabs.label")}
-            value={kind === "supply" ? "supply" : "equipment"}
-            onChange={(chosen) => router.setParams({ tab: chosen })}
-            tabs={[
-              { value: "equipment", label: t("tabs.equipment") },
-              { value: "supply", label: t("tabs.supply") },
-            ]}
-          />
-        ) : null}
+        <Tabs<Section>
+          accessibilityLabel={t("tabs.label")}
+          value={kind}
+          onChange={(chosen) => router.setParams({ tab: chosen })}
+          tabs={[
+            { value: "equipment", label: t("tabs.equipment") },
+            { value: "supply", label: t("tabs.supply") },
+          ]}
+        />
         {overview == null ? null : (
           <>
             {overview.inUse.length === 0 ? (
@@ -80,89 +70,22 @@ export function UpkeepScreen({ place }: { place: "equipment" | "cleaning" }) {
                   <Button variant="ghost" size="small" icon="plus" label={t("add")} onPress={add} />
                 </SectionTitle>
                 <View className="gap-2.5">
-                  {inUse.map((upkeep) =>
-                    upkeep.refused ? (
-                      <RefusedUpkeepCard
-                        key={upkeep.id}
-                        title={upkeep.name}
-                        about="item"
-                        refused={upkeep.refused}
-                        versions={versionsOfItem(upkeep)}
-                        onCorrect={() => router.push({ pathname: paths.form, params: { id: upkeep.id } })}
-                        onGiveUp={() => void giveUpItem(upkeep.id)}
-                      />
-                    ) : (
-                      <UpkeepRow
-                        key={upkeep.id}
-                        upkeep={upkeep}
-                        today={today}
-                        onOpen={() => open(upkeep.id)}
-                        onDone={() => void markDone({ itemId: upkeep.id, need: "done" })}
-                      />
-                    ),
-                  )}
+                  {upkeepFor(overview.inUse, species).map((entry) => (
+                    <EntryRow
+                      key={entry.id}
+                      entry={entry}
+                      today={today}
+                      onOpen={() => open(entry.id)}
+                      onCorrect={() => router.push({ pathname: paths.form, params: { id: entry.id } })}
+                    />
+                  ))}
                 </View>
               </>
             )}
-            {stopped.length > 0 ? <Stopped kind={kind} list={stopped} today={today} onOpen={open} /> : null}
+            <Stopped title={t(`${kind}.stopped`)} list={upkeepFor(overview.stopped, species)} today={today} onOpen={(entry) => open(entry.id)} />
           </>
         )}
       </ScrollView>
     </Screen>
-  );
-}
-
-// One entry: where it stands, and how often it is due or what is left of it. A
-// cleaning has its Done button, until it was done today; a tool and a supply
-// have their state in a chip.
-function UpkeepRow({ upkeep, today, onOpen, onDone }: { upkeep: Upkeep; today: string; onOpen: () => void; onDone: () => void }) {
-  const { t } = useTranslation("upkeep");
-  const stateOf = useUpkeepState();
-  const { chip, line } = stateOf(upkeep, today);
-  // Something of its history was refused: that comes first, and is settled on its page.
-  const toCheck = upkeep.toReview > 0;
-  const tone = toCheck ? "danger" : chip.tone === "danger" || chip.tone === "warn" ? chip.tone : "neutral";
-  const asksForDone = upkeep.kind === "cleaning" && upkeep.lastDoneOn !== today && !toCheck;
-
-  return (
-    <View testID="upkeep-row">
-      <Row
-        leading={<Badge tone={tone} icon={toCheck ? "alert" : upkeepIcons[upkeep.kind]} />}
-        title={upkeep.name}
-        description={toCheck ? t("toCheck", { count: upkeep.toReview }) : line}
-        beside={
-          asksForDone ? (
-            <Button className="ml-auto" variant="soft" size="small" icon="check" label={t("done")} onPress={onDone} />
-          ) : toCheck ? undefined : (
-            <Chip {...chip} />
-          )
-        }
-        trailing={asksForDone ? undefined : <Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
-        onPress={onOpen}
-      />
-    </View>
-  );
-}
-
-// What the farm stopped using or cleaning, each with its day. A press opens one, to be taken back or looked at.
-function Stopped({ kind, list, today, onOpen }: { kind: UpkeepKind; list: Upkeep[]; today: string; onOpen: (itemId: string) => void }) {
-  const { t, i18n } = useTranslation("upkeep");
-
-  return (
-    <View className="gap-2.5 pt-2" testID="upkeep-stopped">
-      <AppText variant="subtitle" accessibilityRole="header">
-        {t(`${kind}.stopped`)}
-      </AppText>
-      {list.map((upkeep) => (
-        <Row
-          key={upkeep.id}
-          leading={<Badge tone="neutral" icon={upkeepIcons[kind]} />}
-          title={upkeep.name}
-          description={t(`${kind}.stoppedSince`, { date: formatNearDay(upkeep.stoppedOn ?? today, i18n.language, today) })}
-          trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
-          onPress={() => onOpen(upkeep.id)}
-        />
-      ))}
-    </View>
   );
 }

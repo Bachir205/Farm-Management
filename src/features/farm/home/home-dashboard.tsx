@@ -5,7 +5,7 @@ import { View } from "react-native";
 import { countFlock } from "@/features/sheep/sheep-records";
 import { usePregnantEwes } from "@/features/sheep/use-breeding";
 import { useFlock } from "@/features/sheep/use-flock";
-import { boardFor, type BoardItem, type Task } from "@/features/tasks/task-records";
+import { boardFor, isChecklist, type BoardItem, type Task } from "@/features/tasks/task-records";
 import { reminderKey, ReminderRow, TaskRow } from "@/features/tasks/tasks-screen";
 import { useBoard, useTaskWriter } from "@/features/tasks/use-tasks";
 import { formatNumber } from "@/lib/i18n/format";
@@ -13,7 +13,7 @@ import { AppText, Button, StatCards } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
 import { NothingYet } from "../nothing-yet";
-import { upkeepPaths } from "../upkeep/upkeep-paths";
+import { oncePaths, upkeepPaths, washingPaths } from "../upkeep/upkeep-paths";
 
 // How many tasks and reminders Home shows before "See all" leads to the Tasks tab.
 const shownLimit = 5;
@@ -39,8 +39,7 @@ export function HomeDashboard({ today }: { today: string }) {
   // Every destination lives in another tab's stack: `withAnchor` keeps that tab's
   // root screen underneath so Back works naturally.
   const openElsewhere = (href: Href) => router.push(href, { withAnchor: true });
-  const openTask = (task: Task) =>
-    openElsewhere(task.animals.total > 0 ? { pathname: "/tasks/batch", params: { id: task.id } } : { pathname: "/tasks/edit", params: { id: task.id } });
+  const openTask = (task: Task) => openElsewhere({ pathname: isChecklist(task) ? oncePaths.tasks.checklist : oncePaths.tasks.form, params: { id: task.id } });
   const openReminder = (item: BoardItem) => {
     if (item.source === "health") {
       if (item.animals.length === 1) {
@@ -54,6 +53,8 @@ export function HomeDashboard({ today }: { today: string }) {
       openElsewhere("/farm/feed");
     } else if (item.source === "upkeep") {
       openElsewhere({ pathname: upkeepPaths[item.kind].item, params: { id: item.itemId } });
+    } else if (item.source === "washing") {
+      openElsewhere({ pathname: washingPaths.tasks.item, params: { id: item.itemId } });
     }
   };
 

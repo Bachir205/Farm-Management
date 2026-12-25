@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 
-import { bucketOf, weekDays } from "@/features/tasks/task-records";
-import { useDayChip } from "@/features/tasks/tasks-screen";
+import { weekDays } from "@/features/tasks/task-records";
+import { useCountedDayChip } from "@/features/tasks/task-words";
 import { formatNearDay, formatNumber } from "@/lib/i18n/format";
 import type { ChipProps } from "@/lib/ui";
 
@@ -9,6 +9,7 @@ import type { RefusedVersions } from "./refused-upkeep";
 import {
   serviceSoonDays,
   supplyStateOf,
+  washingNameOf,
   type FarmsVersion,
   type ItemVersion,
   type RecordVersion,
@@ -17,9 +18,14 @@ import {
   type UpkeepKind,
   type UpkeepRecord,
 } from "./upkeep-records";
+import type { SheepWash, WashVersion } from "./washing-records";
+
+// The kinds whose entries share one page, one log and one form of what is
+// noted. A washing has its own: its sheep are ticked one by one.
+export type PageKind = Exclude<UpkeepKind, "washing">;
 
 // What a record is called: what is done of a tool is its service, what is done of a place its cleaning.
-export const actName = (kind: UpkeepKind, act: UpkeepAct) => (act !== "done" ? act : kind === "equipment" ? "service" : "cleaned");
+export const actName = (kind: PageKind, act: UpkeepAct) => (act !== "done" ? act : kind === "equipment" ? "service" : "cleaned");
 
 // A quantity in the unit of its supply, as the language writes numbers: "12.5 L", "12,5 L".
 export function useQuantityWords() {
@@ -38,7 +44,7 @@ const supplyChips = {
 // Where an entry stands: in a chip, and in the line of words of its row. Never by the colour alone.
 export function useUpkeepState() {
   const { t, i18n } = useTranslation("upkeep");
-  const dayChip = useDayChip();
+  const dueChip = useCountedDayChip();
   const quantityWords = useQuantityWords();
 
   return (upkeep: Upkeep, today: string): { chip: ChipProps; line: string } => {
@@ -58,9 +64,8 @@ export function useUpkeepState() {
     if (dueOn === null || daysLeft === null) {
       return { chip: { tone: "ok", icon: "check-circle", label: t("works") }, line: t("noService") };
     }
-    const bucket = bucketOf(dueOn, today);
     // The day itself is in the words beside the chip, which counts the days however far it is.
-    const due = dayChip({ day: dueOn, daysLeft, bucket: bucket === "upcoming" ? "week" : bucket }, today);
+    const due = dueChip(dueOn, today);
     if (kind === "cleaning") {
       const doneToday = lastDoneOn === today;
       const when = doneToday || daysLeft > weekDays ? t("nextOn", { date: date(dueOn) }) : due.label;
@@ -81,7 +86,14 @@ export function useRefusedVersions() {
   const quantityWords = useQuantityWords();
   const inOneLine = (parts: (string | null)[]) => parts.filter((part) => part !== null).join(" · ");
 
-  const itemWords = (kind: UpkeepKind, { name, everyDays, unit, lowStock, notes }: ItemVersion) => {
+  const itemWords = (kind: UpkeepKind, { name, everyDays, flockGroup, unit, lowStock, notes }: ItemVersion) => {
+    if (flockGroup !== null) {
+      // How many are picked is not known of the farm's side: they are not counted.
+      const sheep = flockGroup === "picked" ? t("washing.somePicked") : t(`washing.sheep.${flockGroup}`);
+      const ownName = washingNameOf(name);
+      const said = ownName === null ? [t("washing.name", { sheep })] : [ownName, sheep];
+      return inOneLine([...said, everyDays === null ? t("washing.once") : t("every", { count: everyDays }), notes]);
+    }
     const often = everyDays === null ? t("noService") : t("every", { count: everyDays });
     const reminder = lowStock === null ? t("reminderAtNothing") : t("reminderAt", { quantity: quantityWords(lowStock, unit) });
     return inOneLine(kind === "supply" ? [name, unit, reminder, notes] : [name, often, notes]);
@@ -93,6 +105,8 @@ export function useRefusedVersions() {
     versionsOfItem: (upkeep: Upkeep) => compared(upkeep, upkeep.accepted, (version) => itemWords(upkeep.kind, version)),
     versionsOfRecord: (record: UpkeepRecord, unit: string | null, today: string) =>
       compared(record, record.accepted, (version) => recordWords(version, unit, today)),
+    versionsOfWash: (wash: SheepWash, today: string) =>
+      compared<WashVersion>(wash, wash.accepted, (version) => recordWords({ ...version, quantity: null }, null, today)),
   };
 }
 

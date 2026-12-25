@@ -1,18 +1,20 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FlatList, Pressable, View } from "react-native";
+import { FlatList, View } from "react-native";
 
+import { usePeopleWords } from "@/features/farm/members/use-people";
+import { oncePaths, type OpenedFrom } from "@/features/farm/upkeep/upkeep-paths";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useCareWords } from "@/features/sheep/sheep-health";
 import { useStageWords } from "@/features/sheep/sheep-words";
-import { dayOf, daysBetween } from "@/lib/calendar-date";
-import { formatCalendarDay, formatTime } from "@/lib/i18n/format";
+import { dayOf } from "@/lib/calendar-date";
+import { formatCalendarDay, formatNearDay, formatTime } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
-import { ActionBar, AppText, BackHeader, Banner, Button, Card, Checkbox, Chip, EmptyState, IconButton, ProgressBar, Screen } from "@/lib/ui";
+import { ActionBar, AppText, BackHeader, Banner, Button, Card, CheckRow, Chip, EmptyState, IconButton, ProgressBar, Screen } from "@/lib/ui";
 
-import { bucketOf, otherWithdrawalOf, type SaleDay, type TaskAnimal, type TaskEntry } from "./task-records";
-import { useDayChip } from "./tasks-screen";
+import { otherWithdrawalOf, standsOn, type SaleDay, type TaskAnimal, type TaskEntry } from "./task-records";
+import { useDayChip } from "./task-words";
 import { useTaskEntry, useTaskWriter } from "./use-tasks";
 
 // The space between two animals of the list.
@@ -21,26 +23,29 @@ function BetweenRows() {
 }
 
 // The checklist of a task for several animals: how far it is, then one row
-// per animal, ticked with a press and unticked with another. When the task
-// says what to write on the health cards, each tick records it on the
-// animal's card, and what there is to check about a card is said under its
-// animal. The bar at the bottom ticks all the others at once.
-export function TaskBatchScreen() {
+// per animal, ticked with a press and unticked with another, with whoever
+// ticked it. When the task says what to write on the health cards, each tick
+// records it on the animal's card, and what there is to check about a card is
+// said under its animal. The bar at the bottom ticks all the others at once.
+// Opened from the tasks or, for a cleaning, from the page of the cleaning (`place`).
+export function TaskBatchScreen({ place }: { place: OpenedFrom }) {
   const { t, i18n } = useTranslation("tasks");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();
-  const goBack = useGoBack("/tasks");
+  const paths = oncePaths[place];
+  const goBack = useGoBack(paths.home);
   const { id } = useLocalSearchParams<{ id?: string | string[] }>();
   const taskId = typeof id === "string" && id !== "" ? id : null;
   const task = useTaskEntry(taskId);
   const { tick, untick } = useTaskWriter();
   const stageWords = useStageWords();
+  const { nameOf } = usePeopleWords();
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
 
   const edit = () => {
     if (taskId) {
-      router.push({ pathname: "/tasks/edit", params: { id: taskId } });
+      router.push({ pathname: paths.form, params: { id: taskId } });
     }
   };
   const [confirmation, setConfirmation] = useState<string | null>(null);
@@ -69,13 +74,24 @@ export function TaskBatchScreen() {
   // once it is corrected. Or all the health of the animal, when it wrote none.
   const openCard = ({ sheepId, healthRecordId }: TaskAnimal) => {
     if (healthRecordId) {
-      router.push({ pathname: "/tasks/health", params: { id: sheepId, record: healthRecordId } });
+      router.push({ pathname: "/tasks/health", params: { id: sheepId, record: healthRecordId } }, { withAnchor: place === "farm" });
     } else {
       router.push({ pathname: "/animals/sheep/profile", params: { id: sheepId, tab: "health" } }, { withAnchor: true });
     }
   };
   const toggle = (animal: TaskAnimal) => {
     if (task) void perform(() => (animal.doneAt === null ? tick(task.id, [animal.id], dayOf(new Date())) : untick(animal.id)));
+  };
+  // Who ticked it, and at what time or, since then, on what day.
+  const doneWords = ({ doneAt, by }: TaskAnimal) => {
+    if (doneAt === null) {
+      return undefined;
+    }
+    const day = dayOf(new Date(doneAt));
+    const isToday = day === today;
+    const when = isToday ? formatTime(doneAt, i18n.language) : formatNearDay(day, i18n.language, today);
+    const name = nameOf(by);
+    return name !== null ? t("batch.doneBy", { name, time: when }) : isToday ? t("batch.doneAt", { time: when }) : t("doneOn", { date: when });
   };
   const tickOthers = () => {
     if (!task || !left) return;
@@ -112,29 +128,16 @@ export function TaskBatchScreen() {
           ListHeaderComponent={<Progress task={task} today={today} />}
           renderItem={({ item: animal }) => (
             <View className="gap-1">
-              <Pressable
-                accessibilityRole="checkbox"
-                aria-checked={animal.doneAt !== null}
+              <CheckRow
+                title={animal.name ? `#${animal.tag} · ${animal.name}` : `#${animal.tag}`}
+                description={stageWords(animal, today)}
+                checked={animal.doneAt !== null}
+                done={doneWords(animal)}
                 accessibilityLabel={t(animal.doneAt === null ? "batch.tick" : "batch.untick", { tag: animal.tag })}
                 disabled={busy}
                 onPress={() => toggle(animal)}
-                className="min-h-14 flex-row items-center gap-3 rounded-2xl border border-line bg-card px-3 py-[7px] active:opacity-80"
-                testID="task-animal">
-                <Checkbox checked={animal.doneAt !== null} />
-                <View className="flex-1">
-                  <AppText variant="strong" numberOfLines={1}>
-                    {animal.name ? `#${animal.tag} · ${animal.name}` : `#${animal.tag}`}
-                  </AppText>
-                  <AppText variant="description" color="muted" numberOfLines={1}>
-                    {stageWords(animal, today)}
-                  </AppText>
-                </View>
-                {animal.doneAt ? (
-                  <AppText variant="description" color="muted">
-                    {t("batch.doneAt", { time: formatTime(animal.doneAt, i18n.language) })}
-                  </AppText>
-                ) : null}
-              </Pressable>
+                testID="task-animal"
+              />
               <CardNotice task={task} animal={animal} today={today} onOpen={() => openCard(animal)} />
             </View>
           )}
@@ -206,10 +209,7 @@ function Progress({ task, today }: { task: TaskEntry; today: string }) {
   const total = task.list.length;
   const done = task.list.filter((animal) => animal.doneAt !== null).length;
   const allDone = task.noEligibleAnimals || (total > 0 && done === total);
-  const daysLeft = daysBetween(today, task.dueOn) ?? 0;
-  const chip = allDone
-    ? { tone: "ok" as const, icon: "check-circle" as const, label: t("done") }
-    : dayChip({ day: task.dueOn, daysLeft, bucket: bucketOf(task.dueOn, today) }, today);
+  const chip = allDone ? { tone: "ok" as const, icon: "check-circle" as const, label: t("done") } : dayChip(standsOn(task.dueOn, today), today);
   const progress = task.noEligibleAnimals ? t("batch.noneLeft") : t("progress", { done, total });
   const others = task.list.map((animal) => otherWithdrawalOf(task, animal, today)).filter((other) => other !== null);
   const early = others.some((other) => other.early);

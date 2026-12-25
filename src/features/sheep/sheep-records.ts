@@ -218,7 +218,9 @@ export function stageOf(animal: Pick<FlockAnimal, "sex" | "birthDay">, today: st
 // "gone" is beside it: those that were sold or died.
 export type FlockFilter = "all" | "ewes" | "rams" | "lambs" | "pregnant" | "gone";
 
-const groupOf = (stage: SheepStage): Exclude<FlockFilter, "all" | "pregnant" | "gone"> => (stage === "ewe" ? "ewes" : stage === "ram" ? "rams" : "lambs");
+// The group of the flock an animal belongs to at its age.
+export const groupOf = (stage: SheepStage): Exclude<FlockFilter, "all" | "pregnant" | "gone"> =>
+  stage === "ewe" ? "ewes" : stage === "ram" ? "rams" : "lambs";
 
 // The ewes that carry, by their id (see readPregnantEwes): a choice of the list.
 export type Pregnant = Readonly<Record<string, true>>;
@@ -827,7 +829,7 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
 
 // The tables whose rows belong to one animal, under its id: the server takes
 // none of them for an animal it does not have.
-const rowsOfAnAnimal = ["sheep_weight_records", "sheep_prices", "sheep_health_records", "farm_task_animals"] as const;
+const rowsOfAnAnimal = ["sheep_weight_records", "sheep_prices", "sheep_health_records", "farm_task_animals", "upkeep_item_animals", "sheep_washes"] as const;
 
 // What is said of a row that names an animal the farm has otherwise than this
 // phone: gone from the flock, of the other sex, or without its sale.

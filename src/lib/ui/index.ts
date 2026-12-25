@@ -4,6 +4,7 @@ export { Badge, type BadgeProps } from "./badge";
 export { Banner, type BannerProps } from "./banner";
 export { Button, type ButtonProps } from "./button";
 export { Card, type CardProps } from "./card";
+export { CheckRow, type CheckRowProps } from "./check-row";
 export { Checkbox } from "./checkbox";
 export { Chip, type ChipProps } from "./chip";
 export { DateField, type DateFieldProps } from "./date-field";

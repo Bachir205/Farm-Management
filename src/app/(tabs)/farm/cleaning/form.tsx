@@ -1,5 +1,5 @@
-import { UpkeepFormScreen } from "@/features/farm/upkeep/upkeep-form-screen";
+import { CleaningFormScreen } from "@/features/farm/upkeep/cleaning-form-screen";
 
 export default function CleaningFormRoute() {
-  return <UpkeepFormScreen kind="cleaning" />;
+  return <CleaningFormScreen place="farm" />;
 }

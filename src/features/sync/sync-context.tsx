@@ -4,7 +4,10 @@ import { AppState } from "react-native";
 import { uploadPhoto } from "@/features/sheep/photo-storage";
 import { uploadWaitingPhotos } from "@/features/sheep/sheep-photos";
 import { useAuth } from "@/features/auth/auth-context";
+import { closeWashed } from "@/features/farm/upkeep/washing-records";
+import { dayOf } from "@/lib/calendar-date";
 import { useDatabase } from "@/lib/db/database-context";
+import { newId } from "@/lib/db/new-id";
 import { useLocalQuery } from "@/lib/db/use-local-query";
 import type { RequestErrorCode } from "@/lib/supabase/request-tools";
 import { canOpenAccount, countWaiting, waitingTables, type Waiting } from "@/lib/sync/local-changes";
@@ -114,6 +117,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         // A reading can turn a new row into a change to send on the next run.
         // Ask the phone now: the counts at the start of the run are too old.
         if (answer.ok && signedInNow() === mine.forUser) {
+          // Two people may have washed the last sheep each on their own phone: what this writes is sent by the next run.
+          await closeWashed(database, { userId: mine.forUser, today: dayOf(new Date()), newId });
           await uploadWaitingPhotos(database, mine.forUser, () => signedInNow() === mine.forUser, uploadPhoto);
         }
         const left = await countWaiting(database, mine.forUser);

@@ -6114,7 +6114,7 @@ test("a purchase corrected on both phones after a lost reply is a question for t
   assert.deepEqual(await correct(b, bought, 12), { ok: true });
   await b.connect();
   assert.deepEqual(await b.waiting(), refusedOne);
-  assert.deepEqual(await countRefusedUpkeep(b.db, farm), { equipment: 0, cleaning: 0, supply: 1 });
+  assert.deepEqual(await countRefusedUpkeep(b.db, farm), { equipment: 0, cleaning: 0, supply: 1, washing: 0 });
   assert.deepEqual([await left(a), await left(b)], [[["Diesel", 35]], [["Diesel", 32]]]);
   // Saved as it is, the person has decided.
   assert.deepEqual(await correct(b, bought, 12), { ok: true });
@@ -6148,7 +6148,7 @@ for (const discard of [false, true]) {
     await b.db.run("update upkeep_items set unit = ' ' where id = ?", [oil]);
     await b.connect();
     assert.deepEqual(await b.waiting(), { waiting: 0, refused: 2 });
-    assert.deepEqual(await countRefusedUpkeep(b.db, farm), { equipment: 0, cleaning: 0, supply: 2 });
+    assert.deepEqual(await countRefusedUpkeep(b.db, farm), { equipment: 0, cleaning: 0, supply: 2, washing: 0 });
     assert.equal((await rows("upkeep_items")).length, 1);
 
     if (discard) {

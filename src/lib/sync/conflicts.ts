@@ -6,7 +6,7 @@ import { dropChangesIn } from "./local-changes.ts";
 import { dropCheckIn, releaseCare, reportedCare } from "./task-checks.ts";
 
 export type Conflict = {
-  type: "check" | "price" | "feed" | "weight" | "health" | "mating" | "task";
+  type: "check" | "price" | "feed" | "weight" | "health" | "mating" | "wash" | "task";
   id: string;
   label: string;
   revision: number;
@@ -28,6 +28,7 @@ export const conflictTables = [
   "sheep_prices",
   "sheep_weight_records",
   "sheep_matings",
+  "sheep_washes",
   "feed_purchase_costs",
   "sheep",
 ];
@@ -78,6 +79,10 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
       from sheep_health_records h join sheep s on s.id=h.sheep_id where h.farm_id=? and h.local_state='refused'`)) ??
     (await first(`select 'mating' as type,m.id,'#'||s.tag_number||' · '||m.mated_on as label,m.local_revision as revision,m.ewe_id as sheep
       from sheep_matings m join sheep s on s.id=m.ewe_id where m.farm_id=? and m.local_state='refused'`)) ??
+    // One that waits for its washing, which the server refused as well, is settled with it.
+    (await first(`select 'wash' as type,w.id,'#'||s.tag_number||' · '||w.washed_on as label,w.local_revision as revision,w.sheep_id as sheep
+      from sheep_washes w join sheep s on s.id=w.sheep_id where w.farm_id=? and w.local_state='refused'
+      and not exists(select 1 from upkeep_items i where i.id=w.item_id and i.local_state='refused')`)) ??
     (await first(`select 'task' as type,id,title as label,local_revision as revision from farm_tasks where farm_id=? and local_state='refused'`))
   );
 }

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ScrollView, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { useSheepWashing } from "@/features/farm/upkeep/use-washing";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayOf } from "@/lib/calendar-date";
 import { formatCalendarDay, formatMoney } from "@/lib/i18n/format";
@@ -21,6 +22,7 @@ import { FamilyTree, MatingCard, Offspring, useTieChip } from "./sheep-family";
 import { HealthRow, SheepHealth, WithdrawalBanner } from "./sheep-health";
 import { SheepPicker } from "./sheep-picker";
 import type { SheepProfile, SheepStatus } from "./sheep-records";
+import { WashingRow } from "./sheep-washing";
 import { titleOf, useLeftWords, useStageWords } from "./sheep-words";
 import { useMatingsOf } from "./use-breeding";
 import { useFamily, useMatingChoices } from "./use-family";
@@ -43,8 +45,8 @@ const builtSections: readonly Section[] = ["overview", "health", "breeding", "fa
 // own database. The pencil opens the form that corrects it, where an animal
 // entered by mistake is deleted. Under the head, the tabs of its sections. The
 // overview: its weight and the curve of its weights, with the way to note one
-// and to see them all, rows that lead to its health, its breeding and its
-// family, what the closed parts of its form say of it, and a row that records
+// and to see them all, rows that lead to its health, its washing, its breeding
+// and its family, what the closed parts of its form say of it, and a row that records
 // that it was sold or died. The breeding: for a ewe the gestation under way and
 // her matings and lambings, for a ram the matings he sired. The family: its
 // tree, its offspring, and whom it can be mated with.
@@ -103,6 +105,11 @@ export function SheepProfileScreen() {
     }
   };
   const openHealth = () => router.setParams({ tab: "health" });
+  const openWashing = () => {
+    if (sheepId) {
+      router.push({ pathname: "/animals/sheep/washing", params: { id: sheepId } });
+    }
+  };
   // An event is recorded for an animal of the flock: one that is gone keeps its events, to read and to correct.
   const canRecordHealth = profile != null && profile.status === "alive" && !profile.refused?.removal;
   const openBreeding = () => router.setParams({ tab: "breeding" });
@@ -124,6 +131,7 @@ export function SheepProfileScreen() {
   // Ages and the days of this year count from today. The clock is read when the screen comes into view, not each time it is drawn.
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
+  const washing = useSheepWashing(sheepId, today);
   const checkOf = new Map(mating?.choices.map((choice) => [choice.mate.id, choice.check]));
 
   return (
@@ -197,6 +205,7 @@ export function SheepProfileScreen() {
               <>
                 <WeightCard profile={profile} today={today} onAdd={addWeight} onOpenAll={openWeights} />
                 <HealthRow records={health.records} today={today} onOpen={openHealth} />
+                <WashingRow washing={washing} today={today} onOpen={openWashing} />
                 <BreedingRow matings={breeding.matings} sex={profile.sex} today={today} onOpen={openBreeding} />
                 <FamilyRow family={family} onOpen={() => router.setParams({ tab: "family" })} />
                 <SheepDetailsCard profile={profile} isOwner={farm?.role === "owner"} />

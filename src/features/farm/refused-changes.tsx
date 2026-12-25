@@ -19,8 +19,9 @@ import { upkeepPaths } from "./upkeep/upkeep-paths";
 import type { UpkeepKind } from "./upkeep/upkeep-records";
 import { useRefusedUpkeepCount } from "./upkeep/use-upkeep";
 
-// Where the entries of each kind are reviewed.
-const reviewWords = { equipment: "reviewEquipment", cleaning: "reviewCleaning", supply: "reviewSupply" } as const satisfies Record<UpkeepKind, string>;
+// The screens of the upkeep, and where the entries of each are reviewed. The washings are on the one of the cleaning.
+type UpkeepPlace = Exclude<UpkeepKind, "washing">;
+const reviewWords = { equipment: "reviewEquipment", cleaning: "reviewCleaning", supply: "reviewSupply" } as const satisfies Record<UpkeepPlace, string>;
 
 type RefusedChangesProps = {
   // The screen this banner is on already lists what was refused, in red: the
@@ -28,7 +29,7 @@ type RefusedChangesProps = {
   inMembers?: boolean;
   inAnimals?: boolean;
   inFeed?: boolean;
-  inUpkeep?: UpkeepKind;
+  inUpkeep?: UpkeepPlace;
 };
 
 // First in the scrolling content: the question that opens here must fit even
@@ -84,6 +85,7 @@ export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = 
     }
     const open = () => {
       if (conflict.type === "weight") router.push({ pathname: "/animals/sheep/weights", params: { id: conflict.sheep } }, { withAnchor: true });
+      else if (conflict.type === "wash") router.push({ pathname: "/animals/sheep/washing", params: { id: conflict.sheep } }, { withAnchor: true });
       else if (conflict.type === "task") router.push("/tasks", { withAnchor: true });
       else
         router.push(
@@ -105,7 +107,8 @@ export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = 
     );
   }
   // On the screen of one kind, its own entries are spoken of first.
-  const upkeep = [inUpkeep, "equipment" as const, "cleaning" as const, "supply" as const].find((kind) => kind && refusedUpkeep[kind] > 0);
+  const refusedOf = (place: UpkeepPlace) => refusedUpkeep[place] + (place === "cleaning" ? refusedUpkeep.washing : 0);
+  const upkeep = [inUpkeep, "equipment" as const, "cleaning" as const, "supply" as const].find((place) => place && refusedOf(place) > 0);
   if (upkeep) {
     return (
       <Banner
