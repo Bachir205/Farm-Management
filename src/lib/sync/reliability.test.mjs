@@ -3269,6 +3269,82 @@ for (const undoFirst of [false, true]) {
   });
 }
 
+// Before the tick was taken back, someone else had reported the same care in
+// another way: the farm has it as removed, with the question about the two. Kept
+// on the card, the care is there again with its question. The farm takes no other
+// care while it asks, and the longer date holds the animal until someone answers.
+const reportedOtherwise = [
+  { what: "another date", other: { withdrawalUntil: long } },
+  { what: "another product", other: { title: "Other" } },
+  { what: "another day", other: { day: "2026-12-14" } },
+  { what: "another date, and typed on since", other: { withdrawalUntil: long }, typedOn: "2027-01-02" },
+];
+for (const { what, other, typedOn } of reportedOtherwise) {
+  test(`a care kept on the card brings back the question that was open about it: ${what}`, async () => {
+    const { a, b, farm, task, items, counted, held, converge, phone } = await oneCare();
+    const plan = await readTaskEntry(a.db, farm, task);
+    assert.ok((await correctTask(a.db, farm, task, { ...plan, health: { ...plan.health, withdrawalUntil: null } })).ok);
+    await converge("farm_tasks");
+    const third = await phone(userA);
+    const until = other.withdrawalUntil ?? null;
+
+    assert.ok((await b.tick([items[0]])).ok);
+    await loseReply(b, "farm_task_animals");
+    assert.ok((await third.tick([items[0]])).ok);
+    const [{ id: theirs }] = await third.local("sheep_health_records");
+    const typed = await readHealthEntry(third.db, farm, theirs);
+    assert.ok((await correctHealth(third.db, farm, theirs, { ...typed, ...other, opened: typed })).ok);
+    await third.connect();
+    // Someone who has the question in view takes the tick back.
+    await a.connect();
+    assert.equal(await held(a), until);
+    assert.ok((await untickAnimal(a.db, farm, items[0])).ok);
+    await a.connect();
+    assert.deepEqual(await counted(), []);
+
+    const [{ id }] = await b.local("sheep_health_records");
+    if (typedOn) {
+      const opened = await readHealthEntry(b.db, farm, id);
+      assert.ok((await correctHealth(b.db, farm, id, { ...opened, withdrawalUntil: typedOn, opened })).ok);
+    }
+    await b.connect();
+    assert.deepEqual(await b.waiting(), refusedOne);
+    const conflict = await reviewConflict(b.db, farm, false);
+    assert.equal(conflict.care?.title, "Care");
+    assert.ok(await keepReportedCare(b.db, farm, conflict));
+    const standing = async () => (await counted()).map((row) => [row.id, row.title, row.withdrawal_until, row.plan_review !== null]);
+    if (typedOn) {
+      // The question does not know of that date. The person sees both, and nothing of theirs is lost.
+      assert.deepEqual([await b.waiting(), await held(b)], [refusedOne, typedOn]);
+      await b.connect();
+      assert.deepEqual(await b.waiting(), refusedOne);
+      const entry = await readHealthEntry(b.db, farm, id);
+      assert.deepEqual([entry.withdrawalUntil, entry.review !== undefined], [typedOn, true]);
+      assert.ok((await correctHealth(b.db, farm, id, { ...entry, confirmReview: entry.review, opened: entry })).ok);
+      // The answer goes first, by itself.
+      await b.connect();
+      await converge(...care);
+      assert.deepEqual(await standing(), [[id, "Care", typedOn, false]]);
+      return;
+    }
+
+    // At once on this phone, before anything is sent.
+    assert.equal(await held(b), until);
+    await b.connect();
+    assert.deepEqual(await b.waiting(), clear, "it is not refused once more");
+    await converge(...care);
+    assert.deepEqual(await standing(), [[id, "Care", until, true]]);
+    for (const one of [a, b]) assert.equal(await held(one), until);
+
+    // Anyone may answer it, here with the care as it was given first.
+    const entry = await readHealthEntry(a.db, farm, id);
+    assert.ok((await correctHealth(a.db, farm, id, { ...entry, withdrawalUntil: null, confirmReview: entry.review, opened: entry })).ok);
+    await converge(...care);
+    assert.deepEqual(await standing(), [[id, "Care", null, false]]);
+    for (const one of [a, b]) assert.equal(await held(one), null);
+  });
+}
+
 for (const pulled of [false, true]) {
   test(`an undo of a tick whose reply was lost does not take someone else's report away, a reading after it: ${pulled}`, async () => {
     const { a: opened, b, farm, items, counted, line, held, rows } = await oneCare({ onDisk: true });

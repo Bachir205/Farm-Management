@@ -66,6 +66,30 @@ function stored(text: SqlValue | undefined): Record<string, unknown> | null {
 
 export const saysUndone = (text: SqlValue | undefined) => stored(text)?.undone !== undefined;
 
+// The sides of the question that the server asks about an event: each care that
+// someone reported or confirmed, whole, by the names of its columns. A side that
+// names no care, or no day, stands for what the event itself says, as the server
+// has it. Null when nothing is asked.
+export function sidesOfQuestion(text: SqlValue | undefined, event: Record<string, SqlValue>): Record<string, unknown>[] | null {
+  const asked = stored(text);
+  if (asked?.wasDue === undefined) {
+    return null;
+  }
+  const side = (names: { kind?: unknown; title?: unknown; day?: unknown; due?: unknown; until?: unknown }) => ({
+    kind: names.kind === undefined ? event.kind : names.kind,
+    title: names.title === undefined ? event.title : names.title,
+    recorded_on: names.day === undefined ? event.recorded_on : names.day,
+    next_due_on: names.due ?? null,
+    withdrawal_until: names.until ?? null,
+  });
+  const { wasKind, wasTitle, wasDay, wasDue, wasUntil, nowKind, nowTitle, nowDay, nowDue, nowUntil, more } = asked;
+  return [
+    side({ kind: wasKind, title: wasTitle, day: wasDay, due: wasDue, until: wasUntil }),
+    side({ kind: nowKind, title: nowTitle, day: nowDay, due: nowDue, until: nowUntil }),
+    ...(Array.isArray(more) ? more.map((one: Record<string, unknown> | null) => side(one ?? {})) : []),
+  ];
+}
+
 // The answer a row of the phone holds while it waits for the server. Null for
 // a row with a question still open, or with nothing to check.
 export function answerIn(text: SqlValue | undefined): CareAnswer | null {

@@ -2,7 +2,7 @@
 // independent health entries never go through this path.
 import type { DatabaseCalls } from "../db/local-database";
 import { acknowledge, attempted, type Attempt } from "./attempts.ts";
-import { careColumns } from "./care-answers.ts";
+import { careColumns, sidesOfQuestion } from "./care-answers.ts";
 import { changeRowIn, dropChangesIn, tryAgainIn } from "./local-changes.ts";
 import type { Refusal } from "./push.ts";
 import { has, readChanges, sameValue, takeBackRemoval, takeServerRow, toRow, type ServerRow } from "./rows.ts";
@@ -450,6 +450,33 @@ export async function reportedCare(tx: DatabaseCalls, farmId: string, of: { item
   return doneOnTheFarm === null ? { itemId, healthId, kind, title, day } : null;
 }
 
+// Before the tick was taken back, someone else can have reported that care with
+// another date. The farm then has the event as removed, with the question about
+// the two, and takes no other care while it asks. What this phone reported is one
+// of the sides: the event comes back as the farm has it, with the question and the
+// longer "Do not sell", at once also without a connection. False when the person
+// has written on it since. The farm would refuse that: it stays with them, beside
+// what the farm has, until they answer.
+async function comesWithItsQuestion(tx: DatabaseCalls, id: string): Promise<boolean> {
+  const table = syncedTables.sheep_health_records;
+  const event = await tx.first<ServerRow & { local_changes: string | null }>(
+    `select ${table.columns.join(", ")}, local_changes from sheep_health_records where id = ?`,
+    [id],
+  );
+  const before = readChanges(event?.local_changes ?? null, table);
+  const own = careColumns.filter((column) => has(before, column));
+  const farms = { ...event, ...before };
+  const sides = !event || own.length === 0 || own.includes("plan_review") ? null : sidesOfQuestion(event.plan_review, farms);
+  if (!event || !sides) {
+    return true;
+  }
+  if (!sides.some((side) => Object.entries(side).every(([column, value]) => event[column] === value))) {
+    return false;
+  }
+  await changeRowIn(tx, "sheep_health_records", { id }, Object.fromEntries(own.map((column) => [column, farms[column]])));
+  return true;
+}
+
 // Lets that care go on its own: the event is sent like one entered by hand,
 // and the animal's row of the task is again as the farm has it.
 export async function releaseCare(tx: DatabaseCalls, farmId: string, of: { item: string } | { health: string }): Promise<boolean> {
@@ -463,6 +490,6 @@ export async function releaseCare(tx: DatabaseCalls, farmId: string, of: { item:
     await dropChangesIn(tx, "sheep_health_records", { id: link.removed_id });
   }
   await dropChangesIn(tx, "farm_task_animals", { id: care.itemId });
-  await tryAgainIn(tx, "sheep_health_records", { id: care.healthId });
+  if (await comesWithItsQuestion(tx, care.healthId)) await tryAgainIn(tx, "sheep_health_records", { id: care.healthId });
   return true;
 }
