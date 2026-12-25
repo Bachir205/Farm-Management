@@ -23,6 +23,8 @@ import {
   addTaskAnimal,
   addUpkeep,
   addUpkeepRecord,
+  addWash,
+  addWashing,
   addWeight,
   createFarm,
   done,
@@ -33,6 +35,7 @@ import {
   pagesFor,
   phoneFeeds,
   phoneRows,
+  pickForWashing,
   removeMember,
   serverRows,
   setFeedCost,
@@ -56,6 +59,8 @@ const aWorkerAsks = [
   "feed_items where farm_id",
   "feed_movements where farm_id",
   "upkeep_items where farm_id",
+  "upkeep_item_animals where farm_id",
+  "sheep_washes where farm_id",
   "upkeep_records where farm_id",
 ];
 const theOwnerAsks = [
@@ -72,6 +77,8 @@ const theOwnerAsks = [
   "feed_purchase_costs where farm_id",
   "feed_movements where farm_id",
   "upkeep_items where farm_id",
+  "upkeep_item_animals where farm_id",
+  "sheep_washes where farm_id",
   "upkeep_records where farm_id",
 ];
 const from = (start, asks) => asks.map((ask) => `${ask}: ${start}`);
@@ -137,8 +144,10 @@ describe("what is asked of the server", () => {
       }
       for (const column of table.creatable) {
         assert.ok(table.columns.includes(column), `${name}.${column} is a column`);
+        // Who did it is for the server alone to say.
+        assert.ok(!["done_by", "completed_by"].includes(column), `${name}.${column} is the server's`);
         // These say when they were noted, which decides between two of one day.
-        const isItsMoment = ["sheep_health_records", "upkeep_records"].includes(name) && column === "created_at";
+        const isItsMoment = ["sheep_health_records", "upkeep_records", "sheep_washes"].includes(name) && column === "created_at";
         assert.ok(isItsMoment || !["created_at", "updated_at"].includes(column), `${name}.${column} is the server's`);
       }
       for (const column of table.key) {
@@ -198,6 +207,8 @@ describe("what is asked of the server", () => {
       "feed_items",
       "feed_movements",
       "upkeep_items",
+      "upkeep_item_animals",
+      "sheep_washes",
       "upkeep_records",
     ]);
     // A table whose name speaks of money is never for everyone.
@@ -243,11 +254,13 @@ describe("an owner's phone", () => {
       `sheep_health_records where farm_id = ${farmId}`,
       `sheep_matings where farm_id = ${farmId}`,
       `sheep_prices where farm_id = ${farmId}`,
+      `sheep_washes where farm_id = ${farmId}`,
       `sheep_weight_records where farm_id = ${farmId}`,
+      `upkeep_item_animals where farm_id = ${farmId}`,
       `upkeep_items where farm_id = ${farmId}`,
       `upkeep_records where farm_id = ${farmId}`,
     ]);
-    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 15 }, "the owner's own row comes twice and counts once");
+    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 17 }, "the owner's own row comes twice and counts once");
     assert.deepEqual(await database.all("select distinct local_state, local_error, local_revision from farm_members"), [
       { local_state: "synced", local_error: null, local_revision: 0 },
     ]);
@@ -257,7 +270,7 @@ describe("an owner's phone", () => {
     requests.length = 0;
     assert.deepEqual(await pullAccount(database, fetchPage, userA), { ok: true });
 
-    // A farm without animals, without feed, without health events, matings, tasks or upkeep has no last row to start from in those twelve feeds.
+    // A farm without animals, without feed, without health events, matings, tasks or upkeep has no last row to start from in those fourteen feeds.
     assert.deepEqual(requests.map(shortly), [
       "farm_members where user_id: moment",
       "farms where id: moment",
@@ -273,16 +286,18 @@ describe("an owner's phone", () => {
       "feed_purchase_costs where farm_id: beginning",
       "feed_movements where farm_id: beginning",
       "upkeep_items where farm_id: beginning",
+      "upkeep_item_animals where farm_id: beginning",
+      "sheep_washes where farm_id: beginning",
       "upkeep_records where farm_id: beginning",
     ]);
-    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 15 }, "no screen is told to read again");
+    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 17 }, "no screen is told to read again");
 
     // The owner renames the farm on another phone.
     await done(await asUser(server, userA, () => server.query("update public.farms set name = 'Ferme du Baobab' where id = $1", [farmId])));
     assert.deepEqual(await pullAccount(database, fetchPage, userA), { ok: true });
 
     assert.equal((await database.first("select name from farms")).name, "Ferme du Baobab");
-    assert.deepEqual(heard, { farms: 2, farm_members: 1, sync_cursors: 15 }, "only the farm changed");
+    assert.deepEqual(heard, { farms: 2, farm_members: 1, sync_cursors: 17 }, "only the farm changed");
 
     // A worker joins, is given another name, then is removed.
     await join(server, userA, farmId, userB, "Moussa");
@@ -1235,6 +1250,58 @@ describe("the equipment, the cleaning and the supplies of the farm", () => {
   });
 });
 
+describe("the washing of the sheep, and who did what", () => {
+  test("every phone of the farm receives them as the server writes them, and what changes elsewhere", async () => {
+    const server = await newServer();
+    const farmId = await createFarm(server, userA, "Baobab Farm");
+    await join(server, userA, farmId, userB, "Moussa");
+    const ewe = await addSheep(server, userA, farmId, { tag_number: "0231" });
+    const everyone = await addWashing(server, userA, farmId, {});
+    const once = await addWashing(server, userB, farmId, { every_days: null, flock_group: "picked" });
+    const pick = await pickForWashing(server, userB, farmId, once, ewe);
+    const washed = await addWash(server, userB, farmId, ewe, { item_id: everyone, washed_on: "2026-12-14" });
+    await addWash(server, userA, farmId, ewe, { washed_on: "2026-12-15", notes: "After the rain" });
+    await addUpkeepRecord(server, userB, farmId, everyone, { done_on: "2026-12-14" });
+    const task = await addTask(server, userA, farmId, { title: "Mend the fence", kind: "maintenance" });
+    await done(await asUser(server, userB, () => server.query("update public.farm_tasks set completed_at = now() where id = $1", [task])));
+    const list = await addTask(server, userA, farmId, { title: "Trim the hooves" });
+    const line = await addTaskAnimal(server, userA, farmId, list, ewe);
+    await done(await asUser(server, userB, () => server.query("update public.farm_task_animals set done_at = now() where id = $1", [line])));
+
+    const tables = ["upkeep_items", "upkeep_item_animals", "sheep_washes", "upkeep_records", "farm_tasks", "farm_task_animals"];
+    for (const userId of [userA, userB]) {
+      const database = await openPhone();
+      assert.deepEqual(await pullAccount(database, pagesFor(server, userId), userId), { ok: true });
+      for (const table of tables) {
+        assert.deepEqual(await phoneRows(database, table), await serverRows(server, table), `${table}, value for value`);
+      }
+      assert.deepEqual(await database.all("select flock_group, every_days, species from upkeep_items order by flock_group"), [
+        { flock_group: "all", every_days: 14, species: "sheep" },
+        { flock_group: "picked", every_days: null, species: "sheep" },
+      ]);
+      assert.deepEqual(await database.all("select item_id, washed_on, notes, done_by, local_state from sheep_washes order by washed_on"), [
+        { item_id: everyone, washed_on: "2026-12-14", notes: null, done_by: userB, local_state: "synced" },
+        { item_id: null, washed_on: "2026-12-15", notes: "After the rain", done_by: userA, local_state: "synced" },
+      ]);
+      // Whoever holds the phone, the work has the name of the one who did it.
+      assert.equal((await database.first("select completed_by from farm_tasks where id = ?", [task])).completed_by, userB);
+      assert.equal((await database.first("select done_by from farm_task_animals where id = ?", [line])).done_by, userB);
+      assert.equal((await database.first("select done_by from upkeep_records")).done_by, userB);
+
+      // On another phone the wash turns out to be of the day before, and the ewe is no longer picked.
+      await done(await asUser(server, userA, () => server.query("update public.sheep_washes set washed_on = '2026-12-13' where id = $1", [washed])));
+      await done(await asUser(server, userA, () => server.query("update public.upkeep_item_animals set deleted_at = now() where id = $1", [pick])));
+      assert.deepEqual(await pullAccount(database, pagesFor(server, userId), userId), { ok: true });
+      assert.deepEqual(await database.first("select washed_on, done_by from sheep_washes where id = ?", [washed]), { washed_on: "2026-12-13", done_by: userB });
+      assert.notEqual((await database.first("select deleted_at from upkeep_item_animals")).deleted_at, null);
+      // Put back, for the other phone to see the same start.
+      await done(await asUser(server, userA, () => server.query("update public.sheep_washes set washed_on = '2026-12-14' where id = $1", [washed])));
+      await done(await asUser(server, userA, () => server.query("update public.upkeep_item_animals set deleted_at = null where id = $1", [pick])));
+    }
+    await server.close();
+  });
+});
+
 // What the screens say of an entry is worked out from the rows that belong to
 // it: the stock of a supply from what was bought and used, whether an animal
 // may be sold from its care. They come in several requests, and a phone is
@@ -1256,8 +1323,10 @@ describe("a phone that is looked at while it reads", () => {
     return found.rows.filter((link) => link.rows in syncedTables && link.entry in syncedTables && link.rows !== link.entry && link.entry !== "farms");
   }
   // An animal is shown without the tasks it is on, and its care without the
-  // task that asked for it: these rows belong to their task.
-  const apart = ["farm_task_animals of sheep", "farm_task_animals of sheep_health_records"];
+  // task that asked for it: these rows belong to their task. In the same way
+  // those of a washing belong to the washing: nobody would sell a sheep, or
+  // treat one, for a wash that is not there yet.
+  const apart = ["farm_task_animals of sheep", "farm_task_animals of sheep_health_records", "sheep_washes of sheep", "upkeep_item_animals of sheep"];
   const named = (link) => `${link.rows} of ${link.entry}`;
 
   // One entry of each kind, with one row or more of everything that can belong to it.
@@ -1277,6 +1346,10 @@ describe("a phone that is looked at while it reads", () => {
     const diesel = await addUpkeep(server, userA, farmId, { kind: "supply", name: `Diesel ${tag}`, every_days: null, unit: "L" });
     await addUpkeepRecord(server, userA, farmId, diesel, { kind: "purchase", quantity: 100 });
     await addUpkeepRecord(server, userB, farmId, diesel, { kind: "usage", quantity: 5.5 });
+    const washing = await addWashing(server, userA, farmId, { flock_group: "picked" });
+    await pickForWashing(server, userA, farmId, washing, ewe);
+    await addWash(server, userB, farmId, ewe, { item_id: washing });
+    await addUpkeepRecord(server, userB, farmId, washing, {});
   }
 
   // A look at the phone: the entries it has gained since `before` that lack something the server has of them.

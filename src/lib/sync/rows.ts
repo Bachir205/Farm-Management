@@ -86,14 +86,16 @@ export const keyOf = (table: SyncedTable, row: Record<string, SqlValue>): SqlVal
 // Writes a row of the server over the phone's, with two exceptions. A row of
 // the phone that has a change of its own is not for this statement: its
 // changes are kept (see takeServerRow). And a row that the phone already has as
-// it is (the server gives every change a new updated_at) is left alone, so
-// that reading it again counts as no change.
+// it is is left alone, so that reading it again counts as no change. That is
+// asked of every column, not of updated_at alone: a phone can have read the row
+// with an earlier version of the app, which did not know all of them.
 export function writeRowSql(tableName: string, table: SyncedTable): string {
-  const updates = table.columns.filter((column) => !table.key.includes(column)).map((column) => `${column} = excluded.${column}`);
+  const others = table.columns.filter((column) => !table.key.includes(column));
+  const every = (row: string) => `(${others.map((column) => `${row}.${column}`).join(", ")})`;
   return `insert into ${tableName} (${table.columns.join(", ")})
     values (${table.columns.map(() => "?").join(", ")})
-    on conflict (${table.key.join(", ")}) do update set ${updates.join(", ")}
-    where ${tableName}.local_state = 'synced' and ${tableName}.updated_at is not excluded.updated_at`;
+    on conflict (${table.key.join(", ")}) do update set ${others.map((column) => `${column} = excluded.${column}`).join(", ")}
+    where ${tableName}.local_state = 'synced' and ${every(tableName)} is not ${every("excluded")}`;
 }
 
 type PhoneRow = ServerRow & {
@@ -222,7 +224,18 @@ export async function takeServerRow(
   }
   if (!sent && phoneRow.updated_at === serverRow.updated_at) {
     // Read again: the phone has already been through this row of the server.
-    return false;
+    // What it lacks of it, and nobody took away here, is a column that an
+    // earlier version of the app did not know.
+    const own = readChanges(phoneRow.local_changes, table);
+    const missing = table.columns.filter((column) => phoneRow[column] === null && serverRow[column] !== null && !has(own, column));
+    if (missing.length === 0) {
+      return false;
+    }
+    const filled = await transaction.run(`update ${tableName} set ${missing.map((column) => `${column} = ?`).join(", ")} where ${whereKey(table)}`, [
+      ...missing.map((column) => serverRow[column]),
+      ...key,
+    ]);
+    return filled > 0;
   }
 
   const flight = await attempted(transaction, tableName, key);

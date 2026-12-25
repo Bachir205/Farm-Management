@@ -227,6 +227,8 @@ export const syncedTables = {
       "health_next_due_on",
       "health_withdrawal_until",
       "notes",
+      // The server alone says who did what (see 0024_washing.sql): never sent.
+      "completed_by",
       "created_at",
       "updated_at",
       "deleted_at",
@@ -263,7 +265,7 @@ export const syncedTables = {
     ],
   },
   farm_task_animals: {
-    columns: ["id", "task_id", "sheep_id", "farm_id", "done_at", "health_record_id", "created_at", "updated_at", "deleted_at"],
+    columns: ["id", "task_id", "sheep_id", "farm_id", "done_at", "health_record_id", "done_by", "created_at", "updated_at", "deleted_at"],
     key: ["id"],
     creatable: ["id", "task_id", "sheep_id", "farm_id", "done_at", "health_record_id", "deleted_at"],
     // An animal stays on its task: it is ticked, unticked, or taken off the task.
@@ -276,6 +278,7 @@ export const syncedTables = {
       "kind",
       "name",
       "species",
+      "flock_group",
       "every_days",
       "first_due_on",
       "unit",
@@ -287,13 +290,42 @@ export const syncedTables = {
       "deleted_at",
     ],
     key: ["id"],
-    // A tool, something to clean or a supply is entered by whoever looks after it, owner or worker.
-    creatable: ["id", "farm_id", "kind", "name", "species", "every_days", "first_due_on", "unit", "low_stock", "notes", "stopped_on", "deleted_at"],
+    // A tool, something to clean, a supply or a washing is entered by whoever looks after it, owner or worker.
+    creatable: [
+      "id",
+      "farm_id",
+      "kind",
+      "name",
+      "species",
+      "flock_group",
+      "every_days",
+      "first_due_on",
+      "unit",
+      "low_stock",
+      "notes",
+      "stopped_on",
+      "deleted_at",
+    ],
     // Everything said of it can be corrected. A tool never becomes a cleaning.
-    changeable: ["name", "species", "every_days", "first_due_on", "unit", "low_stock", "notes", "stopped_on", "deleted_at"],
+    changeable: ["name", "species", "flock_group", "every_days", "first_due_on", "unit", "low_stock", "notes", "stopped_on", "deleted_at"],
+  },
+  upkeep_item_animals: {
+    columns: ["id", "farm_id", "item_id", "sheep_id", "created_at", "updated_at", "deleted_at"],
+    key: ["id"],
+    // A sheep that was picked for a washing. Picked again after it was taken off, it is a new row.
+    creatable: ["id", "farm_id", "item_id", "sheep_id", "deleted_at"],
+    changeable: ["deleted_at"],
+  },
+  sheep_washes: {
+    columns: ["id", "farm_id", "sheep_id", "item_id", "washed_on", "notes", "done_by", "created_at", "updated_at", "deleted_at"],
+    key: ["id"],
+    // With the moment it was noted, which says whose wash of one day is shown.
+    creatable: ["id", "farm_id", "sheep_id", "item_id", "washed_on", "notes", "created_at", "deleted_at"],
+    // Its day is corrected, and one noted by mistake is removed. It stays with its sheep and its washing.
+    changeable: ["washed_on", "notes", "deleted_at"],
   },
   upkeep_records: {
-    columns: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "notes", "created_at", "updated_at", "deleted_at"],
+    columns: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "notes", "done_by", "created_at", "updated_at", "deleted_at"],
     key: ["id"],
     // With the moment it was noted, as for the care: of a problem and a repair
     // of one day, the last one says whether the tool is broken.
@@ -323,6 +355,9 @@ export const pushedTables: readonly SyncedTableName[] = [
   "farm_tasks",
   "farm_task_animals",
   "upkeep_items",
+  "upkeep_item_animals",
+  // The sheep that were washed before the word that the washing is over.
+  "sheep_washes",
   "upkeep_records",
 ];
 
@@ -381,6 +416,9 @@ export const farmFeeds: readonly FarmFeed[] = [
   { table: "feed_purchase_costs", scopeColumn: "farm_id", orderedBy: "movement_id", of: "feed_items", ownerOnly: true },
   { table: "feed_movements", scopeColumn: "farm_id", orderedBy: "id", of: "feed_items" },
   { table: "upkeep_items", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "upkeep_item_animals", scopeColumn: "farm_id", orderedBy: "id", of: "upkeep_items" },
+  // As they are sent: a washing that is over never comes before those that were washed for it.
+  { table: "sheep_washes", scopeColumn: "farm_id", orderedBy: "id", of: "upkeep_items" },
   { table: "upkeep_records", scopeColumn: "farm_id", orderedBy: "id", of: "upkeep_items" },
 ];
 

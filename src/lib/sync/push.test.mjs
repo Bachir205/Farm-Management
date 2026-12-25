@@ -646,8 +646,8 @@ describe("one whole run of the sync", () => {
 
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
 
-    // The sending, then the person's memberships and the fourteen tables of the farm.
-    assert.deepEqual(order, ["send", ...Array(15).fill("read")]);
+    // The sending, then the person's memberships and the sixteen tables of the farm.
+    assert.deepEqual(order, ["send", ...Array(17).fill("read")]);
     assert.equal((await onServer(server, userB)).name, "Changed on this phone", "the last change to reach the server wins");
     assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
     assert.equal((await phoneRows(database, "farm_members")).length, 4);
@@ -963,6 +963,8 @@ describe("a row made on this phone", () => {
       "read feed_purchase_costs by farm_id",
       "read feed_movements by farm_id",
       "read upkeep_items by farm_id",
+      "read upkeep_item_animals by farm_id",
+      "read sheep_washes by farm_id",
       "read upkeep_records by farm_id",
     ]);
 
@@ -1061,6 +1063,8 @@ describe("a row made on this phone", () => {
         "feed_purchase_costs by farm_id",
         "feed_movements by farm_id",
         "upkeep_items by farm_id",
+        "upkeep_item_animals by farm_id",
+        "sheep_washes by farm_id",
         "upkeep_records by farm_id",
       ],
       "the phone asks for the farm it made, which the server does not know",
@@ -1612,6 +1616,8 @@ describe("an animal entered on this phone", () => {
       "farm_task_animals",
       "upkeep_items",
       "upkeep_records",
+      "upkeep_item_animals",
+      "sheep_washes",
     ]) {
       const aboutItsState = [...new Set(asked.filter((sql) => new RegExp(`from ${table}\\b`).test(sql) && /\blocal_state\s*(=|<>)/.test(sql)))];
       assert.ok(aboutItsState.length >= 3, `${table}: the push, the pull and the count each ask (${aboutItsState.length})`);
@@ -2100,6 +2106,118 @@ describe("the equipment and the cleaning entered on this phone", () => {
     const [theShelter] = await serverRows(server, "upkeep_items");
     assert.equal(theShelter.every_days, 7);
     assert.equal((await serverRows(server, "upkeep_records")).length, 1);
+    await server.close();
+  });
+});
+
+describe("the washing of the sheep entered on this phone, and who did what", () => {
+  const madeAt = "2026-12-15T07:00:00.000Z";
+  const plan = "0b5e0000-0000-4000-8000-000000000011";
+  const ewe = "0b5e0000-0000-4000-8000-000000000012";
+  const pick = "0b5e0000-0000-4000-8000-000000000013";
+  const wash = "0b5e0000-0000-4000-8000-000000000014";
+  const alone = "0b5e0000-0000-4000-8000-000000000015";
+  const over = "0b5e0000-0000-4000-8000-000000000016";
+  const task = "0b5e0000-0000-4000-8000-000000000017";
+
+  // What the screens write: the whole rows, as the phone knows them, under the name of its person.
+  const row = (farmId, id, values) => ({ id, farm_id: farmId, notes: null, created_at: madeAt, deleted_at: null, ...values });
+  async function washOffline(database, farmId, userId) {
+    const { notes: _notes, ...picked } = row(farmId, pick, { item_id: plan, sheep_id: ewe });
+    await addRow(database, "upkeep_records", row(farmId, over, { item_id: plan, kind: "done", done_on: "2026-12-15", done_by: userId }));
+    await addRow(database, "sheep_washes", row(farmId, wash, { item_id: plan, sheep_id: ewe, washed_on: "2026-12-15", done_by: userId }));
+    await addRow(database, "sheep_washes", row(farmId, alone, { item_id: null, sheep_id: ewe, washed_on: "2026-12-10", done_by: userId }));
+    await addRow(database, "upkeep_item_animals", picked);
+    await addRow(
+      database,
+      "upkeep_items",
+      row(farmId, plan, { kind: "washing", name: "picked", species: "sheep", flock_group: "picked", every_days: 14, first_due_on: "2026-12-15" }),
+    );
+  }
+
+  test("the washing, its sheep, those that were washed, then the word that it is over: in that order, and nobody's name is sent", async () => {
+    const { server, database, farmId } = await farmWithWorkers(userB);
+    await addRow(database, "sheep", { id: ewe, farm_id: farmId, tag_number: "0231", sex: "female", status: "alive", created_at: madeAt });
+    await washOffline(database, farmId, userB);
+    const changes = watched(changesFor(server, userB));
+    assert.deepEqual(await countWaiting(database, userB), { waiting: 6, refused: 0 });
+
+    assert.deepEqual(await syncAccount(database, { fetchPage: pagesFor(server, userB), sendChange: changes.call }, userB), { ok: true });
+
+    assert.deepEqual(
+      changes.requests.map((request) => `${request.action} ${request.table}`),
+      ["add sheep", "add upkeep_items", "add upkeep_item_animals", "add sheep_washes", "add sheep_washes", "add upkeep_records"],
+    );
+    assert.ok(changes.requests.every((request) => !("done_by" in request.values) && !("completed_by" in request.values)));
+    for (const table of ["upkeep_items", "upkeep_item_animals", "sheep_washes", "upkeep_records"]) {
+      assert.deepEqual(await phoneRows(database, table), await serverRows(server, table), `${table}: the phone has the server's rows`);
+    }
+    const names = await server.query("select done_by from public.sheep_washes union all select done_by from public.upkeep_records");
+    assert.deepEqual(names.rows, [{ done_by: userB }, { done_by: userB }, { done_by: userB }]);
+    assert.deepEqual(await countWaiting(database, userB), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("sent again after a lost answer, a wash is still one wash, of the same person", async () => {
+    const { server, database, farmId } = await farmWithWorkers(userB);
+    await addRow(database, "sheep", { id: ewe, farm_id: farmId, tag_number: "0231", sex: "female", status: "alive", created_at: madeAt });
+    await washOffline(database, farmId, userB);
+    const changes = watched(changesFor(server, userB));
+    const lost = new Set();
+    changes.answerInstead(async (request) => {
+      const name = `${request.table} ${request.key.id}`;
+      if (request.action !== "add" || lost.has(name)) return null;
+      lost.add(name);
+      // The server takes it, and its answer never comes.
+      await changesFor(server, userB)(request);
+      return { ok: false, error: "offline" };
+    });
+    for (let run = 0; run < 6; run += 1) {
+      assert.deepEqual(await pushChanges(database, changes.call, userB), { ok: false, error: "offline" });
+    }
+    assert.deepEqual(await syncAccount(database, { fetchPage: pagesFor(server, userB), sendChange: changes.call }, userB), { ok: true });
+    assert.deepEqual(await countWaiting(database, userB), { waiting: 0, refused: 0 });
+    for (const table of ["upkeep_items", "upkeep_item_animals", "sheep_washes", "upkeep_records"]) {
+      const onServer = await serverRows(server, table);
+      assert.equal(onServer.length, table === "sheep_washes" ? 2 : 1, table);
+      assert.deepEqual(await phoneRows(database, table), onServer, table);
+    }
+    await server.close();
+  });
+
+  test("two people who take the same wash back, or the same sheep off a washing, took one decision", async () => {
+    const { server, database, farmId } = await farmWithWorkers(userB);
+    await addRow(database, "sheep", { id: ewe, farm_id: farmId, tag_number: "0231", sex: "female", status: "alive", created_at: madeAt });
+    await washOffline(database, farmId, userB);
+    const calls = { fetchPage: pagesFor(server, userB), sendChange: changesFor(server, userB) };
+    assert.deepEqual(await syncAccount(database, calls, userB), { ok: true });
+
+    for (const [table, id] of [
+      ["sheep_washes", wash],
+      ["upkeep_item_animals", pick],
+    ]) {
+      await done(await asUser(server, userA, () => server.query(`update public.${table} set deleted_at = now() where id = $1`, [id])));
+      await changeRow(database, table, { id }, { deleted_at: "2026-12-16T08:00:00.000Z" });
+      assert.deepEqual(await syncAccount(database, calls, userB), { ok: true });
+      assert.deepEqual(await phoneRows(database, table), await serverRows(server, table), table);
+    }
+    assert.deepEqual(await countWaiting(database, userB), { waiting: 0, refused: 0 });
+    await server.close();
+  });
+
+  test("a task that is done, and one done again by someone else, come back with their name", async () => {
+    const { server, database, farmId } = await farmWithWorkers(userB);
+    const calls = { fetchPage: pagesFor(server, userB), sendChange: changesFor(server, userB) };
+    await addRow(database, "farm_tasks", row(farmId, task, { title: "Mend the fence", kind: "maintenance", due_on: "2026-12-15", completed_at: null }));
+    await changeRow(database, "farm_tasks", { id: task }, { completed_at: madeAt });
+    assert.deepEqual(await syncAccount(database, calls, userB), { ok: true });
+    const who = async () => (await database.first("select completed_by from farm_tasks where id = ?", [task])).completed_by;
+    assert.equal(await who(), userB);
+
+    await done(await asUser(server, userA, () => server.query("update public.farm_tasks set completed_at = null where id = $1", [task])));
+    await done(await asUser(server, userA, () => server.query("update public.farm_tasks set completed_at = now() where id = $1", [task])));
+    assert.deepEqual(await syncAccount(database, calls, userB), { ok: true });
+    assert.equal(await who(), userA);
     await server.close();
   });
 });

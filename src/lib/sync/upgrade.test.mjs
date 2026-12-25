@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import path from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { applyMigration, createDatabase, listMigrationFiles, projectDefaults, userA, userB } from "../../../supabase/tests/server-database.mjs";
+import { applyMigration, asUser, createDatabase, listMigrationFiles, projectDefaults, userA, userB } from "../../../supabase/tests/server-database.mjs";
 import { correctHealth, readHealth, readHealthEntry, undoHealthChange } from "../../features/sheep/health-records.ts";
 import { readSheepProfile, putBackInFlock, recordLeaving as recordExit } from "../../features/sheep/sheep-records.ts";
 import { reviewConflict } from "./conflicts.ts";
@@ -16,16 +16,21 @@ import { createLocalDatabase } from "../db/local-database.ts";
 import { migrate, readSchemaVersion } from "../db/migrate.ts";
 import { localSchema } from "../db/schema.ts";
 import { openNodeDatabase } from "../db/testing/node-sqlite.mjs";
-import { changeRow, countWaiting } from "./local-changes.ts";
+import { changeRow, countWaiting, dropChanges } from "./local-changes.ts";
 import { syncAccount } from "./sync.ts";
 import {
   addHealthRecord,
   addSheep,
   addTask,
   addTaskAnimal,
+  addUpkeep,
+  addUpkeepRecord,
+  addWash,
+  addWashing,
   changesFor,
   createFarm,
   join,
+  listenTo,
   pagesFor,
   phoneRows,
   serverRows,
@@ -34,27 +39,31 @@ import {
 const folder = mkdtempSync(path.resolve(".scratch-upgrade-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
 const copied = new Set();
-function oldSource(file) {
-  const destination = path.join(folder, file);
-  if (!copied.has(file)) {
-    copied.add(file);
-    const code = execFileSync("git", ["show", `08dbd44:${file}`], { encoding: "utf8", timeout: 10000 });
+// A file of the app as it was at a commit, with every file it runs.
+function oldSource(file, commit = "08dbd44") {
+  const destination = path.join(folder, commit, file);
+  if (!copied.has(destination)) {
+    copied.add(destination);
+    const code = execFileSync("git", ["show", `${commit}:${file}`], { encoding: "utf8", timeout: 10000 });
     mkdirSync(path.dirname(destination), { recursive: true });
     writeFileSync(destination, code);
     for (const [, relative] of code.matchAll(/(?:^import(?! type)|^export\s+\{)[^;]*?\bfrom\s+"(\.[^";]+\.ts)";/gm)) {
-      oldSource(path.posix.join(path.posix.dirname(file), relative));
+      oldSource(path.posix.join(path.posix.dirname(file), relative), commit);
     }
   }
   return pathToFileURL(destination).href;
 }
-const v9 = Object.assign(
-  {},
-  ...(await Promise.all(
-    ["src/lib/db/local-database.ts", "src/lib/db/migrate.ts", "src/lib/db/schema.ts", "src/lib/sync/sync.ts", "src/features/tasks/task-records.ts"].map(
-      (file) => import(oldSource(file)),
-    ),
-  )),
-);
+const oldApp = async (files, commit) => Object.assign({}, ...(await Promise.all(files.map((file) => import(oldSource(file, commit))))));
+const itsPhone = [
+  "src/lib/db/local-database.ts",
+  "src/lib/db/migrate.ts",
+  "src/lib/db/schema.ts",
+  "src/lib/sync/sync.ts",
+  "src/features/tasks/task-records.ts",
+];
+const v9 = await oldApp(itsPhone);
+// Version 0.3.0, from the commit its APK was built from.
+const released = await oldApp([...itsPhone, "src/lib/sync/local-changes.ts", "src/features/farm/upkeep/upkeep-records.ts"], "3a4bda7");
 const day = "2026-12-15";
 const files = listMigrationFiles();
 const audit = readFileSync("supabase/tests/stabilization-preflight.sql", "utf8");
@@ -333,9 +342,9 @@ test("a care question asked before 0016: named by the upgrade, and an older colu
   const short = "2026-12-22";
   const long = "2027-01-05";
   const step = files.findIndex((file) => path.basename(file).startsWith("0016_"));
-  // The phones run the app of today, which reads the column of 0021 and the tables of 0023: a server without them cannot answer their reading.
-  const readByTheApp = files.filter((file) => /^(0021|0023)_/.test(path.basename(file)));
-  assert.equal(readByTheApp.length, 2);
+  // The phones run the app of today, which reads the column of 0021 and what 0023 and 0024 add: a server without them cannot answer their reading.
+  const readByTheApp = files.filter((file) => /^(0021|0023|0024)_/.test(path.basename(file)));
+  assert.equal(readByTheApp.length, 3);
   const server = await createDatabase([...files.slice(0, step), ...readByTheApp], projectDefaults.current);
   t.after(() => server.close());
   const farm = await createFarm(server, userA, "Asked before");
@@ -408,4 +417,125 @@ test("a care question asked before 0016: named by the upgrade, and an older colu
     assert.deepEqual(await countWaiting(p.db, p.user), { waiting: 0, refused: 0 });
     assert.equal((await readTaskEntry(p.db, farm, task)).list[0].healthRecordId, asked.id);
   }
+});
+
+test("0.3.0 on a server that is ahead of it goes on working, and its update brings what it did not know", async (t) => {
+  const step = files.findIndex((file) => path.basename(file).startsWith("0024_"));
+  const server = await createDatabase(files.slice(0, step), projectDefaults.current);
+  t.after(() => server.close());
+  const farm = await createFarm(server, userA, "Baobab");
+  await join(server, userA, farm, userB, "Moussa");
+  const ewe = await addSheep(server, userA, farm, { tag_number: "0231" });
+  const shelter = await addUpkeep(server, userA, farm, { name: "Shelter A" });
+  await addUpkeepRecord(server, userB, farm, shelter, { done_on: "2026-12-01" });
+  const tasks = {};
+  for (const title of ["Mend the fence", "Paint the gate", "Look at the roof"]) {
+    tasks[title] = await addTask(server, userA, farm, { title, kind: "maintenance", due_on: day });
+  }
+  const list = await addTask(server, userA, farm, { title: "Trim the hooves", due_on: day });
+  const line = await addTaskAnimal(server, userA, farm, list, ewe);
+
+  const api = { sendChange: changesFor(server, userA), fetchPage: pagesFor(server, userA) };
+  const file = path.join(folder, randomUUID() + ".db");
+  const opened = openNodeDatabase(file);
+  t.after(() => {
+    if (opened.connection.isOpen) opened.connection.close();
+  });
+  const old = released.createLocalDatabase(opened.driver);
+  await released.migrate(old, released.localSchema);
+  assert.equal(await readSchemaVersion(old), 16);
+  const oldSync = async () => assert.deepEqual(await released.syncAccount(old, api, userA), { ok: true });
+  await oldSync();
+
+  // The server is updated first. Someone with the new app plans washings, and works.
+  for (const migration of files.slice(step)) await applyMigration(server, migration);
+  await oldSync();
+  const washing = await addWashing(server, userB, farm, { flock_group: "ewes", first_due_on: day });
+  await addWash(server, userB, farm, ewe, { item_id: washing, washed_on: day });
+  await addUpkeepRecord(server, userB, farm, washing, { done_on: day });
+  await addUpkeepRecord(server, userB, farm, shelter, { done_on: day });
+  const asWorker = async (sql, values) => assert.ok((await asUser(server, userB, () => server.query(sql, values))).ok);
+  await asWorker("update public.farm_tasks set completed_at = now() where id = $1", [tasks["Mend the fence"]]);
+  await asWorker("update public.farm_task_animals set done_at = now() where id = $1", [line]);
+  await oldSync();
+
+  // The old app shows the washing as one more thing to clean, and stays usable.
+  const board = await released.readBoard(old, farm, day);
+  assert.deepEqual(board.upkeepDone.map((done) => [done.name, done.kind, done.day]).sort(), [
+    ["Shelter A", "cleaning", "2026-12-01"],
+    ["Shelter A", "cleaning", day],
+    ["ewes", "cleaning", day],
+  ]);
+  assert.deepEqual(await released.completeTask(old, farm, tasks["Paint the gate"], true, `${day}T09:00:00.000Z`), { ok: true });
+  await oldSync();
+  const serverHas = async (table, id) => (await serverRows(server, table, `id = '${id}'`))[0];
+  assert.equal((await serverHas("farm_tasks", tasks["Paint the gate"])).completed_by, userA, "what the old app does has a name on the server");
+  assert.deepEqual(await released.countWaiting(old, userA), { waiting: 0, refused: 0 });
+  // One more task is done just before the update, without a connection.
+  assert.deepEqual(await released.completeTask(old, farm, tasks["Look at the roof"], true, `${day}T10:00:00.000Z`), { ok: true });
+  // All of it was read a good while before: a reading that went on from there would not come back to these rows.
+  const later = new Date(Date.now() + 120000).toISOString();
+  await old.run("update sync_cursors set updated_at = ? where updated_at is not null", [later]);
+  opened.connection.close();
+
+  const updated = openNodeDatabase(file);
+  t.after(() => updated.connection.close());
+  const database = createLocalDatabase(updated.driver);
+  assert.deepEqual(await migrate(database, localSchema), { from: 16, to: localSchema.length });
+  assert.deepEqual(await countWaiting(database, userA), { waiting: 1, refused: 0 }, "what waited is still there");
+  assert.equal((await database.first("select flock_group from upkeep_items where id = ?", [washing])).flock_group, null, "the old app did not ask for it");
+
+  assert.deepEqual(await syncAccount(database, api, userA), { ok: true });
+  for (const table of ["upkeep_items", "upkeep_item_animals", "sheep_washes", "upkeep_records", "farm_tasks", "farm_task_animals", "sheep"]) {
+    assert.deepEqual(await phoneRows(database, table), await serverRows(server, table), `${table}: as a phone that starts from nothing has it`);
+  }
+  assert.equal((await database.first("select flock_group from upkeep_items where id = ?", [washing])).flock_group, "ewes");
+  const who = async (column, table, id) => (await database.first(`select ${column} as who from ${table} where id = ?`, [id])).who;
+  assert.equal(await who("completed_by", "farm_tasks", tasks["Mend the fence"]), userB);
+  assert.equal(await who("completed_by", "farm_tasks", tasks["Look at the roof"]), userA);
+  assert.equal(await who("done_by", "farm_task_animals", line), userB);
+  assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+
+  // Read again, the same rows change nothing, and no screen is told.
+  const heard = listenTo(database, ["upkeep_items", "upkeep_records", "farm_tasks", "farm_task_animals", "sheep_washes"]);
+  await database.run("update sync_cursors set updated_at = null, row_id = null");
+  assert.deepEqual(await syncAccount(database, api, userA), { ok: true });
+  assert.deepEqual(Object.values(heard), [0, 0, 0, 0, 0]);
+});
+
+test("0.3.0 updated with a refused entry: what the farm has of it is whole again once it is settled", async (t) => {
+  const server = await createDatabase(files, projectDefaults.current);
+  t.after(() => server.close());
+  const farm = await createFarm(server, userA, "Baobab");
+  const washing = await addWashing(server, userA, farm, { flock_group: "rams" });
+  const api = { sendChange: changesFor(server, userA), fetchPage: pagesFor(server, userA) };
+  const file = path.join(folder, randomUUID() + ".db");
+  const opened = openNodeDatabase(file);
+  t.after(() => {
+    if (opened.connection.isOpen) opened.connection.close();
+  });
+  const old = released.createLocalDatabase(opened.driver);
+  await released.migrate(old, released.localSchema);
+  assert.deepEqual(await released.syncAccount(old, api, userA), { ok: true });
+  // Two people give the washing other days, one of them with the old app.
+  assert.ok((await asUser(server, userA, () => server.query("update public.upkeep_items set every_days = 21 where id = $1", [washing]))).ok);
+  await released.changeRow(old, "upkeep_items", { id: washing }, { every_days: 7 });
+  assert.deepEqual(await released.syncAccount(old, api, userA), { ok: true });
+  assert.deepEqual(await released.countWaiting(old, userA), { waiting: 0, refused: 1 });
+  opened.connection.close();
+
+  const updated = openNodeDatabase(file);
+  t.after(() => updated.connection.close());
+  const database = createLocalDatabase(updated.driver);
+  await migrate(database, localSchema);
+  assert.deepEqual(await syncAccount(database, api, userA), { ok: true });
+  const [theirs] = await serverRows(server, "upkeep_items");
+  assert.deepEqual(await database.first("select every_days, flock_group, local_state from upkeep_items"), {
+    every_days: 7,
+    flock_group: "rams",
+    local_state: "refused",
+  });
+  assert.ok(await dropChanges(database, "upkeep_items", { id: washing }));
+  assert.deepEqual(await phoneRows(database, "upkeep_items"), [theirs]);
+  assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
 });

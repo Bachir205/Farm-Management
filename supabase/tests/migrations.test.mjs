@@ -2,8 +2,8 @@
 // privileges, constraints, row level security, invitations and the names of
 // members, prices that only the owner sees, a migration that arrives on a
 // project with rows, the sync push/pull path, the family tree query, the feed
-// with its costs that only the owner sees, the equipment, the cleaning and the
-// supplies, the health events and the matings.
+// with its costs that only the owner sees, the equipment, the cleaning, the
+// supplies and the washing of the sheep, who did what, the health events and the matings.
 // Run with: node supabase/tests/migrations.test.mjs
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -79,6 +79,8 @@ const expectedTableAccess = {
   "public.farm_task_animals": { authenticated: ["insert", "select", "update"] },
   "public.upkeep_items": { authenticated: ["insert", "select", "update"] },
   "public.upkeep_records": { authenticated: ["insert", "select", "update"] },
+  "public.upkeep_item_animals": { authenticated: ["insert", "select", "update"] },
+  "public.sheep_washes": { authenticated: ["insert", "select", "update"] },
 };
 // Single columns a role may write without having the whole table.
 const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
@@ -107,6 +109,7 @@ const expectedFunctionCallers = {
   "public.check_sheep_parents()": [],
   "public.sheep_ancestors(uuid, integer)": ["authenticated"],
   "public.check_sheep_mating()": [],
+  "private.sign_work()": [],
 };
 // Functions that run with the rights of their owner and that the app itself
 // calls, so they stay in the schema the API exposes. Any other function of
@@ -1118,7 +1121,7 @@ check("it is not deleted", stoppedShelter?.rows[0]?.deleted_at === null);
 // A supply is counted in its own unit. What is left of it is what was bought minus what was used.
 const supplySql =
   "insert into public.upkeep_items (farm_id, kind, name, unit, low_stock, every_days) values ($1, $2, $3, $4, $5, $6) returning *, low_stock::text as warning";
-const stockSql = "insert into public.upkeep_records (farm_id, item_id, kind, quantity) values ($1, $2, $3, $4) returning quantity::text as quantity";
+const stockSql = "insert into public.upkeep_records (farm_id, item_id, kind, quantity) values ($1, $2, $3, $4) returning id, quantity::text as quantity";
 const diesel = expectOk(
   "worker adds the diesel, to buy when 5 litres are left",
   await asUser(db, userB, async () => (await db.query(supplySql, [farm.id, "supply", "Diesel", "L", 5, null])).rows[0]),
@@ -1151,6 +1154,92 @@ for (const [label, kind, quantity] of [
 ]) {
   expectError(label, await asUser(db, userA, () => db.query(stockSql, [farm.id, diesel.id, kind, quantity])), "upkeep_records_quantity_check");
 }
+
+// Washing the sheep: which ones, once or again after some days, and one row per sheep that was washed.
+const washingSql =
+  "insert into public.upkeep_items (farm_id, kind, name, species, every_days, flock_group) values ($1, $2, $3, $4, $5, $6) returning *, first_due_on = current_date as due_today";
+const washing = expectOk(
+  "worker adds a washing of all the sheep, every 14 days",
+  await asUser(db, userB, async () => (await db.query(washingSql, [farm.id, "washing", "all", "sheep", 14, "all"])).rows[0]),
+);
+check("it says which sheep, and is first due today unless said otherwise", washing?.flock_group === "all" && washing.every_days === 14 && washing.due_today);
+const onceOnly = expectOk(
+  "owner adds one to do once, for the sheep they picked",
+  await asUser(db, userA, async () => (await db.query(washingSql, [farm.id, "washing", "picked", "sheep", null, "picked"])).rows[0]),
+);
+check("it never comes back", onceOnly?.every_days === null);
+for (const [label, values, rule] of [
+  ["a washing says which sheep", ["washing", "Sheep", "sheep", 14, null], "upkeep_items_flock_group_check"],
+  ["a group the app does not know is refused", ["washing", "Sheep", "sheep", 14, "goats"], "upkeep_items_flock_group_check"],
+  ["a washing is for the sheep", ["washing", "Sheep", null, 14, "all"], "upkeep_items_flock_group_check"],
+  ["and for no other species", ["washing", "Hens", "poultry", 14, "all"], "upkeep_items_flock_group_check"],
+  ["a cleaning names no sheep", ["cleaning", "Shelter B", "sheep", 14, "all"], "upkeep_items_flock_group_check"],
+  ["neither does a tool", ["equipment", "Tractor", null, 30, "ewes"], "upkeep_items_flock_group_check"],
+  ["a cleaning of a place still has its days", ["cleaning", "Shelter B", null, null, null], "upkeep_items_cleaning_check"],
+  ["a washing is not due again after zero days", ["washing", "Sheep", "sheep", 0, "all"], "upkeep_items_every_days_check"],
+]) {
+  expectError(label, await asUser(db, userA, () => db.query(washingSql, [farm.id, ...values])), rule);
+}
+const pickSql = "insert into public.upkeep_item_animals (farm_id, item_id, sheep_id) values ($1, $2, $3) returning *";
+const washSql = "insert into public.sheep_washes (farm_id, sheep_id, item_id, washed_on) values ($1, $2, $3, $4) returning *, washed_on::text as day";
+const picked = expectOk("worker picks a ewe for it", await asUser(db, userB, async () => (await db.query(pickSql, [farm.id, onceOnly.id, ewe.id])).rows[0]));
+check("she is on it", picked?.sheep_id === ewe.id && picked.deleted_at === null);
+expectOk("two phones that pick the same ewe are both taken", await asUser(db, userA, () => db.query(pickSql, [farm.id, onceOnly.id, ewe.id])));
+const washed = expectOk(
+  "worker notes that a ewe was washed",
+  await asUser(db, userB, async () => (await db.query(washSql, [farm.id, ewe.id, washing.id, "2026-12-20"])).rows[0]),
+);
+check("on the day that was given", washed?.day === "2026-12-20" && washed.item_id === washing.id && washed.deleted_at === null);
+const washedAlone = expectOk(
+  "owner notes that a ram was washed by himself",
+  await asUser(db, userA, async () => (await db.query(washSql, [farm.id, ram.id, null, "2026-12-21"])).rows[0]),
+);
+check("which belongs to no washing of the group", washedAlone?.item_id === null);
+expectOk("the same day can come from two phones", await asUser(db, userA, () => db.query(washSql, [farm.id, ewe.id, washing.id, "2026-12-20"])));
+const washingElsewhere = expectOk(
+  "owner adds a washing to the second farm",
+  await asUser(db, userA, async () => (await db.query(washingSql, [otherFarm.id, "washing", "all", "sheep", 7, "all"])).rows[0]),
+);
+const sheepElsewhere = expectOk(
+  "with a sheep of that farm",
+  await asUser(db, userA, () => insertSheep(db, { farm_id: otherFarm.id, tag_number: "W-1", sex: "female" })),
+);
+for (const [label, sql, values, rule] of [
+  ["a wash cannot name a sheep of another farm", washSql, [otherFarm.id, ewe.id, null, "2026-12-20"], "sheep_washes_sheep_fkey"],
+  ["nor a washing of another farm", washSql, [otherFarm.id, sheepElsewhere?.id, washing.id, "2026-12-20"], "sheep_washes_item_fkey"],
+  ["a pick cannot name a sheep of another farm", pickSql, [otherFarm.id, washingElsewhere?.id, ewe.id], "upkeep_item_animals_sheep_fkey"],
+  ["nor a washing of another farm", pickSql, [otherFarm.id, washing.id, sheepElsewhere?.id], "upkeep_item_animals_item_fkey"],
+]) {
+  expectError(label, await asUser(db, userA, () => db.query(sql, values)), rule);
+}
+for (const [table, sql, values] of [
+  ["upkeep_item_animals", pickSql, [farm.id, onceOnly.id, ram.id]],
+  ["sheep_washes", washSql, [farm.id, ewe.id, null, "2026-12-20"]],
+]) {
+  const seen = expectOk(`worker reads ${table}`, await asUser(db, userB, () => db.query(`select 1 from public.${table} where farm_id = $1`, [farm.id])));
+  check(`all of ${table}, whoever wrote it`, seen?.rows.length > 0);
+  const elsewhere = await asUser(db, userC, () => db.query(`select 1 from public.${table}`));
+  check(`outsider sees nothing of ${table}`, elsewhere.ok && elsewhere.result.rows.length === 0, elsewhere.error);
+  const changed = await asUser(db, userC, () => db.query(`update public.${table} set deleted_at = now()`));
+  check(`outsider changes nothing of ${table}`, changed.ok && changed.result.affectedRows === 0, changed.error);
+  expectError(`an outsider cannot add to ${table}`, await asUser(db, userC, () => db.query(sql, values)), "row-level security");
+  expectError(
+    `a visitor who is not signed in cannot query ${table}`,
+    await asRole(db, "anon", null, () => db.query(`select * from public.${table}`)),
+    "denied",
+  );
+  expectError(`a row of ${table} is never hard-deleted`, await asUser(db, userA, () => db.query(`delete from public.${table}`)), "permission denied");
+}
+await new Promise((resolve) => setTimeout(resolve, 20));
+const washTakenBack = expectOk(
+  "owner takes a wash back",
+  await asUser(
+    db,
+    userA,
+    async () => (await db.query("update public.sheep_washes set deleted_at = now() where id = $1 returning deleted_at, updated_at", [washed.id])).rows[0],
+  ),
+);
+check("the mark is stored and the server moves updated_at forward", washTakenBack?.deleted_at != null && washTakenBack.updated_at > washed.updated_at);
 
 // Health: vaccinations, treatments, dewormings and visits of the vet, for every member.
 // PGlite gives a date column as a Date at midnight UTC: `dayOf` writes it as the server does.
@@ -1608,6 +1697,76 @@ check(
     pulledTaskAnimals.rows.some((row) => row.id === otherEweRow.id && row.deleted_at != null),
   `${pulledTasks.rows.length} tasks, ${pulledTaskAnimals.rows.length} rows`,
 );
+
+// Who did it. The server writes it, from the account the work came from: nobody signs for someone else.
+{
+  const who = async (table, id, column = "done_by") => (await db.query(`select ${column} as who from public.${table} where id = $1`, [id])).rows[0]?.who;
+  const as = async (label, userId, sql, values) => expectOk(label, await asUser(db, userId, async () => (await db.query(sql, values)).rows[0]));
+
+  check("a task that is done says who did it", (await who("farm_tasks", hayTask.id, "completed_by")) === userA);
+  await as("worker corrects the notes of a task the owner did", userB, "update public.farm_tasks set notes = 'By the gate' where id = $1", [hayTask.id]);
+  await as("and tries to sign for it", userB, "update public.farm_tasks set completed_by = $2 where id = $1", [hayTask.id, userB]);
+  check("it is still the owner who did it", (await who("farm_tasks", hayTask.id, "completed_by")) === userA);
+  await as("worker says that it is to do again", userB, "update public.farm_tasks set completed_at = null where id = $1", [hayTask.id]);
+  check("nobody did it any more", (await who("farm_tasks", hayTask.id, "completed_by")) === null);
+  await as("worker does it, in the name of the owner", userB, "update public.farm_tasks set completed_at = now(), completed_by = $2 where id = $1", [
+    hayTask.id,
+    userA,
+  ]);
+  check("the server writes the worker", (await who("farm_tasks", hayTask.id, "completed_by")) === userB);
+  const offlineTask =
+    "insert into public.farm_tasks (farm_id, title, kind, due_on, completed_at, completed_by) values ($1, $2, 'general', '2026-12-15', $3, $4) returning id";
+  const doneBefore = await as("worker sends a task that was entered and done without a connection", userB, offlineTask, [
+    farm.id,
+    "Fence",
+    "2026-12-15T10:00:00Z",
+    userA,
+  ]);
+  check("it is theirs", (await who("farm_tasks", doneBefore.id, "completed_by")) === userB);
+  const stillToDo = await as("and one that is still to do, with a name on it", userB, offlineTask, [farm.id, "Gate", null, userA]);
+  check("which stays without a name", (await who("farm_tasks", stillToDo.id, "completed_by")) === null);
+
+  check("an animal that is ticked says who ticked it", (await who("farm_task_animals", eweRow.id)) === userB);
+  check("one that is not has nobody", (await who("farm_task_animals", otherEweRow.id)) === null);
+  await as("owner tries to sign for the tick", userA, "update public.farm_task_animals set done_by = $2 where id = $1", [eweRow.id, userA]);
+  check("it stays with the worker", (await who("farm_task_animals", eweRow.id)) === userB);
+  // Taken back and done again without a connection, both reach the server as one new moment.
+  await as("owner does the animal again, in one step", userA, "update public.farm_task_animals set done_at = now() + interval '1 second' where id = $1", [
+    eweRow.id,
+  ]);
+  check("that tick is the owner's", (await who("farm_task_animals", eweRow.id)) === userA);
+  await as("owner takes it back", userA, "update public.farm_task_animals set done_at = null, health_record_id = null where id = $1", [eweRow.id]);
+  check("then nobody has ticked it", (await who("farm_task_animals", eweRow.id)) === null);
+
+  check("a service of the upkeep says who did it", (await who("upkeep_records", serviced.id)) === userB);
+  check("so does a purchase", (await who("upkeep_records", boughtDiesel.id)) === userA);
+  await as(
+    "worker corrects a purchase the owner made, and signs it",
+    userB,
+    "update public.upkeep_records set notes = 'At the station', done_by = $2 where id = $1",
+    [boughtDiesel.id, userB],
+  );
+  check("it stays the owner's", (await who("upkeep_records", boughtDiesel.id)) === userA);
+
+  check("a wash says who noted it", (await who("sheep_washes", washed.id)) === userB && (await who("sheep_washes", washedAlone.id)) === userA);
+  await as("owner corrects its day, and signs it", userA, "update public.sheep_washes set washed_on = '2026-12-19', done_by = $2 where id = $1", [
+    washed.id,
+    userA,
+  ]);
+  check("it stays the worker's", (await who("sheep_washes", washed.id)) === userB);
+  const forged = await as(
+    "worker notes a wash in the name of the owner",
+    userB,
+    "insert into public.sheep_washes (farm_id, sheep_id, washed_on, done_by) values ($1, $2, '2026-12-22', $3) returning id, done_by",
+    [farm.id, ram.id, userA],
+  );
+  check("the server writes the worker there too", forged.done_by === userB);
+  // Work that comes from no account, by hand in the database, has no name.
+  const byHand = (
+    await db.query("insert into public.sheep_washes (farm_id, sheep_id, done_by) values ($1, $2, $3) returning done_by", [farm.id, ram.id, userA])
+  ).rows[0];
+  check("what comes from no account has no name", byHand.done_by === null);
+}
 
 // Family tree: child <- (sire, dam) <- four grandparents <- one great-grandparent.
 const tree = {
@@ -3572,6 +3731,191 @@ const openedAt = async (database) => (await database.query("select now()::text a
     check("and none once it is done", (await summary("feed,cleaning")) === "", await summary("feed,cleaning"));
     await asOwner("insert into public.upkeep_items(farm_id,kind,name,unit) values ($1,'supply','Diesel','L')", [farmId]);
     check("so does one with only a supply to buy", (await summary("feed,cleaning")) === "1 0", await summary("feed,cleaning"));
+  }
+  await old.close();
+}
+// A project on 0023 with its cleaning and with work that is done. From 0024 on the
+// farm washes its sheep, and what is done says who did it.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0024_"));
+  const old = await createDatabase(step < 0 ? migrationFiles : migrationFiles.slice(0, step), projectDefaults.current);
+  const as = async (user, sql, values = []) => {
+    const outcome = await asUser(old, user, () => old.query(sql, values));
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.result.rows;
+  };
+  const asOwner = (sql, values) => as(userA, sql, values);
+  const [{ id: farmId }] = await asOwner("insert into public.farms(name) values ('North') returning id");
+  await old.query("insert into public.farm_members(farm_id,user_id,role,name) values ($1,$2,'worker','Moussa')", [farmId, userB]);
+  const addAnimal = async (tag, sex, bornDaysAgo) =>
+    (
+      await asOwner(
+        "insert into public.sheep(farm_id,tag_number,sex,birth_date) values ($1,$2,$3,case when $4::int is null then null else current_date-$4::int end) returning id",
+        [farmId, tag, sex, bornDaysAgo],
+      )
+    )[0].id;
+  const flock = { ewe: await addAnimal("E-1", "female", 900), unknown: await addAnimal("E-2", "female", null), ram: await addAnimal("R-1", "male", 900) };
+  const lamb = await addAnimal("L-1", "female", 100);
+  const sold = await addAnimal("S-1", "female", 900);
+  await asOwner("update public.sheep set status='sold',sale_date=current_date where id=$1", [sold]);
+  const [{ id: shelterId }] = await asOwner(
+    "insert into public.upkeep_items(farm_id,kind,name,every_days,first_due_on) values ($1,'cleaning','Shelter A',14,current_date-30) returning id",
+    [farmId],
+  );
+  const [{ id: cleaned }] = await asOwner("insert into public.upkeep_records(farm_id,item_id,kind,done_on) values ($1,$2,'done',current_date-2) returning id", [
+    farmId,
+    shelterId,
+  ]);
+  const [{ id: done }] = await asOwner(
+    "insert into public.farm_tasks(farm_id,title,kind,due_on,completed_at) values ($1,'Clean the barn','cleaning',current_date-3,now()) returning id",
+    [farmId],
+  );
+  const [{ id: list }] = await asOwner(
+    "insert into public.farm_tasks(farm_id,title,kind,due_on) values ($1,'Wash the sheep','cleaning',current_date) returning id",
+    [farmId],
+  );
+  const [{ id: ticked }] = await asOwner("insert into public.farm_task_animals(task_id,sheep_id,farm_id,done_at) values ($1,$2,$3,now()) returning id", [
+    list,
+    flock.ewe,
+    farmId,
+  ]);
+  const [{ id: open }] = await asOwner("insert into public.farm_task_animals(task_id,sheep_id,farm_id) values ($1,$2,$3) returning id", [
+    list,
+    flock.ram,
+    farmId,
+  ]);
+  await asOwner("insert into public.push_tokens(user_id,farm_id,device_id,token,platform) values ($1,$2,'own','owner-phone','android')", [userA, farmId]);
+
+  const tables = ["farms", "farm_members", "sheep", "farm_tasks", "farm_task_animals", "upkeep_items", "upkeep_records", "push_tokens"];
+  // The rows as they were written, with the moments they last changed: a phone reads none of them again.
+  const everything = async () => {
+    const rows = [];
+    for (const table of tables) {
+      rows.push((await old.query(`select (to_jsonb(t) - 'done_by' - 'completed_by' - 'flock_group')::text as row from public.${table} t order by 1`)).rows);
+    }
+    return JSON.stringify(rows);
+  };
+  const before = await everything();
+
+  if (step >= 0) await applyMigration(old, migrationFiles[step]);
+  check("the upgrade to 0024 is there", step >= 0);
+  if (step >= 0) {
+    check("it rewrites no row of the farm", (await everything()) === before);
+    const names = await old.query(
+      `select (select completed_by from public.farm_tasks where id=$1) as task, (select done_by from public.farm_task_animals where id=$2) as animal,
+         (select done_by from public.upkeep_records where id=$3) as record, (select flock_group from public.upkeep_items where id=$4) as sheep`,
+      [done, ticked, cleaned, shelterId],
+    );
+    check(
+      "work from before it has no name, and a cleaning no sheep",
+      Object.values(names.rows[0]).every((value) => value === null),
+      JSON.stringify(names.rows[0]),
+    );
+    await as(userB, "update public.farm_tasks set notes='With the hose' where id=$1", [done]);
+    const later = await old.query("select completed_by from public.farm_tasks where id=$1", [done]);
+    check("nor does a correction give it one", later.rows[0].completed_by === null);
+    // The version of the app from before the upgrade ticks as it always did.
+    await as(userB, "select public.apply_task_check(to_jsonb(a) || jsonb_build_object('done_at', now())) from public.farm_task_animals a where a.id=$1", [
+      open,
+    ]);
+    const signed = await old.query(
+      "select (select done_by from public.farm_task_animals where id=$1) as animal, (select completed_by from public.farm_tasks where id=$2) as task",
+      [open, list],
+    );
+    check("a tick from then on has its name", signed.rows[0].animal === userB, JSON.stringify(signed.rows[0]));
+
+    const due = async () => {
+      const outcome = await asRole(old, "service_role", null, () => old.query("select cleaning from public.daily_reminders()"));
+      return outcome.ok ? Number(outcome.result.rows[0]?.cleaning ?? 0) : outcome.error;
+    };
+    check("the morning summary counts no more than before", (await due()) === 0, String(await due()));
+    const herd = [flock.ewe, flock.unknown, flock.ram, lamb];
+    // A washing of these sheep, first due that many days from today, with the days it was
+    // over, and what was washed for it. Every day is counted from today.
+    const counts = async (label, expected, { group = "all", days = 0, every = 14, over = [], washes = [], picks = [], column = null }) => {
+      const [{ id }] = await asOwner(
+        "insert into public.upkeep_items(farm_id,kind,name,species,flock_group,every_days,first_due_on) values ($1,'washing',$2,'sheep',$2,$3,current_date+$4::int) returning id",
+        [farmId, group, every, days],
+      );
+      for (const day of over) {
+        await asOwner("insert into public.upkeep_records(farm_id,item_id,kind,done_on) values ($1,$2,'done',current_date+$3::int)", [farmId, id, day]);
+      }
+      for (const [sheep, day, removed] of washes) {
+        await asOwner("insert into public.sheep_washes(farm_id,item_id,sheep_id,washed_on,deleted_at) values ($1,$2,$3,current_date+$4::int,$5)", [
+          farmId,
+          id,
+          sheep,
+          day,
+          removed ?? null,
+        ]);
+      }
+      for (const [sheep, removed] of picks) {
+        await asOwner("insert into public.upkeep_item_animals(farm_id,item_id,sheep_id,deleted_at) values ($1,$2,$3,$4)", [farmId, id, sheep, removed ?? null]);
+      }
+      if (column) await asOwner(`update public.upkeep_items set ${column}=current_date where id=$1`, [id]);
+      const found = await due();
+      check(label, found === expected, String(found));
+      await asOwner("update public.upkeep_items set deleted_at=now() where id=$1", [id]);
+    };
+    const all = (day) => herd.map((sheep) => [sheep, day]);
+    const gone = "2026-12-20T10:00:00Z";
+    await counts("a washing first due today is counted with the cleanings", 1, {});
+    await counts("one that is late is counted", 1, { days: -30 });
+    await counts("one that is due tomorrow is not", 0, { days: 1 });
+    await counts("one that was over today is not", 0, { days: -30, over: [0], washes: all(0) });
+    await counts("one that was over as many days ago as it has is due today", 1, { days: -30, over: [-14], washes: all(-14) });
+    await counts("the last time it was over counts, in whatever order they were entered", 0, { days: -30, over: [-2, -20] });
+    await counts("with every sheep washed it asks for nobody, even before it is said to be over", 0, { washes: all(0) });
+    await counts("with one sheep left it does", 1, { washes: all(0).slice(1) });
+    await counts("a wash that was taken back does not count", 1, { washes: [...all(0).slice(1), [flock.ewe, 0, gone]] });
+    await counts("a sheep that was late for the last time is to wash again", 1, { days: -30, over: [-14], washes: all(-10) });
+    await counts("one that was washed early for this time is not", 0, { days: -30, over: [-14], washes: all(-3) });
+    await counts("a wash is worth the days between two washings, and no longer", 1, { days: -30, washes: all(-14) });
+    await counts("one more day and it still is", 0, { days: -30, washes: all(-13) });
+    await counts("one to do once is counted on its day", 1, { every: null });
+    await counts("and stays until it is over", 1, { every: null, days: -30, washes: all(-20).slice(1) });
+    await counts("its washes do not age", 0, { every: null, days: -30, washes: all(-20) });
+    await counts("once it is over it never comes back", 0, { every: null, days: -90, over: [-60] });
+    await counts("the ewes are the grown females, those of an unknown age included", 0, {
+      group: "ewes",
+      washes: [
+        [flock.ewe, 0],
+        [flock.unknown, 0],
+      ],
+    });
+    await counts("and each of them counts", 1, {
+      group: "ewes",
+      washes: [
+        [flock.ewe, 0],
+        [lamb, 0],
+        [flock.ram, 0],
+      ],
+    });
+    await counts("the rams are the grown males", 0, { group: "rams", washes: [[flock.ram, 0]] });
+    await counts("the lambs are those born less than a year ago", 0, { group: "lambs", washes: [[lamb, 0]] });
+    await counts("of picked sheep only those count", 0, { group: "picked", picks: [[flock.ewe]], washes: [[flock.ewe, 0]] });
+    await counts("whoever washed the others", 1, {
+      group: "picked",
+      picks: [[flock.ewe], [flock.ram]],
+      washes: [
+        [flock.ewe, 0],
+        [lamb, 0],
+      ],
+    });
+    await counts("a sheep that is no longer picked does not", 0, { group: "picked", picks: [[flock.ewe], [flock.ram, gone]], washes: [[flock.ewe, 0]] });
+    await counts("a washing with nobody left to wash is never due", 0, { group: "picked", picks: [[sold]] });
+    await counts("nor is one the farm has stopped", 0, { column: "stopped_on" });
+    // A wash of the sheep by itself is not one of the group.
+    await asOwner("insert into public.sheep_washes(farm_id,sheep_id,washed_on) select $1, s, current_date from unnest($2::uuid[]) s", [farmId, herd]);
+    await counts("sheep that were washed by themselves are washed again with the group", 1, {});
+
+    await asOwner("insert into public.upkeep_items(farm_id,kind,name,every_days,first_due_on) values ($1,'cleaning','Troughs',7,current_date)", [farmId]);
+    await counts("a washing and a cleaning due the same day make two", 2, {});
+    expectError(
+      "a member still cannot ask for the summary",
+      await asUser(old, userA, () => old.query("select * from public.daily_reminders()")),
+      "permission denied",
+    );
   }
   await old.close();
 }

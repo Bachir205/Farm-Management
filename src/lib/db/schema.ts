@@ -63,6 +63,8 @@ export const mirroredTables = [
   "farm_task_animals",
   "upkeep_items",
   "upkeep_records",
+  "upkeep_item_animals",
+  "sheep_washes",
 ] as const;
 
 export const localSchema: readonly string[] = [
@@ -488,5 +490,61 @@ export const localSchema: readonly string[] = [
   alter table upkeep_items add column unit text;
   alter table upkeep_items add column low_stock real;
   alter table upkeep_records add column quantity real;
+  `,
+  // Version 17: the washing of the sheep, and who did the work. A washing is a
+  // fourth kind of entry ('washing'), for a group of the flock, or for the
+  // sheep that were picked one by one. Each sheep that was washed is a row,
+  // with the day: for a washing, or by itself when item_id is empty. And what
+  // is done has the person who did it, as the server knows them.
+  //
+  // A phone can have read rows of these tables from a server that was ahead
+  // of its app: what they lack is not asked for again by itself, as they have
+  // not changed since. So the places kept in those tables are forgotten, and
+  // the next reading starts from their first rows.
+  `
+  alter table upkeep_items add column flock_group text;
+  alter table upkeep_records add column done_by text;
+  alter table farm_tasks add column completed_by text;
+  alter table farm_task_animals add column done_by text;
+
+  create table upkeep_item_animals (
+    id text primary key not null,
+    farm_id text not null,
+    item_id text not null,
+    sheep_id text not null,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index upkeep_item_animals_item_idx on upkeep_item_animals (item_id);
+  create index upkeep_item_animals_sheep_idx on upkeep_item_animals (sheep_id);
+  create index upkeep_item_animals_waiting_idx on upkeep_item_animals (local_state) where local_state <> 'synced';
+
+  create table sheep_washes (
+    id text primary key not null,
+    farm_id text not null,
+    sheep_id text not null,
+    item_id text,
+    washed_on text not null,
+    notes text,
+    done_by text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index sheep_washes_sheep_idx on sheep_washes (sheep_id, washed_on);
+  create index sheep_washes_item_idx on sheep_washes (item_id, washed_on);
+  create index sheep_washes_waiting_idx on sheep_washes (local_state) where local_state <> 'synced';
+
+  update sync_cursors set updated_at = null, row_id = null
+    where table_name in ('upkeep_items', 'upkeep_records', 'farm_tasks', 'farm_task_animals');
   `,
 ];

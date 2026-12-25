@@ -153,6 +153,20 @@ export const addUpkeep = (server, userId, farmId, values) =>
 export const addUpkeepRecord = (server, userId, farmId, itemId, values) =>
   addRowElsewhere(server, userId, "upkeep_records", { kind: "done", ...values, farm_id: farmId, item_id: itemId });
 
+// A washing of the sheep, all of them and every 14 days unless said otherwise.
+export const addWashing = (server, userId, farmId, values) => {
+  const group = values.flock_group ?? "all";
+  return addUpkeep(server, userId, farmId, { kind: "washing", name: group, species: "sheep", flock_group: group, ...values });
+};
+
+// A sheep picked for it.
+export const pickForWashing = (server, userId, farmId, itemId, sheepId, values = {}) =>
+  addRowElsewhere(server, userId, "upkeep_item_animals", { ...values, farm_id: farmId, item_id: itemId, sheep_id: sheepId });
+
+// A sheep that was washed: for a washing when its id is among the values, or by itself.
+export const addWash = (server, userId, farmId, sheepId, values = {}) =>
+  addRowElsewhere(server, userId, "sheep_washes", { washed_on: "2026-12-15", ...values, farm_id: farmId, sheep_id: sheepId });
+
 // What a purchase cost, which only the owner of the farm may write.
 export const setFeedCost = (server, ownerId, farmId, movementId, totalCost) =>
   addRowElsewhere(server, ownerId, "feed_purchase_costs", { total_cost: totalCost, farm_id: farmId, movement_id: movementId }, "movement_id");

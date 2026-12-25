@@ -55,6 +55,8 @@ const removedAlike = [
   "farm_tasks",
   "upkeep_items",
   "upkeep_records",
+  "upkeep_item_animals",
+  "sheep_washes",
 ];
 const bothRemoved = ({ tableName, mine, theirs, before, madeHere }: Meeting) =>
   removedAlike.includes(tableName) && theirs.deleted_at !== null && mine.deleted_at !== null && (madeHere || has(before, "deleted_at"));
