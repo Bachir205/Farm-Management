@@ -32,6 +32,7 @@ import { fileURLToPath } from "node:url";
 import * as feed from "../../src/features/farm/feed/feed-records.ts";
 import * as members from "../../src/features/farm/members/members-records.ts";
 import * as upkeep from "../../src/features/farm/upkeep/upkeep-records.ts";
+import * as washing from "../../src/features/farm/upkeep/washing-records.ts";
 import * as breeding from "../../src/features/sheep/breeding-records.ts";
 import * as health from "../../src/features/sheep/health-records.ts";
 import * as flock from "../../src/features/sheep/sheep-records.ts";
@@ -234,6 +235,11 @@ function sync(phone) {
   phone.again = false;
   const { closed } = phone;
   phone.underWay = syncAccount(phone.db, phone.requests, phone.user, { protectUnsent: true })
+    .then(async (answer) => {
+      // What the others washed is here: a washing with nobody left is written down as over, and sent.
+      if (answer.ok && (await washing.closeWashed(phone.hand, { userId: phone.user, today: theDay, newId: randomUUID }))) phone.again = true;
+      return answer;
+    })
     .catch((error) => {
       // A sync of the app that was closed finds its database gone.
       if (closed === phone.closed) phone.faults.push(error);
@@ -258,6 +264,9 @@ function told(column, value) {
 }
 // All that anybody ever said of a column of a row.
 const said = new Set();
+// The accounts that entered a row, or said that it was done: one of them must be the name it has on the server.
+const doers = new Map();
+const signedMoments = { farm_tasks: "completed_at", farm_task_animals: "done_at", upkeep_records: "id", sheep_washes: "id" };
 // The same in the order it was said, to tell the story of a row that went wrong.
 const diary = [];
 // The line of a checklist that a care was written for.
@@ -298,6 +307,7 @@ function inTheHandOf(phone, db) {
           if (known || row[column] !== null) phone.decisions.set(`${name} ${column}`, { name, table, column, value: row[column] });
         }
         if (Object.keys(words).length > 0) diary.push({ at: new Date().toISOString(), who: phone.letter, name, note: `says ${JSON.stringify(words)}` });
+        if (words[signedMoments[table]]) doers.set(name, (doers.get(name) ?? new Set()).add(phone.user));
         if (table === "farm_task_animals") {
           if (row.health_record_id) lineOfCare.set(row.health_record_id, row.id);
           const left = known?.health_record_id;
@@ -459,6 +469,8 @@ async function correctsMovement(phone, farm) {
   );
 }
 
+// The day the lists are looked at in the end.
+const theDay = "2026-12-20";
 const upkeepKinds = ["equipment", "cleaning", "supply"];
 async function anUpkeep(phone, farm, kinds = upkeepKinds) {
   const all = [];
@@ -505,6 +517,79 @@ async function removesNote(phone, farm) {
   return record && upkeep.removeUpkeepRecord(phone.hand, farm.id, record.id);
 }
 
+// The sheep that are washed together, on a day of the last weeks.
+const handOf = (phone, farm, today) => ({ farmId: farm.id, userId: phone.user, today, newId: randomUUID });
+async function aWashing(phone, farm, today) {
+  const one = oneOf(phone, await washing.readWashings(phone.hand, farm.id, today));
+  return one && washing.readWashing(phone.hand, farm.id, one.id, today);
+}
+async function newWashing(phone, farm) {
+  const flockGroup = oneOf(phone, upkeep.flockGroups);
+  const chosen = flockGroup === "picked" ? (await animalsOf(phone, farm, isAlive)).filter(() => phone.chance() < 0.5) : [];
+  if (flockGroup === "picked" && chosen.length === 0) return undefined;
+  return upkeep.createUpkeepItem(phone.hand, {
+    ...mine(phone, farm),
+    kind: "washing",
+    name: maybe(phone, aText(phone)) ?? "",
+    species: "sheep",
+    flockGroup,
+    everyDays: maybe(phone, upTo(phone, 15)),
+    firstDueOn: aDay(phone),
+    notes: null,
+    ...(chosen.length > 0 && { picks: chosen.map((animal) => ({ id: randomUUID(), sheepId: animal.id })) }),
+  });
+}
+async function correctsWashing(phone, farm) {
+  const opened = await aWashing(phone, farm, theDay);
+  if (!opened) return undefined;
+  const animal = await anAnimal(phone, farm);
+  const picks = {
+    added: animal ? [{ id: randomUUID(), sheepId: animal.id }] : [],
+    removed: phone.chance() < 0.3 ? opened.picked.slice(0, 1) : [],
+  };
+  const change = oneOf(phone, [
+    { name: aText(phone) },
+    { notes: aText(phone) },
+    { everyDays: upTo(phone, 15) },
+    { flockGroup: oneOf(phone, upkeep.flockGroups) },
+    { flockGroup: "picked", picks },
+  ]);
+  return inAForm(phone, opened, change, (entry) => upkeep.correctUpkeepItem(phone.hand, farm.id, opened.id, entry));
+}
+async function washes(phone, farm) {
+  const today = aDay(phone, 12);
+  const one = await aWashing(phone, farm, today);
+  const left = one?.list.filter((animal) => animal.wash === null).map((animal) => animal.sheepId) ?? [];
+  if (left.length === 0) return undefined;
+  const some = phone.chance() < 0.3 ? left : left.filter(() => phone.chance() < 0.4);
+  return washing.washSheep(phone.hand, handOf(phone, farm, today), one.id, some, today);
+}
+async function unwashes(phone, farm) {
+  const today = aDay(phone, 12);
+  const one = await aWashing(phone, farm, today);
+  const animal = oneOf(phone, one?.list.filter((line) => line.wash !== null) ?? []);
+  return animal && washing.unwashSheep(phone.hand, handOf(phone, farm, today), one.id, animal.sheepId);
+}
+async function endsAWashing(phone, farm) {
+  const today = aDay(phone, 12);
+  const one = await aWashing(phone, farm, today);
+  if (!one) return undefined;
+  if (phone.chance() < 0.4) return washing.finishWashing(phone.hand, handOf(phone, farm, today), one.id);
+  return washing.washAllOn(phone.hand, handOf(phone, farm, theDay), one.id, { day: today, notes: maybe(phone, aText(phone)) });
+}
+async function changesATime(phone, farm) {
+  const one = await aWashing(phone, farm, theDay);
+  const time = oneOf(phone, one?.times ?? []);
+  if (!time) return undefined;
+  if (phone.chance() < 0.4) return washing.removeTime(phone.hand, handOf(phone, farm, theDay), one.id, time.day);
+  const change = oneOf(phone, [{ day: aDay(phone) }, { notes: aText(phone) }]);
+  return inAForm(phone, { day: time.day, notes: time.notes }, change, (entry) => washing.correctTime(phone.hand, handOf(phone, farm, theDay), one.id, entry));
+}
+async function aWash(phone, farm) {
+  const animal = await anAnimal(phone, farm);
+  return animal && oneOf(phone, (await washing.readSheepWashing(phone.hand, farm.id, animal.id, theDay)).washes);
+}
+
 // What the server refused is given up: the farm's version is taken.
 const takesTheFarms = {
   farm_members: (db, row) => members.undoMemberChange(db, row.farm_id, row.user_id),
@@ -517,6 +602,9 @@ const takesTheFarms = {
   feed_movements: (db, row) => feed.undoMovementChange(db, row.id),
   upkeep_items: (db, row) => upkeep.undoUpkeepItemChange(db, row.id),
   upkeep_records: (db, row) => upkeep.undoUpkeepRecordChange(db, row.id),
+  // The sheep that are picked are part of their washing.
+  upkeep_item_animals: (db, row) => upkeep.undoUpkeepItemChange(db, row.item_id),
+  sheep_washes: (db, row) => washing.undoWashChange(db, row.id),
 };
 async function settlesARefusal(phone, farm) {
   // An amount and a tick are settled in one place, one after the other.
@@ -680,6 +768,38 @@ habit(2, "takes that back", async (phone, farm) => {
 habit(5, "corrects a note", correctsNote);
 habit(2, "removes a note", removesNote);
 
+habit(1, "enters a washing", newWashing);
+habit(3, "corrects a washing", correctsWashing);
+habit(1, "stops a washing, or takes it up again", async (phone, farm) => {
+  const one = await aWashing(phone, farm, theDay);
+  if (!one) return undefined;
+  return phone.chance() < 0.4 ? upkeep.stopUpkeepItem(phone.hand, farm.id, one.id, aDay(phone)) : upkeep.resumeUpkeepItem(phone.hand, farm.id, one.id);
+});
+habit(0.3, "removes a washing", async (phone, farm) => {
+  const one = await aWashing(phone, farm, theDay);
+  return one && upkeep.removeUpkeepItem(phone.hand, farm.id, one.id);
+});
+habit(12, "washes some of the sheep", washes);
+habit(4, "takes a wash back", unwashes);
+habit(3, "ends a washing, or washes all of them", endsAWashing);
+habit(3, "corrects a day of washing, or removes it", changesATime);
+habit(4, "washes one sheep", async (phone, farm) => {
+  const animal = await anAnimal(phone, farm);
+  const version = { day: aDay(phone), notes: maybe(phone, aText(phone)) };
+  return animal && washing.noteWash(phone.hand, handOf(phone, farm, theDay), animal.id, version);
+});
+habit(3, "corrects a wash", async (phone, farm) => {
+  const wash = await aWash(phone, farm);
+  const change = oneOf(phone, [{ day: aDay(phone) }, { notes: aText(phone) }]);
+  return inAForm(phone, wash && (await washing.readSheepWash(phone.hand, farm.id, wash.id)), change, (entry) =>
+    washing.correctWash(phone.hand, handOf(phone, farm, theDay), wash.id, entry),
+  );
+});
+habit(1, "removes a wash", async (phone, farm) => {
+  const wash = await aWash(phone, farm);
+  return wash && washing.removeWash(phone.hand, handOf(phone, farm, theDay), wash.id);
+});
+
 habit(1, "gives a worker another name", async (phone, farm) => {
   const worker =
     phone.isOwner &&
@@ -752,6 +872,7 @@ async function furnish(phone, farm) {
     ["enters an animal", 12],
     ["enters a feed", 3],
     ["enters a tool, a cleaning or a supply", 8],
+    ["enters a washing", 5],
     ["plans a task", 4],
   ]) {
     for (let made = 0; made < times; made += 1) await habits.find((one) => one.name === name).act(phone, farm);
@@ -961,6 +1082,22 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
     assert.deepEqual(madeUp, []);
   });
 
+  await t.test("what was done has the name of someone who did it", () => {
+    const wrong = [];
+    for (const [table, moment] of Object.entries(signedMoments)) {
+      const person = table === "farm_tasks" ? "completed_by" : "done_by";
+      for (const row of there[table]) {
+        const name = `${table} ${keyOf(table, row)}`;
+        // The list of a task says who did it, and its last line, or the last animal that leaves, completes it.
+        if (table === "farm_tasks" && there.farm_task_animals.some((line) => line.task_id === row.id)) continue;
+        const expected = row[moment] === null ? row[person] === null : doers.get(name)?.has(row[person]);
+        if (!expected) wrong.push(`${name}: ${row[person]}, and not one of ${JSON.stringify([...(doers.get(name) ?? [])])}`);
+      }
+    }
+    for (const one of wrong.slice(0, 5)) tellTheStory(t, one.split(":")[0]);
+    assert.deepEqual(wrong, []);
+  });
+
   await t.test("the records make sense together", async () => {
     const check = readFileSync(path.join(here, "stabilization-preflight.sql"), "utf8");
     const { rows } = await server.query(check.replace(/^--.*$/gm, ""));
@@ -979,6 +1116,12 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
     }
     await calmDown();
     for (const phone of phones) {
+      for (const table of pushedTables) {
+        for (const row of await phone.db.all(`select * from ${table} where local_state = 'refused'`)) {
+          t.diagnostic(`${phone.letter} still has a refused row of ${table}: ${JSON.stringify(row)}`);
+          tellTheStory(t, `${table} ${keyOf(table, row)}`);
+        }
+      }
       assert.deepEqual(await countWaiting(phone.db, phone.user), { waiting: 0, refused: 0 }, `phone ${phone.letter}`);
       assert.deepEqual(await assertInStep(phone, await heldFor(phone)), []);
     }
@@ -996,15 +1139,24 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
         const { stocks, stopped } = await feed.readFeedOverview(phone.db, farm.id, "2026-12-20");
         for (const stock of [...stocks, ...stopped]) assert.equal(stock.stock, left.get(stock.item.id) ?? 0, `feed on phone ${phone.letter}`);
         const kinds = [];
-        for (const kind of upkeepKinds) kinds.push(await upkeep.readUpkeepOverview(phone.db, farm.id, kind, "2026-12-20"));
+        for (const kind of upkeepKinds) kinds.push(await upkeep.readUpkeepOverview(phone.db, farm.id, kind, theDay));
         for (const supply of [...kinds[2].inUse, ...kinds[2].stopped]) assert.equal(supply.stock, left.get(supply.id) ?? 0, `supply on phone ${phone.letter}`);
         // Two reminders that read the same have no order between them.
         const board = Object.entries(await tasks.readBoard(phone.db, farm.id, "2026-12-20")).map(([part, list]) => [
           part,
           list.map((one) => JSON.stringify(one)).sort(),
         ]);
-        const flags = await health.readHealthFlags(phone.db, farm.id, "2026-12-20");
-        views.push({ kinds, board, flags, animals: await flock.readFlock(phone.db, farm.id), matings: await breeding.readMatings(phone.db, farm.id) });
+        const flags = await health.readHealthFlags(phone.db, farm.id, theDay);
+        const animals = await flock.readFlock(phone.db, farm.id);
+        // Of each washing its sheep and its last times, and of each sheep her washes.
+        const washings = [];
+        for (const one of await washing.readWashings(phone.db, farm.id, theDay)) {
+          const { picked, ...entry } = await washing.readWashing(phone.db, farm.id, one.id, theDay);
+          washings.push({ ...entry, picked: picked.sort() });
+        }
+        const washes = [];
+        for (const animal of animals) washes.push(await washing.readSheepWashing(phone.db, farm.id, animal.id, theDay));
+        views.push({ kinds, board, flags, animals, washings, washes, matings: await breeding.readMatings(phone.db, farm.id) });
       }
       for (const view of views) assert.deepEqual(view, views[0]);
     }
