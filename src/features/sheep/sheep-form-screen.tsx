@@ -23,6 +23,7 @@ import {
   IconButton,
   Row,
   Screen,
+  ScreenPage,
   SegmentedControl,
   TextField,
   Thumb,
@@ -442,7 +443,7 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
   return (
     <>
       {/* Kept while a parent is chosen, out of sight: the form is found again as it was left, scrolled where it was. */}
-      <View className={picking === null ? "flex-1" : "hidden"}>
+      <ScreenPage hidden={picking !== null}>
         <FormHeader title={title} />
         {saved === null ? null : (
           // Under the header, outside the scrolling: it is in view wherever the form is.
@@ -687,7 +688,7 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
             <DeleteSheep sheepId={editing.id} tag={editing.tag} hasOffspring={editing.hasOffspring} onDeleting={onDeleting} onDeleted={onDeleted} />
           ) : null}
         </FormScrollView>
-      </View>
+      </ScreenPage>
       {picking === null ? null : (
         <SheepPicker
           title={t(picking === "sire" ? "picker.sireTitle" : "picker.damTitle")}

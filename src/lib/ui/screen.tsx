@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createContext, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -8,15 +8,38 @@ import { AppText } from "./app-text";
 import { Icon } from "./icon";
 import { IconButton } from "./icon-button";
 
+// The space kept clear at the top of every screen: the phone's status bar, or a
+// small margin where there is none (the web).
+function useTopOfScreen() {
+  return Math.max(useSafeAreaInsets().top, 12);
+}
+
 // A full page on the cream background that stays clear of the phone's status bar.
-// Where there is no status bar (the web), it keeps a small margin at the top.
 export function Screen({ children }: { children: ReactNode }) {
-  const insets = useSafeAreaInsets();
+  const top = useTopOfScreen();
 
   return (
-    <View className="flex-1 bg-background" style={{ paddingTop: Math.max(insets.top, 12) }}>
+    <View className="flex-1 bg-background" style={{ paddingTop: top }}>
       {children}
     </View>
+  );
+}
+
+// How far from the top of the phone the place starts that holds a form. The phone
+// says where its keyboard is on the screen, and where the form is in that place:
+// without this, the form would end that much under the keyboard.
+export const PlaceTopContext = createContext(0);
+
+// The header of a Screen with all that is under it, where something else takes its
+// place at times, such as the flock to pick from. It is hidden then, not removed:
+// what was typed in it stays. It stands straight in the Screen.
+export function ScreenPage({ hidden, children }: { hidden: boolean; children: ReactNode }) {
+  const top = useTopOfScreen();
+
+  return (
+    <PlaceTopContext.Provider value={top}>
+      <View className={hidden ? "hidden" : "flex-1"}>{children}</View>
+    </PlaceTopContext.Provider>
   );
 }
 

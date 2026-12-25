@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useEffectEvent, useRef, type ComponentRef, type RefObject } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, type ComponentRef, type RefObject } from "react";
 import { Keyboard, KeyboardAvoidingView, ScrollView, View, type ScrollViewProps, type ViewProps } from "react-native";
 
 import { useNavigationBarInset } from "./navigation-bar-inset";
+import { PlaceTopContext } from "./screen";
 
 type ViewElement = ComponentRef<typeof View>;
 
@@ -16,6 +17,8 @@ type FormScroll = {
 const FormScrollContext = createContext<FormScroll | null>(null);
 // The AboveKeyboard block around a field, if any.
 const FormBlockContext = createContext<RefObject<ViewElement | null> | null>(null);
+// Whether the form around is on the screen already, with all it opened with.
+const FormIsOpenContext = createContext<RefObject<boolean> | null>(null);
 
 // For a field: how to tell the scrolling form it sits in, if any, where the cursor is.
 export function useFormScroll() {
@@ -48,8 +51,11 @@ export type FormScrollViewProps = ScrollViewProps & {
 // It also moves by itself, as little as possible: the field being typed in is
 // shown whole, and with it the rest of its block down to the button when that
 // fits above the keyboard.
+//
+// It stands straight in a Screen or in a ScreenPage, with nothing else around it.
 export function FormScrollView({ aboveTabBar = false, children, onLayout, onScroll, onContentSizeChange, ...scrollViewProps }: FormScrollViewProps) {
   const navigationBar = useNavigationBarInset();
+  const placeTop = useContext(PlaceTopContext);
   const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
   const content = useRef<ViewElement>(null);
   // Height of the scrolling area. It shrinks while the keyboard is open.
@@ -57,6 +63,11 @@ export function FormScrollView({ aboveTabBar = false, children, onLayout, onScro
   const scrolledBy = useRef(0);
   // The field that has the cursor, and the block whose end should show with it.
   const focused = useRef<{ field: ViewElement; block: ViewElement | null } | null>(null);
+  // This effect runs after those of what the form opens with.
+  const isOpen = useRef(false);
+  useLayoutEffect(() => {
+    isOpen.current = true;
+  }, []);
 
   // What scrolls: positions are measured inside it. A browser's ScrollView does
   // not hand it over through `innerViewRef`, and is asked for it instead.
@@ -141,7 +152,7 @@ export function FormScrollView({ aboveTabBar = false, children, onLayout, onScro
   };
 
   return (
-    <KeyboardAvoidingView className="flex-1" behavior="padding">
+    <KeyboardAvoidingView className="flex-1" behavior="padding" keyboardVerticalOffset={placeTop}>
       <ScrollView
         ref={scrollView}
         innerViewRef={content}
@@ -163,7 +174,9 @@ export function FormScrollView({ aboveTabBar = false, children, onLayout, onScro
           scrolledBy.current = event.nativeEvent.contentOffset.y;
           onScroll?.(event);
         }}>
-        <FormScrollContext.Provider value={form}>{children}</FormScrollContext.Provider>
+        <FormIsOpenContext.Provider value={isOpen}>
+          <FormScrollContext.Provider value={form}>{children}</FormScrollContext.Provider>
+        </FormIsOpenContext.Provider>
         {/* The end of the content stays clear of the phone's navigation bar, which is drawn over the app. */}
         {!aboveTabBar && navigationBar > 0 ? <View style={{ height: navigationBar }} /> : null}
       </ScrollView>
@@ -185,16 +198,29 @@ export function AboveKeyboard(viewProps: ViewProps) {
   );
 }
 
+export type BroughtIntoViewProps = ViewProps & {
+  // For a block that also gets taller with what is chosen in the form: the form
+  // then moves only while this is true, such as while something is wrong in it.
+  when?: boolean;
+};
+
 // Wraps something that appears after a press and must be read or answered at
 // once: a question before something is removed, the result of a form. When it
 // appears, and when it gets taller (a message opens inside it), FormScrollView
 // scrolls just enough to show it whole. Without it, what opens at the bottom of
 // a small screen stays cut. It does nothing when it is only pushed up or down
 // by what changes around it: the screen must not leave a field someone types in.
-export function BroughtIntoView({ onLayout, ...viewProps }: ViewProps) {
+// Nor for being there when the form opens: a form is read from its top.
+export function BroughtIntoView({ onLayout, when = true, ...viewProps }: BroughtIntoViewProps) {
   const form = useContext(FormScrollContext);
+  const isFormOpen = useContext(FormIsOpenContext);
   const element = useRef<ViewElement>(null);
   const heightShown = useRef(0);
+  // True until it is laid out with the form it opened with, null until that is known.
+  const openedWithForm = useRef<boolean | null>(null);
+  useLayoutEffect(() => {
+    openedWithForm.current ??= isFormOpen?.current === false;
+  }, [isFormOpen]);
 
   return (
     <View
@@ -202,7 +228,9 @@ export function BroughtIntoView({ onLayout, ...viewProps }: ViewProps) {
       ref={element}
       onLayout={(event) => {
         const { height } = event.nativeEvent.layout;
-        if (height > heightShown.current + 1) {
+        if (openedWithForm.current) {
+          openedWithForm.current = false;
+        } else if (when && height > heightShown.current + 1) {
           form?.show(element.current);
         }
         heightShown.current = height;

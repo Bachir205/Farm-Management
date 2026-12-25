@@ -21,6 +21,7 @@ import {
   IconButton,
   Row,
   Screen,
+  ScreenPage,
   SegmentedControl,
   TextField,
   Thumb,
@@ -266,7 +267,7 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
 
   return (
     <>
-      <View className={picking ? "hidden" : "flex-1"}>
+      <ScreenPage hidden={picking !== null}>
         <BackHeader
           title={editing ? t("breeding.form.editTitle") : t("breeding.form.newTitle")}
           subtitle={typed.ewe ? titleOf(typed.ewe) : undefined}
@@ -338,7 +339,7 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
             />
           ) : null}
         </FormScrollView>
-      </View>
+      </ScreenPage>
       {picking === null ? null : (
         <SheepPicker
           title={t(picking === "ewe" ? "breeding.form.pickEwe" : "breeding.form.pickRam")}

@@ -18,6 +18,7 @@ import {
   FieldGroup,
   FilterChips,
   FormScrollView,
+  ScreenPage,
   SegmentedControl,
   TextField,
   type Segment,
@@ -222,7 +223,7 @@ export function CleaningForm({ head, today, editing, start, before, usually = "r
   return (
     <>
       {/* Hidden, not removed, while sheep are picked: what is typed stays. */}
-      <View className={picking ? "hidden" : "flex-1"}>
+      <ScreenPage hidden={picking}>
         {head}
         <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
           <AboveKeyboard className="gap-3">
@@ -237,8 +238,9 @@ export function CleaningForm({ head, today, editing, start, before, usually = "r
                 />
               </FieldGroup>
             )}
-            {/* The fields that can be wrong: a message that appears under one of them is scrolled into view with them. */}
-            <BroughtIntoView className="gap-3">
+            {/* The fields that can be wrong: a message that appears under one of them is scrolled into view with them.
+                They also change with what is chosen, and a choice stays under the finger. */}
+            <BroughtIntoView when={Object.keys(problems).length > 0} className="gap-3">
               {isSheep ? (
                 <>
                   <FieldGroup
@@ -349,7 +351,7 @@ export function CleaningForm({ head, today, editing, start, before, usually = "r
             />
           ) : null}
         </FormScrollView>
-      </View>
+      </ScreenPage>
       {picking ? (
         <SheepPicker
           title={tTasks("form.pickTitle")}

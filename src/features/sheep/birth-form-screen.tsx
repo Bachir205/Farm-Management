@@ -22,6 +22,7 @@ import {
   IconButton,
   Row,
   Screen,
+  ScreenPage,
   SegmentedControl,
   TextField,
   Thumb,
@@ -287,7 +288,7 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
 
   return (
     <>
-      <View className={picking ? "hidden" : "flex-1"}>
+      <ScreenPage hidden={picking !== null}>
         <BackHeader title={t("breeding.birthForm.title")} subtitle={typed.ewe ? titleOf(typed.ewe) : undefined} backLabel={tCommon("back")} onBack={onBack} />
         <SyncBanner />
         <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
@@ -448,7 +449,7 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
             </View>
           </AboveKeyboard>
         </FormScrollView>
-      </View>
+      </ScreenPage>
       {picking === null ? null : (
         <SheepPicker
           title={t(picking === "ewe" ? "breeding.form.pickEwe" : "breeding.form.pickRam")}

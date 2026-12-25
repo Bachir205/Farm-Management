@@ -11,7 +11,7 @@ import { dayOf } from "@/lib/calendar-date";
 import { formatCalendarDay, formatMoney } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { ActionBar, AppText, BackHeader, Badge, Button, Chip, EmptyState, Icon, IconButton, Row, Screen, Tabs, type ChipProps } from "@/lib/ui";
+import { ActionBar, AppText, BackHeader, Badge, Button, Chip, EmptyState, Icon, IconButton, Row, Screen, ScreenPage, Tabs, type ChipProps } from "@/lib/ui";
 
 import { carryingOf, type Mating } from "./breeding-records";
 import type { Family } from "./family-records";
@@ -137,7 +137,7 @@ export function SheepProfileScreen() {
   return (
     <Screen>
       {/* Hidden, not removed, while a mate is picked: the profile is found again scrolled where it was. */}
-      <View className={pickingMate ? "hidden" : "flex-1"}>
+      <ScreenPage hidden={pickingMate}>
         <BackHeader
           title={t("profile.title")}
           subtitle={farm?.name}
@@ -227,7 +227,7 @@ export function SheepProfileScreen() {
             ) : null}
           </ActionBar>
         ) : null}
-      </View>
+      </ScreenPage>
       {pickingMate && profile && mating ? (
         <SheepPicker
           title={t(profile.sex === "female" ? "family.mating.pickRam" : "family.mating.pickEwe")}

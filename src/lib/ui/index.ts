@@ -20,7 +20,7 @@ export { LineChart, type ChartPoint, type LineChartProps } from "./line-chart";
 export { useNavigationBarInset } from "./navigation-bar-inset";
 export { ProgressBar, type ProgressBarProps } from "./progress-bar";
 export { Row, type RowProps } from "./row";
-export { BackHeader, Screen, ScreenHeader, type BackHeaderProps, type ScreenHeaderProps } from "./screen";
+export { BackHeader, Screen, ScreenHeader, ScreenPage, type BackHeaderProps, type ScreenHeaderProps } from "./screen";
 export { SectionTitle, type SectionTitleProps } from "./section-title";
 export { SegmentedControl, type Segment, type SegmentedControlProps } from "./segmented-control";
 export { StatCards, type StatCardsProps } from "./stat-cards";

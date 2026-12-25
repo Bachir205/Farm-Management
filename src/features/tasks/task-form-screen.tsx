@@ -30,6 +30,7 @@ import {
   FilterChips,
   FormScrollView,
   Screen,
+  ScreenPage,
   SegmentedControl,
   TextField,
   type Segment,
@@ -386,13 +387,14 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
 
   return (
     <>
-      <View className={picking ? "hidden" : "flex-1"}>
+      <ScreenPage hidden={picking}>
         <BackHeader title={editing ? t("form.editTitle") : t("form.newTitle")} backLabel={tCommon("back")} onBack={onBack} />
         <SyncBanner />
         <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
           <AboveKeyboard className="gap-3">
             <KindField value={typed.kind} onChange={chooseKind} />
-            <BroughtIntoView className="gap-3">
+            {/* A cleaning is also asked how often, and then the days: the form stays where the choice was pressed. */}
+            <BroughtIntoView when={Object.keys(problems).length > 0} className="gap-3">
               <TextField
                 label={t("form.title")}
                 value={typed.title}
@@ -569,7 +571,7 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
             />
           ) : null}
         </FormScrollView>
-      </View>
+      </ScreenPage>
       {picking ? (
         <SheepPicker
           title={t("form.pickTitle")}
