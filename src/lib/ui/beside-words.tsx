@@ -5,7 +5,7 @@ export type BesideWordsProps = {
   words: ReactNode;
   // The least the words can do with, as room-for-words.ts counts it.
   room: number;
-  // Words of several lines keep a quarter of the phone as well: a tall and narrow column is hard to read.
+  // Words of several lines keep a quarter of the phone as well, more with large letters: a tall and narrow column is hard to read.
   severalLines?: boolean;
   // What stands beside them: a Chip, a button.
   children: ReactNode;
@@ -19,7 +19,7 @@ export type BesideWordsProps = {
 export function BesideWords({ words, room, severalLines = false, children, className = "" }: BesideWordsProps) {
   const { width, fontScale } = useWindowDimensions();
   // Under half of the phone, so that very long words never make this wider than its row: whatever is beside them is then under them.
-  const least = Math.min(Math.max(room * fontScale, severalLines ? width / 4 : 0), width * 0.45);
+  const least = Math.min(Math.max(room, severalLines ? width / 4 : 0) * fontScale, width * 0.45);
 
   return (
     <View className={`flex-row flex-wrap items-center gap-x-3 gap-y-1.5 ${className}`}>

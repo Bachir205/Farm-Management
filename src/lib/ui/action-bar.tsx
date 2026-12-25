@@ -14,7 +14,10 @@ export type ActionBarProps = {
 // On a phone narrower than this, or with letters larger for its width, the
 // words of two buttons need the room of their icons: all of them go without.
 const narrowest = 340;
-export const IconsInBarContext = createContext(true);
+// The space at the two ends of the bar (px-5), and between two buttons (gap-2.5).
+const spaces = 50;
+// Whether icons have a place in the bar at all, and how wide one of two buttons is.
+export const RoomInBarContext = createContext({ forIcons: true, ofOne: Infinity });
 
 // One or two main buttons fixed at the bottom of a screen, above the
 // navigation, while the content scrolls behind. Give two of them "sharesLine",
@@ -24,12 +27,12 @@ export function ActionBar({ children, atScreenBottom = false }: ActionBarProps) 
   const { width, fontScale } = useWindowDimensions();
 
   return (
-    <IconsInBarContext.Provider value={width / fontScale >= narrowest}>
+    <RoomInBarContext.Provider value={{ forIcons: width / fontScale >= narrowest, ofOne: (width - spaces) / 2 }}>
       <View
         className="flex-row flex-wrap items-center gap-2.5 border-t border-line bg-background px-5 pb-3 pt-2.5"
         style={atScreenBottom ? { paddingBottom: navigationBar + 12 } : undefined}>
         {children}
       </View>
-    </IconsInBarContext.Provider>
+    </RoomInBarContext.Provider>
   );
 }

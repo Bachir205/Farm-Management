@@ -3,10 +3,10 @@ import { ActivityIndicator, Pressable, Text, useWindowDimensions } from "react-n
 
 import colors from "@/lib/theme/colors.json";
 
-import { IconsInBarContext } from "./action-bar";
+import { RoomInBarContext } from "./action-bar";
 import { Icon } from "./icon";
 import type { IconName } from "./icon-shapes";
-import { roomForWords } from "./room-for-words";
+import { roomForLine, roomForWords } from "./room-for-words";
 
 const variantStyles = {
   primary: { container: "bg-primary", text: "text-on-primary", iconColor: colors["on-primary"] },
@@ -37,7 +37,8 @@ export type ButtonProps = {
   // One of the buttons that share a line, each with the same part of it: an
   // ActionBar, or a row with "flex-wrap". They go one under the other when a
   // word of theirs would have no room, as a phone breaks such a word in two.
-  // In a bar their icons give way first.
+  // In a bar their icons give way first, and an icon also gives way to several
+  // words that would need one more line for it.
   sharesLine?: boolean;
   // For layout only, for example "grow" in a row with "flex-wrap".
   className?: string;
@@ -55,10 +56,12 @@ export function Button({
   className = "",
 }: ButtonProps) {
   const { fontScale } = useWindowDimensions();
-  const iconsFit = useContext(IconsInBarContext);
-  const shownIcon = sharesLine && !iconsFit ? undefined : icon;
+  const room = useContext(RoomInBarContext);
   const variantStyle = variantStyles[variant];
   const sizeStyle = sizeStyles[size];
+  const wholeLine = roomForLine(label, sizeStyle.letters) * fontScale + sizeStyle.sides + iconRoom;
+  const givesWay = !room.forIcons || (label.includes(" ") && wholeLine > room.ofOne);
+  const shownIcon = sharesLine && givesWay ? undefined : icon;
 
   return (
     <Pressable
