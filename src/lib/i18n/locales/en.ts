@@ -567,7 +567,8 @@ export const en = {
       // At the bottom of the page.
       tick: "#{{tag}} is washed",
       untick: "#{{tag}} is not washed",
-      markAll: "All washed",
+      markAll_one: "Washed",
+      markAll_other: "All washed",
       markOthers_one: "The other one washed",
       markOthers_other: "The {{count}} others washed",
       finish: "Finish",
@@ -1637,6 +1638,8 @@ export const en = {
       doneAt: "Done at {{time}}",
       // "Moussa · 10:32 AM"
       doneBy: "{{name}} · {{time}}",
+      markAll_one: "Mark as done",
+      markAll_other: "Mark all done",
       markOthers_one: "Mark the other one done",
       markOthers_other: "Mark the {{count}} others done",
       allDone: "Everything is done",

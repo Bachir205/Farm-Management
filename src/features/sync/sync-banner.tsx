@@ -24,6 +24,8 @@ type SyncBannerProps = {
 
 // Just under the header, outside the scroll: a person editing the last row
 // of a long list still sees what is being sent. Press a warning to retry now.
+// On a checklist it goes over the buttons: it comes and goes with each tick, and
+// the rows must not move with it.
 //
 // A phone that has not received the whole farm yet says so: an animal or a feed
 // that is missing here may well be in the farm, and is not to be entered again.

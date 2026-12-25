@@ -160,11 +160,13 @@ export function WashingScreen({ place }: { place: OpenedFrom }) {
         onBack={goBack}
         trailing={settled ? <IconButton icon="edit" accessibilityLabel={t("edit")} onPress={correct} /> : undefined}
       />
-      <SyncBanner />
       {washing === undefined ? null : washing === null ? (
-        <EmptyState icon={upkeepIcons.washing} title={t("washing.goneTitle")} text={t("gone")}>
-          <Button variant="soft" label={tCommon("back")} onPress={goBack} />
-        </EmptyState>
+        <>
+          <SyncBanner />
+          <EmptyState icon={upkeepIcons.washing} title={t("washing.goneTitle")} text={t("gone")}>
+            <Button variant="soft" label={tCommon("back")} onPress={goBack} />
+          </EmptyState>
+        </>
       ) : (
         <>
           <FlatList
@@ -211,6 +213,8 @@ export function WashingScreen({ place }: { place: OpenedFrom }) {
               ) : undefined
             }
           />
+          {/* Not above the list: each tick is sent at once, and the next animal would move under the finger. */}
+          <SyncBanner />
           {isUsed ? (
             <Actions
               washing={washing}
@@ -338,7 +342,7 @@ function Actions({ washing, section, busy, today, onWash, onFinish, onAnotherDay
         sharesLine
         icon="check"
         loading={busy}
-        label={washing.washed === 0 ? t("washing.markAll") : t("washing.markOthers", { count: left.length })}
+        label={t(washing.washed === 0 ? "washing.markAll" : "washing.markOthers", { count: left.length })}
         onPress={() => onWash(left)}
       />
       {isUnderWay && last !== null ? (

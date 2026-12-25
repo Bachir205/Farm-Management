@@ -111,12 +111,14 @@ export function TaskBatchScreen({ place }: { place: OpenedFrom }) {
         onBack={goBack}
         trailing={task ? <IconButton icon="edit" accessibilityLabel={t("batch.edit")} onPress={edit} /> : undefined}
       />
-      <SyncBanner />
       {failed ? <Banner tone="danger" icon="alert" text={t("batch.failed")} /> : null}
       {task === undefined ? null : task === null ? (
-        <EmptyState icon="tasks" title={t("gone.title")} text={t("gone.text")}>
-          <Button variant="soft" label={tCommon("back")} onPress={goBack} />
-        </EmptyState>
+        <>
+          <SyncBanner />
+          <EmptyState icon="tasks" title={t("gone.title")} text={t("gone.text")}>
+            <Button variant="soft" label={tCommon("back")} onPress={goBack} />
+          </EmptyState>
+        </>
       ) : (
         <FlatList
           className="flex-1"
@@ -144,6 +146,8 @@ export function TaskBatchScreen({ place }: { place: OpenedFrom }) {
           ListEmptyComponent={<EmptyState icon="sheep" title={t("batch.noAnimals.title")} text={t("batch.noAnimals.text")} />}
         />
       )}
+      {/* Not above the list: each tick is sent at once, and the next animal would move under the finger. */}
+      {task ? <SyncBanner /> : null}
       {task && left > 0 ? (
         <ActionBar>
           <View className="flex-1 gap-2">
@@ -154,7 +158,7 @@ export function TaskBatchScreen({ place }: { place: OpenedFrom }) {
                 className="grow"
                 icon="check"
                 loading={busy}
-                label={confirming ? t("batch.record") : t("batch.markOthers", { count: left })}
+                label={confirming ? t("batch.record") : t(left === task.list.length ? "batch.markAll" : "batch.markOthers", { count: left })}
                 onPress={tickOthers}
               />
             </View>
