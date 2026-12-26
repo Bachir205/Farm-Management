@@ -8,6 +8,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { applyMigration, asUser, createDatabase, listMigrationFiles, projectDefaults, userA, userB } from "../../../supabase/tests/server-database.mjs";
+import { readSales, recordPayment } from "../../features/farm/finance/finance-records.ts";
 import { correctHealth, readHealth, readHealthEntry, undoHealthChange } from "../../features/sheep/health-records.ts";
 import { readSheepProfile, putBackInFlock, recordLeaving as recordExit } from "../../features/sheep/sheep-records.ts";
 import { reviewConflict } from "./conflicts.ts";
@@ -342,9 +343,9 @@ test("a care question asked before 0016: named by the upgrade, and an older colu
   const short = "2026-12-22";
   const long = "2027-01-05";
   const step = files.findIndex((file) => path.basename(file).startsWith("0016_"));
-  // The phones run the app of today, which reads the column of 0021 and what 0023 and 0024 add: a server without them cannot answer their reading.
-  const readByTheApp = files.filter((file) => /^(0021|0023|0024)_/.test(path.basename(file)));
-  assert.equal(readByTheApp.length, 3);
+  // The phones run the app of today, which reads the column of 0021 and what 0023 to 0025 add: a server without them cannot answer their reading.
+  const readByTheApp = files.filter((file) => /^(0021|0023|0024|0025)_/.test(path.basename(file)));
+  assert.equal(readByTheApp.length, 4);
   const server = await createDatabase([...files.slice(0, step), ...readByTheApp], projectDefaults.current);
   t.after(() => server.close());
   const farm = await createFarm(server, userA, "Asked before");
@@ -538,4 +539,70 @@ test("0.3.0 updated with a refused entry: what the farm has of it is whole again
   assert.ok(await dropChanges(database, "upkeep_items", { id: washing }));
   assert.deepEqual(await phoneRows(database, "upkeep_items"), [theirs]);
   assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+});
+
+test("0.3.0 on a server that knows what buyers owe keeps it, and its update brings it with all the money of the farm", async (t) => {
+  const step = files.findIndex((file) => path.basename(file).startsWith("0025_"));
+  const server = await createDatabase(files.slice(0, step), projectDefaults.current);
+  t.after(() => server.close());
+  const farm = await createFarm(server, userA, "Baobab");
+  const ram = await addSheep(server, userA, farm, { tag_number: "0231", sex: "male" });
+  const api = { sendChange: changesFor(server, userA), fetchPage: pagesFor(server, userA) };
+  const file = path.join(folder, randomUUID() + ".db");
+  const opened = openNodeDatabase(file);
+  t.after(() => {
+    if (opened.connection.isOpen) opened.connection.close();
+  });
+  const old = released.createLocalDatabase(opened.driver);
+  await released.migrate(old, released.localSchema);
+  const oldSync = async () => assert.deepEqual(await released.syncAccount(old, api, userA), { ok: true });
+  await oldSync();
+  const sheepOf030 = await oldApp(["src/features/sheep/sheep-records.ts"], "3a4bda7");
+  const sells = async (salePrice) => assert.ok((await sheepOf030.recordLeaving(old, farm, ram, { kind: "sold", day, salePrice })).ok);
+  await sells(80000);
+  await oldSync();
+
+  // The server is updated first. On the owner's other phone, with the new app, a part of the price is still owed.
+  for (const migration of files.slice(step)) await applyMigration(server, migration);
+  await oldSync();
+  const { driver, connection } = openNodeDatabase(path.join(folder, randomUUID() + ".db"));
+  t.after(() => connection.close());
+  const other = createLocalDatabase(driver);
+  await migrate(other, localSchema);
+  const otherSync = async () => assert.deepEqual(await syncAccount(other, api, userA), { ok: true });
+  await otherSync();
+  const owed = async (database) => (await readSales(database, farm)).sales.map((sale) => [sale.price, sale.received, sale.buyer, sale.owed]);
+  assert.deepEqual(await owed(other), [[80000, 80000, null, 0]], "a sale from before counts as paid");
+  const partly = { kind: "sold", day, salePrice: 80000, terms: { received: 50000, buyer: "Ousmane" } };
+  assert.ok((await recordExit(other, farm, ram, partly)).ok);
+  await otherSync();
+  const [{ termsId }] = (await readSales(other, farm)).sales;
+  const shares = [{ id: randomUUID(), termsId, amount: 10000 }];
+  assert.ok((await recordPayment(other, { farmId: farm, userId: userA, shares, day, notes: null })).ok);
+  await otherSync();
+
+  // The old app reads that price, and corrects it: what is said of who owes stays on the server.
+  await oldSync();
+  await sells(85000);
+  await oldSync();
+  assert.deepEqual(await released.countWaiting(old, userA), { waiting: 0, refused: 0 });
+  await otherSync();
+  assert.deepEqual(await owed(other), [[85000, 50000, "Ousmane", 25000]]);
+
+  // Another correction waits without a connection when the app is updated. All of it was read a good while before.
+  await sells(90000);
+  await old.run("update sync_cursors set updated_at = ? where updated_at is not null", [new Date(Date.now() + 120000).toISOString()]);
+  opened.connection.close();
+  const updated = openNodeDatabase(file);
+  t.after(() => updated.connection.close());
+  const database = createLocalDatabase(updated.driver);
+  assert.deepEqual(await migrate(database, localSchema), { from: 16, to: localSchema.length });
+  assert.deepEqual(await countWaiting(database, userA), { waiting: 1, refused: 0 }, "what waited is still there");
+  assert.deepEqual(await syncAccount(database, api, userA), { ok: true });
+  await otherSync();
+  for (const phone of [database, other]) {
+    assert.deepEqual(await owed(phone), [[90000, 50000, "Ousmane", 30000]]);
+    assert.deepEqual(await countWaiting(phone, userA), { waiting: 0, refused: 0 });
+    for (const table of ["sheep_prices", "finance_entries"]) assert.deepEqual(await phoneRows(phone, table), await serverRows(server, table));
+  }
 });

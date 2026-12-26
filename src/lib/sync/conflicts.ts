@@ -2,11 +2,12 @@
 // queried in the worker branch. Compare revisions again on confirmation.
 import type { DatabaseCalls, LocalDatabase } from "../db/local-database";
 import { acknowledge } from "./attempts.ts";
-import { dropChangesIn } from "./local-changes.ts";
+import { dropChangesIn, tryAgainIn } from "./local-changes.ts";
+import { saleFirst } from "./merge.ts";
 import { dropCheckIn, releaseCare, reportedCare } from "./task-checks.ts";
 
 export type Conflict = {
-  type: "check" | "price" | "feed" | "weight" | "health" | "mating" | "wash" | "task";
+  type: "check" | "price" | "feed" | "entry" | "weight" | "health" | "mating" | "wash" | "task";
   id: string;
   label: string;
   revision: number;
@@ -16,6 +17,14 @@ export type Conflict = {
   currentSale?: string | null;
   amount?: number | null;
   serverAmount?: number | null;
+  // What was received of a sale price on the day of the sale, when the buyer did not pay it whole.
+  received?: number | null;
+  serverReceived?: number | null;
+  // Another phone wrote an amount there too: the person says which one is right.
+  choice?: number;
+  // An entry of the money of the farm. Its label is what it is about, when it
+  // has one: the category is the app's word. With what the farm has instead.
+  entry?: { kind: string; category: string; day: string | null; farmCategory: string; farmDay: string | null };
   sheep?: string;
   // The care this phone recorded with a tick the server refused, when it can be kept on the animal's card.
   care?: { kind: string; title: string; day: string };
@@ -30,6 +39,7 @@ export const conflictTables = [
   "sheep_matings",
   "sheep_washes",
   "feed_purchase_costs",
+  "finance_entries",
   "sheep",
 ];
 
@@ -49,8 +59,15 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
   }
   if (owner) {
     // A purchase price on the row that an old sale left says nothing of a sale.
-    const aboutSale = `json_type(p.local_changes,'$.sale_price') is not null
+    const aboutSale = `(json_type(p.local_changes,'$.sale_price') is not null or json_type(p.local_changes,'$.sale_terms') is not null)
       and not (p.sale_price is null and p.sale_id is null and json_type(p.local_changes,'$.deleted_at') is 'text')`;
+    // What the farm has there: what this phone found when it changed it, else what both have.
+    const farms = (column: string) =>
+      `case when json_type(p.local_changes,'$.${column}') is not null then json_extract(p.local_changes,'$.${column}') else p.${column} end`;
+    // What was received on the day of the sale, by the terms of that very sale.
+    const receivedOf = (from: (column: string) => string) =>
+      `case when (${from("sale_price")}) is not null and json_extract((${from("sale_terms")}),'$.sale')=(${from("sale_id")})
+        then json_extract((${from("sale_terms")}),'$.received') end`;
     const price = await first(`select 'price' as type,p.sheep_id as id,'#'||s.tag_number as label,p.local_revision as revision,
       json_extract(p.local_error,'$.code')='saleChanged' as saleChanged, s.sale_id as currentSale,
       case when json_extract(p.local_error,'$.code')='saleChanged' or (${aboutSale}) or (p.updated_at is null and p.sale_price is not null)
@@ -58,8 +75,11 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
       case when json_extract(p.local_error,'$.code')='saleChanged' then
         case when json_extract(p.local_changes,'$.sale_id')=s.sale_id and json_extract(p.local_changes,'$.deleted_at') is null
           then json_extract(p.local_changes,'$.sale_price') end
-        when ${aboutSale} then json_extract(p.local_changes,'$.sale_price')
-        else json_extract(p.local_changes,'$.purchase_price') end as serverAmount
+        when ${aboutSale} then ${farms("sale_price")}
+        else json_extract(p.local_changes,'$.purchase_price') end as serverAmount,
+      json_extract(p.local_error,'$.code')='conflict' and json_extract(p.local_error,'$.message') is not '${saleFirst.message.replaceAll("'", "''")}' as choice,
+      case when ${aboutSale} then ${receivedOf((column) => `p.${column}`)} end as received,
+      case when ${aboutSale} then ${receivedOf(farms)} end as serverReceived
       from sheep_prices p join sheep s on s.id=p.sheep_id where p.farm_id=? and p.local_state='refused'`);
     if (price) return price;
     // A cost that was taken off is no amount, on either side.
@@ -67,10 +87,32 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
       case when c.deleted_at is null then c.total_cost end as amount,
       case when c.updated_at is null or json_type(c.local_changes,'$.deleted_at')='text' then null
         when json_type(c.local_changes,'$.total_cost') is not null then json_extract(c.local_changes,'$.total_cost')
-        else c.total_cost end as serverAmount
+        else c.total_cost end as serverAmount,
+      json_extract(c.local_error,'$.code')='conflict' as choice
       from feed_purchase_costs c join feed_movements m on m.id=c.movement_id
       join feed_items i on i.id=m.feed_item_id where c.farm_id=? and c.local_state='refused'`);
     if (cost) return cost;
+    // An entry, or what something else than feed cost. What the farm would not take of that thing itself comes with it.
+    const farmHas = (column: string) =>
+      `case when json_type(f.local_changes,'$.${column}') is not null then json_extract(f.local_changes,'$.${column}') else f.${column} end`;
+    const entry = await db.first<Conflict & NonNullable<Conflict["entry"]>>(
+      `select 'entry' as type,f.id,coalesce(h.title,i.name,'#'||s.tag_number,'') as label,f.local_revision as revision,
+      f.kind,f.category,coalesce(h.recorded_on,r.done_on,f.entered_on) as day,
+      ${farmHas("category")} as farmCategory,coalesce(h.recorded_on,r.done_on,${farmHas("entered_on")}) as farmDay,
+      json_extract(f.local_error,'$.code')='conflict' as choice,
+      case when f.deleted_at is null then f.amount end as amount,
+      case when f.updated_at is null or json_type(f.local_changes,'$.deleted_at')='text' then null
+        when json_type(f.local_changes,'$.amount') is not null then json_extract(f.local_changes,'$.amount')
+        else f.amount end as serverAmount
+      from finance_entries f left join sheep_health_records h on h.id=f.health_record_id
+      left join upkeep_records r on r.id=f.upkeep_record_id left join upkeep_items i on i.id=coalesce(f.upkeep_item_id,r.item_id)
+      left join sheep s on s.id=f.sheep_id where f.farm_id=? and f.local_state='refused' order by f.id limit 1`,
+      [farm],
+    );
+    if (entry) {
+      const { kind, category, day, farmCategory, farmDay, ...conflict } = entry;
+      return { ...conflict, entry: { kind, category, day, farmCategory, farmDay } };
+    }
   }
   return (
     (await first(`select 'weight' as type,w.id,'#'||s.tag_number||' · '||w.measured_on as label,w.local_revision as revision,w.sheep_id as sheep
@@ -107,6 +149,21 @@ export async function keepReportedCare(db: LocalDatabase, farm: string, conflict
   });
 }
 
+// Keeps an amount of this phone where another phone wrote one too: it is sent
+// again, for the version of the farm that the person has seen beside it.
+export async function keepAmount(db: LocalDatabase, farm: string, conflict: Conflict) {
+  return db.inOneTransaction(async (tx) => {
+    const current = await stillThere(tx, farm, conflict);
+    if (!current?.choice) return false;
+    const { id } = current;
+    if (current.type === "price") await tryAgainIn(tx, "sheep_prices", { sheep_id: id });
+    else if (current.type === "feed") await tryAgainIn(tx, "feed_purchase_costs", { movement_id: id });
+    else if (current.type === "entry") await tryAgainIn(tx, "finance_entries", { id });
+    else return false;
+    return true;
+  });
+}
+
 export async function restoreConflict(db: LocalDatabase, farm: string, conflict: Conflict) {
   return db.inOneTransaction(async (tx) => {
     const current = await stillThere(tx, farm, conflict);
@@ -123,10 +180,13 @@ export async function restoreConflict(db: LocalDatabase, farm: string, conflict:
         `update sheep_prices set
         sale_price=case when ${archived} then null else json_extract(local_changes,'$.sale_price') end,
         sale_id=case when ${archived} then null else json_extract(local_changes,'$.sale_id') end,
+        sale_terms=case when ${archived} then null when json_type(local_changes,'$.sale_terms') is null then sale_terms
+          else json_extract(local_changes,'$.sale_terms') end,
         local_state=case when json_extract(local_changes,'$.purchase_price') is not null then 'refused' else 'pending' end,
         local_error=case when json_extract(local_changes,'$.purchase_price') is not null then '{"code":"conflict"}' end,
         local_revision=local_revision+1,
-        local_changes=case when updated_at is null then null when ${archived} then local_changes else json_remove(local_changes,'$.sale_price','$.sale_id') end
+        local_changes=case when updated_at is null then null when ${archived} then local_changes
+          else json_remove(local_changes,'$.sale_price','$.sale_id','$.sale_terms') end
         where sheep_id=? and farm_id=? and ((updated_at is null and purchase_price is not null)
         or json_type(local_changes,'$.purchase_price') is not null)`,
         [id, farm],
@@ -139,6 +199,7 @@ export async function restoreConflict(db: LocalDatabase, farm: string, conflict:
     }
     if (type === "price") return dropChangesIn(tx, "sheep_prices", { sheep_id: id });
     if (type === "feed") return dropChangesIn(tx, "feed_purchase_costs", { movement_id: id });
+    if (type === "entry") return dropChangesIn(tx, "finance_entries", { id });
     return type === "check" && dropCheckIn(tx, id);
   });
 }

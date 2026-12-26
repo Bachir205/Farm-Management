@@ -22,17 +22,21 @@ export const has = (object: object, name: string) => Object.prototype.hasOwnProp
 // What was given to an animal, its day, its two dates and any question about
 // them are one care: a correction of one part was made with the others in
 // view, and so was a removal. What a task plans is one care in the same way,
-// and what a purchase cost is one decision with its removal.
+// and what a purchase cost is one decision with its removal. So is an entry of
+// the money of the farm: an amount is that of its day, of what it was for and of
+// whom it was for.
 const healthCare: readonly string[] = [...careColumns, "deleted_at"];
 const plannedCare: readonly string[] = ["health_kind", "health_title", "health_next_due_on", "health_withdrawal_until", "deleted_at"];
 const wholeCost: readonly string[] = ["total_cost", "deleted_at"];
+const wholeEntry: readonly string[] = ["category", "amount", "entered_on", "species", "sheep_id", "deleted_at"];
 
 // The columns that hold only together with these ones. Two people who each
 // changed some of them made two decisions: a person chooses between them, no
 // merge does. A note on an event says nothing of its care, but needs the event.
 export function decidedWith(table: string, fields: readonly string[]): readonly string[] {
-  if (table === "sheep_health_records") {
-    return fields.some((field) => healthCare.includes(field)) ? healthCare : fields.length > 0 ? ["deleted_at"] : [];
+  if (table === "sheep_health_records" || table === "finance_entries") {
+    const whole = table === "finance_entries" ? wholeEntry : healthCare;
+    return fields.some((field) => whole.includes(field)) ? whole : fields.length > 0 ? ["deleted_at"] : [];
   }
   if (table === "feed_purchase_costs") {
     return fields.length > 0 ? wholeCost : [];
@@ -57,6 +61,7 @@ const removedAlike = [
   "upkeep_records",
   "upkeep_item_animals",
   "sheep_washes",
+  "finance_entries",
 ];
 const bothRemoved = ({ tableName, mine, theirs, before, madeHere }: Meeting) =>
   removedAlike.includes(tableName) && theirs.deleted_at !== null && mine.deleted_at !== null && (madeHere || has(before, "deleted_at"));
@@ -80,10 +85,13 @@ const decidedAlike = (table: string, own: readonly string[], mine: ServerRow, th
   (mine.deleted_at === null) === (theirs.deleted_at === null) &&
   own.every((column) => sameValue(column, mine[column], theirs[column]));
 
+// A sale, its price and what was received of it are one decision.
+const saleHalf: readonly string[] = ["sale_price", "sale_id", "sale_terms"];
+
 // The outcome and both dates are one decision, never independent patches.
 export function coupledColumns(table: string, fields: string[]) {
-  if (table === "sheep_prices" && (fields.includes("sale_id") || fields.includes("sale_price"))) {
-    return [...new Set([...fields, "sale_price", "sale_id"])];
+  if (table === "sheep_prices" && fields.some((field) => saleHalf.includes(field))) {
+    return [...new Set([...fields, ...saleHalf])];
   }
   const together = decidedWith(table, fields);
   if (together.length > 0) {
@@ -92,6 +100,13 @@ export function coupledColumns(table: string, fields: string[]) {
   const exit = ["status", "sale_date", "death_date", "sale_id"];
   return table === "sheep" && fields.some((field) => exit.includes(field)) ? [...new Set([...fields, ...exit])] : fields;
 }
+
+// What goes to the server with a change of these columns. The price and its sale
+// go together, but the terms only when this phone changed them: after an update
+// of the app it can have a price whose terms it has not read yet, and would send
+// that nobody owes anything.
+export const sentColumns = (table: string, fields: string[]) =>
+  coupledColumns(table, fields).filter((column) => column !== "sale_terms" || fields.includes(column));
 
 // A price row that the farm had archived when an amount was written on it, and
 // that says nothing of a sale: its empty sale half is not the person's word.
@@ -203,6 +218,8 @@ export function afterReply(meeting: Meeting, sent: Sent): Verdict {
   const columns = madeHere ? changeable : coupledColumns(tableName, [...Object.keys(before), ...Object.keys(sent.values)]);
   for (const column of new Set(columns)) {
     if (mine[column] === theirs[column]) continue;
+    // Terms that this phone neither changed nor sent are the farm's (see sentColumns).
+    if (column === "sale_terms" && !madeHere && !has(before, column) && !has(sent.values, column)) continue;
     if (answering && careColumns.includes(column)) {
       if (!ruled) changes[column] = theirs[column];
       continue;
@@ -274,15 +291,26 @@ function weigh(reading: Reading, asked: readonly ServerRow[], group: readonly st
   return source !== "pull" || (waiting && !lastOneWins.includes(tableName)) ? "conflict" : "mine";
 }
 
+// The column of the amount in a row that says what something cost, and that is
+// under the id of that very thing. Null for any other row: its id was made here,
+// and nobody else has made it.
+function costUnderSharedKey(tableName: string, row: ServerRow): string | null {
+  if (tableName === "feed_purchase_costs") {
+    return "total_cost";
+  }
+  return tableName === "finance_entries" && [row.health_record_id, row.upkeep_record_id, row.upkeep_item_id].some((id) => id != null) ? "amount" : null;
+}
+
 // The same for a row this phone made: the server has it from a request whose
 // answer was lost. What the person changed since goes on, unless someone else
 // changed the same.
 function weighNew(reading: Reading, asked: readonly ServerRow[], group: readonly string[]): Word {
   const { tableName, mine, theirs, source } = reading;
   const shows = (request: ServerRow) => group.every((column) => sameValue(column, theirs[column], request[column]));
-  if (tableName === "feed_purchase_costs") {
-    // One row per purchase, under the purchase's own id: another phone of the
-    // owner can have made it as well.
+  const amount = costUnderSharedKey(tableName, mine);
+  if (amount) {
+    // One row for each thing that was paid for: another phone of the owner can
+    // have made it as well.
     if (asked.some(shows)) {
       return "mine";
     }
@@ -290,10 +318,7 @@ function weighNew(reading: Reading, asked: readonly ServerRow[], group: readonly
       return theirs.deleted_at !== null ? "mine" : mine.deleted_at !== null ? "theirs" : "conflict";
     }
     const clearedSince =
-      theirs.deleted_at !== null &&
-      mine.deleted_at === null &&
-      mine.total_cost === theirs.total_cost &&
-      asked.some((request) => request.total_cost === mine.total_cost);
+      theirs.deleted_at !== null && mine.deleted_at === null && mine[amount] === theirs[amount] && asked.some((request) => request[amount] === mine[amount]);
     return clearedSince ? "theirs" : "conflict";
   }
   if (asked.length === 0) {
@@ -388,7 +413,6 @@ export function afterReading(reading: Reading): Verdict {
 }
 
 const purchaseHalf: readonly string[] = ["purchase_price"];
-const saleHalf: readonly string[] = ["sale_price", "sale_id"];
 
 // The two amounts of an animal are one row, under the animal's own id: two
 // phones of the owner may each have made it. The amounts are two decisions,

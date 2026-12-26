@@ -18,6 +18,7 @@ import { addRow, changeRowIn, dropChanges, dropChangesIn, ownAnswers, tryAgainIn
 import { isMadeHere, readChanges } from "../../../lib/sync/rows.ts";
 import { syncedTables } from "../../../lib/sync/tables.ts";
 import { inSpecies, largestQuantity, longestUnit, toHundredths, usageWindowDays, type FeedFilter, type FeedSpecies } from "../feed/feed-records.ts";
+import { checkedCost, ownCost, writeCost, type Cost, type CostCategory } from "../finance/cost-records.ts";
 
 // The tables the upkeep depends on: read it again when one of them changes.
 export const upkeepTables = ["upkeep_items", "upkeep_records", "upkeep_item_animals"] as const;
@@ -589,8 +590,11 @@ export type NewUpkeep = UpkeepValues & {
   // Who enters it: nothing is written when the phone is no longer theirs.
   userId: string;
   // What there is of a supply as it is entered, written as a purchase of that
-  // day. The record has an id of the phone's making too.
-  openingStock?: { recordId: string; quantity: number; day: string };
+  // day, with what it cost on the owner's phone. The record has an id of the
+  // phone's making too.
+  openingStock?: { recordId: string; quantity: number; day: string; cost?: Cost };
+  // What a tool cost and the day it was bought, on the owner's phone.
+  price?: Cost;
   // The sheep that were picked for a washing, each row under an id made on the phone.
   picks?: readonly { id: string; sheepId: string }[];
   // The moment by the phone's clock.
@@ -616,6 +620,11 @@ export async function createUpkeepItemIn(transaction: DatabaseCalls, item: NewUp
   if ((columns.flock_group === "picked") !== picks.length > 0) {
     throw new Error("The sheep are picked for a washing of picked sheep, and for that alone.");
   }
+  if (item.price && item.kind !== "equipment") {
+    throw new Error("Only a tool has a price of its own.");
+  }
+  checkedCost(item.price, true);
+  checkedCost(opening?.cost);
   const bought = opening && { id: opening.recordId, act: "purchase" as const, ...checkedRecord("purchase", { ...opening, notes: null }) };
   if (!(await stillTheirs(transaction, item.farmId, item.userId))) {
     return { ok: false, error: "notHere" };
@@ -631,8 +640,10 @@ export async function createUpkeepItemIn(transaction: DatabaseCalls, item: NewUp
     deleted_at: null,
   });
   await pickSheep(transaction, item.farmId, item.id, picks, at);
+  await writeCost(transaction, { table: "upkeep_items", id: item.id, farmId: item.farmId }, "equipment", item.price, at);
   if (bought) {
     await writeRecord(transaction, { ...bought, farmId: item.farmId, itemId: item.id, userId: item.userId, at: item.at }, null);
+    await writeCost(transaction, { table: "upkeep_records", id: bought.id, farmId: item.farmId }, "fuel", opening?.cost, at);
   }
   return { ok: true };
 }
@@ -667,8 +678,23 @@ export async function correctUpkeepItem(
   database: LocalDatabase,
   farmId: string,
   itemId: string,
-  { opened, picks, ...typed }: UpkeepValues & { opened?: UpkeepValues; picks?: PickChanges },
+  {
+    opened,
+    picks,
+    price: typedPrice,
+    openedPrice,
+    ...typed
+  }: UpkeepValues & {
+    opened?: UpkeepValues;
+    picks?: PickChanges;
+    // What a tool cost, from the owner's phone only: left out, it is not touched. And as the form showed it, null for none.
+    price?: Cost;
+    openedPrice?: Cost | null;
+  },
+  // The moment by the phone's clock, for a price that is noted for the first time.
+  at: string = new Date().toISOString(),
 ): Promise<UpkeepResult> {
+  checkedCost(typedPrice, true);
   return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
     const found = await transaction.first<Record<string, unknown> & { kind: string }>(
       "select kind, name, species, flock_group, every_days, first_due_on, unit, low_stock, notes from upkeep_items where id = ? and farm_id = ? and deleted_at is null",
@@ -679,23 +705,25 @@ export async function correctUpkeepItem(
     }
     const kind = kindOf(found.kind);
     const mine = ownAnswers(found, opened && columnsOf(kind, opened), columnsOf(kind, typed));
-    if (mine === null) {
+    const price = kind === "equipment" ? await ownCost(transaction, itemId, typedPrice, openedPrice) : "same";
+    if (mine === null || price === null) {
       return { ok: false, error: "changed" };
     }
     await changeRowIn(transaction, "upkeep_items", { id: itemId }, mine);
     await tryAgainIn(transaction, "upkeep_items", { id: itemId });
+    await writeCost(transaction, { table: "upkeep_items", id: itemId, farmId }, "equipment", price, at);
     if (picks) {
-      const at = picks.at ?? new Date().toISOString();
+      const pickedAt = picks.at ?? at;
       for (const sheepId of picks.removed) {
         const rows = await transaction.all<{ id: string }>("select id from upkeep_item_animals where item_id = ? and sheep_id = ? and deleted_at is null", [
           itemId,
           sheepId,
         ]);
         for (const { id } of rows) {
-          await changeRowIn(transaction, "upkeep_item_animals", { id }, { deleted_at: at });
+          await changeRowIn(transaction, "upkeep_item_animals", { id }, { deleted_at: pickedAt });
         }
       }
-      await pickSheep(transaction, farmId, itemId, picks.added, at);
+      await pickSheep(transaction, farmId, itemId, picks.added, pickedAt);
     }
     for (const table of rowsOfAnEntry) {
       const withoutEntry = await transaction.all<{ id: string }>(
@@ -788,6 +816,19 @@ export type UpkeepRecordValues = {
   notes: string | null;
 };
 
+// What can cost something: a service, a repair and a purchase. From the owner's
+// phone only: left out, the cost is not touched.
+type WithCost = { cost?: Cost };
+const canCost: readonly UpkeepAct[] = ["done", "repair", "purchase"];
+const costCategory = (act: UpkeepAct): CostCategory => (act === "purchase" ? "fuel" : "equipment");
+
+function checkedActCost(act: UpkeepAct, cost: Cost | undefined): void {
+  if (cost && cost.amount !== null && !canCost.includes(act)) {
+    throw new Error("A problem and a usage have no cost.");
+  }
+  checkedCost(cost);
+}
+
 // What was typed for a record; the server has the same rules.
 function checkedRecord(act: UpkeepAct, { day, quantity = null, notes }: UpkeepRecordValues) {
   if (actsOf.supply.includes(act) !== (quantity !== null)) {
@@ -796,17 +837,18 @@ function checkedRecord(act: UpkeepAct, { day, quantity = null, notes }: UpkeepRe
   return { day: checkedDay(day), quantity: quantity === null ? null : checkedQuantity(quantity), notes: checkedNotes(notes) };
 }
 
-export type NewUpkeepRecord = UpkeepRecordValues & {
-  // Made on the phone, see newId.
-  id: string;
-  farmId: string;
-  itemId: string;
-  act: UpkeepAct;
-  // Who notes it: nothing is written when the phone is no longer theirs.
-  userId: string;
-  // The moment by the phone's clock.
-  at?: string;
-};
+export type NewUpkeepRecord = UpkeepRecordValues &
+  WithCost & {
+    // Made on the phone, see newId.
+    id: string;
+    farmId: string;
+    itemId: string;
+    act: UpkeepAct;
+    // Who notes it: nothing is written when the phone is no longer theirs.
+    userId: string;
+    // The moment by the phone's clock.
+    at?: string;
+  };
 
 async function writeRecord(transaction: DatabaseCalls, record: NewUpkeepRecord, last: Fault | null): Promise<void> {
   const now = record.at ?? new Date().toISOString();
@@ -849,6 +891,7 @@ async function kindHere(
 // that are too long, a quantity out of bounds, a cleaning that breaks.
 export async function recordUpkeep(database: LocalDatabase, typed: NewUpkeepRecord): Promise<UpkeepResult> {
   const record = { ...typed, ...checkedRecord(typed.act, typed) };
+  checkedActCost(typed.act, typed.cost);
   return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
     const kind = await kindHere(transaction, record);
     if (kind === null) {
@@ -862,6 +905,8 @@ export async function recordUpkeep(database: LocalDatabase, typed: NewUpkeepReco
       return { ok: false, error: "beforeProblem" };
     }
     await writeRecord(transaction, record, last);
+    const paidFor = { table: "upkeep_records", id: record.id, farmId: record.farmId } as const;
+    await writeCost(transaction, paidFor, costCategory(record.act), record.cost, record.at ?? new Date().toISOString());
     return { ok: true };
   });
 }
@@ -927,7 +972,10 @@ export async function correctUpkeepRecord(
   database: LocalDatabase,
   farmId: string,
   recordId: string,
-  { opened, ...typed }: UpkeepRecordValues & { opened?: UpkeepRecordValues },
+  // With the cost as the form showed it, null when it had none.
+  { opened, openedCost, ...typed }: UpkeepRecordValues & WithCost & { opened?: UpkeepRecordValues; openedCost?: Cost | null },
+  // The moment by the phone's clock, for a cost that is noted for the first time.
+  at: string = new Date().toISOString(),
 ): Promise<UpkeepResult> {
   const columns = ({ day, quantity = null, notes }: UpkeepRecordValues) => ({ done_on: day, quantity, notes });
   return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
@@ -938,8 +986,11 @@ export async function correctUpkeepRecord(
     if (!found) {
       return { ok: false, error: "notHere" };
     }
-    const mine = ownAnswers(found, opened && columns(opened), columns(checkedRecord(actOf(found.kind), typed)));
-    if (mine === null) {
+    const act = actOf(found.kind);
+    checkedActCost(act, typed.cost);
+    const mine = ownAnswers(found, opened && columns(opened), columns(checkedRecord(act, typed)));
+    const cost = canCost.includes(act) ? await ownCost(transaction, recordId, typed.cost, openedCost) : "same";
+    if (mine === null || cost === null) {
       return { ok: false, error: "changed" };
     }
     if (found.kind === "repair" && mine.done_on !== undefined && mine.done_on < found.done_on) {
@@ -950,6 +1001,7 @@ export async function correctUpkeepRecord(
     }
     await changeRowIn(transaction, "upkeep_records", { id: recordId }, mine);
     await tryAgainIn(transaction, "upkeep_records", { id: recordId });
+    await writeCost(transaction, { table: "upkeep_records", id: recordId, farmId }, costCategory(act), cost, at);
     return { ok: true };
   });
 }

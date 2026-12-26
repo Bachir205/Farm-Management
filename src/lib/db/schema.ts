@@ -65,6 +65,7 @@ export const mirroredTables = [
   "upkeep_records",
   "upkeep_item_animals",
   "sheep_washes",
+  "finance_entries",
 ] as const;
 
 export const localSchema: readonly string[] = [
@@ -546,5 +547,47 @@ export const localSchema: readonly string[] = [
 
   update sync_cursors set updated_at = null, row_id = null
     where table_name in ('upkeep_items', 'upkeep_records', 'farm_tasks', 'farm_task_animals');
+  `,
+  // Version 18: the money of the farm, on the phone of its owner alone. What an
+  // animal cost and was sold for, and what the feed cost, stay where they are.
+  // An entry is an expense or an income that the owner typed, what a treatment, a
+  // service, a repair, a purchase or a tool cost (under the id of that very thing,
+  // and with no day of its own unless it is a tool), or what a buyer paid after
+  // the sale. The terms of a sale are beside its price: what was received on the
+  // day, and who owes the rest (see sale-terms.ts).
+  //
+  // As before, the prices are read again from their first row: a phone can have
+  // read some with an app that did not know the terms.
+  `
+  alter table sheep_prices add column sale_terms text;
+
+  create table finance_entries (
+    id text primary key not null,
+    farm_id text not null,
+    kind text not null,
+    category text not null,
+    amount real not null,
+    entered_on text,
+    species text,
+    sheep_id text,
+    health_record_id text,
+    upkeep_record_id text,
+    upkeep_item_id text,
+    sale_terms_id text,
+    notes text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index finance_entries_farm_day_idx on finance_entries (farm_id, entered_on);
+  create index finance_entries_sheep_idx on finance_entries (sheep_id) where sheep_id is not null;
+  create index finance_entries_terms_idx on finance_entries (sale_terms_id) where sale_terms_id is not null;
+  create index finance_entries_waiting_idx on finance_entries (local_state) where local_state <> 'synced';
+
+  update sync_cursors set updated_at = null, row_id = null where table_name = 'sheep_prices';
   `,
 ];

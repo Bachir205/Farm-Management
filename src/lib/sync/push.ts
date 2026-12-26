@@ -15,9 +15,9 @@ import { checkFor, hearLine, refuseCheck, settleCheck, type StandingCheck, type 
 import { attempted, remember, acknowledge, eventsOfChecks, forget, unanswered, type Attempt } from "./attempts.ts";
 import { answerIn } from "./care-answers.ts";
 import { belongsTo, ownsFarm } from "../db/account.ts";
-import { coupledColumns, decidedWith, saleFirst, saysNoSale, type Sent } from "./merge.ts";
+import { decidedWith, saleFirst, saysNoSale, sentColumns, type Sent } from "./merge.ts";
 import { isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
-import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
+import { holdsMoney, pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
 export type ChangeRequest = {
   // What is asked of the server about one row:
@@ -266,7 +266,9 @@ async function sendChangedColumns(
 // against the sale, the sex or the plan it has at that moment. Missing or
 // refused parents are not a reason to spin indefinitely. The removal of care
 // that a checklist gave waits in the same way for that of its task: the server
-// refuses it while the task is there.
+// refuses it while the task is there. What something cost is nothing without it:
+// it waits for as long as the farm has not taken that very thing, also when the
+// farm refused it, and leaves the phone with it when the person gives it up.
 async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: WaitingRow, orderedSheep?: Set<number>) {
   const dependencies: [SyncedTableName, SqlValue][] = [];
   if (row.farm_id && table !== "farm_members") dependencies.push(["farms", row.farm_id]);
@@ -280,6 +282,16 @@ async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: 
   for (const [parent, id] of dependencies) {
     const unknown = parent === "sheep" || parent === "farm_tasks" ? "" : "and updated_at is null";
     if (await tx.first(`select 1 from ${parent} where id=? ${unknown} and local_state='pending'`, [id])) return true;
+  }
+  if (table === "finance_entries") {
+    for (const [paidFor, id] of [
+      ["sheep", row.sheep_id],
+      ["sheep_health_records", row.health_record_id],
+      ["upkeep_records", row.upkeep_record_id],
+      ["upkeep_items", row.upkeep_item_id],
+    ] as const) {
+      if (id && (await tx.first(`select 1 from ${paidFor} where id=? and updated_at is null and local_state <> 'synced'`, [id]))) return true;
+    }
   }
   if (table === "sheep_health_records" && row.deleted_at) {
     const task = await tx.first(
@@ -379,11 +391,11 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         );
         if (!row) return null;
         if (await waitingForParent(transaction, tableName, row, orderedSheep)) return { defer: row.place };
-        const forbidden = (tableName === "sheep_prices" || tableName === "feed_purchase_costs") && !(await ownsFarm(transaction, String(row.farm_id)));
+        const forbidden = holdsMoney(tableName) && !(await ownsFarm(transaction, String(row.farm_id)));
         const key = keyOf(table, row);
         const previous = await attempted(transaction, tableName, key);
         const own = readChanges(row.local_changes, table);
-        const changed = coupledColumns(tableName, Object.keys(own));
+        const changed = sentColumns(tableName, Object.keys(own));
         const fields = isMadeHere(table, row) ? table.creatable : changed;
         // The row still says what it said in the last request.
         const again = previous?.revision === row.local_revision;

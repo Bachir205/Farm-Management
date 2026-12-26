@@ -190,10 +190,14 @@ export async function tryAgainIn(transaction: DatabaseCalls, tableName: SyncedTa
   }
 }
 
+// The tables whose rows can have a cost of their own, for the owner of the farm.
+const canCost: readonly SyncedTableName[] = ["sheep_health_records", "upkeep_records", "upkeep_items"];
+
 // Takes back every change of a row that the server has not accepted: the row
 // is again as the server last gave it. For a change the server has refused and
 // that the user gives up. A row this phone made and the server never took was
-// never the server's: it leaves the phone. False when the phone has no such row.
+// never the server's: it leaves the phone, and what it cost, under the same id
+// (see 0025_finance.sql), leaves with it. False when the phone has no such row.
 export async function dropChanges(database: LocalDatabase, tableName: SyncedTableName, key: Record<string, string>): Promise<boolean> {
   return database.inOneTransaction((transaction) => dropChangesIn(transaction, tableName, key));
 }
@@ -211,6 +215,10 @@ export async function dropChangesIn(transaction: DatabaseCalls, tableName: Synce
   if (isMadeHere(table, row)) {
     await transaction.run(`delete from ${tableName} where ${whereKey(table)}`, keyOf(table, key));
     transaction.changed([tableName]);
+    if (canCost.includes(tableName) && (await transaction.run("delete from finance_entries where id = ? and updated_at is null", [key.id])) > 0) {
+      await acknowledge(transaction, "finance_entries", [key.id]);
+      transaction.changed(["finance_entries"]);
+    }
     return true;
   }
   const changes = readChanges(row.local_changes, table);

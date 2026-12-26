@@ -618,7 +618,11 @@ describe("an animal that leaves the flock", () => {
 
     assert.deepEqual(await recordLeaving(database, baobab, ram, { kind: "sold", day: "2026-12-10", salePrice: 85000 }), { ok: true });
     assert.equal(told, 1, "saying the same again changes nothing");
-    assert.deepEqual([...profileTables], ["sheep", "sheep_weight_records", "sheep_prices"], "a profile is read again when a price changes");
+    assert.deepEqual(
+      [...profileTables],
+      ["sheep", "sheep_weight_records", "sheep_prices", "finance_entries"],
+      "a profile is read again when a price changes, or when the buyer pays",
+    );
   });
 
   test("dead: the day of its death, and nothing about a price", async () => {

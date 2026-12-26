@@ -3,7 +3,8 @@
 // members, prices that only the owner sees, a migration that arrives on a
 // project with rows, the sync push/pull path, the family tree query, the feed
 // with its costs that only the owner sees, the equipment, the cleaning, the
-// supplies and the washing of the sheep, who did what, the health events and the matings.
+// supplies and the washing of the sheep, who did what, the health events, the
+// money of the farm that is the owner's alone, and the matings.
 // Run with: node supabase/tests/migrations.test.mjs
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -81,6 +82,7 @@ const expectedTableAccess = {
   "public.upkeep_records": { authenticated: ["insert", "select", "update"] },
   "public.upkeep_item_animals": { authenticated: ["insert", "select", "update"] },
   "public.sheep_washes": { authenticated: ["insert", "select", "update"] },
+  "public.finance_entries": { authenticated: ["insert", "select", "update"] },
 };
 // Single columns a role may write without having the whole table.
 const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
@@ -1376,6 +1378,185 @@ check(
   `${pulledHealth.rows.length} rows`,
 );
 
+// Finance: what the farm spends and what it gets, for its owner alone.
+const entryColumns = "*, amount::float8 as total, entered_on::text as day";
+const addEntry = (values) => {
+  const columns = Object.keys(values);
+  return db.query(
+    `insert into public.finance_entries (${columns.join(", ")}) values (${columns.map((_, index) => `$${index + 1}`).join(", ")}) returning ${entryColumns}`,
+    Object.values(values),
+  );
+};
+const enterAs = (user, values) => asUser(db, user, async () => (await addEntry({ farm_id: farm.id, ...values })).rows[0]);
+const lorry = expectOk(
+  "owner enters an expense for the whole farm",
+  await enterAs(userA, { kind: "expense", category: "transport", amount: 12500.5, entered_on: "2026-12-20", notes: "Lorry to the market" }),
+);
+check(
+  "it is stored as entered, dated by the server",
+  lorry?.total === 12500.5 &&
+    lorry.day === "2026-12-20" &&
+    lorry.species === null &&
+    lorry.deleted_at === null &&
+    new Date(lorry.updated_at).getFullYear() > 2020,
+);
+const milk = expectOk(
+  "owner enters an income from one ewe",
+  await enterAs(userA, { kind: "income", category: "milk", amount: 4000, entered_on: "2026-12-21", species: "sheep", sheep_id: ewe.id }),
+);
+check("it is hers", milk?.sheep_id === ewe.id);
+expectOk(
+  "a category of a later version of the app is taken",
+  await enterAs(userA, { kind: "expense", category: "animal_insurance", amount: 1, entered_on: "2026-12-20" }),
+);
+
+// What something cost is under the id of what it paid for, and has the day of it.
+const careCost = expectOk(
+  "owner enters what a treatment cost",
+  await enterAs(userA, { id: footRot.id, kind: "expense", category: "care", amount: 7500, health_record_id: footRot.id }),
+);
+check("without a day of its own", careCost?.day === null && careCost.id === footRot.id);
+expectOk(
+  "and that a purchase of diesel cost nothing",
+  await enterAs(userA, { id: boughtDiesel.id, kind: "expense", category: "fuel", amount: 0, upkeep_record_id: boughtDiesel.id }),
+);
+expectOk(
+  "and what the pump cost, with the day it was bought",
+  await enterAs(userA, { id: pump.id, kind: "expense", category: "equipment", amount: 185000, entered_on: "2026-11-02", upkeep_item_id: pump.id }),
+);
+const termsOfSale = randomUUID();
+expectOk(
+  "and what a buyer paid after the sale",
+  await enterAs(userA, {
+    kind: "income",
+    category: "animals",
+    amount: 30000,
+    entered_on: "2026-12-22",
+    species: "sheep",
+    sheep_id: ram.id,
+    sale_terms_id: termsOfSale,
+  }),
+);
+const typedEntry = { kind: "expense", category: "other", amount: 500, entered_on: "2026-12-20" };
+const costOfPox = { id: pox.id, kind: "expense", category: "care", amount: 500, health_record_id: pox.id };
+const careElsewhere = expectOk(
+  "a treatment on the second farm",
+  await asUser(
+    db,
+    userA,
+    async () => (await db.query(healthSql, [otherFarm.id, sheepElsewhere.id, "treatment", "Oxytetracycline", "2026-12-06", null, null, null])).rows[0],
+  ),
+);
+const cleanedElsewhere = expectOk(
+  "and a washing that is over there",
+  await asUser(db, userA, async () => (await db.query(upkeepRecordSql, [otherFarm.id, washingElsewhere.id, "done", "2026-12-20"])).rows[0]),
+);
+for (const [label, values, rule] of [
+  ["an entry is an expense or an income", { ...typedEntry, kind: "gift" }, "finance_entries_kind_check"],
+  ["a category is a word of the app, not a text", { ...typedEntry, category: "Rent and water" }, "finance_entries_category_check"],
+  ["a category is not a single letter", { ...typedEntry, category: "x" }, "finance_entries_category_check"],
+  ["a negative amount is refused", { ...typedEntry, amount: -1 }, "finance_entries_amount_check"],
+  ["an entry has its day", { ...typedEntry, entered_on: null }, "finance_entries_day_check"],
+  ["an entry for a species the app does not know is refused", { ...typedEntry, species: "goats" }, "finance_entries_species_check"],
+  ["an entry for an animal says that it is a sheep", { ...typedEntry, sheep_id: ewe.id }, "finance_entries_animal_check"],
+  ["and not a hen", { ...typedEntry, species: "poultry", sheep_id: ewe.id }, "finance_entries_animal_check"],
+  ["the cost of a treatment is under the id of the treatment", { ...costOfPox, id: randomUUID() }, "finance_entries_cost_check"],
+  ["it is no income", { ...costOfPox, kind: "income" }, "finance_entries_cost_check"],
+  ["it has no day of its own", { ...costOfPox, entered_on: "2026-12-20" }, "finance_entries_day_check"],
+  ["it is for one thing", { ...costOfPox, upkeep_record_id: boughtDiesel.id }, "finance_entries_source_check"],
+  [
+    "a tool has the day it was bought",
+    { id: diesel.id, kind: "expense", category: "equipment", amount: 5, upkeep_item_id: diesel.id },
+    "finance_entries_day_check",
+  ],
+  [
+    "a payment of a buyer is for an animal",
+    { ...typedEntry, kind: "income", category: "animals", sale_terms_id: termsOfSale },
+    "finance_entries_payment_check",
+  ],
+  ["and an income", { ...typedEntry, species: "sheep", sheep_id: ewe.id, sale_terms_id: termsOfSale }, "finance_entries_payment_check"],
+  ["an entry cannot name a sheep of another farm", { ...typedEntry, species: "sheep", sheep_id: sheepElsewhere.id }, "finance_entries_sheep_fkey"],
+  [
+    "nor a treatment of another farm",
+    { id: careElsewhere.id, kind: "expense", category: "care", amount: 5, health_record_id: careElsewhere.id },
+    "finance_entries_health_record_fkey",
+  ],
+  [
+    "nor what was done on another farm",
+    { id: cleanedElsewhere.id, kind: "expense", category: "equipment", amount: 5, upkeep_record_id: cleanedElsewhere.id },
+    "finance_entries_upkeep_record_fkey",
+  ],
+  [
+    "nor a tool of another farm",
+    { id: washingElsewhere.id, kind: "expense", category: "equipment", amount: 5, entered_on: "2026-12-20", upkeep_item_id: washingElsewhere.id },
+    "finance_entries_upkeep_item_fkey",
+  ],
+  ["a treatment has one cost, not two", { ...costOfPox, id: footRot.id, health_record_id: footRot.id }, "finance_entries_pkey"],
+]) {
+  expectError(label, await enterAs(userA, values), rule);
+}
+await new Promise((resolve) => setTimeout(resolve, 20));
+const pushCareCostSql = `
+  insert into public.finance_entries (id, farm_id, kind, category, amount, health_record_id) values ($1, $2, 'expense', 'care', $3, $1)
+  on conflict (id) do update set amount = excluded.amount, deleted_at = null returning ${entryColumns}`;
+const careCostAgain = expectOk(
+  "owner corrects the cost by pushing the row again",
+  await asUser(db, userA, async () => (await db.query(pushCareCostSql, [footRot.id, farm.id, 8000])).rows[0]),
+);
+check(
+  "the corrected cost is stored and the server moves updated_at forward",
+  careCostAgain?.total === 8000 && new Date(careCostAgain.updated_at) > new Date(careCost.updated_at),
+);
+
+const financeAsLeft = JSON.stringify((await db.query("select * from public.finance_entries order by id")).rows);
+for (const [who, user] of [
+  ["worker", userB],
+  ["outsider", userC],
+]) {
+  const seen = expectOk(`${who} finance query does not fail`, await asUser(db, user, () => db.query("select * from public.finance_entries")));
+  check(`${who} sees no entry`, seen.rows.length === 0, `${seen.rows.length} rows`);
+  expectError(`${who} cannot enter an expense`, await enterAs(user, typedEntry), "row-level security");
+  expectError(`${who} cannot enter what a treatment cost`, await enterAs(user, costOfPox), "row-level security");
+  const changed = await asUser(db, user, () => db.query("update public.finance_entries set amount = 1"));
+  check(`${who} changes no entry`, changed.ok && changed.result.affectedRows === 0, changed.error);
+  expectError(
+    `${who} cannot overwrite an entry by pushing the row`,
+    await asUser(db, user, () => db.query(pushCareCostSql, [footRot.id, farm.id, 1])),
+    "row-level security",
+  );
+}
+expectError(
+  "a visitor who is not signed in cannot query the entries",
+  await asRole(db, "anon", null, () => db.query("select * from public.finance_entries")),
+  "permission denied",
+);
+expectError("an entry is never hard-deleted", await asUser(db, userA, () => db.query("delete from public.finance_entries")), "permission denied");
+expectError(
+  "an entry does not move to a farm of someone else",
+  await asUser(db, userA, () => db.query("update public.finance_entries set farm_id = gen_random_uuid() where id = $1", [lorry.id])),
+  "row-level security",
+);
+check("the entries are as the owner left them", JSON.stringify((await db.query("select * from public.finance_entries order by id")).rows) === financeAsLeft);
+const lorryRemoved = expectOk(
+  "owner takes an entry back",
+  await asUser(db, userA, async () => (await db.query("update public.finance_entries set deleted_at = now() where id = $1 returning *", [lorry.id])).rows[0]),
+);
+check("the mark is stored and the server moves updated_at forward", lorryRemoved?.deleted_at != null && lorryRemoved.updated_at > lorry.updated_at);
+const pulledFinance = expectOk(
+  "the owner's other phone pulls what changed after its last sync",
+  await asUser(db, userA, () =>
+    db.query("select id, deleted_at from public.finance_entries where farm_id = $1 and updated_at > $2 order by updated_at, id", [
+      farm.id,
+      careCost.updated_at,
+    ]),
+  ),
+);
+check(
+  "the pull returns the corrected cost, and the entry that was taken back with its mark",
+  pulledFinance.rows.some((row) => row.id === footRot.id) && pulledFinance.rows.some((row) => row.id === lorry.id && row.deleted_at != null),
+  `${pulledFinance.rows.length} rows`,
+);
+
 // Breeding: the matings of the ewes, for every member; the ewe is a female and the ram a male of the farm.
 const matingSql =
   "insert into public.sheep_matings (farm_id, ewe_id, ram_id, mated_on, expected_lambing_on, status, lambed_on, stillborn_count, notes) values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *";
@@ -2150,6 +2331,80 @@ const openedAt = async (database) => (await database.query("select now()::text a
     keptPrice.sale_id === resold.sale_id && Number(keptPrice.purchase_price) === 35000 && Number(keptPrice.sale_price) === 45000,
   );
   expectOk("return after the replacement sale", await runAsOwner("update public.sheep set status='alive',sale_date=null where id=$1", [first.id]));
+
+  // The terms of a sale: what was received on its day, and who owes the rest.
+  {
+    const seller = expectOk("a ram that is sold", await insert("Terms", { status: "sold", sale_date: "2026-01-02" }));
+    const termsOf = (sale, other = {}) => ({ id: "5a1e0000-0000-4000-8000-000000000001", sale, received: 50000, buyer: "Ousmane", ...other });
+    const change = "update public.sheep_prices set sale_terms=$2 where sheep_id=$1";
+    const termed = `insert into public.sheep_prices (sheep_id,farm_id,purchase_price,sale_price,sale_id,sale_terms) values ($1,$2,$3,$4,$5,$6)`;
+    const said = JSON.stringify(termsOf(seller.sale_id));
+    expectOk("a part of the price was received, and Ousmane owes the rest", await runAsOwner(termed, [seller.id, herd, 35000, 80000, seller.sale_id, said]));
+    const row = async (id = seller.id) => (await safety.query("select * from public.sheep_prices where sheep_id=$1", [id])).rows[0];
+    check("the terms are kept as they were written", (await row()).sale_terms === said, (await row()).sale_terms);
+    expectOk("a buyer without a name", await runAsOwner(change, [seller.id, JSON.stringify(termsOf(seller.sale_id, { buyer: null }))]));
+    expectOk("nothing received yet", await runAsOwner(change, [seller.id, JSON.stringify(termsOf(seller.sale_id, { received: 0 }))]));
+    const { buyer: _buyer, ...withoutBuyer } = termsOf(seller.sale_id);
+    for (const [label, terms, rule] of [
+      ["terms are not any text", "Ousmane", "invalid input syntax for type json"],
+      ["nor a list", "[1]", "sheep_prices_sale_terms_check"],
+      ["they say who, even when it is nobody", JSON.stringify(withoutBuyer), "sheep_prices_sale_terms_check"],
+      ["a name is not blank", JSON.stringify(termsOf(seller.sale_id, { buyer: " " })), "sheep_prices_sale_terms_check"],
+      ["and has at most 60 characters", JSON.stringify(termsOf(seller.sale_id, { buyer: "x".repeat(61) })), "sheep_prices_sale_terms_check"],
+      ["what was received is a number", JSON.stringify(termsOf(seller.sale_id, { received: "50000" })), "sheep_prices_sale_terms_check"],
+      ["and not less than nothing", JSON.stringify(termsOf(seller.sale_id, { received: -1 })), "sheep_prices_sale_terms_check"],
+      ["the sale is one", JSON.stringify(termsOf("yesterday")), "invalid input syntax for type uuid"],
+      ["terms are short", JSON.stringify({ ...termsOf(seller.sale_id), more: "x".repeat(400) }), "sheep_prices_sale_terms_check"],
+    ]) {
+      expectError(label, await runAsOwner(change, [seller.id, terms]), rule);
+    }
+    await runAsOwner(change, [seller.id, said]);
+    expectOk(
+      "an earlier version of the app corrects the price",
+      await runAsOwner("update public.sheep_prices set sale_price=85000 where sheep_id=$1", [seller.id]),
+    );
+    check("which leaves the terms", (await row()).sale_terms === said && Number((await row()).sale_price) === 85000);
+
+    await safety.query("insert into public.farm_members(farm_id,user_id,role,name) values ($1,$2,'worker','Moussa')", [herd, userB]);
+    expectOk(
+      "a worker puts the ram back in the flock",
+      await asUser(safety, userB, () => safety.query("update public.sheep set status='alive',sale_date=null where id=$1", [seller.id])),
+    );
+    const back = await row();
+    check(
+      "the terms go with the price, and what he cost stays",
+      back.sale_terms === null && back.sale_price === null && Number(back.purchase_price) === 35000 && back.deleted_at === null,
+      JSON.stringify(back),
+    );
+    const archived = async (id) => (await safety.query("select sale_price,sale_terms from private.withdrawn_sales where sheep_id=$1", [id])).rows;
+    const kept = await archived(seller.id);
+    check(
+      "both are kept among the withdrawn sales",
+      kept.length === 1 && Number(kept[0].sale_price) === 85000 && kept[0].sale_terms === said,
+      JSON.stringify(kept),
+    );
+
+    const alone = expectOk("a ram of the farm's own birth", await insert("Terms-2", { status: "sold", sale_date: "2026-01-02" }));
+    const ofAlone = JSON.stringify(termsOf(alone.sale_id));
+    await runAsOwner(termed, [alone.id, herd, null, 60000, alone.sale_id, ofAlone]);
+    await runAsOwner("update public.sheep set sale_date='2026-01-03' where id=$1", [alone.id]);
+    const corrected = await row(alone.id);
+    check(
+      "a day that is corrected makes another sale: the row of the first is put away whole",
+      corrected.deleted_at !== null && Number(corrected.sale_price) === 60000 && corrected.sale_id === alone.sale_id && corrected.sale_terms === ofAlone,
+      JSON.stringify(corrected),
+    );
+    const [{ sale_id: later }] = (await runAsOwner("select sale_id from public.sheep where id=$1", [alone.id])).result.rows;
+    expectOk(
+      "and written again for the other, under the id that the payments point to",
+      await runAsOwner("update public.sheep_prices set deleted_at=null,sale_price=60000,sale_id=$2,sale_terms=$3 where sheep_id=$1", [
+        alone.id,
+        later,
+        JSON.stringify(termsOf(later)),
+      ]),
+    );
+    check("nothing else is asked of the terms", JSON.parse((await row(alone.id)).sale_terms).sale === later);
+  }
 
   const plan = (
     await runAsOwner(
@@ -3915,6 +4170,76 @@ const openedAt = async (database) => (await database.query("select now()::text a
       "a member still cannot ask for the summary",
       await asUser(old, userA, () => old.query("select * from public.daily_reminders()")),
       "permission denied",
+    );
+  }
+  await old.close();
+}
+// A project on 0024 with the amounts it has already. From 0025 on the owner sees all
+// the money of the farm, and a buyer can pay a part.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0025_"));
+  const old = await createDatabase(step < 0 ? migrationFiles : migrationFiles.slice(0, step), projectDefaults.current);
+  const asOwner = async (sql, values = []) => {
+    const outcome = await asUser(old, userA, () => old.query(sql, values));
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.result.rows;
+  };
+  const [{ id: farmId }] = await asOwner("insert into public.farms(name) values ('North') returning id");
+  const addAnimal = async (tag) =>
+    (await asOwner("insert into public.sheep(farm_id,tag_number,sex,purchase_date) values ($1,$2,'female',current_date-90) returning id", [farmId, tag]))[0].id;
+  const sold = await addAnimal("S-1");
+  const kept = await addAnimal("S-2");
+  const [{ sale_id: sale }] = await asOwner("update public.sheep set status='sold',sale_date=current_date-5 where id=$1 returning sale_id", [sold]);
+  await asOwner("insert into public.sheep_prices(sheep_id,farm_id,purchase_price,sale_price,sale_id) values ($1,$2,35000,80000,$3)", [sold, farmId, sale]);
+  await asOwner("insert into public.sheep_prices(sheep_id,farm_id,purchase_price) values ($1,$2,42000)", [kept, farmId]);
+  const [{ id: dose }] = await asOwner(
+    "insert into public.sheep_health_records(farm_id,sheep_id,kind,title) values ($1,$2,'treatment','Ivermectin') returning id",
+    [farmId, kept],
+  );
+  const [{ id: tractor }] = await asOwner("insert into public.upkeep_items(farm_id,kind,name,every_days) values ($1,'equipment','Tractor',90) returning id", [
+    farmId,
+  ]);
+  const [{ id: service }] = await asOwner("insert into public.upkeep_records(farm_id,item_id,kind) values ($1,$2,'done') returning id", [farmId, tractor]);
+
+  const tables = ["farms", "farm_members", "sheep", "sheep_prices", "sheep_health_records", "upkeep_items", "upkeep_records"];
+  // The rows as they were written, with the moments they last changed: a phone reads none of them again.
+  const everything = async () => {
+    const rows = [];
+    for (const table of tables) {
+      rows.push((await old.query(`select (to_jsonb(t) - 'sale_terms')::text as row from public.${table} t order by 1`)).rows);
+    }
+    return JSON.stringify(rows);
+  };
+  const before = await everything();
+
+  if (step >= 0) await applyMigration(old, migrationFiles[step]);
+  check("the upgrade to 0025 is there", step >= 0);
+  if (step >= 0) {
+    check("the upgrade to 0025 rewrites no row of the farm", (await everything()) === before);
+    const terms = await old.query("select count(*)::int as n from public.sheep_prices where sale_terms is not null");
+    check("a sale from before it has no terms: it was paid", terms.rows[0].n === 0);
+    for (const [label, column, id, other] of [
+      ["a treatment from before it can have a cost", "health_record_id", dose, {}],
+      ["so can a service", "upkeep_record_id", service, {}],
+      ["and a tool", "upkeep_item_id", tractor, { entered_on: "2026-01-02" }],
+    ]) {
+      const values = { id, farm_id: farmId, kind: "expense", category: "equipment", amount: 9000, [column]: id, ...other };
+      const columns = Object.keys(values);
+      const added = await asUser(old, userA, () =>
+        old.query(
+          `insert into public.finance_entries (${columns.join(",")}) values (${columns.map((_, index) => `$${index + 1}`).join(",")})`,
+          Object.values(values),
+        ),
+      );
+      expectOk(label, added);
+    }
+    // The version of the app from before the upgrade knows nothing of the terms.
+    await asOwner("update public.sheep_prices set sale_price=82000 where sheep_id=$1", [sold]);
+    await asOwner("update public.sheep set status='alive',sale_date=null where id=$1", [sold]);
+    const [price] = (await old.query("select * from public.sheep_prices where sheep_id=$1", [sold])).rows;
+    check(
+      "it corrects a price and takes a sale back as before",
+      price.sale_price === null && Number(price.purchase_price) === 35000 && price.sale_terms === null,
     );
   }
   await old.close();

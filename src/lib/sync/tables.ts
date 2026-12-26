@@ -127,11 +127,11 @@ export const syncedTables = {
     changeable: ["measured_on", "weight_kg", "notes", "deleted_at"],
   },
   sheep_prices: {
-    columns: ["sheep_id", "farm_id", "purchase_price", "sale_price", "sale_id", "created_at", "updated_at", "deleted_at"],
+    columns: ["sheep_id", "farm_id", "purchase_price", "sale_price", "sale_id", "sale_terms", "created_at", "updated_at", "deleted_at"],
     // One row per animal, under the animal's own id: a price set twice is one row.
     key: ["sheep_id"],
-    creatable: ["sheep_id", "farm_id", "purchase_price", "sale_price", "sale_id", "deleted_at"],
-    changeable: ["purchase_price", "sale_price", "sale_id", "deleted_at"],
+    creatable: ["sheep_id", "farm_id", "purchase_price", "sale_price", "sale_id", "sale_terms", "deleted_at"],
+    changeable: ["purchase_price", "sale_price", "sale_id", "sale_terms", "deleted_at"],
   },
   feed_items: {
     columns: ["id", "farm_id", "name", "unit", "species", "low_stock_days", "notes", "stopped_on", "created_at", "updated_at", "deleted_at"],
@@ -333,6 +333,46 @@ export const syncedTables = {
     // What was noted by mistake is corrected or removed. It stays with its entry.
     changeable: ["kind", "done_on", "quantity", "notes", "deleted_at"],
   },
+  finance_entries: {
+    columns: [
+      "id",
+      "farm_id",
+      "kind",
+      "category",
+      "amount",
+      "entered_on",
+      "species",
+      "sheep_id",
+      "health_record_id",
+      "upkeep_record_id",
+      "upkeep_item_id",
+      "sale_terms_id",
+      "notes",
+      "created_at",
+      "updated_at",
+      "deleted_at",
+    ],
+    // What something cost is under the id of that very thing: two phones of the owner that both set it make one row.
+    key: ["id"],
+    creatable: [
+      "id",
+      "farm_id",
+      "kind",
+      "category",
+      "amount",
+      "entered_on",
+      "species",
+      "sheep_id",
+      "health_record_id",
+      "upkeep_record_id",
+      "upkeep_item_id",
+      "sale_terms_id",
+      "notes",
+      "deleted_at",
+    ],
+    // An entry is corrected or removed. An expense never becomes an income, and a cost stays with what it paid for.
+    changeable: ["category", "amount", "entered_on", "species", "sheep_id", "notes", "deleted_at"],
+  },
 } as const satisfies Record<string, SyncedTable>;
 
 export type SyncedTableName = keyof typeof syncedTables;
@@ -359,6 +399,8 @@ export const pushedTables: readonly SyncedTableName[] = [
   // The sheep that were washed before the word that the washing is over.
   "sheep_washes",
   "upkeep_records",
+  // After everything that something can be paid for.
+  "finance_entries",
 ];
 
 // One question to the server: the rows of a table that have this value in this
@@ -396,9 +438,9 @@ export const membershipsOf = (userId: string): Feed => ({
 // `ownRows` names the column that holds a person when the table has rows of
 // the person's own that outlive the farm on their phone: their membership,
 // which says that it has ended. `ownerOnly` is for what only the owner of the
-// farm may have: money (the prices of the animals, what the feed cost). A
-// worker's phone never asks for those rows and never holds one (the server
-// would not give them either).
+// farm may have: money (the prices of the animals, what the feed cost, what the
+// farm spends and gets). A worker's phone never asks for those rows and never
+// holds one (the server would not give them either).
 export type FarmFeed = { table: SyncedTableName; scopeColumn: string; orderedBy: string; of?: SyncedTableName; ownRows?: string; ownerOnly?: true };
 
 export const farmFeeds: readonly FarmFeed[] = [
@@ -415,12 +457,17 @@ export const farmFeeds: readonly FarmFeed[] = [
   { table: "feed_items", scopeColumn: "farm_id", orderedBy: "id" },
   { table: "feed_purchase_costs", scopeColumn: "farm_id", orderedBy: "movement_id", of: "feed_items", ownerOnly: true },
   { table: "feed_movements", scopeColumn: "farm_id", orderedBy: "id", of: "feed_items" },
+  // Before the supplies: a purchase that is there without its cost is one the owner is asked for.
+  { table: "finance_entries", scopeColumn: "farm_id", orderedBy: "id", ownerOnly: true },
   { table: "upkeep_items", scopeColumn: "farm_id", orderedBy: "id" },
   { table: "upkeep_item_animals", scopeColumn: "farm_id", orderedBy: "id", of: "upkeep_items" },
   // As they are sent: a washing that is over never comes before those that were washed for it.
   { table: "sheep_washes", scopeColumn: "farm_id", orderedBy: "id", of: "upkeep_items" },
   { table: "upkeep_records", scopeColumn: "farm_id", orderedBy: "id", of: "upkeep_items" },
 ];
+
+// The tables that hold money. Only the owner of a farm reads them, writes them on a phone, and sends them.
+export const holdsMoney = (tableName: SyncedTableName): boolean => farmFeeds.some((feed) => feed.table === tableName && feed.ownerOnly);
 
 // The feeds of a farm for someone who is its owner, or a worker in it. Whoever
 // calls says which: there is no usual answer to "may this phone hold the money?".

@@ -8,6 +8,7 @@
 import type { LocalDatabase } from "@/lib/db/local-database";
 
 import { dayFromParts, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
+import { checkedCost, ownCost, readCost, writeCost, type Cost } from "../farm/finance/cost-records.ts";
 import { belongsTo } from "../../lib/db/account.ts";
 import { answerIn, answerText, careColumns, saysUndone, undoneText } from "../../lib/sync/care-answers.ts";
 import { addRow, changeRowIn, dropChangesIn, tryAgainIn } from "../../lib/sync/local-changes.ts";
@@ -482,6 +483,10 @@ export type HealthEntry = {
   nextDueOn: string | null;
   withdrawalUntil: string | null;
   notes: string | null;
+  // What it cost, from the owner's phone only: left out, the cost is not
+  // touched. And the cost as the form showed it, null when it had none.
+  cost?: Cost;
+  openedCost?: Cost | null;
 };
 
 const isDay = (day: string) => dayFromParts(partsOfDay(day)) === day;
@@ -507,6 +512,7 @@ function checked(entry: HealthEntry) {
   if (entry.notes !== null && entry.notes.length > longestHealthNotes) {
     throw new Error(`Notes have at most ${longestHealthNotes} characters.`);
   }
+  checkedCost(entry.cost);
 }
 
 const valuesOf = (entry: HealthEntry) => ({
@@ -563,8 +569,17 @@ export async function recordHealth(database: LocalDatabase, event: NewHealth): P
       created_at: at,
       deleted_at: null,
     });
+    await writeCost(transaction, { table: "sheep_health_records", id: event.id, farmId: event.farmId }, "care", event.cost, at);
     return { ok: true };
   });
+}
+
+// What an event cost, for the form that corrects it. An event that a tick
+// writes has no cost before the farm has answered: it can take the place of one
+// that is there already, and what would be written of this one would be lost.
+export async function readHealthCost(database: LocalDatabase, recordId: string): Promise<{ cost: Cost | null; waits: boolean }> {
+  const tick = await database.first("select 1 as found from task_checks where health_id = ?", [recordId]);
+  return { cost: await readCost(database, recordId), waits: tick !== null };
 }
 
 // What a person has in view of an event when they open it, the farm's version of it included.
@@ -573,7 +588,14 @@ const inViewOf = ({ kind, title, day, nextDueOn, withdrawalUntil, notes, accepte
 
 // Corrects an event that was recorded. One the server refused gets another
 // try with its new values.
-export async function correctHealth(database: LocalDatabase, farmId: string, recordId: string, entry: HealthEntry): Promise<HealthResult> {
+export async function correctHealth(
+  database: LocalDatabase,
+  farmId: string,
+  recordId: string,
+  entry: HealthEntry,
+  // The moment by the phone's clock, for a cost that is noted for the first time.
+  at: string = new Date().toISOString(),
+): Promise<HealthResult> {
   checked(entry);
 
   return database.inOneTransaction(async (transaction): Promise<HealthResult> => {
@@ -595,7 +617,8 @@ export async function correctHealth(database: LocalDatabase, farmId: string, rec
     if (question || entry.confirmReview) {
       if (!question?.id || !entry.confirmReview || !sameQuestion(question.review, entry.confirmReview)) return { ok: false, error: "review" };
     }
-    if (entry.opened && inViewOf(entry.opened) !== inViewOf(recordOf(found))) {
+    const cost = await ownCost(transaction, recordId, entry.cost, entry.openedCost);
+    if (cost === null || (entry.opened && inViewOf(entry.opened) !== inViewOf(recordOf(found)))) {
       return { ok: false, error: "changed" };
     }
     // The answer is the question this person saw and the whole care they
@@ -618,6 +641,8 @@ export async function correctHealth(database: LocalDatabase, farmId: string, rec
     const tick = await transaction.first<{ item_id: string }>("select item_id from task_checks where health_id = ?", [recordId]);
     if (tick) {
       await tryAgainIn(transaction, "farm_task_animals", { id: tick.item_id });
+    } else {
+      await writeCost(transaction, { table: "sheep_health_records", id: recordId, farmId }, "care", cost, at);
     }
     return { ok: true };
   });

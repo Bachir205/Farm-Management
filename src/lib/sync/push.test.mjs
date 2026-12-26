@@ -646,8 +646,8 @@ describe("one whole run of the sync", () => {
 
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
 
-    // The sending, then the person's memberships and the sixteen tables of the farm.
-    assert.deepEqual(order, ["send", ...Array(17).fill("read")]);
+    // The sending, then the person's memberships and the seventeen tables of the farm.
+    assert.deepEqual(order, ["send", ...Array(18).fill("read")]);
     assert.equal((await onServer(server, userB)).name, "Changed on this phone", "the last change to reach the server wins");
     assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
     assert.equal((await phoneRows(database, "farm_members")).length, 4);
@@ -962,6 +962,7 @@ describe("a row made on this phone", () => {
       "read feed_items by farm_id",
       "read feed_purchase_costs by farm_id",
       "read feed_movements by farm_id",
+      "read finance_entries by farm_id",
       "read upkeep_items by farm_id",
       "read upkeep_item_animals by farm_id",
       "read sheep_washes by farm_id",
@@ -1062,6 +1063,7 @@ describe("a row made on this phone", () => {
         "feed_items by farm_id",
         "feed_purchase_costs by farm_id",
         "feed_movements by farm_id",
+        "finance_entries by farm_id",
         "upkeep_items by farm_id",
         "upkeep_item_animals by farm_id",
         "sheep_washes by farm_id",
@@ -1618,6 +1620,7 @@ describe("an animal entered on this phone", () => {
       "upkeep_records",
       "upkeep_item_animals",
       "sheep_washes",
+      "finance_entries",
     ]) {
       const aboutItsState = [...new Set(asked.filter((sql) => new RegExp(`from ${table}\\b`).test(sql) && /\blocal_state\s*(=|<>)/.test(sql)))];
       assert.ok(aboutItsState.length >= 3, `${table}: the push, the pull and the count each ask (${aboutItsState.length})`);
