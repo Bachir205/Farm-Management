@@ -12,6 +12,8 @@ type FormScroll = {
   fieldBlurred: (field: ViewElement | null) => void;
   // Something appeared after a press and must be seen whole.
   show: (element: ViewElement | null) => void;
+  // The same for a field that has just been told what is wrong with it.
+  messageAppeared: (field: ViewElement | null) => void;
 };
 
 const FormScrollContext = createContext<FormScroll | null>(null);
@@ -31,10 +33,28 @@ export function useFormScroll() {
   };
 }
 
+// For a field that can have a message under it: when one appears, the form shows
+// it with its field, wherever it was. Save is at the end of a form, and what is
+// wrong can be above the screen by then.
+export function useMessageInView(field: RefObject<ViewElement | null>, hasMessage: boolean) {
+  const form = useContext(FormScrollContext);
+  // A form can also open with a message: it is then read from its top, like any other.
+  const hadMessage = useRef(hasMessage);
+  const tellForm = useEffectEvent(() => form?.messageAppeared(field.current));
+  useEffect(() => {
+    if (hasMessage && !hadMessage.current) {
+      tellForm();
+    }
+    hadMessage.current = hasMessage;
+  }, [hasMessage]);
+}
+
 // Space kept between the keyboard, or the end of the screen, and what sits just above it.
 const gapAboveKeyboard = 12;
 // Space kept above a field that had to be scrolled back into view.
 const gapAboveField = 8;
+// How long a message is the news of the form, in milliseconds: what it moves around it is laid out by then.
+const newsLasts = 600;
 
 export type FormScrollViewProps = ScrollViewProps & {
   // A tab bar sits under this form. It already keeps the content clear of the
@@ -122,6 +142,31 @@ export function FormScrollView({ aboveTabBar = false, children, onLayout, onScro
     return () => subscription.remove();
   }, []);
 
+  const show = (element: ViewElement | null) => {
+    const inside = insideOf();
+    if (!element || !inside) {
+      return;
+    }
+    element.measureLayout(inside, (_left, top, _width, height) => {
+      const wanted = top + height + gapAboveKeyboard - room.current;
+      if (wanted > scrolledBy.current + 1) {
+        // Its end is below the screen: forward, just enough, and never past its start.
+        scrollTo(Math.min(wanted, top - gapAboveField));
+      } else if (scrolledBy.current > top + 1) {
+        // Its start is above the screen: back to it.
+        scrollTo(top - gapAboveField);
+      } else if (element === told.current?.field) {
+        // It is in view, and stays there: the form may be on its way to somewhere else.
+        scrollTo(scrolledBy.current);
+      }
+    });
+  };
+  // The first field that was told what is wrong with it, and when. The block
+  // around it gets taller with its message, a moment before or after, and would
+  // show its own start: for that moment the field goes before it.
+  const told = useRef<{ field: ViewElement; at: number } | null>(null);
+  const isNews = () => told.current !== null && performance.now() - told.current.at < newsLasts;
+
   const form: FormScroll = {
     fieldFocused: (field, block) => {
       focused.current = field ? { field, block } : null;
@@ -133,21 +178,14 @@ export function FormScrollView({ aboveTabBar = false, children, onLayout, onScro
         focused.current = null;
       }
     },
-    show: (element) => {
-      const inside = insideOf();
-      if (!element || !inside) {
+    show: (element) => show(isNews() ? (told.current?.field ?? null) : element),
+    messageAppeared: (field) => {
+      // Of several at once, the fields tell in the order of the form: the first is where to begin.
+      if (!field || isNews()) {
         return;
       }
-      element.measureLayout(inside, (_left, top, _width, height) => {
-        const wanted = top + height + gapAboveKeyboard - room.current;
-        if (wanted > scrolledBy.current + 1) {
-          // Its end is below the screen: forward, just enough, and never past its start.
-          scrollTo(Math.min(wanted, top - gapAboveField));
-        } else if (scrolledBy.current > top + 1) {
-          // Its start is above the screen: back to it.
-          scrollTo(top - gapAboveField);
-        }
-      });
+      told.current = { field, at: performance.now() };
+      requestAnimationFrame(() => show(field));
     },
   };
 

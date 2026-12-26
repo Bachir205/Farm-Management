@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useRef, type ComponentRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
 import colors from "@/lib/theme/colors.json";
 
 import { AppText } from "./app-text";
+import { useMessageInView } from "./form-scroll-view";
 import { Icon } from "./icon";
 
 export type FieldGroupProps = {
@@ -21,9 +22,11 @@ export type FieldGroupProps = {
 // control that is not one: a choice between two, a date typed in three parts.
 export function FieldGroup({ label, optional = false, hint, error, children }: FieldGroupProps) {
   const { t } = useTranslation();
+  const wholeGroup = useRef<ComponentRef<typeof View>>(null);
+  useMessageInView(wholeGroup, Boolean(error));
 
   return (
-    <View className="gap-1.5">
+    <View ref={wholeGroup} className="gap-1.5">
       <View className="flex-row flex-wrap items-baseline gap-x-1.5">
         <AppText variant="field">{label}</AppText>
         {optional ? (

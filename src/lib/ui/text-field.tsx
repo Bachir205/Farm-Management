@@ -5,7 +5,7 @@ import { TextInput, View, type TextInputProps } from "react-native";
 import colors from "@/lib/theme/colors.json";
 
 import { AppText } from "./app-text";
-import { useFormScroll } from "./form-scroll-view";
+import { useFormScroll, useMessageInView } from "./form-scroll-view";
 import { Icon } from "./icon";
 
 // What a ref to a TextField points at: the input itself, to give it the cursor.
@@ -68,6 +68,7 @@ export function TextField({
   // Inside a FormScrollView, the field says when it has the cursor, to be kept above the keyboard.
   const formScroll = useFormScroll();
   const wholeField = useRef<ComponentRef<typeof View>>(null);
+  useMessageInView(wholeField, Boolean(error));
 
   // The thicker border takes 1 px from the padding, so the text does not move.
   const thick = focused || Boolean(error);
