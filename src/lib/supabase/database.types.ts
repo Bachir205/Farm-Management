@@ -413,6 +413,100 @@ export type Database = {
           },
         ]
       }
+      finance_entries: {
+        Row: {
+          amount: number
+          category: string
+          created_at: string
+          deleted_at: string | null
+          entered_on: string | null
+          farm_id: string
+          health_record_id: string | null
+          id: string
+          kind: string
+          notes: string | null
+          sale_terms_id: string | null
+          sheep_id: string | null
+          species: string | null
+          updated_at: string
+          upkeep_item_id: string | null
+          upkeep_record_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          amount: number
+          category: string
+          created_at?: string
+          deleted_at?: string | null
+          entered_on?: string | null
+          farm_id: string
+          health_record_id?: string | null
+          id?: string
+          kind: string
+          notes?: string | null
+          sale_terms_id?: string | null
+          sheep_id?: string | null
+          species?: string | null
+          updated_at?: string
+          upkeep_item_id?: string | null
+          upkeep_record_id?: string | null
+        }
+        Update: {
+          amount?: number
+          category?: string
+          created_at?: string
+          deleted_at?: string | null
+          entered_on?: string | null
+          farm_id?: string
+          health_record_id?: string | null
+          id?: string
+          kind?: string
+          notes?: string | null
+          sale_terms_id?: string | null
+          sheep_id?: string | null
+          species?: string | null
+          updated_at?: string
+          upkeep_item_id?: string | null
+          upkeep_record_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "finance_entries_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "finance_entries_health_record_fkey"
+            columns: ["health_record_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "sheep_health_records"
+            referencedColumns: ["id", "farm_id"]
+          },
+          {
+            foreignKeyName: "finance_entries_sheep_fkey"
+            columns: ["sheep_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "sheep"
+            referencedColumns: ["id", "farm_id"]
+          },
+          {
+            foreignKeyName: "finance_entries_upkeep_item_fkey"
+            columns: ["upkeep_item_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "upkeep_items"
+            referencedColumns: ["id", "farm_id"]
+          },
+          {
+            foreignKeyName: "finance_entries_upkeep_record_fkey"
+            columns: ["upkeep_record_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "upkeep_records"
+            referencedColumns: ["id", "farm_id"]
+          },
+        ]
+      }
       push_tokens: {
         Row: {
           created_at: string
@@ -705,6 +799,7 @@ export type Database = {
           purchase_price: number | null
           sale_id: string | null
           sale_price: number | null
+          sale_terms: string | null
           sheep_id: string
           updated_at: string
         }
@@ -716,6 +811,7 @@ export type Database = {
           purchase_price?: number | null
           sale_id?: string | null
           sale_price?: number | null
+          sale_terms?: string | null
           sheep_id: string
           updated_at?: string
         }
@@ -726,6 +822,7 @@ export type Database = {
           purchase_price?: number | null
           sale_id?: string | null
           sale_price?: number | null
+          sale_terms?: string | null
           sheep_id?: string
           updated_at?: string
         }
