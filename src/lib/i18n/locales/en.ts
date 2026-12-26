@@ -942,7 +942,7 @@ export const en = {
       outdated: "The sale of {{date}} has changed. Is something still owed?",
       overpaid: "{{amount}} more than the price was paid. Is a payment there twice?",
       payment: "{{amount}} paid for a sale that was taken back: it does not count.",
-      empty: { title: "Nothing to complete", text: "Every amount of this month is known." },
+      empty: { title: "Nothing to complete", text: "Every amount is known." },
     },
     // An expense or an income that the owner types.
     entry: {

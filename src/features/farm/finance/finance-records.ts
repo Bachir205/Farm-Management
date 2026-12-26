@@ -101,6 +101,9 @@ export function monthBeside(month: string, months: number): string {
   return monthText(shiftMonth(year, number, months));
 }
 export const periodOfMonth = (month: string): Period => ({ from: `${month}-01`, to: `${monthBeside(month, 1)}-01` });
+// The amounts of a month are looked at, written "2026-12", or those of a year, "2026".
+export const isYear = (period: string) => period.length === 4;
+export const daysOf = (period: string): Period => (isYear(period) ? { from: `${period}-01-01`, to: `${Number(period) + 1}-01-01` } : periodOfMonth(period));
 // All that the farm ever spent and got: days are texts, and none comes after this sign.
 export const allDays: Period = { from: "", to: "~" };
 

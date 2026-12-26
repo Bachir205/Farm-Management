@@ -12,6 +12,7 @@ import {
   correctEntry,
   correctPayment,
   createEntry,
+  daysOf,
   financeTables,
   periodOfMonth,
   readEntry,
@@ -51,7 +52,8 @@ export const useAllMoney = () => useMoneyQuery((local, farmId) => readMoney(loca
 // Those of one month ("2026-12"), for the card of Home and the tile of the Farm tab.
 export const useMoneyOf = (month: string) => useMoneyQuery((local, farmId) => readMoney(local, farmId, periodOfMonth(month)), month);
 export const useSales = () => useMoneyQuery(readSales, "sales");
-export const useMissing = (month: string) => useMoneyQuery((local, farmId) => readMissing(local, farmId, periodOfMonth(month)), `missing ${month}`);
+// What is missing of a month ("2026-12") or of a year ("2026").
+export const useMissing = (period: string) => useMoneyQuery((local, farmId) => readMissing(local, farmId, daysOf(period)), `missing ${period}`);
 export const useMoneyByAnimal = () => useMoneyQuery(readMoneyByAnimal, "animals");
 // One entry, or one payment, for the form that corrects it. Null when the farm has no such entry (any more).
 export const useEntry = (id: string | null) => useMoneyQuery((local, farmId) => (id ? readEntry(local, farmId, id) : Promise.resolve(null)), id ?? "no entry");

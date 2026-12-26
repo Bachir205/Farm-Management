@@ -424,10 +424,9 @@ export function healthFlagOf(records: readonly HealthRecord[], today: string): H
   return due && due.status !== "upToDate" ? { kind: "due", care: due.record.kind, day: due.day, daysLeft: due.daysLeft } : null;
 }
 
-// The flags of every animal of the flock that has one, by the animal's id, in
-// one reading: the list shows them beside the animals. A plain object, not a
-// Map: a reading is compared with the one before as JSON (see useLocalQuery).
-export async function readHealthFlags(database: LocalDatabase, farmId: string, today: string): Promise<Record<string, HealthFlag>> {
+// The events of every animal of the farm that has some, by the animal's id,
+// the latest first, in one reading.
+export async function readHealthOfAll(database: Pick<LocalDatabase, "all">, farmId: string): Promise<Map<string, HealthRecord[]>> {
   const rows = await database.all<HealthRow>(
     `select ${healthColumns} from sheep_health_records
      where farm_id = ? and ${countingRows("sheep_health_records")}
@@ -440,8 +439,15 @@ export async function readHealthFlags(database: LocalDatabase, farmId: string, t
     records.push(recordOf(row));
     bySheep.set(row.sheep_id, records);
   }
+  return bySheep;
+}
+
+// The flags of every animal of the flock that has one, by the animal's id: the
+// list shows them beside the animals. A plain object, not a Map: a reading is
+// compared with the one before as JSON (see useLocalQuery).
+export async function readHealthFlags(database: LocalDatabase, farmId: string, today: string): Promise<Record<string, HealthFlag>> {
   const flags: Record<string, HealthFlag> = {};
-  for (const [sheepId, records] of bySheep) {
+  for (const [sheepId, records] of await readHealthOfAll(database, farmId)) {
     const flag = healthFlagOf(records, today);
     if (flag) {
       flags[sheepId] = flag;

@@ -903,7 +903,7 @@ export const fr: Translations = {
       outdated: "La vente du {{date}} a changé. Reste-t-il quelque chose à payer ?",
       overpaid: "{{amount}} de plus que le prix. Un paiement est-il noté deux fois ?",
       payment: "{{amount}} payés pour une vente annulée : ils ne comptent pas.",
-      empty: { title: "Rien à compléter", text: "Tous les montants de ce mois sont connus." },
+      empty: { title: "Rien à compléter", text: "Tous les montants sont connus." },
     },
     entry: {
       newExpense: "Nouvelle dépense",
