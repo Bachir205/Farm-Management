@@ -167,10 +167,11 @@ const problemsOf = (entry: Editing): Problems => {
 // form with the camera.
 export function NewSheepScreen() {
   const { t } = useTranslation("sheep");
+  const { part } = useLocalSearchParams<{ part?: string | string[] }>();
 
   return (
     <Screen>
-      <SheepForm title={t("form.newTitle")} />
+      <SheepForm title={t("form.newTitle")} showsPurchase={part === "purchase"} />
     </Screen>
   );
 }
@@ -181,7 +182,7 @@ export function NewSheepScreen() {
 export function EditSheepScreen() {
   const { t } = useTranslation("sheep");
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id?: string | string[] }>();
+  const { id, part } = useLocalSearchParams<{ id?: string | string[]; part?: string | string[] }>();
   const sheepId = typeof id === "string" && id !== "" ? id : null;
   const entry = useSheepEntry(sheepId);
   // The animal is being deleted from this screen: it leaves the phone's flock
@@ -205,6 +206,7 @@ export function EditSheepScreen() {
           key={sheepId}
           title={t("form.editTitle")}
           editing={{ ...entry, id: sheepId }}
+          showsPurchase={part === "purchase"}
           onDeleting={setDeleting}
           // Its profile, under this form, has nothing left to show: back to the list.
           onDeleted={() => router.dismissTo("/animals")}
@@ -231,11 +233,14 @@ type SheepFormProps = {
   title: string;
   // The animal that is corrected. Without one the form enters a new animal.
   editing?: Editing;
+  // Opened for what the animal cost, from the money of the farm: that part is
+  // open, and in view when there is nothing to type before it.
+  showsPurchase?: boolean;
   onDeleting?: (deleting: boolean) => void;
   onDeleted?: () => void;
 };
 
-function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
+function SheepForm({ title, editing, showsPurchase = false, onDeleting, onDeleted }: SheepFormProps) {
   const { t, i18n } = useTranslation("sheep");
   const language = i18n.language;
   const goBack = useGoBack("/animals");
@@ -250,7 +255,7 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
   const [photo, setPhoto] = useState<Capture | null>();
   const [typed, setTyped] = useState<Typed>(() => (editing ? typedOf(editing, decimalSign) : nothingTyped));
   const [problems, setProblems] = useState<Problems>(() => (editing ? problemsOf(editing) : {}));
-  const [open, setOpen] = useState<Record<Section, boolean>>({ parents: false, measures: false, purchase: false, notes: false });
+  const [open, setOpen] = useState<Record<Section, boolean>>({ parents: false, measures: false, purchase: showsPurchase && !editing, notes: false });
   // The parent that is being chosen: the list of the animals that can be one takes the place of the form.
   const [picking, setPicking] = useState<"sire" | "dam" | null>(null);
   // Ages in that list count from today, read when it opens.
@@ -275,6 +280,16 @@ function SheepForm({ title, editing, onDeleting, onDeleted }: SheepFormProps) {
       tagInput.current?.focus();
     }
   }, [savedTimes]);
+
+  // Once the form is on the screen, as a press on that part would do it: what opens after that is scrolled into view.
+  const goesToPurchase = showsPurchase && opened !== undefined;
+  useEffect(() => {
+    if (!goesToPurchase) {
+      return undefined;
+    }
+    const opening = setTimeout(() => setOpen((current) => ({ ...current, purchase: true })), 300);
+    return () => clearTimeout(opening);
+  }, [goesToPurchase]);
 
   // A message goes away as soon as the person changes what it was about.
   const type = (change: Partial<Typed>, solved: (keyof Problems)[]) => {

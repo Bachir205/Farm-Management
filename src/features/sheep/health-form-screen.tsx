@@ -3,12 +3,16 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
+import { useFarm } from "@/features/farm/farm-context";
+import { amountFrom, amountToType, CostField } from "@/features/farm/finance/cost-field";
+import type { Cost } from "@/features/farm/finance/cost-records";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, emptyDate, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { formatCalendarDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import {
   AboveKeyboard,
+  AppText,
   BackHeader,
   Banner,
   BroughtIntoView,
@@ -31,7 +35,7 @@ import { useCareWords } from "./sheep-health";
 import type { SheepProfile } from "./sheep-records";
 import { titleOf } from "./sheep-words";
 import { useFlock, useSheepProfile } from "./use-flock";
-import { useHealthEntry, useHealthWriter } from "./use-health";
+import { useHealthCost, useHealthEntry, useHealthWriter } from "./use-health";
 
 // What the form holds while someone types.
 type Typed = {
@@ -40,6 +44,8 @@ type Typed = {
   day: DateParts;
   nextDueOn: DateParts;
   withdrawalUntil: DateParts;
+  // Digits, on the owner's phone.
+  cost: string;
   notes: string;
 };
 
@@ -54,7 +60,7 @@ type Problems = {
 // A health event of an animal: a new one, with the animal's id in the address,
 // or one that is corrected, with its own id beside it (`record`). What was
 // done, the vaccine or the product, the day, when the next is due, until when
-// the animal must not be sold, and notes. Opened from the profile, from the
+// the animal must not be sold, what it cost on the owner's phone, and notes. Opened from the profile, from the
 // quick add sheet once the animal is picked, and from the checklist that wrote
 // the event (`overChecklist`), which is then the screen under this one.
 export function HealthFormScreen({ overChecklist = false }: { overChecklist?: boolean }) {
@@ -67,11 +73,12 @@ export function HealthFormScreen({ overChecklist = false }: { overChecklist?: bo
   const recordId = typeof record === "string" && record !== "" ? record : null;
   const { profile } = useSheepProfile(sheepId);
   const entry = useHealthEntry(recordId);
+  const cost = useHealthCost(recordId);
   // The event is being removed from this screen: it leaves the animal a moment
   // before the screen is left, and is then not "not found".
   const [removing, setRemoving] = useState(false);
 
-  const reading = profile === undefined || (recordId !== null && entry === undefined);
+  const reading = profile === undefined || (recordId !== null && (entry === undefined || cost === undefined));
   // An event of another animal than the one of the address is not this screen's.
   const noSuchRecord = recordId !== null && (entry == null || entry.sheepId !== sheepId);
 
@@ -98,6 +105,7 @@ export function HealthFormScreen({ overChecklist = false }: { overChecklist?: bo
           key={recordId ?? "new"}
           profile={profile}
           editing={entry ?? undefined}
+          cost={cost ?? null}
           overChecklist={overChecklist}
           onRemoving={setRemoving}
           onDone={goBack}
@@ -111,17 +119,25 @@ type HealthFormProps = {
   profile: SheepProfile;
   // The event that is corrected. Without one the form records a new event.
   editing?: HealthRecord;
+  // What it cost, on the owner's phone, and whether that has to wait for the server.
+  cost: { cost: Cost | null; waits: boolean } | null;
   overChecklist: boolean;
   onRemoving: (removing: boolean) => void;
   onDone: () => void;
 };
 
-function HealthForm({ profile, editing, overChecklist, onRemoving, onDone }: HealthFormProps) {
+function HealthForm({ profile, editing, cost, overChecklist, onRemoving, onDone }: HealthFormProps) {
   const { t, i18n } = useTranslation("sheep");
+  const { t: tFinance } = useTranslation("finance");
   const router = useRouter();
+  const { farm } = useFarm();
+  // What a treatment cost is the owner's: a worker neither sees nor types it.
+  const isOwner = farm?.role === "owner";
   const checklistId = editing?.checklistId;
   // The event as this form was opened with it: what the person has in view.
   const [opened] = useState(editing);
+  const [openedCost] = useState(cost?.cost ?? null);
+  const saysCost = isOwner && !cost?.waits;
   const openedReview = opened?.review;
   const review = editing?.review;
   const date = (day: string | null) => (day ? formatCalendarDay(day, i18n.language) : t("health.notSet"));
@@ -151,6 +167,7 @@ function HealthForm({ profile, editing, overChecklist, onRemoving, onDone }: Hea
     day: partsOfDay(editing ? editing.day : dayOf(new Date())),
     nextDueOn: editing?.nextDueOn ? partsOfDay(editing.nextDueOn) : emptyDate,
     withdrawalUntil: editing?.withdrawalUntil ? partsOfDay(editing.withdrawalUntil) : emptyDate,
+    cost: amountToType(cost?.cost?.amount),
     notes: editing?.notes ?? "",
   }));
   const [problems, setProblems] = useState<Problems>({});
@@ -230,7 +247,10 @@ function HealthForm({ profile, editing, overChecklist, onRemoving, onDone }: Hea
 
     inFlight.current = true;
     setSaving(andAnother ? "another" : "one");
-    const values = { kind: typed.kind, title, day, nextDueOn, withdrawalUntil, notes: typed.notes.trim() === "" ? null : typed.notes.trim() };
+    const values = {
+      ...{ kind: typed.kind, title, day, nextDueOn, withdrawalUntil, notes: typed.notes.trim() === "" ? null : typed.notes.trim() },
+      ...(saysCost ? { cost: { amount: amountFrom(typed.cost) }, openedCost } : {}),
+    };
     const result = editing ? await correct(editing.id, { ...values, confirmReview: openedReview, opened }) : await record(profile.id, values);
     inFlight.current = false;
     setSaving(null);
@@ -246,7 +266,7 @@ function HealthForm({ profile, editing, overChecklist, onRemoving, onDone }: Hea
     }
     if (andAnother) {
       // The kind and the day stay: the next event of the round is often the same but for its title.
-      setTyped((current) => ({ ...current, title: "", nextDueOn: emptyDate, withdrawalUntil: emptyDate, notes: "" }));
+      setTyped((current) => ({ ...current, title: "", nextDueOn: emptyDate, withdrawalUntil: emptyDate, cost: "", notes: "" }));
       setSaved((before) => ({ words: title, times: (before?.times ?? 0) + 1 }));
       return;
     }
@@ -336,6 +356,13 @@ function HealthForm({ profile, editing, overChecklist, onRemoving, onDone }: Hea
               error={problems.withdrawalUntil ? t(`health.errors.${problems.withdrawalUntil}`) : undefined}
             />
           </BroughtIntoView>
+          {saysCost ? (
+            <CostField value={typed.cost} onChange={(cost) => type({ cost }, [])} />
+          ) : isOwner ? (
+            <AppText variant="description" color="muted">
+              {tFinance("cost.waits")}
+            </AppText>
+          ) : null}
           <TextField
             label={t("health.notes")}
             optional

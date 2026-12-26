@@ -9,6 +9,7 @@ import {
   correctHealth,
   healthTables,
   readHealth,
+  readHealthCost,
   readHealthEntry,
   readHealthFlags,
   recordHealth,
@@ -18,6 +19,9 @@ import {
   type HealthFlag,
   type HealthResult,
 } from "./health-records";
+
+// A cost, and the ticks that may still have to be sent before it can be said.
+const costTables = ["finance_entries", "farm_task_animals"] as const;
 
 // The health events of one animal of the current farm, the latest first, read
 // from the phone's own database and kept up to date: an event recorded on
@@ -54,6 +58,20 @@ export function useHealthEntry(recordId: string | null) {
     healthTables,
     (local) => (farmId && recordId ? readHealthEntry(local, farmId, recordId) : Promise.resolve(null)),
     `${farmId ?? "no farm"} ${recordId ?? "no event"}`,
+  ).data;
+}
+
+// What an event cost, for the form that corrects it, and whether that can be
+// said yet (see readHealthCost). The owner's alone: null for a worker, and for no
+// event. Undefined for the moment the reading takes.
+export function useHealthCost(recordId: string | null) {
+  const { farm } = useFarm();
+  const isOwner = farm?.role === "owner";
+
+  return useLocalQuery(
+    costTables,
+    (local) => (isOwner && recordId ? readHealthCost(local, recordId) : Promise.resolve(null)),
+    `${isOwner ? farm.id : "no farm"} ${recordId ?? "no event"}`,
   ).data;
 }
 

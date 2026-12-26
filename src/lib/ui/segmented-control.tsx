@@ -31,6 +31,8 @@ const narrowest = 340;
 export function SegmentedControl<Value extends string>({ segments, value, onChange, accessibilityLabel, twoColumns = false }: SegmentedControlProps<Value>) {
   const { width, fontScale } = useWindowDimensions();
   const hasIcons = width / fontScale >= narrowest;
+  // Down a longer list of choices the icons and the words line up, so that the eye finds its way.
+  const linesUp = twoColumns && segments.length > 4;
 
   return (
     <View
@@ -51,10 +53,14 @@ export function SegmentedControl<Value extends string>({ segments, value, onChan
             // Every segment carries a shadow class from its first render, "none" when it
             // is not selected. On a phone, a class that brings a shadow later forces the
             // segment to be rebuilt, and in development that shows an error screen.
-            className={`min-h-11 ${twoColumns ? "basis-[46%] grow" : "flex-1"} flex-row items-center justify-center gap-1.5 rounded-xl ${selected ? "bg-card shadow-sm" : "shadow-none"}`}>
-            {icon ? <Icon name={icon} size={20} color={selected ? colors.ink : colors["ink-2"]} /> : null}
-            <View className={`shrink ${twoColumns ? "px-1" : "px-0.5"} ${icon ? "" : "items-center"}`}>
-              <Text className={`text-center font-semibold text-body ${selected ? "text-ink" : "text-ink-2"}`}>{segment.label}</Text>
+            className={`min-h-11 ${twoColumns ? "basis-[46%] grow" : "flex-1"} flex-row items-center gap-1.5 rounded-xl ${linesUp ? "justify-start py-1.5 pl-2 pr-1" : "justify-center"} ${selected ? "bg-card shadow-sm" : "shadow-none"}`}>
+            {icon ? (
+              <View className="shrink-0">
+                <Icon name={icon} size={20} color={selected ? colors.ink : colors["ink-2"]} />
+              </View>
+            ) : null}
+            <View className={`shrink ${linesUp ? "" : twoColumns ? "px-1" : "px-0.5"} ${icon || linesUp ? "" : "items-center"}`}>
+              <Text className={`font-semibold text-body ${linesUp ? "" : "text-center"} ${selected ? "text-ink" : "text-ink-2"}`}>{segment.label}</Text>
               {segment.caption ? <Text className="font-semibold text-[11px] leading-[13px] text-ink-2">{segment.caption}</Text> : null}
             </View>
           </Pressable>

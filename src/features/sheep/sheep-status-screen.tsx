@@ -4,8 +4,10 @@ import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { amountFrom, amountToType, CostField } from "@/features/farm/finance/cost-field";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
+import { formatMoney } from "@/lib/i18n/format";
 import { useGoBack } from "@/lib/navigation";
 import {
   AboveKeyboard,
@@ -26,7 +28,8 @@ import {
   type Segment,
 } from "@/lib/ui";
 
-import { highestPrice, type SheepLeaving, type SheepProfile } from "./sheep-records";
+import { longestBuyer } from "./sale-terms";
+import type { SheepLeaving, SheepProfile } from "./sheep-records";
 import { titleOf } from "./sheep-words";
 import { useSheepProfile, useSheepWriter } from "./use-flock";
 
@@ -39,27 +42,32 @@ type Typed = {
   day: DateParts;
   // Digits only.
   price: string;
+  // Whether the buyer paid the whole price on the day of the sale. If not, what
+  // was received then, in digits, and who owes the rest.
+  paidWhole: boolean;
+  received: string;
+  buyer: string;
 };
 
 type Problems = {
   kind?: "kindRequired";
   day?: "dayRequired" | "dayInvalid" | "dayInFuture" | "dayBeforeBirth";
-  form?: "unknown" | "saleChanged";
+  price?: "priceRequired";
+  received?: "receivedTooMuch";
+  form?: "unknown" | "saleChanged" | "changed";
 };
-
-// As many digits as the highest price has.
-const priceDigits = String(highestPrice).length;
 
 // Recording that an animal was sold or died: it then leaves the flock and
 // stays among the animals that are gone. Opened from the profile, with the
-// animal's id in the address. For an animal that is already gone, the same
-// screen corrects what was recorded, or puts the animal back in the flock.
+// animal's id in the address, or from the money of the farm, where it is known
+// to be a sale (`kind`). For an animal that is already gone, the same screen
+// corrects what was recorded, or puts the animal back in the flock.
 export function SheepStatusScreen() {
   const { t } = useTranslation("sheep");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();
   const goBack = useGoBack("/animals");
-  const { id } = useLocalSearchParams<{ id?: string | string[] }>();
+  const { id, kind } = useLocalSearchParams<{ id?: string | string[]; kind?: string | string[] }>();
   const sheepId = typeof id === "string" && id !== "" ? id : null;
   const { profile } = useSheepProfile(sheepId);
 
@@ -73,26 +81,32 @@ export function SheepStatusScreen() {
         </EmptyState>
       ) : (
         // The form keeps what is typed: a new reading of the animal does not take its place.
-        <StatusForm key={profile.id} profile={profile} onDone={goBack} />
+        <StatusForm key={profile.id} profile={profile} isSale={kind === "sold"} onDone={goBack} />
       )}
     </Screen>
   );
 }
 
-function StatusForm({ profile, onDone }: { profile: SheepProfile; onDone: () => void }) {
-  const { t } = useTranslation("sheep");
+function StatusForm({ profile, isSale, onDone }: { profile: SheepProfile; isSale: boolean; onDone: () => void }) {
+  const { t, i18n } = useTranslation("sheep");
   const { farm } = useFarm();
   const { leave } = useSheepWriter();
   // The price of a sale is the owner's: a worker neither sees nor types one.
   const isOwner = farm?.role === "owner";
   const gone = profile.status !== "alive";
   const [openedSaleId] = useState(profile.saleId ?? null);
+  const terms = profile.saleTerms;
+  // The buyer has paid something since the day of the sale: that it was paid whole then cannot be said any more.
+  const paidSince = terms !== undefined && terms.payments > 0;
 
   const [typed, setTyped] = useState<Typed>(() => ({
-    kind: profile.status === "alive" ? null : profile.status,
+    kind: profile.status !== "alive" ? profile.status : isSale ? "sold" : null,
     // Most often it is recorded the day it happens: today is there, to be changed.
     day: partsOfDay(profile.status === "alive" ? dayOf(new Date()) : profile.leftOn),
-    price: profile.salePrice === null ? "" : String(profile.salePrice),
+    price: amountToType(profile.salePrice),
+    paidWhole: terms === undefined,
+    received: amountToType(terms?.received || null),
+    buyer: terms?.buyer ?? "",
   }));
   const [problems, setProblems] = useState<Problems>({});
   const [saving, setSaving] = useState(false);
@@ -130,6 +144,14 @@ function StatusForm({ profile, onDone }: { profile: SheepProfile; onDone: () => 
     } else if (profile.birthDay !== null && day < profile.birthDay) {
       found.day = "dayBeforeBirth";
     }
+    const price = amountFrom(typed.price);
+    const received = amountFrom(typed.received) ?? 0;
+    const partly = isOwner && typed.kind === "sold" && (paidSince || !typed.paidWhole);
+    if (partly && !price) {
+      found.price = "priceRequired";
+    } else if (partly && price !== null && received >= price) {
+      found.received = "receivedTooMuch";
+    }
     if (typed.kind === null || day === null || Object.keys(found).length > 0) {
       // The messages are at the start of the form: the keyboard would keep the screen on the field that has the cursor.
       Keyboard.dismiss();
@@ -144,7 +166,7 @@ function StatusForm({ profile, onDone }: { profile: SheepProfile; onDone: () => 
       expectedSaleId: openedSaleId,
       kind: typed.kind,
       day,
-      salePrice: isOwner ? (typed.price === "" ? null : Number(typed.price)) : undefined,
+      ...(isOwner ? { salePrice: price, terms: partly ? { received, buyer: typed.buyer } : null } : {}),
     });
     inFlight.current = false;
     setSaving(false);
@@ -154,7 +176,7 @@ function StatusForm({ profile, onDone }: { profile: SheepProfile; onDone: () => 
         Keyboard.dismiss();
         setProblems({ day: "dayBeforeBirth" });
       } else {
-        setProblems({ form: result.error === "saleChanged" ? "saleChanged" : "unknown" });
+        setProblems({ form: result.error === "saleChanged" || result.error === "changed" ? result.error : "unknown" });
       }
       return;
     }
@@ -191,21 +213,59 @@ function StatusForm({ profile, onDone }: { profile: SheepProfile; onDone: () => 
           />
         </BroughtIntoView>
         {isOwner && typed.kind === "sold" ? (
-          <TextField
-            label={t("leave.price")}
-            optional
-            value={typed.price}
-            // Digits only: a price is a whole number of the farm's money.
-            onChangeText={(price) => type({ price: price.replace(/\D/g, "").slice(0, priceDigits) }, [])}
-            placeholder={t("leave.pricePlaceholder")}
-            hint={t("leave.priceHint")}
-            keyboardType="number-pad"
-            autoCorrect={false}
-            autoComplete="off"
-            returnKeyType="done"
-          />
+          <BroughtIntoView when={Boolean(problems.price || problems.received)} className="gap-3">
+            <CostField
+              label={t("leave.price")}
+              value={typed.price}
+              onChange={(price) => type({ price }, ["price", "received"])}
+              placeholder={t("leave.pricePlaceholder")}
+              hint={t("leave.priceHint")}
+              error={problems.price ? t(`leave.errors.${problems.price}`) : undefined}
+            />
+            {paidSince ? null : (
+              <FieldGroup label={t("leave.paid")}>
+                <SegmentedControl<"whole" | "part">
+                  accessibilityLabel={t("leave.paid")}
+                  segments={[
+                    { value: "whole", label: t("leave.allPaid") },
+                    { value: "part", label: t("leave.notAll") },
+                  ]}
+                  value={typed.paidWhole ? "whole" : "part"}
+                  onChange={(paid) => type({ paidWhole: paid === "whole" }, ["price", "received"])}
+                />
+              </FieldGroup>
+            )}
+            {paidSince || !typed.paidWhole ? (
+              <>
+                <CostField
+                  label={t("leave.received")}
+                  value={typed.received}
+                  onChange={(received) => type({ received }, ["received"])}
+                  placeholder={t("leave.receivedPlaceholder")}
+                  hint={[t("leave.receivedHint"), paidSince ? t("leave.paidSince", { amount: formatMoney(terms.paidSince, i18n.language) }) : null]
+                    .filter(Boolean)
+                    .join(" ")}
+                  error={problems.received ? t(`leave.errors.${problems.received}`) : undefined}
+                />
+                <TextField
+                  label={t("leave.buyer")}
+                  optional
+                  value={typed.buyer}
+                  onChangeText={(buyer) => type({ buyer }, [])}
+                  placeholder={t("leave.buyerPlaceholder")}
+                  maxLength={longestBuyer}
+                  autoCapitalize="words"
+                  autoCorrect={false}
+                  autoComplete="off"
+                  returnKeyType="done"
+                />
+              </>
+            ) : null}
+          </BroughtIntoView>
         ) : null}
-        {problems.form ? <Banner tone="danger" icon="alert" text={t(problems.form === "saleChanged" ? "leave.saleChanged" : "leave.errors.unknown")} /> : null}
+        {problems.form ? (
+          <Banner tone="danger" icon="alert" text={t(problems.form === "saleChanged" ? "leave.saleChanged" : `leave.errors.${problems.form}`)} />
+        ) : null}
         <View className="pt-1">
           <Button label={t("leave.save")} loading={saving} onPress={() => void save()} />
         </View>

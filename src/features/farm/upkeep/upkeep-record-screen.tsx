@@ -3,7 +3,11 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
+import { useFarm } from "@/features/farm/farm-context";
 import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "@/features/farm/feed/feed-records";
+import { amountFrom, amountToType, CostField } from "@/features/farm/finance/cost-field";
+import type { Cost } from "@/features/farm/finance/cost-records";
+import { useCost } from "@/features/farm/finance/use-finance";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
@@ -32,7 +36,8 @@ const askedActs: Record<PageKind, readonly UpkeepAct[]> = {
 // What was done, what broke, what was repaired, bought or used, on a day: a new
 // line of the history, with its entry (`item`) and what it says (`act`) in the
 // address, or one that is corrected, with its id (`id`). The quantity of what
-// was bought or used, the day, which is today unless another is typed, and notes.
+// was bought or used, the day, which is today unless another is typed, what a
+// service, a repair or a purchase cost on the owner's phone, and notes.
 export function UpkeepRecordScreen({ kind }: { kind: PageKind }) {
   const { t } = useTranslation("upkeep");
   const { t: tCommon } = useTranslation("common");
@@ -46,11 +51,12 @@ export function UpkeepRecordScreen({ kind }: { kind: PageKind }) {
   const [today] = useState(() => dayOf(new Date()));
   const record = useUpkeepRecordEntry(recordId);
   const entry = useUpkeepEntry(recordId === null ? itemId : null, today);
+  const cost = useCost(recordId);
   // The record is being removed from this screen: it leaves the phone a moment
   // before the screen is left, and is then not "not found".
   const [removing, setRemoving] = useState(false);
 
-  const isReading = recordId === null ? entry === undefined : record === undefined;
+  const isReading = recordId === null ? entry === undefined : record === undefined || cost === undefined;
   const about = recordId === null ? entry : record?.item;
   const isGone = !isReading && (about == null || about.kind !== kind);
   const name = actName(kind, record?.act ?? askedAct);
@@ -73,6 +79,7 @@ export function UpkeepRecordScreen({ kind }: { kind: PageKind }) {
           unit={about.unit}
           left={entry?.stock ?? null}
           editing={record ?? undefined}
+          cost={cost ?? null}
           onRemoving={setRemoving}
           onDone={goBack}
         />
@@ -90,16 +97,21 @@ type RecordFormProps = {
   left: number | null;
   // The record that is corrected. Without one the form notes a new one.
   editing?: UpkeepRecordEntry;
+  // What it cost, on the owner's phone.
+  cost: Cost | null;
   onRemoving: (removing: boolean) => void;
   onDone: () => void;
 };
 
-function RecordForm({ itemId, act, name, unit, left, editing, onRemoving, onDone }: RecordFormProps) {
+function RecordForm({ itemId, act, name, unit, left, editing, cost, onRemoving, onDone }: RecordFormProps) {
   const { t, i18n } = useTranslation("upkeep");
   const quantityWords = useQuantityWords();
   const { record, correctRecord, removeRecord } = useUpkeepWriter();
   // What is bought or used has a quantity: the rest is a day and a few words.
   const asksQuantity = act === "purchase" || act === "usage";
+  const { farm } = useFarm();
+  // What it cost is the owner's to say, of a service, of a repair and of a purchase.
+  const asksCost = farm?.role === "owner" && (name === "service" || act === "repair" || act === "purchase");
 
   // As this form was opened with it: only what the person changed from here is theirs to write.
   const [opened] = useState(editing);
@@ -108,6 +120,9 @@ function RecordForm({ itemId, act, name, unit, left, editing, onRemoving, onDone
   // As typed, with the comma or the point of the keyboard.
   const [quantity, setQuantity] = useState(() => (editing?.quantity == null ? "" : quantityToType(editing.quantity, decimalSignOf(i18n.language))));
   const [notes, setNotes] = useState(editing?.notes ?? "");
+  const [openedCost] = useState(cost);
+  // Digits.
+  const [typedCost, setTypedCost] = useState(() => amountToType(cost?.amount));
   const [problems, setProblems] = useState<Problems>({});
   const [saving, setSaving] = useState(false);
   // A second press that comes before the screen has drawn the first one must not save twice.
@@ -136,8 +151,8 @@ function RecordForm({ itemId, act, name, unit, left, editing, onRemoving, onDone
 
     inFlight.current = true;
     setSaving(true);
-    const values = { day: typedDay, quantity: typedQuantity, notes };
-    const result = opened ? await correctRecord(opened.id, { ...values, opened }) : await record(itemId, act, values);
+    const values = { day: typedDay, quantity: typedQuantity, notes, ...(asksCost ? { cost: { amount: amountFrom(typedCost) } } : {}) };
+    const result = opened ? await correctRecord(opened.id, { ...values, opened, openedCost }) : await record(itemId, act, values);
     inFlight.current = false;
     setSaving(false);
 
@@ -190,6 +205,7 @@ function RecordForm({ itemId, act, name, unit, left, editing, onRemoving, onDone
             error={problems.day ? t(`record.errors.${problems.day}`) : undefined}
           />
         </BroughtIntoView>
+        {asksCost ? <CostField value={typedCost} onChange={setTypedCost} /> : null}
         <TextField
           label={t(`record.${name}.notes`)}
           optional

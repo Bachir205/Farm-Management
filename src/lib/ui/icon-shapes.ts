@@ -126,6 +126,11 @@ export const iconShapes = {
     { kind: "path", d: "M7 8h4M2.5 20h13" },
     { kind: "path", d: "M14 11h2a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0V9l-3-3" },
   ],
+  truck: [
+    { kind: "path", d: "M2 6h12v11H9.5M4.5 17H2V6M14 10h4l4 4v3h-1.5M14 17h1.5" },
+    { kind: "circle", cx: 7, cy: 17.5, r: 2.3 },
+    { kind: "circle", cx: 18, cy: 17.5, r: 2.3 },
+  ],
   wallet: [
     { kind: "rect", x: 3, y: 6, width: 18, height: 13, rx: 3 },
     { kind: "path", d: "M3 10h18M16 15h2" },

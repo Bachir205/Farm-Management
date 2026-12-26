@@ -12,6 +12,9 @@ import { formatNumber } from "@/lib/i18n/format";
 import { AppText, Button, StatCards } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
+import { monthOf, totalsOf } from "../finance/finance-records";
+import { MoneyCard } from "../finance/money-card";
+import { useMoneyOf } from "../finance/use-finance";
 import { NothingYet } from "../nothing-yet";
 import { oncePaths, upkeepPaths, washingPaths } from "../upkeep/upkeep-paths";
 
@@ -19,15 +22,19 @@ import { oncePaths, upkeepPaths, washingPaths } from "../upkeep/upkeep-paths";
 const shownLimit = 5;
 
 // The first thing a farmer sees once there is data or setup is dismissed:
-// key flock numbers and what needs attention today or this week.
+// key flock numbers, what needs attention today or this week, and for the owner
+// what is left of the money of this month.
 export function HomeDashboard({ today }: { today: string }) {
   const { t, i18n } = useTranslation("home");
+  const { t: tFinance } = useTranslation("finance");
   const router = useRouter();
   const { species } = useFarm();
   const { animals } = useFlock();
   const pregnant = usePregnantEwes();
   const { board } = useBoard(today);
   const { complete } = useTaskWriter();
+  // Nothing for a worker: their phone holds no money.
+  const money = useMoneyOf(monthOf(today));
 
   // The places of the three numbers are kept while the phone's database is read: they do not start at 0.
   const counts = animals && pregnant ? countFlock(animals, today, pregnant) : null;
@@ -101,6 +108,7 @@ export function HomeDashboard({ today }: { today: string }) {
           )
         )}
       </View>
+      {money ? <MoneyCard title={tFinance("thisMonth")} totals={totalsOf(money)} onPress={() => openElsewhere("/farm/finance")} /> : null}
     </>
   );
 }

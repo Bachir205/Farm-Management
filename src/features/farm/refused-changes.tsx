@@ -10,10 +10,12 @@ import { useSync } from "@/features/sync/sync-context";
 import { useDatabase } from "@/lib/db/database-context";
 import { useLocalQuery } from "@/lib/db/use-local-query";
 import { formatCalendarDay, formatMoney } from "@/lib/i18n/format";
-import { conflictTables, keepReportedCare, reviewConflict, restoreConflict, type Conflict } from "@/lib/sync/conflicts";
+import { conflictTables, keepAmount, keepReportedCare, reviewConflict, restoreConflict, type Conflict } from "@/lib/sync/conflicts";
 import { AppText, Badge, Banner, Button, Card } from "@/lib/ui";
 
 import { useFarm } from "./farm-context";
+import { categoryOf } from "./finance/finance-records";
+import { useCategoryWords } from "./finance/finance-words";
 import { useMembers } from "./members/members-context";
 import { upkeepPaths } from "./upkeep/upkeep-paths";
 import type { UpkeepKind } from "./upkeep/upkeep-records";
@@ -80,7 +82,7 @@ export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = 
     );
   }
   if (conflict && farm) {
-    if (conflict.type === "check" || conflict.type === "price" || conflict.type === "feed") {
+    if (conflict.type === "check" || conflict.type === "price" || conflict.type === "feed" || conflict.type === "entry") {
       return <ReviewEntry key={`${farm.id}-${conflict.id}-${conflict.revision}`} farmId={farm.id} conflict={conflict} title={title} />;
     }
     const open = () => {
@@ -174,6 +176,7 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
   const db = useDatabase();
   const { syncAfterChange } = useSync();
   const careWords = useCareWords();
+  const categoryWords = useCategoryWords();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState<"restore" | "keep" | null>(null);
   const [failed, setFailed] = useState(false);
@@ -183,6 +186,22 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
   // An undo that would have taken away what someone else said since.
   const undo = !care && Boolean(conflict.reported);
   const money = (value?: number | null) => (value == null ? t("noAmount") : formatMoney(value, i18n.language));
+  // Another phone of the owner wrote an amount there too: one of the two is right.
+  const twoAmounts = Boolean(conflict.choice);
+  const { entry } = conflict;
+  const wordOf = (category: string) =>
+    entry ? categoryWords(entry.kind === "income" ? "income" : "expense", categoryOf(entry.kind === "income" ? "income" : "expense", category)) : "";
+  // One side of the question: its amount, with what else it says otherwise than the other side.
+  const side = (amount: number | null | undefined, received: number | null | undefined, category?: string, day?: string | null) => {
+    const said = received == null ? money(amount) : t("amountReceived", { amount: money(amount), received: money(received) });
+    return [
+      said,
+      entry && category && entry.category !== entry.farmCategory ? wordOf(category) : null,
+      entry && day && entry.day !== entry.farmDay ? formatCalendarDay(day, i18n.language) : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+  };
   const text =
     conflict.type === "check"
       ? t(undo ? "undoConflict" : "checkConflict", { entry: conflict.label })
@@ -192,12 +211,16 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
             phone: conflict.amount == null ? t("clearSaleAmount") : money(conflict.amount),
             farm: money(conflict.serverAmount),
           })
-        : t("amountConflict", { entry: conflict.label, phone: money(conflict.amount), farm: money(conflict.serverAmount) });
+        : t("amountConflict", {
+            entry: conflict.label || wordOf(entry?.category ?? ""),
+            phone: side(conflict.amount, conflict.received, entry?.category, entry?.day),
+            farm: side(conflict.serverAmount, conflict.serverReceived, entry?.farmCategory, entry?.farmDay),
+          });
   if (!asking) return <Banner tone="danger" icon="alert" title={title} text={text} onPress={() => setAsking(true)} />;
   const resolve = async (choice: "restore" | "keep") => {
     if (busy) return;
     setBusy(choice);
-    const done = await (choice === "keep" ? keepReportedCare : restoreConflict)(db, farmId, conflict).catch(() => false);
+    const done = await (choice === "restore" ? restoreConflict : care ? keepReportedCare : keepAmount)(db, farmId, conflict).catch(() => false);
     setFailed(!done);
     setBusy(null);
     if (done) void syncAfterChange();
@@ -208,12 +231,15 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
       <AppText>
         {care
           ? t("careConflict", { care: careWords(care.kind, care.title), date: formatCalendarDay(care.day, i18n.language) })
-          : t(conflict.saleChanged ? "confirmSaleRestore" : undo ? "confirmUndoRestore" : "confirmRestore")}
+          : t(conflict.saleChanged ? "confirmSaleRestore" : undo ? "confirmUndoRestore" : twoAmounts ? "whichAmount" : "confirmRestore")}
       </AppText>
       {failed ? <Banner tone="danger" text={t("notResolved")} icon="alert" /> : null}
       <View className="flex-row flex-wrap gap-2">
         {care ? (
           <Button className="grow" label={t("keepCare")} loading={busy === "keep"} disabled={busy === "restore"} onPress={() => void resolve("keep")} />
+        ) : null}
+        {twoAmounts ? (
+          <Button className="grow" label={t("keepMine")} loading={busy === "keep"} disabled={busy === "restore"} onPress={() => void resolve("keep")} />
         ) : null}
         <Button
           className="grow"

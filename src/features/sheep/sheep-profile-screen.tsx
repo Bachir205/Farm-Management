@@ -211,6 +211,7 @@ export function SheepProfileScreen() {
                 <SheepDetailsCard profile={profile} isOwner={farm?.role === "owner"} />
                 {/* What the server refused is put right first: its card is the way out. */}
                 {profile.refused ? null : <Leaving profile={profile} isOwner={farm?.role === "owner"} onOpen={openStatus} />}
+                {farm?.role === "owner" ? <StillOwed profile={profile} /> : null}
               </>
             )}
           </ScrollView>
@@ -327,6 +328,29 @@ function Leaving({ profile, isOwner, onOpen }: { profile: SheepProfile; isOwner:
       description={description}
       trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
       onPress={onOpen}
+    />
+  );
+}
+
+// What the buyer still owes of its price, on the owner's phone, with the way to
+// the sale and its payments. Nothing once all of it is paid.
+function StillOwed({ profile }: { profile: SheepProfile }) {
+  const { t, i18n } = useTranslation("sheep");
+  const router = useRouter();
+  const { salePrice, saleTerms: terms } = profile;
+  const owed = terms && salePrice !== null ? salePrice - terms.received - terms.paidSince : 0;
+
+  if (!terms || owed <= 0) {
+    return null;
+  }
+  return (
+    <Row
+      leading={<Badge tone="warn" icon="clock" />}
+      title={t("leave.stillOwed", { amount: formatMoney(owed, i18n.language) })}
+      description={terms.buyer ?? undefined}
+      trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+      // The Farm tab's own screen goes under the screen opened (see setup-checklist.tsx).
+      onPress={() => router.push({ pathname: "/farm/finance/sale", params: { id: profile.id } }, { withAnchor: true })}
     />
   );
 }

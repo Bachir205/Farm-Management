@@ -58,6 +58,9 @@
     fuel:
       '<rect x="4" y="4" width="10" height="16" rx="2"/><path d="M7 8h4M2.5 20h13"/>' +
       '<path d="M14 11h2a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0V9l-3-3"/>',
+    truck:
+      '<path d="M2 6h12v11H9.5M4.5 17H2V6M14 10h4l4 4v3h-1.5M14 17h1.5"/>' +
+      '<circle cx="7" cy="17.5" r="2.3"/><circle cx="18" cy="17.5" r="2.3"/>',
     wallet: '<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M16 15h2"/>',
     chart: '<path d="M4 4v16h16"/><path d="M8 16v-4M12 16V8M16 16v-6"/>',
     users:

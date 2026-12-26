@@ -87,13 +87,15 @@ export function QuickAddPanel({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation("quickAdd");
   const { t: tCommon } = useTranslation("common");
   const { t: tSpecies } = useTranslation("species");
-  const { species } = useFarm();
+  const { farm, species } = useFarm();
   // With "All" selected the sheet offers the first species: sheep.
   const currentSpecies: Species = species === "all" ? "sheep" : species;
   // Without a kind of feed in use, "Feeding" opens the Feed screen, which asks for one first.
   const feedItems = useFeedItems();
   const hasFeed = feedItems === undefined || feedItems.length > 0;
-  const actionsForTheFarm = farmActions.map((action) => (action.key === "feeding" && !hasFeed ? { ...action, href: feedingWithoutFeed } : action));
+  const actionsForTheFarm = farmActions
+    .filter((action) => farm?.role === "owner" || !action.ownerOnly)
+    .map((action) => (action.key === "feeding" && !hasFeed ? { ...action, href: feedingWithoutFeed } : action));
 
   return (
     <View className="gap-2.5">

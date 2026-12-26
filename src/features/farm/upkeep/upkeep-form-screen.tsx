@@ -4,6 +4,9 @@ import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { amountFrom, amountToType, CostField } from "@/features/farm/finance/cost-field";
+import type { Cost } from "@/features/farm/finance/cost-records";
+import { useCost } from "@/features/farm/finance/use-finance";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayAfter, dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { useGoBack } from "@/lib/navigation";
@@ -41,6 +44,9 @@ type Typed = {
   // The day it is due first. Null as long as the person has not touched it: it then follows the days.
   first: DateParts | null;
   species: SpeciesChoice;
+  // What it cost, in digits, and the day it was bought, on the owner's phone.
+  price: string;
+  boughtOn: DateParts;
   notes: string;
 };
 
@@ -48,6 +54,7 @@ type Problems = {
   name?: "nameRequired";
   every?: EveryProblem;
   first?: "firstRequired" | "firstInvalid";
+  boughtOn?: "dayRequired" | "dayInvalid" | "dayInFuture";
   form?: "changed" | "unknown";
 };
 
@@ -67,11 +74,12 @@ export function UpkeepFormScreen({ kind }: { kind: "equipment" | "supply" }) {
   const [today] = useState(() => dayOf(new Date()));
   const read = useUpkeepEntry(itemId, today);
   const entry = read && read.kind !== kind ? null : read;
+  const price = useCost(kind === "equipment" ? itemId : null);
   // The entry is being deleted from this screen: it leaves the phone a moment
   // before the screen is left, and is then not "not found".
   const [removing, setRemoving] = useState(false);
 
-  const reading = itemId !== null && entry === undefined;
+  const reading = itemId !== null && (entry === undefined || price === undefined);
   const isGone = itemId !== null && entry === null;
   const form: EntryFormProps = {
     today,
@@ -95,24 +103,33 @@ export function UpkeepFormScreen({ kind }: { kind: "equipment" | "supply" }) {
         // A form keeps what is typed: a new reading of the entry does not take its place.
         <SupplyForm key={itemId ?? "new"} {...form} />
       ) : (
-        <ToolForm key={itemId ?? "new"} {...form} />
+        <ToolForm key={itemId ?? "new"} {...form} price={price ?? null} />
       )}
     </Screen>
   );
 }
 
 // A tool: its name, the days after which its service is due, if it has one, the
-// day of the next one as long as it was never done, which animals it is for, and notes.
-function ToolForm({ today, editing, onRemoving, onDone, onRemoved }: EntryFormProps) {
+// day of the next one as long as it was never done, which animals it is for,
+// what it cost and when it was bought on the owner's phone, and notes.
+function ToolForm({ today, editing, price, onRemoving, onDone, onRemoved }: EntryFormProps & { price: Cost | null }) {
   const { t } = useTranslation("upkeep");
+  const { t: tFinance } = useTranslation("finance");
+  const { farm } = useFarm();
+  // What a tool cost is the owner's: a worker neither sees nor types it.
+  const isOwner = farm?.role === "owner";
   const { t: tSpecies } = useTranslation("species");
   const { t: tCommon } = useTranslation("common");
   const { createItem, correctItem } = useUpkeepWriter();
 
   // As this form was opened with it: only what the person changed from here is theirs to write.
   const [opened] = useState(editing);
+  const [openedPrice] = useState(price);
   const [typed, setTyped] = useState<Typed>(() => ({
     name: editing?.name ?? "",
+    price: amountToType(price?.amount),
+    // Most often it is entered the day it is bought: today is there, to be changed.
+    boughtOn: partsOfDay(price?.boughtOn ?? today),
     every: editing?.everyDays == null ? "" : String(editing.everyDays),
     first: editing?.everyDays == null ? null : partsOfDay(editing.firstDueOn),
     species: editing?.species ?? "farm",
@@ -162,6 +179,12 @@ function ToolForm({ today, editing, onRemoving, onDone, onRemoved }: EntryFormPr
     if (firstDueOn === null) {
       found.first = isEmptyDate(first) ? "firstRequired" : "firstInvalid";
     }
+    const amount = isOwner ? amountFrom(typed.price) : null;
+    const boughtOn = dayFromParts(typed.boughtOn);
+    if (amount !== null && (boughtOn === null || boughtOn > today)) {
+      // Days written this way compare as texts.
+      found.boughtOn = isEmptyDate(typed.boughtOn) ? "dayRequired" : boughtOn === null ? "dayInvalid" : "dayInFuture";
+    }
     if (firstDueOn === null || Object.keys(found).length > 0) {
       // The messages are at the start of the form: the keyboard would keep the screen on the field that has the cursor.
       Keyboard.dismiss();
@@ -172,8 +195,11 @@ function ToolForm({ today, editing, onRemoving, onDone, onRemoved }: EntryFormPr
 
     inFlight.current = true;
     setSaving(true);
-    const values = { name: typed.name, species: typed.species === "farm" ? null : typed.species, everyDays, firstDueOn, notes: typed.notes };
-    const result = opened ? await correctItem(opened.id, { ...values, opened }) : await createItem("equipment", values);
+    const values = {
+      ...{ name: typed.name, species: typed.species === "farm" ? null : typed.species, everyDays, firstDueOn, notes: typed.notes },
+      ...(isOwner ? { price: amount === null || boughtOn === null ? { amount: null } : { amount, boughtOn } } : {}),
+    };
+    const result = opened ? await correctItem(opened.id, { ...values, opened, openedPrice }) : await createItem("equipment", values);
     inFlight.current = false;
     setSaving(false);
 
@@ -225,6 +251,19 @@ function ToolForm({ today, editing, onRemoving, onDone, onRemoved }: EntryFormPr
         <FieldGroup label={t("species")}>
           <SegmentedControl accessibilityLabel={t("species")} segments={speciesSegments} value={typed.species} onChange={(species) => type({ species }, [])} />
         </FieldGroup>
+        {isOwner ? (
+          <BroughtIntoView when={problems.boughtOn !== undefined} className="gap-3">
+            <CostField label={tFinance("cost.price")} value={typed.price} onChange={(typedPrice) => type({ price: typedPrice }, ["boughtOn"])} />
+            {typed.price === "" ? null : (
+              <DateField
+                label={tFinance("cost.boughtOn")}
+                value={typed.boughtOn}
+                onChange={(boughtOn) => type({ boughtOn }, ["boughtOn"])}
+                error={problems.boughtOn ? tFinance(`entry.errors.${problems.boughtOn}`) : undefined}
+              />
+            )}
+          </BroughtIntoView>
+        ) : null}
         <TextField
           label={t("notes")}
           optional

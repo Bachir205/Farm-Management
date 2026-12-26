@@ -6,6 +6,7 @@ import { useDatabase } from "@/lib/db/database-context";
 import { newId } from "@/lib/db/new-id";
 import { useLocalQuery } from "@/lib/db/use-local-query";
 
+import type { Cost } from "../finance/cost-records";
 import {
   correctUpkeepItem,
   correctUpkeepRecord,
@@ -114,13 +115,13 @@ export function useUpkeepWriter() {
 
   return {
     // Enters a tool, something to clean or a supply, under an id made here that it keeps on the server. What there is of a supply is bought today.
-    createItem: (kind: UpkeepKind, values: UpkeepValues, inStock: number | null = null) =>
+    createItem: (kind: UpkeepKind, { inStock, ...values }: UpkeepValues & { inStock?: { quantity: number; cost?: Cost } | null; price?: Cost }) =>
       written((farmId, userId) => {
-        const openingStock = inStock === null ? undefined : { recordId: newId(), quantity: inStock, day: dayOf(new Date()) };
+        const openingStock = inStock ? { ...inStock, recordId: newId(), day: dayOf(new Date()) } : undefined;
         return createUpkeepItem(database, { ...values, id: newId(), farmId, userId, kind, openingStock });
       }),
     // Corrects an entry, or a record, from what the form was opened with.
-    correctItem: (itemId: string, values: UpkeepValues & { opened: UpkeepValues; picks?: PickChanges }) =>
+    correctItem: (itemId: string, values: UpkeepValues & { opened: UpkeepValues; picks?: PickChanges; price?: Cost; openedPrice?: Cost | null }) =>
       written((farmId) => correctUpkeepItem(database, farmId, itemId, values)),
     // The farm no longer uses it, from today on: its log stays. Or uses it again.
     stopItem: (itemId: string) => written((farmId) => stopUpkeepItem(database, farmId, itemId, dayOf(new Date()))),
@@ -129,7 +130,7 @@ export function useUpkeepWriter() {
     // Gives up what the server refused of an entry: a change is taken back, and an entry the server never had leaves the phone.
     giveUpItem: (itemId: string) => undoUpkeepItemChange(database, itemId),
     // Notes a service, a cleaning, a problem, a repair, a purchase or a usage, under an id made here.
-    record: (itemId: string, act: UpkeepAct, values: UpkeepRecordValues) =>
+    record: (itemId: string, act: UpkeepAct, values: UpkeepRecordValues & { cost?: Cost }) =>
       written((farmId, userId) => recordUpkeep(database, { ...values, id: newId(), farmId, itemId, act, userId })),
     // The same in one press, for today: done, or repaired.
     markDone: ({ itemId, need }: { itemId: string; need: "done" | "repair" }) =>
@@ -137,7 +138,7 @@ export function useUpkeepWriter() {
     // Takes that back, from the list of what was done.
     toDoAgain: ({ itemId, act, day }: Pick<UpkeepDone, "itemId" | "act" | "day">) =>
       written((farmId) => undoUpkeepDone(database, { farmId, itemId, act, day })),
-    correctRecord: (recordId: string, values: UpkeepRecordValues & { opened: UpkeepRecordValues }) =>
+    correctRecord: (recordId: string, values: UpkeepRecordValues & { opened: UpkeepRecordValues; cost?: Cost; openedCost?: Cost | null }) =>
       written((farmId) => correctUpkeepRecord(database, farmId, recordId, values)),
     removeRecord: (recordId: string) => written((farmId) => removeUpkeepRecord(database, farmId, recordId)),
     giveUpRecord: (recordId: string) => undoUpkeepRecordChange(database, recordId),

@@ -2,7 +2,9 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
+import { useFarm } from "@/features/farm/farm-context";
 import { largestQuantity, longestUnit, quantityAsTyped, quantityFrom, quantityToType } from "@/features/farm/feed/feed-records";
+import { amountFrom, CostField } from "@/features/farm/finance/cost-field";
 import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
 import { AboveKeyboard, AppText, Banner, BroughtIntoView, Button, FormScrollView, TextField } from "@/lib/ui";
 
@@ -18,6 +20,8 @@ type Typed = {
   // there is as the supply is entered, and what is left when it is time to buy.
   opening: string;
   low: string;
+  // What it cost, in digits, on the owner's phone.
+  cost: string;
   notes: string;
 };
 
@@ -44,9 +48,12 @@ function problemOf(typed: string): QuantityProblem | undefined {
 
 // Fuel, oil, or anything else that the farm buys and uses up: its name, how it
 // is counted, what is left of it when the app reminds to buy, and notes. A new
-// one can start with what there is of it, written as a purchase of today.
+// one can start with what there is of it, written as a purchase of today, with
+// what that cost on the owner's phone.
 export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: EntryFormProps) {
   const { t, i18n } = useTranslation("upkeep");
+  const { t: tFinance } = useTranslation("finance");
+  const { farm } = useFarm();
   const { createItem, correctItem } = useUpkeepWriter();
   const language = i18n.language;
 
@@ -56,6 +63,7 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
     name: editing?.name ?? "",
     unit: editing?.unit ?? "",
     opening: "",
+    cost: "",
     low: editing?.lowStock == null ? "" : quantityToType(editing.lowStock, decimalSignOf(language)),
     notes: editing?.notes ?? "",
   }));
@@ -63,6 +71,9 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
   const [saving, setSaving] = useState(false);
   // A second press that comes before the screen has drawn the first one must not save twice.
   const inFlight = useRef(false);
+
+  // What there is as the supply is entered was paid for: the owner says how much.
+  const asksCost = farm?.role === "owner" && !editing && typed.opening.trim() !== "";
 
   // A message goes away as soon as the person changes what it was about.
   const type = (change: Partial<Typed>, solved: (keyof Problems)[]) => {
@@ -105,7 +116,9 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
       lowStock: quantityFrom(typed.low),
       notes: typed.notes,
     };
-    const result = opened ? await correctItem(opened.id, { ...values, opened }) : await createItem("supply", values, quantityFrom(typed.opening));
+    const quantity = quantityFrom(typed.opening);
+    const inStock = quantity === null ? null : { quantity, ...(asksCost ? { cost: { amount: amountFrom(typed.cost) } } : {}) };
+    const result = opened ? await correctItem(opened.id, { ...values, opened }) : await createItem("supply", { ...values, inStock });
     inFlight.current = false;
     setSaving(false);
 
@@ -187,6 +200,7 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
             </View>
           </View>
           {editing ? null : quantityField("opening", t("supply.form.opening"), t("supply.form.openingHint"))}
+          {asksCost ? <CostField label={tFinance("cost.opening")} value={typed.cost} onChange={(cost) => type({ cost }, [])} /> : null}
           {quantityField("low", t("supply.form.low"), t("supply.form.lowHint"))}
         </BroughtIntoView>
         <TextField

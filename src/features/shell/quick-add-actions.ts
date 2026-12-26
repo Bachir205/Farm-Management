@@ -11,6 +11,8 @@ export type QuickAction = {
   // The screen the action opens. An action without one is shown but cannot be
   // pressed yet: give it its href when its screen is built.
   href?: Href;
+  // Money is the owner's business: a worker does not see these.
+  ownerOnly?: true;
 };
 
 // What the + button offers for the species the user is looking at.
@@ -36,8 +38,9 @@ export const speciesActions: Record<Species, QuickAction[]> = {
 // screen under the form (the Farm screen, which the pile puts under it).
 export const farmActions: QuickAction[] = [
   { key: "feeding", icon: "sack", href: "/farm/feed/movement?kind=usage&then=feed" },
-  { key: "expense", icon: "minus-circle" },
-  { key: "income", icon: "plus-circle" },
+  // Saved, an amount leads to the page of the money, where it counts (`then=finance`).
+  { key: "expense", icon: "minus-circle", href: "/farm/finance/entry?kind=expense&then=finance", ownerOnly: true },
+  { key: "income", icon: "plus-circle", href: "/farm/finance/entry?kind=income&then=finance", ownerOnly: true },
 ];
 
 // The Feed screen, for "Feeding" while the farm has no kind of feed yet.

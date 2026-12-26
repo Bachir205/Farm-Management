@@ -1,12 +1,12 @@
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ScrollView, View } from "react-native";
+import { ScrollView, useWindowDimensions, View } from "react-native";
 
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { weekDays } from "@/features/tasks/task-records";
 import { dayOf } from "@/lib/calendar-date";
-import { formatNearDay } from "@/lib/i18n/format";
+import { formatNearDay, formatSignedMoney } from "@/lib/i18n/format";
 import { useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { Badge, Icon, Row, Screen, ScreenHeader, Tile, type IconName, type TileProps } from "@/lib/ui";
@@ -14,6 +14,8 @@ import { Badge, Icon, Row, Screen, ScreenHeader, Tile, type IconName, type TileP
 import { useFarm } from "./farm-context";
 import { soonestOut, type FeedOverview } from "./feed/feed-records";
 import { useFeedOverview } from "./feed/use-feed";
+import { monthOf, totalsOf, type MoneyLine } from "./finance/finance-records";
+import { useMoneyOf } from "./finance/use-finance";
 import { useMembers } from "./members/members-context";
 import { RefusedChanges } from "./refused-changes";
 import { firstToClean, isWashing, type CleaningOverview, type Once, type Regular } from "./upkeep/cleaning-records";
@@ -61,6 +63,8 @@ export function FarmScreen() {
   const equipmentWords = useEquipmentTileWords();
   const cleaning = useCleaning(today);
   const cleaningWords = useCleaningTileWords();
+  const money = useMoneyOf(monthOf(today));
+  const financeWords = useFinanceTileWords();
 
   // The number of people, the stock of feed and what is due may have changed since this tab was last looked at.
   useOnScreenFocus(() => {
@@ -120,6 +124,15 @@ export function FarmScreen() {
                     title={t("modules.cleaning")}
                     {...(cleaning ? cleaningWords(cleaning, today) : {})}
                     onPress={() => router.push(upkeepPaths.cleaning.list)}
+                  />
+                ) : module.key === "finance" ? (
+                  <Tile
+                    key={module.key}
+                    className="flex-1"
+                    icon={module.icon}
+                    title={t("modules.finance")}
+                    {...(money ? financeWords(money) : {})}
+                    onPress={() => router.push("/farm/finance")}
                   />
                 ) : (
                   <Tile key={module.key} className="flex-1" icon={module.icon} title={t(`modules.${module.key}`)} status={tCommon("soon")} />
@@ -234,6 +247,27 @@ function EquipmentTile({ icon, title, says }: { icon: IconName; title: string; s
   const router = useRouter();
 
   return <Tile className="flex-1" icon={icon} title={title} {...says?.words} onPress={() => router.push(upkeepPaths[says?.section ?? "equipment"].list)} />;
+}
+
+// On a phone narrower than this, or with letters larger for its width, an amount needs the room of the arrow beside it.
+const narrowest = 340;
+
+// What the Finance tile says: what is left of this month once everything is counted.
+function useFinanceTileWords() {
+  const { t, i18n } = useTranslation("finance");
+  const { width, fontScale } = useWindowDimensions();
+  const none = useNoneWords();
+
+  return (lines: readonly MoneyLine[]): TileWords => {
+    if (lines.length === 0) {
+      return none(t("tile.none"));
+    }
+    const { result } = totalsOf(lines);
+    // Half a phone is narrow for millions: here alone their currency may go to a second line.
+    const status = t("tile.month", { amount: formatSignedMoney(result, i18n.language).replace("\u00a0FCFA", " FCFA") });
+    const arrow = width / fontScale < narrowest ? undefined : result > 0 ? "trending-up" : "trending-down";
+    return result === 0 ? { status } : { status, statusTone: result > 0 ? "ok" : "danger", statusIcon: arrow };
+  };
 }
 
 // What the Cleaning tile says: what is due first, to clean or to wash, and when.
