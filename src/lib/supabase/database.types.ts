@@ -103,6 +103,7 @@ export type Database = {
           created_at: string
           deleted_at: string | null
           done_at: string | null
+          done_by: string | null
           farm_id: string
           health_record_id: string | null
           id: string
@@ -115,6 +116,7 @@ export type Database = {
           created_at?: string
           deleted_at?: string | null
           done_at?: string | null
+          done_by?: string | null
           farm_id: string
           health_record_id?: string | null
           id?: string
@@ -126,6 +128,7 @@ export type Database = {
           created_at?: string
           deleted_at?: string | null
           done_at?: string | null
+          done_by?: string | null
           farm_id?: string
           health_record_id?: string | null
           id?: string
@@ -167,6 +170,7 @@ export type Database = {
       farm_tasks: {
         Row: {
           completed_at: string | null
+          completed_by: string | null
           created_at: string
           deleted_at: string | null
           due_on: string
@@ -185,6 +189,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           completed_at?: string | null
+          completed_by?: string | null
           created_at?: string
           deleted_at?: string | null
           due_on: string
@@ -202,6 +207,7 @@ export type Database = {
         }
         Update: {
           completed_at?: string | null
+          completed_by?: string | null
           created_at?: string
           deleted_at?: string | null
           due_on?: string
@@ -740,6 +746,68 @@ export type Database = {
           },
         ]
       }
+      sheep_washes: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          done_by: string | null
+          farm_id: string
+          id: string
+          item_id: string | null
+          notes: string | null
+          sheep_id: string
+          updated_at: string
+          washed_on: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          done_by?: string | null
+          farm_id: string
+          id?: string
+          item_id?: string | null
+          notes?: string | null
+          sheep_id: string
+          updated_at?: string
+          washed_on?: string
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          done_by?: string | null
+          farm_id?: string
+          id?: string
+          item_id?: string | null
+          notes?: string | null
+          sheep_id?: string
+          updated_at?: string
+          washed_on?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sheep_washes_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sheep_washes_item_fkey"
+            columns: ["item_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "upkeep_items"
+            referencedColumns: ["id", "farm_id"]
+          },
+          {
+            foreignKeyName: "sheep_washes_sheep_fkey"
+            columns: ["sheep_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "sheep"
+            referencedColumns: ["id", "farm_id"]
+          },
+        ]
+      }
       sheep_weight_records: {
         Row: {
           created_at: string
@@ -792,6 +860,59 @@ export type Database = {
           },
         ]
       }
+      upkeep_item_animals: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          farm_id: string
+          id: string
+          item_id: string
+          sheep_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id: string
+          id?: string
+          item_id: string
+          sheep_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id?: string
+          id?: string
+          item_id?: string
+          sheep_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "upkeep_item_animals_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "upkeep_item_animals_item_fkey"
+            columns: ["item_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "upkeep_items"
+            referencedColumns: ["id", "farm_id"]
+          },
+          {
+            foreignKeyName: "upkeep_item_animals_sheep_fkey"
+            columns: ["sheep_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "sheep"
+            referencedColumns: ["id", "farm_id"]
+          },
+        ]
+      }
       upkeep_items: {
         Row: {
           created_at: string
@@ -799,6 +920,7 @@ export type Database = {
           every_days: number | null
           farm_id: string
           first_due_on: string
+          flock_group: string | null
           id: string
           kind: string
           low_stock: number | null
@@ -816,6 +938,7 @@ export type Database = {
           every_days?: number | null
           farm_id: string
           first_due_on?: string
+          flock_group?: string | null
           id?: string
           kind: string
           low_stock?: number | null
@@ -832,6 +955,7 @@ export type Database = {
           every_days?: number | null
           farm_id?: string
           first_due_on?: string
+          flock_group?: string | null
           id?: string
           kind?: string
           low_stock?: number | null
@@ -856,6 +980,7 @@ export type Database = {
         Row: {
           created_at: string
           deleted_at: string | null
+          done_by: string | null
           done_on: string
           farm_id: string
           id: string
@@ -869,6 +994,7 @@ export type Database = {
         Insert: {
           created_at?: string
           deleted_at?: string | null
+          done_by?: string | null
           done_on?: string
           farm_id: string
           id?: string
@@ -881,6 +1007,7 @@ export type Database = {
         Update: {
           created_at?: string
           deleted_at?: string | null
+          done_by?: string | null
           done_on?: string
           farm_id?: string
           id?: string
