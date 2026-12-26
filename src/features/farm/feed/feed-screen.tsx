@@ -92,22 +92,23 @@ export function FeedScreen() {
   );
 }
 
-// What the feed of this month cost, and per head of the flock when there is one.
+// What the feed of this month cost, and per head of the flock when there is one:
+// beside it, or under it when both amounts have no room on one line.
 function CostCard({ overview }: { overview: FeedOverview }) {
   const { t, i18n } = useTranslation("feed");
   const { species } = useFarm();
   const cost = monthlyCostOf(overview, species);
 
   return (
-    <Card className="flex-row items-start justify-between gap-3" testID="feed-cost">
-      <View className="flex-1 gap-0.5">
+    <Card className="flex-row flex-wrap items-start justify-between gap-x-3 gap-y-1.5" testID="feed-cost">
+      <View className="gap-0.5">
         <AppText variant="caption" color="muted">
           {t("costThisMonth")}
         </AppText>
         <AppText variant="number">{formatMoney(cost.total, i18n.language)}</AppText>
       </View>
       {cost.perSheep === null ? null : (
-        <View className="items-end gap-0.5">
+        <View className="ml-auto items-end gap-0.5">
           <AppText variant="caption" color="muted">
             {t("perSheep")}
           </AppText>

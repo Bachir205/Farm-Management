@@ -107,7 +107,33 @@ export function formatSigned(value: number, language: string, decimals = 1) {
 }
 
 // An amount of the farm's money, a whole number of CFA francs: "85,000 FCFA",
-// "85 000 FCFA". The sign of the currency is the same in both languages.
+// "85 000 FCFA". The sign of the currency is the same in both languages, and
+// it stays on the line of its number: the space between them is one that never breaks.
 export function formatMoney(amount: number, language: string) {
-  return `${formatNumber(amount, language, 0)} FCFA`;
+  return `${formatNumber(amount, language, 0)}\u00a0FCFA`;
+}
+
+// The same with its sign before it, for what is left once everything is
+// counted, or for an amount that came in or went out: "+235,000 FCFA", "−12,500 FCFA".
+export function formatSignedMoney(amount: number, language: string) {
+  return `${formatSigned(amount, language, 0)}\u00a0FCFA`;
+}
+
+// A month as it is written over what it holds ("2026-12"): "December 2026",
+// "Décembre 2026", and without its year where that is said already.
+export function formatMonthTitle(month: string, language: string, withYear: boolean) {
+  const parts = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!parts) {
+    return month;
+  }
+  try {
+    const written = new Intl.DateTimeFormat(language, { month: "long", year: withYear ? "numeric" : undefined, timeZone: "UTC" }).format(
+      new Date(Date.UTC(Number(parts[1]), Number(parts[2]) - 1, 1)),
+    );
+    // French writes its months without a capital, but this one begins a line.
+    return `${written.charAt(0).toUpperCase()}${written.slice(1)}`;
+  } catch {
+    // A phone that cannot write dates in words still shows the month.
+    return withYear ? `${parts[2]}/${parts[1]}` : parts[2];
+  }
 }

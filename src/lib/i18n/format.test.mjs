@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
 
-import { formatCalendarDay, formatMoney, formatNearDay, formatNumber, formatSigned, formatStretch } from "./format.ts";
+import { formatCalendarDay, formatMoney, formatMonthTitle, formatNearDay, formatNumber, formatSigned, formatSignedMoney, formatStretch } from "./format.ts";
 
 describe("a day of the calendar", () => {
   const zoneOfThisComputer = process.env.TZ;
@@ -122,14 +122,42 @@ describe("an amount of money", () => {
   const plainSpaces = (text) => text.replace(/[\u00a0\u202f]/g, " ");
 
   test("is a whole number of CFA francs, its thousands grouped as the language does", () => {
-    assert.equal(formatMoney(85000, "en"), "85,000 FCFA");
+    assert.equal(plainSpaces(formatMoney(85000, "en")), "85,000 FCFA");
     assert.equal(plainSpaces(formatMoney(85000, "fr")), "85 000 FCFA");
-    assert.equal(formatMoney(0, "en"), "0 FCFA");
+    assert.equal(plainSpaces(formatMoney(0, "en")), "0 FCFA");
     assert.equal(plainSpaces(formatMoney(1450000, "fr")), "1 450 000 FCFA");
-    assert.equal(formatMoney(999, "fr"), "999 FCFA");
+    assert.equal(plainSpaces(formatMoney(999, "fr")), "999 FCFA");
   });
 
   test("an amount with cents is written without them", () => {
-    assert.equal(formatMoney(85000.4, "en"), "85,000 FCFA");
+    assert.equal(plainSpaces(formatMoney(85000.4, "en")), "85,000 FCFA");
+  });
+
+  test("what is left of it has its sign", () => {
+    assert.equal(plainSpaces(formatSignedMoney(235000, "en")), "+235,000 FCFA");
+    assert.equal(plainSpaces(formatSignedMoney(-120000, "fr")), "\u2212120 000 FCFA");
+    assert.equal(plainSpaces(formatSignedMoney(0, "en")), "0 FCFA");
+  });
+
+  test("is never cut in two at the end of a line: its currency stays with its number", () => {
+    for (const language of ["en", "fr"]) {
+      assert.ok(!formatMoney(1450000, language).includes(" "), language);
+      assert.ok(!formatSignedMoney(-1450000, language).includes(" "), language);
+    }
+  });
+});
+
+describe("a month over what it holds", () => {
+  test("begins with a capital, with its year when it is asked", () => {
+    assert.equal(formatMonthTitle("2026-12", "en", true), "December 2026");
+    assert.equal(formatMonthTitle("2026-12", "fr", true), "D\u00e9cembre 2026");
+    assert.equal(formatMonthTitle("2026-08", "fr", false), "Ao\u00fbt");
+    assert.equal(formatMonthTitle("2026-01", "en", false), "January");
+  });
+
+  test("what is not a month is shown as it is, and a language without words for dates still shows the month", () => {
+    assert.equal(formatMonthTitle("nonsense", "en", true), "nonsense");
+    assert.equal(formatMonthTitle("2026-03", "not a language", true), "03/2026");
+    assert.equal(formatMonthTitle("2026-03", "not a language", false), "03");
   });
 });

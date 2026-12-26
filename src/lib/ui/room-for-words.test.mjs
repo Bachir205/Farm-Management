@@ -24,6 +24,9 @@ const measured = {
   Fait: 1758,
   "#0231": 2985,
   "#SN-2026-000318": 9182,
+  "1\u202f040\u202f000\u00a0FCFA": 7520,
+  "\u221212\u202f090\u202f000\u00a0FCFA": 8789,
+  "+85,000\u00a0FCFA": 6972,
 };
 
 describe("the room words need", () => {
@@ -44,6 +47,11 @@ describe("the room words need", () => {
   test("lets a line end after a hyphen, inside a tag number too", () => {
     assert.equal(roomForWords("SN-2026-000318", 15), roomForLine("000318", 15));
     assert.ok(roomForLine("SN-2026-000318", 15) > 2 * roomForWords("SN-2026-000318", 15), "on one line it takes all of it");
+  });
+
+  test("keeps an amount in one piece, as a phone does: the spaces in it never end a line", () => {
+    assert.equal(roomForWords("Recettes 1\u202f040\u202f000\u00a0FCFA ce mois-ci", 14), roomForLine("1\u202f040\u202f000\u00a0FCFA", 14));
+    assert.equal(roomForWords("Income 1,040,000\u00a0FCFA", 14), roomForLine("1,040,000\u00a0FCFA", 14));
   });
 
   test("grows with the letters, and is nothing without any", () => {

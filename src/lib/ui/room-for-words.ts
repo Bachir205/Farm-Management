@@ -12,6 +12,9 @@ const letterWidths: readonly [letters: string, width: number][] = [
   ["0123456789#&+", 0.67],
   ["mwM", 0.93],
   ["W%@", 1.03],
+  // The spaces inside an amount.
+  ["\u00a0", 0.26],
+  ["\u202f", 0.17],
 ];
 const widthOfLowerCase = 0.63;
 const widthOfCapital = 0.77;
@@ -30,5 +33,7 @@ const widthOfAll = (text: string) => [...text].reduce((sum, letter) => sum + wid
 export const roomForLine = (text: string, size: number) => Math.ceil(widthOfAll(text) * size);
 
 // The room for its longest word: narrower than this, the word is broken in two.
-// A line may end at a space or after a hyphen, the way a phone ends one.
-export const roomForWords = (text: string, size: number) => Math.ceil(Math.max(...text.split(/[\s-]+/).map(widthOfAll)) * size);
+// A line may end at a space or after a hyphen, the way a phone ends one. An
+// amount is one word: the spaces after its digits never end a line ("85 000 FCFA").
+export const roomForWords = (text: string, size: number) =>
+  Math.ceil(Math.max(0, ...(text.match(/(?:\d[\u00a0\u202f]|[^\s-])+/g) ?? []).map(widthOfAll)) * size);
