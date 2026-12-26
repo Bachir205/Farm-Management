@@ -148,3 +148,25 @@ export async function pictureUri(database: LocalDatabase, path: string, online: 
     if (temporary.uri !== file.uri && temporary.exists) temporary.delete();
   }
 }
+
+// The picture as it goes into a page that is printed, which fetches nothing by
+// itself: its bytes, written in the address. The one this phone has, or the
+// farm's when it can be had. Null when there is none here.
+export async function pictureInPage(database: LocalDatabase, path: string, online: boolean, user: string): Promise<string | null> {
+  if (Platform.OS === "web") {
+    const uri = await pictureUri(database, path, online, user, () => undefined);
+    if (!uri || uri.startsWith("data:")) return uri;
+    const answer = await fetch(uri);
+    if (!answer.ok) return null;
+    const picture = await answer.blob();
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(picture);
+    });
+  }
+  const file = await localFile(path);
+  if (!file.exists) await pictureUri(database, path, online, user, () => undefined);
+  return file.exists ? `data:image/jpeg;base64,${await file.base64()}` : null;
+}

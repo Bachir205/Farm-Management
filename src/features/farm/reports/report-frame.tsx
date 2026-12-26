@@ -1,0 +1,80 @@
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { View } from "react-native";
+
+import { useFarm } from "@/features/farm/farm-context";
+import { SyncBanner } from "@/features/sync/sync-banner";
+import type { FileKind } from "@/lib/files/made-files";
+import { useGoBack } from "@/lib/navigation";
+import { ActionBar, AppText, BackHeader, Banner, Button, Card, EmptyState, FormScrollView, Screen } from "@/lib/ui";
+import type { Href } from "expo-router";
+
+import { ReadyFile } from "./ready-file";
+import type { useReportFile } from "./use-reports";
+
+type ReportFrameProps = {
+  title: string;
+  // Where the back arrow leads when the app was opened straight on this screen.
+  above: Href;
+  report: ReturnType<typeof useReportFile>;
+  // What the two buttons make. Without one its button is not there, and without any there is nothing to make yet.
+  onPdf?: () => void;
+  onExcel?: () => void;
+  // What there is to know of the file that was made.
+  note?: string;
+  children: ReactNode;
+};
+
+// The frame of the screens that make a report: what it will say, the buttons
+// that make it, and the file once it is there. A phone that has not received
+// the whole farm yet makes none: a part of it would be missing, and nobody would know.
+export function ReportFrame({ title, above, report, onPdf, onExcel, note, children }: ReportFrameProps) {
+  const { t } = useTranslation("reports");
+  const { t: tCommon } = useTranslation("common");
+  const goBack = useGoBack(above);
+  const { farm, farmIsWhole } = useFarm();
+  const { making, failed, file } = report;
+  const button = (kind: FileKind) => ({ loading: making === kind, disabled: making !== null && making !== kind });
+
+  return (
+    <Screen>
+      <BackHeader title={title} subtitle={farm?.name} backLabel={tCommon("back")} onBack={goBack} />
+      <SyncBanner />
+      {/* The file that was made appears at the end: this kind of scrolling brings it into view. */}
+      <FormScrollView aboveTabBar contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+        {farmIsWhole ? children : <EmptyState icon="clock" title={t("notWhole.title")} text={t("notWhole.text")} />}
+        {failed ? <Banner tone="warn" icon="alert" text={t("failed")} /> : null}
+        {file ? <ReadyFile key={file.uri} file={file} note={note} /> : null}
+      </FormScrollView>
+      {farmIsWhole && (onPdf || onExcel) ? (
+        <ActionBar>
+          {onPdf ? <Button sharesLine icon="file" label={t("pdf")} {...button("pdf")} onPress={onPdf} /> : null}
+          {onExcel ? <Button sharesLine variant="soft" icon="table" label={t("excel")} {...button("xlsx")} onPress={onExcel} /> : null}
+        </ActionBar>
+      ) : null}
+    </Screen>
+  );
+}
+
+// What the report will have in it, one thing a line with how much there is of it.
+export function Contents({ lines }: { lines: readonly { label: string; value: string }[] }) {
+  const { t } = useTranslation("reports");
+
+  return (
+    <Card className="gap-2" testID="report-holds">
+      <AppText variant="strong" accessibilityRole="header">
+        {t("holds")}
+      </AppText>
+      {lines.map(({ label, value }) => (
+        <View key={label} className="flex-row flex-wrap items-baseline justify-between gap-x-3">
+          <AppText variant="body" className="shrink">
+            {label}
+          </AppText>
+          <AppText variant="strong" className="ml-auto">
+            {value}
+          </AppText>
+        </View>
+      ))}
+    </Card>
+  );
+}

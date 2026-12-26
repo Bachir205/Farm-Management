@@ -12,7 +12,7 @@ import { dayOf } from "@/lib/calendar-date";
 import { formatMonthTitle, formatMoney, formatSignedMoney } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { ActionBar, AppText, BackHeader, Badge, Button, Card, FilterChips, Icon, ProgressBar, Row, Screen, Tabs } from "@/lib/ui";
+import { ActionBar, AppText, BackHeader, Badge, Button, Card, FilterChips, Icon, IconButton, ProgressBar, Row, Screen, Tabs } from "@/lib/ui";
 
 import { AnimalsMoney } from "./animals-money";
 import {
@@ -54,6 +54,7 @@ export function FinanceScreen() {
 function Finance() {
   const { t } = useTranslation("finance");
   const { t: tCommon } = useTranslation("common");
+  const { t: tReports } = useTranslation("reports");
   const router = useRouter();
   const goBack = useGoBack("/farm");
   const { farm, species } = useFarm();
@@ -70,7 +71,22 @@ function Finance() {
 
   return (
     <Screen>
-      <BackHeader title={t("title")} subtitle={farm?.name} backLabel={tCommon("back")} onBack={goBack} />
+      <BackHeader
+        title={t("title")}
+        subtitle={farm?.name}
+        backLabel={tCommon("back")}
+        onBack={goBack}
+        trailing={
+          // What is shown, as a file to print or to send.
+          view === "animals" ? undefined : (
+            <IconButton
+              icon="file"
+              accessibilityLabel={tReports("money.title")}
+              onPress={() => router.push({ pathname: "/farm/reports/money", params: { period: view === "year" ? month.slice(0, 4) : month } })}
+            />
+          )
+        }
+      />
       <SyncBanner />
       <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
         <RefusedChanges />

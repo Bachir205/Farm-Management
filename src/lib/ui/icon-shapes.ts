@@ -184,6 +184,23 @@ export const iconShapes = {
     { kind: "circle", cx: 12, cy: 12, r: 9 },
     { kind: "path", d: "M12 11v5.5M12 7.5v.1" },
   ],
+  file: [
+    { kind: "path", d: "M6.5 3h7L19 8.5v11a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19.5v-15A1.5 1.5 0 0 1 6.5 3z" },
+    { kind: "path", d: "M13.5 3v5.5H19M8.5 13h7M8.5 17h4.5" },
+  ],
+  table: [
+    { kind: "rect", x: 3.5, y: 4.5, width: 17, height: 15, rx: 2 },
+    { kind: "path", d: "M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10" },
+  ],
+  printer: [
+    { kind: "path", d: "M7 8.5V4h10v4.5" },
+    { kind: "path", d: "M7 17H5.5A1.5 1.5 0 0 1 4 15.5V10a1.5 1.5 0 0 1 1.5-1.5h13A1.5 1.5 0 0 1 20 10v5.5a1.5 1.5 0 0 1-1.5 1.5H17" },
+    { kind: "path", d: "M7 13.5h10V20H7z" },
+  ],
+  download: [
+    { kind: "path", d: "M12 4v11M7.5 10.5L12 15l4.5-4.5" },
+    { kind: "path", d: "M4.5 19.5h15" },
+  ],
   share: [
     { kind: "circle", cx: 18, cy: 5.5, r: 2.5 },
     { kind: "circle", cx: 6, cy: 12, r: 2.5 },

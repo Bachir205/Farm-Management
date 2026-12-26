@@ -1009,6 +1009,158 @@ export const en = {
       opening: "What it cost",
     },
   },
+  // The reports: files to print, to keep or to send, made on the phone from what it has.
+  reports: {
+    title: "Reports",
+    // On the tile of the Farm tab.
+    tile: "PDF and Excel",
+    // What each report is, in the list of them.
+    kinds: {
+      money: { title: "Money", text: "Profit or loss, every entry, and who still owes you" },
+      flock: { title: "Flock", text: "Every sheep, what happened in the month, and the care due next" },
+      sheep: { title: "One sheep", text: "A page for a buyer or the vet" },
+    },
+    // Under the list, on the owner's phone.
+    noPrices: "The flock and the page of one sheep never show a price: you can give them to anyone.",
+    period: { label: "Period", month: "Month", year: "Year" },
+    // A month or a year that is not over: "December 2026, so far".
+    soFar: "{{period}}, so far",
+    // What the report will have in it, before it is made.
+    holds: "In this report",
+    // Nothing to put in a report about the money of these days.
+    noMoney: { title: "Nothing to report", text: "There is no amount in this period. Choose another one with the arrows." },
+    noFlock: { title: "No sheep yet", text: "Enter your sheep first: the report is made from them." },
+    entries: "Entries",
+    // The two buttons. They are the names of the files, the same in every language.
+    pdf: "PDF",
+    excel: "Excel",
+    failed: "The file could not be made. Check that the phone has some room left, then try again.",
+    // On a phone that has not received the whole farm yet.
+    notWhole: {
+      title: "Not yet",
+      text: "This phone has not received the whole farm yet: a part of the report would be missing. Connect to the internet and wait a moment.",
+    },
+    // The file that was made, and what can be done with it.
+    file: {
+      ready: "Ready. What do you want to do with it?",
+      open: "Open",
+      send: "Send",
+      print: "Print",
+      save: "Save",
+      saved: "Saved in the folder you chose.",
+      noApp: "No app on this phone opens this kind of file. You can send it or save it.",
+      failed: "That did not work. Try again.",
+    },
+    // What every file says of itself, and the words its tables share.
+    page: {
+      made: "Made on {{date}} at {{time}}",
+      // When this phone has not been in step with the farm since a day before.
+      heard: "What the other phones noted after {{date}} at {{time}} is not in it.",
+      day: "Day",
+      what: "What",
+      details: "Details",
+      notes: "Notes",
+      total: "Total",
+      summary: "Summary",
+      toCheck: "to check",
+      yes: "Yes",
+    },
+    money: {
+      title: "Money report",
+      notWhole_one: "{{count}} thing is still to complete, so this result is not whole: see “To complete”.",
+      notWhole_other: "{{count}} things are still to complete, so this result is not whole: see “To complete”.",
+      // The heads of the columns. The amounts under them have no currency of their own.
+      income: "Income (FCFA)",
+      expenses: "Expenses (FCFA)",
+      result: "Result (FCFA)",
+      amount: "Amount (FCFA)",
+      price: "Price (FCFA)",
+      received: "Received (FCFA)",
+      owed: "Still owed (FCFA)",
+      month: "Month",
+      category: "Category",
+      side: "Income or expense",
+      about: "For",
+      sheep: "Sheep",
+      buyer: "Buyer",
+      soldOn: "Sold on",
+      // Whose debts these are, on the day the report is made.
+      debts: "Still owed by buyers on {{date}}",
+      sheets: { entries: "Entries", debts: "Still owed", missing: "To complete" },
+    },
+    flock: {
+      title: "Flock report",
+      inFlock: "In the flock",
+      happened: "What happened",
+      events: { born: "Birth", bought: "Purchase", sold: "Sale", dead: "Death" },
+      counts: {
+        born: "Births",
+        stillborn: "Born dead",
+        bought: "Purchases",
+        sold: "Sales",
+        dead: "Deaths",
+        care: "Care given",
+        toCome: "Care due next",
+      },
+      noEvent: "No birth, purchase, sale or death noted.",
+      care: "Care given",
+      noCare: "No care noted.",
+      toCome: "Care due until {{date}}",
+      nothingToCome: "Nothing is due.",
+      late: "Late",
+      all: "Every sheep on {{date}}",
+      // The animals of one line: "12 sheep: #1, #2, ...".
+      sheep_one: "{{count}} sheep: {{list}}",
+      sheep_other: "{{count}} sheep: {{list}}",
+      columns: {
+        tag: "Tag number",
+        name: "Name",
+        age: "Age",
+        group: "Group",
+        born: "Born",
+        months: "Age in months",
+        breed: "Breed",
+        weight: "Last weight",
+        kilograms: "Last weight (kg)",
+        weighedOn: "Weighed on",
+        lambing: "Lambing expected",
+        hold: "Do not sell until",
+        toCheck: "To check",
+        care: "Care",
+        product: "Product or reason",
+        next: "Next due",
+        sire: "Sire",
+        dam: "Dam",
+        sheep: "Sheep",
+      },
+      sheets: { flock: "Flock", events: "What happened", care: "Care given", toCome: "Care due" },
+    },
+    sheep: {
+      title: "Sheep page",
+      pick: "Which sheep?",
+      // The row of the profile that leads here.
+      entry: "Page to give",
+      entryText: "To print or to send, for a buyer or the vet",
+      reader: "Who is it for?",
+      readers: { buyer: "A buyer", vet: "The vet" },
+      holds: {
+        buyer: "Its photo, its age, its parents, its weights and its vaccines.",
+        vet: "The same, with every treatment and visit, the notes on them, and what is due next.",
+      },
+      // Under "Do not sell before ...", on the screen that makes the page.
+      holdSaid: "The page says it in red.",
+      photoMissing: "It was made without the photo, which is not on this phone yet. Connect to the internet, then make it again.",
+      made: "Page made by {{farm}} on {{date}}",
+      lastWeight: "Last weight",
+      weightOn: "{{weight}} on {{date}}",
+      // The last weighings alone are listed when there are many.
+      lastWeights: "The last {{count}}, of {{total}}",
+      noVaccine: "No vaccine noted.",
+      noCare: "No care noted.",
+      next: "Due next",
+      nothingNext: "Nothing is due.",
+    },
+  },
   settings: {
     notifications: {
       title: "Notifications",

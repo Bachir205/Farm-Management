@@ -110,6 +110,11 @@ export function SheepProfileScreen() {
       router.push({ pathname: "/animals/sheep/washing", params: { id: sheepId } });
     }
   };
+  const openPage = () => {
+    if (sheepId) {
+      router.push({ pathname: "/animals/sheep/page", params: { id: sheepId } });
+    }
+  };
   // An event is recorded for an animal of the flock: one that is gone keeps its events, to read and to correct.
   const canRecordHealth = profile != null && profile.status === "alive" && !profile.refused?.removal;
   const openBreeding = () => router.setParams({ tab: "breeding" });
@@ -209,6 +214,7 @@ export function SheepProfileScreen() {
                 <BreedingRow matings={breeding.matings} sex={profile.sex} today={today} onOpen={openBreeding} />
                 <FamilyRow family={family} onOpen={() => router.setParams({ tab: "family" })} />
                 <SheepDetailsCard profile={profile} isOwner={farm?.role === "owner"} />
+                {canEdit ? <PageRow onOpen={openPage} /> : null}
                 {/* What the server refused is put right first: its card is the way out. */}
                 {profile.refused ? null : <Leaving profile={profile} isOwner={farm?.role === "owner"} onOpen={openStatus} />}
                 {farm?.role === "owner" ? <StillOwed profile={profile} /> : null}
@@ -271,6 +277,21 @@ function FamilyRow({ family, onOpen }: { family: Family | null | undefined; onOp
       leading={<Badge tone="neutral" icon="tree" />}
       title={t("family.entry")}
       description={description}
+      trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+      onPress={onOpen}
+    />
+  );
+}
+
+// The row of the overview that leads to the page to give of the animal, for whoever buys it or for the vet.
+function PageRow({ onOpen }: { onOpen: () => void }) {
+  const { t } = useTranslation("reports");
+
+  return (
+    <Row
+      leading={<Badge tone="neutral" icon="file" />}
+      title={t("sheep.entry")}
+      description={t("sheep.entryText")}
       trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
       onPress={onOpen}
     />

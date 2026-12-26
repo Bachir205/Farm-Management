@@ -27,9 +27,8 @@ import { useCleaning } from "./upkeep/use-washing";
 
 type ModuleKey = "feed" | "equipment" | "cleaning" | "finance" | "reports" | "members";
 
-// The parts of the farm, in the order of the design. A part whose screens are
-// not built yet is shown dimmed: give it what it opens when they are.
-// Money is the owner's business: a worker's Farm tab has no Finance at all.
+// The parts of the farm, in the order of the design. Money is the owner's
+// business: a worker's Farm tab has no Finance at all.
 const modules: { key: ModuleKey; icon: IconName; ownerOnly?: boolean }[] = [
   { key: "feed", icon: "sack" },
   { key: "equipment", icon: "wrench" },
@@ -46,9 +45,9 @@ const tilesPerRow = 2;
 // of the app.
 export function FarmScreen() {
   const { t } = useTranslation("farm");
-  const { t: tCommon } = useTranslation("common");
   const { t: tTabs } = useTranslation("tabs");
   const { t: tHome } = useTranslation("home");
+  const { t: tReports } = useTranslation("reports");
   const { t: tSettings } = useTranslation("settings");
   const router = useRouter();
   const { farm, farms } = useFarm();
@@ -135,7 +134,14 @@ export function FarmScreen() {
                     onPress={() => router.push("/farm/finance")}
                   />
                 ) : (
-                  <Tile key={module.key} className="flex-1" icon={module.icon} title={t(`modules.${module.key}`)} status={tCommon("soon")} />
+                  <Tile
+                    key={module.key}
+                    className="flex-1"
+                    icon={module.icon}
+                    title={t("modules.reports")}
+                    status={tReports("tile")}
+                    onPress={() => router.push("/farm/reports")}
+                  />
                 ),
               )}
               {/* An empty place keeps a tile that is alone on its row the same width as the others. */}
