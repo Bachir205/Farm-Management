@@ -6,6 +6,7 @@ import { forgetPhotos } from "@/features/sheep/photo-storage";
 import { unregister } from "@/features/notifications/registration";
 import { forgetAccount } from "@/lib/db/account";
 import { useDatabase } from "@/lib/db/database-context";
+import { forgetMadeFiles } from "@/lib/files/made-files";
 import { canOpenAccount, forgetUnlessChangesWait } from "@/lib/sync/local-changes";
 import { supabase } from "@/lib/supabase/client";
 
@@ -89,6 +90,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void forgetUnlessChangesWait(database)
         .then((emptied) => (emptied ? forgetPhotos() : undefined))
         .catch(() => undefined);
+      // The reports that were made are only copies.
+      void forgetMadeFiles().catch(() => undefined);
     };
 
     // Everything that happens to the session later: sign in, renewal, and a
@@ -191,6 +194,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // made since Settings checked must stay unless explicitly discarded.
     const cleared = await (discard ? forgetAccount(database).then(() => true) : forgetUnlessChangesWait(database)).catch(() => false);
     if (cleared) await forgetPhotos().catch(() => undefined);
+    await forgetMadeFiles().catch(() => undefined);
     setRecoveryRequired(!cleared);
     leaving.current = false;
     setState(signedOut);
