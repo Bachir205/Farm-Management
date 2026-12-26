@@ -1,6 +1,16 @@
 # Farm Management — offline data integrity review
 
-**Migrations 0012–0025 are on the hosted project, and version 0.3.0 of the app was sent to the owner on 2026-12-25. No version has been seen on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`; the first reading of a farm through `a19d6ad`; the room of words on a small phone in `628ccfb`; what the checks of the washing showed (issues 42 to 44) through `16b752e`, and those of the money (issue 45) through `cb41fe0`, not in a version of the app yet. Version 0.3.0 needs migrations 0012–0023 and SQLite v16; version 0.4.0, with the washing and the money, also needs 0024, 0025 and SQLite v18. The hosted project has 0012–0021 since 2026-12-22, 0022 and 0023 since 2026-12-24, and 0024 and 0025 since 2026-12-26. There are no new packages or native modules.
+**Migrations 0012–0025 are on the hosted project, and version 0.4.0 of the app was sent to the owner on 2026-12-26. No version has been seen on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`; the first reading of a farm through `a19d6ad`; the room of words on a small phone in `628ccfb`; what the checks of the washing showed (issues 42 to 44) through `16b752e`, and those of the money (issue 45) through `cb41fe0`, all of them in version 0.4.0. Version 0.3.0 needs migrations 0012–0023 and SQLite v16; version 0.4.0, with the washing and the money, also needs 0024, 0025 and SQLite v18. The hosted project has 0012–0021 since 2026-12-22, 0022 and 0023 since 2026-12-24, and 0024 and 0025 since 2026-12-26. There are no new packages or native modules.
+
+## Version 0.4.0, sent on 2026-12-26
+
+Version 0.4.0 of the app, with the owner's approval. Nothing changed on the hosted project: it had migrations 0024 and 0025 already.
+
+- **What it brings.** The cleaning in one place, the washing of the sheep, who did what, the money of the farm with what the buyers still owe, and the fixes of issues 42 to 45.
+- **The build.** Version 0.4.0 (code 5) was built from `c3f894f` with the `preview` profile, after 1,288 application tests and 1,042 database checks. What was going to be uploaded was compared with that commit first: the same files, and nothing private. The file that came back has the signature and the permissions of 0.3.0.
+- **The update.** On the virtual phone of this computer (Android 17, without a connection) it was installed over 0.3.0. It opened without an error, also after a restart, and kept the language chosen in the old version. Nobody signed in there.
+- **Sent.** The same file went through Firebase App Distribution to the owner alone. The reviewer keeps 0.1.0.
+- **Still open.** A physical phone: the first opening after the update with farm data on it. The other phones of a farm, which should get the version together: their addresses are the owner's to give.
 
 ## Deployment of 2026-12-26: the money of the farm
 
@@ -10,7 +20,7 @@ Migration 0025 on the hosted project, with the owner's approval. No version of t
 - **Before.** The 17 farm tables and the private ones (without the push registrations) were copied to a file on the owner's PC. The dry run named 0025 alone. The file was rehearsed on that copy in memory: it took 20 milliseconds and every row stayed as it was. Afterwards an owner could sell an animal with its price as version 0.3.0 does, a worker could take the sale back, its price was put away as before, and a worker could neither read nor write the money.
 - **During.** The tool took 15 seconds. A visitor kept asking the API meanwhile: 51 answers, all as usual, the slowest after 2.6 seconds.
 - **After.** Every record is as it was, moments included, and the new column is empty: a sale that was there counts as paid. The columns, constraints, indexes, triggers, policies and functions are the same as in the tested database; the one extra function, `rls_auto_enable`, comes with the project. A visitor reaches none of the tables. The security advisor has no errors and the same four warnings. The daily job at 07:00 UTC is active. The public types were generated again, with additions alone.
-- **Still open.** Version 0.4.0 of the app, which shows all this. Version 0.3.0 works as before and shows nothing of the money.
+- **Still open.** Nothing on the server. Version 0.3.0 works as before and shows nothing of the money.
 
 ## Deployment of 2026-12-26: the washing
 
@@ -20,7 +30,7 @@ Migration 0024 on the hosted project, with the owner's approval. No version of t
 - **Before.** The 15 farm tables (without the push registrations) were copied to a file on the owner's PC. The dry run named 0024 alone. The file was rehearsed on that copy in memory: it took 24 milliseconds, every row stayed as it was, and an owner could write a task and note work on an entry afterwards, as version 0.3.0 does.
 - **During.** The tool took 12 seconds. A visitor kept asking the API meanwhile: 69 answers, all as usual, the slowest after 1.4 seconds.
 - **After.** Every record is as it was, moments included, and the new columns are empty: nobody is named for what was done before. The columns, constraints, indexes, triggers, policies and functions are the same as in the tested database; the one extra function, `rls_auto_enable`, comes with the project. A visitor reaches neither of the two new tables. The security advisor has no errors and the same four warnings. The daily job at 07:00 UTC is active. The public types were generated again, with additions alone.
-- **Still open.** Version 0.4.0 of the app, which shows all this. Version 0.3.0 works as before, and what is done with it has its name from now on. It does not know the washings: one that comes back regularly, entered with 0.4.0, shows among its tasks as a cleaning called by the group of sheep. All phones of a farm should get the new version together.
+- **Still open.** Nothing on the server. Version 0.3.0 works as before, and what is done with it has its name from now on. It does not know the washings: one that comes back regularly, entered with 0.4.0, shows among its tasks as a cleaning called by the group of sheep. All phones of a farm should get the new version together.
 
 ## Deployment of 2026-12-25
 
@@ -93,7 +103,7 @@ The owner agreed to one short test there with two throwaway accounts, an owner a
 
 ## The money of the farm, for version 0.4.0
 
-The money of the farm and what the buyers still owe are built and checked on this computer: migration 0025 and the records in `62a7ec3`, the screens in `2b26f9d`, the tests with several people in `cb41fe0`. The migration is on the hosted project since 2026-12-26; nothing of it is in a version of the app yet.
+The money of the farm and what the buyers still owe are built and checked on this computer: migration 0025 and the records in `62a7ec3`, the screens in `2b26f9d`, the tests with several people in `cb41fe0`. The migration is on the hosted project since 2026-12-26; the app has it since version 0.4.0.
 
 - **What it adds to the sync.** One table that only the phones of the owner read, hold and send, and the terms of a sale beside its price. What something cost is under the id of that very thing: two phones that both type it write one row. It waits until the farm has that thing, and leaves the phone with it when it is given up. A payment belongs to the terms of one sale, which stay when the day of the sale is corrected. When the sale is taken back, its payments count nowhere until the owner says what they are.
 - **Two phones of the owner.** Two amounts for one thing, an entry corrected on one phone and taken back on the other, two versions of what a buyer paid: the first one stands, and the second person sees both and says which is right. A note goes with an amount from the other phone. Two payments noted at the same moment both count, and the owner is told that it is more than the price: nobody can tell one payment noted twice from two.
@@ -119,7 +129,7 @@ The many phones ran five times, with 6 to 26 phones on one to five farms: up to 
 
 ## Seen while the washing was checked, at `4e2050b`
 
-The cleaning in one place, the washing of the sheep and who did what are built for version 0.4.0. Their checks showed three faults that were there before. All are in the app alone, need no migration, and are **not in a version of the app yet**: version 0.3.0 has them.
+The cleaning in one place, the washing of the sheep and who did what are built for version 0.4.0. Their checks showed three faults that were there before. All are in the app alone, need no migration, and are in version 0.4.0. Version 0.3.0 has the faults.
 
 ### 42. A care kept on the card was refused once more, and its "Do not sell" was hidden meanwhile
 
