@@ -7,7 +7,7 @@ import { syncedTables } from "../../src/lib/sync/tables.ts";
 
 export const tables = Object.keys(syncedTables);
 // What a worker's phone never holds.
-const ownersOnly = ["sheep_prices", "feed_purchase_costs"];
+const ownersOnly = ["sheep_prices", "feed_purchase_costs", "finance_entries"];
 
 export const keyOf = (table, row) => syncedTables[table].key.map((column) => row[column]).join(" ");
 
@@ -41,16 +41,29 @@ export async function heldByThePhone(db) {
   return { held, refused };
 }
 
-// Checks that nothing waits on a phone, and that it shows what the server holds
-// (`there`: the farms of its person), but for what was refused. Gives what was.
+// The amounts that wait on a phone behind what they were paid for: a new row that
+// the farm has refused. They are sent once it is put right, and leave the phone
+// with it when it is given up. Their person is told of that refusal.
+const paidFor = { sheep: "sheep_id", sheep_health_records: "health_record_id", upkeep_records: "upkeep_record_id", upkeep_items: "upkeep_item_id" };
+export const heldBackOn = (db) =>
+  db.all(
+    `select f.* from finance_entries f where f.local_state = 'pending' and (${Object.entries(paidFor)
+      .map(([table, column]) => `exists (select 1 from ${table} p where p.id = f.${column} and p.updated_at is null and p.local_state = 'refused')`)
+      .join(" or ")})`,
+  );
+
+// Checks that nothing else waits on a phone, and that it shows what the server
+// holds (`there`: the farms of its person), but for what was refused. Gives what was.
 export async function assertInStep(phone, there) {
   const { held, refused } = await heldByThePhone(phone.db);
-  assert.equal((await countWaiting(phone.db, phone.user)).waiting, 0, `what waits on phone ${phone.letter}`);
+  const heldBack = await heldBackOn(phone.db);
+  assert.equal((await countWaiting(phone.db, phone.user)).waiting, heldBack.length, `what waits on phone ${phone.letter}`);
+  const apart = [...refused, ...heldBack.map((row) => ({ table: "finance_entries", ...row }))];
   for (const table of tables) {
-    const known = new Set(refused.filter((row) => row.table === table).map((row) => keyOf(table, row)));
+    const known = new Set(apart.filter((row) => row.table === table).map((row) => keyOf(table, row)));
     const theirs = phone.isOwner || !ownersOnly.includes(table) ? there[table] : [];
     assert.deepEqual(
-      held[table],
+      held[table].filter((row) => !known.has(keyOf(table, row))),
       theirs.filter((row) => !known.has(keyOf(table, row))),
       `${table} on phone ${phone.letter}`,
     );

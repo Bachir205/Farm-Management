@@ -29,6 +29,19 @@ import {
   removeFeedItem,
   stopFeedItem,
 } from "../../src/features/farm/feed/feed-records.ts";
+import { readCost } from "../../src/features/farm/finance/cost-records.ts";
+import {
+  allDays,
+  correctEntry,
+  correctPayment,
+  createEntry,
+  readEntry,
+  readMissing,
+  readMoney,
+  readSales,
+  recordPayment,
+  removeEntry,
+} from "../../src/features/farm/finance/finance-records.ts";
 import {
   correctUpkeepItem,
   correctUpkeepRecord,
@@ -55,7 +68,7 @@ import {
   washSheep,
 } from "../../src/features/farm/upkeep/washing-records.ts";
 import { correctMating, readMatingEntry, recordBirth, recordMating } from "../../src/features/sheep/breeding-records.ts";
-import { correctHealth, readHealthEntry, recordHealth, removeHealth } from "../../src/features/sheep/health-records.ts";
+import { correctHealth, readHealthCost, readHealthEntry, recordHealth, removeHealth } from "../../src/features/sheep/health-records.ts";
 import {
   correctSheep,
   createSheep,
@@ -130,11 +143,12 @@ async function openTheirPhone(farm, letter, user) {
       await did(correctSheep(db, farmId, sheepId, entry));
     },
     remove: (sheepId) => did(removeSheep(db, farmId, sheepId)),
-    // Out of the flock, with the price when it is the owner's phone. On an
-    // animal already sold, the same form corrects that sale.
-    async leaves(sheepId, kind, leftOn, salePrice) {
+    // Out of the flock, with the price when it is the owner's phone, and how it
+    // was paid. On an animal already sold, the same form corrects that sale.
+    async leaves(sheepId, kind, leftOn, salePrice, terms) {
       const { saleId } = await readSheepProfile(db, farmId, sheepId);
-      await did(recordLeaving(db, farmId, sheepId, { kind, day: leftOn, expectedSaleId: saleId ?? null, ...(isOwner && { salePrice: salePrice ?? null }) }));
+      const price = isOwner && { salePrice: salePrice ?? null, terms: terms ?? null };
+      await did(recordLeaving(db, farmId, sheepId, { kind, day: leftOn, expectedSaleId: saleId ?? null, ...price }));
     },
     async comesBack(sheepId) {
       const { saleId } = await readSheepProfile(db, farmId, sheepId);
@@ -233,6 +247,59 @@ async function openTheirPhone(farm, letter, user) {
     async editPurchase(movementId, change) {
       const opened = await readFeedMovement(db, farmId, movementId);
       await did(correctMovement(db, farmId, movementId, { ...opened, ...change, opened }));
+    },
+
+    // The money, on a phone of the owner.
+    types: (name, values) =>
+      did(
+        createEntry(db, {
+          farmId,
+          userId,
+          id: farm.newId(name),
+          kind: "expense",
+          category: "transport",
+          amount: 12500,
+          day,
+          sheepId: null,
+          species: null,
+          notes: null,
+          ...values,
+        }),
+      ),
+    async editEntry(entryId, change) {
+      const opened = await readEntry(db, farmId, entryId);
+      await did(correctEntry(db, farmId, entryId, { ...opened, ...change, opened }));
+    },
+    removeEntry: (entryId) => did(removeEntry(db, farmId, entryId)),
+    // What the buyer of this animal gives after the day of the sale.
+    async pays(name, sheepId, amount) {
+      const { termsId } = (await readSales(db, farmId)).sales.find((sale) => sale.sheep.id === sheepId);
+      await did(recordPayment(db, { farmId, userId, shares: [{ id: farm.newId(name), termsId, amount }], day, notes: null }));
+    },
+    async editPayment(paymentId, change) {
+      const { sales } = await readSales(db, farmId);
+      const opened = sales.flatMap((sale) => sale.payments).find((payment) => payment.id === paymentId);
+      await did(correctPayment(db, farmId, paymentId, { ...opened, ...change, opened }));
+    },
+    // What a treatment cost, in the form of the treatment, and what a tool cost, in its own.
+    async costsOfCare(recordId, amount) {
+      const opened = await readHealthEntry(db, farmId, recordId);
+      const { cost } = await readHealthCost(db, recordId);
+      await did(correctHealth(db, farmId, recordId, { ...opened, opened, cost: { amount }, openedCost: cost }));
+    },
+    async priceOfTool(itemId, amount) {
+      const opened = await readUpkeepEntry(db, farmId, itemId, day);
+      const openedPrice = await readCost(db, itemId);
+      await did(correctUpkeepItem(db, farmId, itemId, { ...opened, opened, price: { amount, boughtOn: day }, openedPrice }));
+    },
+    // What its screens say of the money: each line, what is owed of each sale, and what is to be completed.
+    async showsMoney() {
+      const { sales } = await readSales(db, farmId);
+      return {
+        lines: (await readMoney(db, farmId, allDays)).map((line) => `${line.source} ${line.amount}`).sort(),
+        owed: sales.map((sale) => sale.owed),
+        missing: (await readMissing(db, farmId, allDays)).map((one) => one.type),
+      };
     },
 
     // A tool, something to clean, or a supply with what there is of it.
@@ -868,6 +935,16 @@ describe("a sale and its price", () => {
     expected: forThatSaleOnly("sold", saleDay),
   });
 
+  situation("who owes for the animal is typed while it comes back and is sold again on the same day", {
+    farm,
+    prepare: sold(40000),
+    a: isSoldAgain(saleDay),
+    b: (phone, farm) => phone.leaves(farm.ewe, "sold", saleDay, 45000, { received: 20000, buyer: "Ousmane" }),
+    held: theEwe,
+    anyOrder: true,
+    expected: forThatSaleOnly("sold", saleDay),
+  });
+
   situation("sold on one phone, dead on the other", {
     farm,
     a: (phone, farm) => phone.leaves(farm.ewe, "sold", saleDay, 45000),
@@ -987,6 +1064,233 @@ describe("feed", () => {
       assert.deepEqual(refused, nothingRefused);
       assert.deepEqual(alive(records.feed_items), []);
       bothPurchasesAreKept(records);
+    },
+  });
+});
+
+// --- The money ---------------------------------------------------------------------------------------------------
+// What the owner types, on two phones, and what something cost, which is under
+// the id of that very thing: one row, whoever writes it first.
+describe("the money", () => {
+  const farm = { twoPhonesOfTheOwner: true };
+  // Both phones of the owner say the same.
+  const theOwnerSees = async (farm, expected) => {
+    for (const phone of farm.phones.filter((one) => one.isOwner)) assert.deepEqual(await phone.showsMoney(), expected, `phone ${phone.letter}`);
+  };
+  const lines = (...said) => ({ lines: said.sort(), owed: [], missing: [] });
+  const theFirstAmountCounts =
+    (source) =>
+    async ({ first, farm, refused, finance_entries }) => {
+      assert.deepEqual(refused, refusedToTheSecond(first, "finance_entries conflict"));
+      assert.deepEqual(
+        alive(finance_entries).map((entry) => entry.amount),
+        [first === "a" ? 1500 : 2000],
+      );
+      const [early] = first === "a" ? [farm.a] : [farm.b];
+      assert.deepEqual(await early.showsMoney(), lines(`${source} ${first === "a" ? 1500 : 2000}`));
+    };
+
+  const isTreated = (cost) => async (farm) => {
+    await farm.a.care("the care", farm.ewe, cost && { cost: { amount: cost } });
+    farm.care = farm.idOf("the care");
+    await farm.share();
+  };
+  const theCare = (farm) => theRow("sheep_health_records", farm.care);
+  const theEntry = (name) => (farm) => theRow("finance_entries", farm.idOf(name));
+
+  situation("the cost of a treatment is typed on both phones, two amounts", {
+    farm,
+    prepare: isTreated(),
+    a: (phone, farm) => phone.costsOfCare(farm.care, 1500),
+    b: (phone, farm) => phone.costsOfCare(farm.care, 2000),
+    held: theCare,
+    anyOrder: true,
+    expected: theFirstAmountCounts("care"),
+  });
+
+  situation("the cost of a treatment is typed on both phones, the same amount", {
+    farm,
+    prepare: isTreated(),
+    a: (phone, farm) => phone.costsOfCare(farm.care, 1500),
+    b: (phone, farm) => phone.costsOfCare(farm.care, 1500),
+    held: theCare,
+    anyOrder: true,
+    async expected({ farm, refused, finance_entries }) {
+      assert.deepEqual([refused, finance_entries.length], [nothingRefused, 1]);
+      await theOwnerSees(farm, lines("care 1500"));
+    },
+  });
+
+  situation("the cost of a treatment is corrected in two ways", {
+    farm,
+    prepare: isTreated(1000),
+    a: (phone, farm) => phone.costsOfCare(farm.care, 1500),
+    b: (phone, farm) => phone.costsOfCare(farm.care, 2000),
+    held: theEntry("the care"),
+    expected: theFirstAmountCounts("care"),
+  });
+
+  // The farm keeps what was paid, and counts it nowhere: the treatment was a mistake.
+  situation("the cost of a treatment is typed while the treatment is removed", {
+    farm,
+    prepare: isTreated(),
+    a: (phone, farm) => phone.removeCare(farm.care),
+    b: (phone, farm) => phone.costsOfCare(farm.care, 1500),
+    held: theCare,
+    anyOrder: true,
+    async expected({ farm, refused, finance_entries }) {
+      assert.deepEqual([refused, finance_entries.length], [nothingRefused, 1]);
+      await theOwnerSees(farm, lines());
+    },
+  });
+
+  situation("the price of a tool is typed on both phones, two amounts", {
+    farm,
+    async prepare(farm) {
+      await farm.a.looksAfter("the pump", { kind: "equipment", name: "Pump" });
+      await farm.share();
+    },
+    a: (phone, farm) => phone.priceOfTool(farm.idOf("the pump"), 1500),
+    b: (phone, farm) => phone.priceOfTool(farm.idOf("the pump"), 2000),
+    held: (farm) => theRow("upkeep_items", farm.idOf("the pump")),
+    anyOrder: true,
+    expected: theFirstAmountCounts("tool"),
+  });
+
+  const isTyped = async (farm) => {
+    await farm.a.types("the entry");
+    farm.entry = farm.idOf("the entry");
+    await farm.share();
+  };
+
+  situation("an entry gets two amounts", {
+    farm,
+    prepare: isTyped,
+    a: (phone, farm) => phone.editEntry(farm.entry, { amount: 1500 }),
+    b: (phone, farm) => phone.editEntry(farm.entry, { amount: 2000 }),
+    held: theEntry("the entry"),
+    expected: theFirstAmountCounts("entry"),
+  });
+
+  situation("an entry gets an amount on one phone, and a note on the other", {
+    farm,
+    prepare: isTyped,
+    a: (phone, farm) => phone.editEntry(farm.entry, { amount: 1500 }),
+    b: (phone, farm) => phone.editEntry(farm.entry, { notes: "By lorry" }),
+    held: theEntry("the entry"),
+    async expected({ farm, refused, finance_entries }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(
+        finance_entries.map((entry) => [entry.amount, entry.notes]),
+        [[1500, "By lorry"]],
+      );
+      await theOwnerSees(farm, lines("entry 1500"));
+    },
+  });
+
+  situation("an entry is corrected while it is taken back", {
+    farm,
+    prepare: isTyped,
+    a: (phone, farm) => phone.editEntry(farm.entry, { amount: 1500 }),
+    b: (phone, farm) => phone.removeEntry(farm.entry),
+    held: theEntry("the entry"),
+    expected({ first, refused, finance_entries }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "finance_entries conflict"));
+      assert.deepEqual(
+        alive(finance_entries).map((entry) => entry.amount),
+        first === "a" ? [1500] : [],
+      );
+    },
+  });
+
+  situation("an entry is taken back on both phones", {
+    farm,
+    prepare: isTyped,
+    a: (phone, farm) => phone.removeEntry(farm.entry),
+    b: (phone, farm) => phone.removeEntry(farm.entry),
+    held: theEntry("the entry"),
+    async expected({ farm, refused, finance_entries }) {
+      assert.deepEqual([refused, alive(finance_entries)], [nothingRefused, []]);
+      await theOwnerSees(farm, lines());
+    },
+  });
+
+  // A sale of 80,000 of which 50,000 was received.
+  const saleDay = "2026-12-12";
+  const terms = { received: 50000, buyer: "Ousmane" };
+  const isSoldInPart = async (farm) => {
+    await farm.a.leaves(farm.ewe, "sold", saleDay, 80000, terms);
+    await farm.share();
+  };
+  const theEwe = (farm) => theRow("sheep", farm.ewe);
+
+  // Nobody can tell one payment noted twice from two: both count, and the owner is told that it is too much.
+  situation("all that a buyer owes is noted on both phones", {
+    farm,
+    prepare: isSoldInPart,
+    a: (phone, farm) => phone.pays("payment of A", farm.ewe, 30000),
+    b: (phone, farm) => phone.pays("payment of B", farm.ewe, 30000),
+    held: theEwe,
+    anyOrder: true,
+    async expected({ farm, refused }) {
+      assert.deepEqual(refused, nothingRefused);
+      await theOwnerSees(farm, { lines: ["payment 30000", "payment 30000", "sold 50000"], owed: [-30000], missing: ["overpaid"] });
+    },
+  });
+
+  situation("a buyer pays while the day of the sale is corrected", {
+    farm,
+    prepare: isSoldInPart,
+    a: (phone, farm) => phone.leaves(farm.ewe, "sold", "2026-12-11", 80000, terms),
+    b: (phone, farm) => phone.pays("the payment", farm.ewe, 10000),
+    held: theEwe,
+    anyOrder: true,
+    async expected({ farm, refused, sheep }) {
+      assert.deepEqual([refused, named(sheep, "ewe").sale_date], [nothingRefused, "2026-12-11"]);
+      await theOwnerSees(farm, { lines: ["payment 10000", "sold 50000"], owed: [20000], missing: [] });
+    },
+  });
+
+  // The money was received all the same: the owner says what it is now.
+  situation("a buyer pays while a worker takes the sale back", {
+    prepare: isSoldInPart,
+    a: (phone, farm) => phone.pays("the payment", farm.ewe, 10000),
+    b: (phone, farm) => phone.comesBack(farm.ewe),
+    held: theEwe,
+    anyOrder: true,
+    async expected({ farm, refused, finance_entries, sheep }) {
+      assert.deepEqual([refused, named(sheep, "ewe").status, alive(finance_entries).length], [nothingRefused, "alive", 1]);
+      await theOwnerSees(farm, { lines: [], owed: [], missing: ["payment"] });
+    },
+  });
+
+  situation("two phones say otherwise what was received of a sale", {
+    farm,
+    prepare: isSoldInPart,
+    a: (phone, farm) => phone.leaves(farm.ewe, "sold", saleDay, 80000, { ...terms, received: 40000 }),
+    b: (phone, farm) => phone.leaves(farm.ewe, "sold", saleDay, 80000, { ...terms, received: 60000 }),
+    held: (farm) => `select 1 from public.sheep_prices where sheep_id = '${farm.ewe}' for update`,
+    async expected({ first, farm, refused }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "sheep_prices conflict"));
+      const early = first === "a" ? farm.a : farm.b;
+      const received = first === "a" ? 40000 : 60000;
+      assert.deepEqual(await early.showsMoney(), { lines: [`sold ${received}`], owed: [80000 - received], missing: [] });
+    },
+  });
+
+  situation("what the animal cost on one phone, who owes for it on the other", {
+    farm,
+    prepare: async (farm) => {
+      await farm.a.leaves(farm.ewe, "sold", saleDay, 80000);
+      await farm.share();
+    },
+    a: (phone, farm) => phone.edit(farm.ewe, { purchaseDay: "2026-12-01", purchasePrice: 35000 }),
+    b: (phone, farm) => phone.leaves(farm.ewe, "sold", saleDay, 80000, terms),
+    held: (farm) => `select 1 from public.sheep_prices where sheep_id = '${farm.ewe}' for update`,
+    anyOrder: true,
+    async expected({ farm, refused }) {
+      assert.deepEqual(refused, nothingRefused);
+      await theOwnerSees(farm, { lines: ["bought 35000", "sold 50000"], owed: [30000], missing: [] });
     },
   });
 });
@@ -2060,6 +2364,54 @@ describe("a bad connection", () => {
     expected({ feed_movements, feed_purchase_costs }) {
       assert.deepEqual([feed_movements.map((movement) => movement.quantity), feed_purchase_costs.map((cost) => cost.total_cost)], [[100], [9000]]);
     },
+  });
+
+  // The money: spent once, and received once.
+  const theMoneyIs =
+    (...amounts) =>
+    ({ finance_entries }) =>
+      assert.deepEqual(
+        finance_entries.map((entry) => entry.amount),
+        amounts,
+      );
+  const types = (phone) => phone.types("the entry");
+  requestsMeet("an expense", { farm: twoPhonesOfTheOwner, act: types, held: theFarm, expected: theMoneyIs(12500) });
+  requestsMeet("an expense that is corrected in the meantime", {
+    farm: twoPhonesOfTheOwner,
+    act: types,
+    then: (phone, farm) => phone.editEntry(farm.idOf("the entry"), { amount: 9000 }),
+    held: theFarm,
+    expected: theMoneyIs(9000),
+  });
+  requestsMeet("a treatment with what it cost", {
+    farm: twoPhonesOfTheOwner,
+    act: (phone, farm) => phone.care("the care", farm.ewe, { cost: { amount: 1500 } }),
+    held: theEwe,
+    expected(records) {
+      assert.equal(records.sheep_health_records.length, 1);
+      theMoneyIs(1500)(records);
+    },
+  });
+  requestsMeet("a sale in part, of which more is paid in the meantime", {
+    farm: twoPhonesOfTheOwner,
+    act: (phone, farm) => phone.leaves(farm.ewe, "sold", day, 80000, { received: 50000, buyer: "Ousmane" }),
+    then: (phone, farm) => phone.pays("the payment", farm.ewe, 10000),
+    held: theEwe,
+    expected(records) {
+      theSaleIs("sold", 80000)(records);
+      theMoneyIs(10000)(records);
+    },
+  });
+  requestsMeet("a payment that is corrected in the meantime", {
+    farm: twoPhonesOfTheOwner,
+    async prepare(farm) {
+      await farm.a.leaves(farm.ewe, "sold", day, 80000, { received: 50000, buyer: "Ousmane" });
+      await farm.share();
+    },
+    act: (phone, farm) => phone.pays("the payment", farm.ewe, 10000),
+    then: (phone, farm) => phone.editPayment(farm.idOf("the payment"), { amount: 20000 }),
+    held: theEwe,
+    expected: theMoneyIs(20000),
   });
 
   // Bought once, whatever the phone has to send again.
