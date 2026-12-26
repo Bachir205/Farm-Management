@@ -3,18 +3,29 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
 
-import { formatCalendarDay, formatMoney, formatMonthTitle, formatNearDay, formatNumber, formatSigned, formatSignedMoney, formatStretch } from "./format.ts";
+import {
+  formatCalendarDay,
+  formatDay,
+  formatMoney,
+  formatMonthTitle,
+  formatNearDay,
+  formatNumber,
+  formatSigned,
+  formatSignedMoney,
+  formatStretch,
+  formatTime,
+} from "./format.ts";
+
+const zoneOfThisComputer = process.env.TZ;
+afterEach(() => {
+  if (zoneOfThisComputer === undefined) {
+    delete process.env.TZ;
+  } else {
+    process.env.TZ = zoneOfThisComputer;
+  }
+});
 
 describe("a day of the calendar", () => {
-  const zoneOfThisComputer = process.env.TZ;
-  afterEach(() => {
-    if (zoneOfThisComputer === undefined) {
-      delete process.env.TZ;
-    } else {
-      process.env.TZ = zoneOfThisComputer;
-    }
-  });
-
   test("is written with its year, in the words of the language", () => {
     assert.equal(formatCalendarDay("2024-09-12", "en"), "Sep 12, 2024");
     assert.equal(formatCalendarDay("2024-09-12", "fr"), "12 sept. 2024");
@@ -23,13 +34,16 @@ describe("a day of the calendar", () => {
     assert.equal(formatCalendarDay("2024-02-29", "en"), "Feb 29, 2024");
   });
 
-  test("is the same day on a phone far to the west and far to the east", () => {
+  test("is the same day on a phone far to the west and far to the east", async () => {
     for (const zone of ["Pacific/Honolulu", "America/Los_Angeles", "Africa/Dakar", "Asia/Tokyo", "Pacific/Kiritimati"]) {
       process.env.TZ = zone;
       assert.equal(new Intl.DateTimeFormat().resolvedOptions().timeZone, zone, "this computer follows the zone it is given");
-      assert.equal(formatCalendarDay("2024-09-12", "en"), "Sep 12, 2024", zone);
-      assert.equal(formatCalendarDay("2024-01-01", "fr"), "1 janv. 2024", zone);
-      assert.equal(formatCalendarDay("2024-12-31", "en"), "Dec 31, 2024", zone);
+      // Another phone, which has written nothing yet: what it writes with is made in its own zone.
+      const phone = await import(`./format.ts?${zone}`);
+      assert.equal(phone.formatCalendarDay("2024-09-12", "en"), "Sep 12, 2024", zone);
+      assert.equal(phone.formatCalendarDay("2024-01-01", "fr"), "1 janv. 2024", zone);
+      assert.equal(phone.formatCalendarDay("2024-12-31", "en"), "Dec 31, 2024", zone);
+      assert.equal(phone.formatMonthTitle("2024-01", "en", true), "January 2024", zone);
     }
   });
 
@@ -41,6 +55,60 @@ describe("a day of the calendar", () => {
 
   test("a language the phone cannot write dates in still shows the day, as it is typed in the app", () => {
     assert.equal(formatCalendarDay("2024-09-12", "not a language"), "12/09/2024");
+  });
+});
+
+describe("a moment", () => {
+  test("is said on the phone's own clock, also after the phone has moved to another zone", () => {
+    process.env.TZ = "Africa/Dakar";
+    assert.equal(formatTime("2026-12-14T21:32:00.000Z", "fr"), "21:32");
+    assert.equal(formatDay("2026-12-14T21:32:00.000Z", "fr"), "14 décembre");
+    process.env.TZ = "Asia/Tokyo";
+    assert.equal(formatTime("2026-12-14T21:32:00.000Z", "fr"), "6:32");
+    assert.equal(formatDay("2026-12-14T21:32:00.000Z", "fr"), "15 décembre");
+  });
+});
+
+describe("a long list", () => {
+  // Makes `work` do its writing with writers that are counted.
+  const writersMadeBy = (work) => {
+    const { DateTimeFormat, NumberFormat } = Intl;
+    let made = 0;
+    const counted = (Writer) =>
+      class extends Writer {
+        constructor(...options) {
+          super(...options);
+          made += 1;
+        }
+      };
+    Intl.DateTimeFormat = counted(DateTimeFormat);
+    Intl.NumberFormat = counted(NumberFormat);
+    try {
+      work();
+    } finally {
+      Object.assign(Intl, { DateTimeFormat, NumberFormat });
+    }
+    return made;
+  };
+
+  test("is written with the same writers from its first line to its last: a phone takes a hundred times longer to make one than to use it", () => {
+    const line = (place) => {
+      const day = `2026-${String(1 + (place % 12)).padStart(2, "0")}-${String(1 + (place % 28)).padStart(2, "0")}`;
+      return [
+        formatCalendarDay(day, "en"),
+        formatNearDay(day, "en", "2026-12-14"),
+        formatMonthTitle(day.slice(0, 7), "en", true),
+        formatMonthTitle(day.slice(0, 7), "en", false),
+        formatNumber(place / 7, "en"),
+        formatMoney(place * 1250, "en"),
+      ];
+    };
+    const writers = writersMadeBy(() => {
+      for (let place = 0; place < 100; place += 1) {
+        line(place);
+      }
+    });
+    assert.ok(writers <= line(0).length, `${writers} writers for 100 lines`);
   });
 });
 

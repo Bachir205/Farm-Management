@@ -233,6 +233,10 @@ export function shareOut(amount: number, sales: readonly Sale[]): { sale: Sale; 
 
 // --- The lines ------------------------------------------------------------------------
 
+// Days, moments and ids are in the order of their signs. The phone's own way of
+// comparing words takes it many times longer, and a farm has thousands of lines.
+const inOrder = (one: string, other: string) => (one < other ? -1 : one > other ? 1 : 0);
+
 // Every line of money of these days, the last one first.
 export async function readMoney(calls: Pick<DatabaseCalls, "all">, farmId: string, { from, to }: Period): Promise<MoneyLine[]> {
   type Row = NamedRow & { id: string; amount: number; day: string; at: string; what: string | null; species: string | null; local_state: string };
@@ -315,9 +319,7 @@ export async function readMoney(calls: Pick<DatabaseCalls, "all">, farmId: strin
       ];
     }),
   ];
-  return lines
-    .filter((line) => line.amount !== 0)
-    .sort((one, other) => other.day.localeCompare(one.day) || other.at.localeCompare(one.at) || other.id.localeCompare(one.id));
+  return lines.filter((line) => line.amount !== 0).sort((one, other) => inOrder(other.day, one.day) || inOrder(other.at, one.at) || inOrder(other.id, one.id));
 }
 
 // The lines a screen shows under one choice of species. What is for the whole

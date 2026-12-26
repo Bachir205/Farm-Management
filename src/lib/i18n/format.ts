@@ -1,5 +1,21 @@
 // How values are written in the language of the app.
 
+// A phone takes a hundred times longer to make one of its writers than to use
+// it, and a list or a report writes many lines: each writer is made once, and kept.
+function keptOf<Writer>(make: (language: string, options: Intl.DateTimeFormatOptions & Intl.NumberFormatOptions) => Writer) {
+  const kept = new Map<string, Writer>();
+  return (language: string, options: Intl.DateTimeFormatOptions & Intl.NumberFormatOptions) => {
+    const key = `${language} ${JSON.stringify(options)}`;
+    const writer = kept.get(key) ?? make(language, options);
+    kept.set(key, writer);
+    return writer;
+  };
+}
+const numberWriter = keptOf((language, options) => new Intl.NumberFormat(language, options));
+// For days of the calendar alone, which are written in no time zone. A writer
+// that follows the phone's own clock is made each time: a phone can change its zone.
+const calendarWriter = keptOf((language, options) => new Intl.DateTimeFormat(language, { ...options, timeZone: "UTC" }));
+
 // A day as people write it: "19 December", "19 décembre".
 export function formatDay(isoDate: string, language: string) {
   try {
@@ -31,9 +47,7 @@ export function formatCalendarDay(day: string, language: string) {
   }
   const [year, month, dayOfMonth] = parts.slice(1).map(Number);
   try {
-    return new Intl.DateTimeFormat(language, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(
-      new Date(Date.UTC(year, month - 1, dayOfMonth)),
-    );
+    return calendarWriter(language, { day: "numeric", month: "short", year: "numeric" }).format(new Date(Date.UTC(year, month - 1, dayOfMonth)));
   } catch {
     // A phone that cannot write dates in words still shows the day, as it is typed in the app.
     return `${parts[3]}/${parts[2]}/${parts[1]}`;
@@ -50,7 +64,7 @@ export function formatNearDay(day: string, language: string, today: string) {
   }
   const [year, month, dayOfMonth] = parts.slice(1).map(Number);
   try {
-    return new Intl.DateTimeFormat(language, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, dayOfMonth)));
+    return calendarWriter(language, { day: "numeric", month: "short" }).format(new Date(Date.UTC(year, month - 1, dayOfMonth)));
   } catch {
     return `${parts[3]}/${parts[2]}`;
   }
@@ -64,9 +78,7 @@ function formatMonth(day: string, language: string, withYear: boolean) {
   }
   const [year, month] = parts.slice(1).map(Number);
   try {
-    return new Intl.DateTimeFormat(language, { month: "short", year: withYear ? "numeric" : undefined, timeZone: "UTC" }).format(
-      new Date(Date.UTC(year, month - 1, 1)),
-    );
+    return calendarWriter(language, { month: "short", year: withYear ? "numeric" : undefined }).format(new Date(Date.UTC(year, month - 1, 1)));
   } catch {
     return withYear ? `${parts[2]}/${parts[1]}` : parts[2];
   }
@@ -89,7 +101,7 @@ export function formatStretch(first: string, last: string, language: string, tod
 // keeps at most `decimals` digits after the point, and none that are zeros.
 export function formatNumber(value: number, language: string, decimals = 1) {
   try {
-    return new Intl.NumberFormat(language, { maximumFractionDigits: decimals }).format(value);
+    return numberWriter(language, { maximumFractionDigits: decimals }).format(value);
   } catch {
     // A phone that cannot write a number in the language still shows it.
     return String(Math.round(value * 10 ** decimals) / 10 ** decimals);
@@ -127,7 +139,7 @@ export function formatMonthTitle(month: string, language: string, withYear: bool
     return month;
   }
   try {
-    const written = new Intl.DateTimeFormat(language, { month: "long", year: withYear ? "numeric" : undefined, timeZone: "UTC" }).format(
+    const written = calendarWriter(language, { month: "long", year: withYear ? "numeric" : undefined }).format(
       new Date(Date.UTC(Number(parts[1]), Number(parts[2]) - 1, 1)),
     );
     // French writes its months without a capital, but this one begins a line.
