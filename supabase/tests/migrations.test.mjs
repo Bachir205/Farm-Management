@@ -4,7 +4,8 @@
 // project with rows, the sync push/pull path, the family tree query, the feed
 // with its costs that only the owner sees, the equipment, the cleaning, the
 // supplies and the washing of the sheep, who did what, the health events, the
-// money of the farm that is the owner's alone, and the matings.
+// money of the farm that is the owner's alone, the matings, and what each person
+// is told and chooses to be told.
 // Run with: node supabase/tests/migrations.test.mjs
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -83,9 +84,23 @@ const expectedTableAccess = {
   "public.upkeep_item_animals": { authenticated: ["insert", "select", "update"] },
   "public.sheep_washes": { authenticated: ["insert", "select", "update"] },
   "public.finance_entries": { authenticated: ["insert", "select", "update"] },
+  "public.notification_preferences": { authenticated: ["insert", "select", "update"] },
+  "public.notifications": { authenticated: ["select"] },
+  "private.notification_people": {},
+  "private.farm_changes": {},
+  "private.notification_alerts": {},
+  "private.notification_deliveries": {},
+  "private.notification_failures": {},
+  "private.notification_state": {},
 };
 // Single columns a role may write without having the whole table.
-const expectedColumnAccess = ["authenticated may update public.farm_members.deleted_at", "authenticated may update public.farm_members.name"];
+const expectedColumnAccess = [
+  "authenticated may update public.farm_members.deleted_at",
+  "authenticated may update public.farm_members.name",
+  "authenticated may update public.notifications.dismissed_at",
+  "authenticated may update public.notifications.opened_at",
+  "authenticated may update public.notifications.read_at",
+];
 // Roles that may call each function. Nobody calls a trigger function directly.
 const expectedFunctionCallers = {
   "private.identify_sale()": [],
@@ -113,11 +128,50 @@ const expectedFunctionCallers = {
   "public.sheep_ancestors(uuid, integer)": ["authenticated"],
   "public.check_sheep_mating()": [],
   "private.sign_work()": [],
+  "private.known_zone(text)": [],
+  "private.after_quiet(timestamp with time zone, text, text, text)": [],
+  "private.people_to_tell(uuid, uuid)": [],
+  "private.money_owed(uuid)": [],
+  "private.is_task_of(farm_tasks, uuid)": [],
+  "private.reminder_key(farm_tasks)": [],
+  "private.notice_stage(text, text, date, date, boolean)": [],
+  "private.notice_priority(text, text, date, date, boolean)": [],
+  "private.notice_category(text)": [],
+  "private.things_to_tell(uuid, uuid, date, boolean)": [],
+  "private.send_out(uuid, timestamp with time zone, integer)": [],
+  "private.note_told(uuid[], timestamp with time zone)": [],
+  "private.alert(uuid, uuid, uuid[], timestamp with time zone)": [],
+  "private.write_down(uuid, uuid, jsonb, boolean, uuid[], timestamp with time zone)": [],
+  "private.tell(uuid, uuid, text, date, timestamp with time zone)": [],
+  "private.look_again(uuid, jsonb, timestamp with time zone)": [],
+  "private.remind_of_tasks(timestamp with time zone)": [],
+  "private.note_failure(text, uuid, text)": [],
+  "private.next_summary(uuid, uuid, timestamp with time zone)": [],
+  "private.call_sender()": [],
+  "private.notifications_tick(timestamp with time zone, interval)": [],
+  "private.notifications_clean(timestamp with time zone)": [],
+  "private.settle_failed_deliveries(jsonb, text, timestamp with time zone)": [],
+  "private.note_change()": [],
+  "private.plan_again()": [],
+  "public.claim_notification_deliveries(integer, timestamp with time zone)": ["service_role"],
+  "public.settle_notification_deliveries(jsonb, timestamp with time zone)": ["service_role"],
+  "public.claim_notification_receipts(integer, timestamp with time zone)": ["service_role"],
+  "public.settle_notification_receipts(jsonb, timestamp with time zone)": ["service_role"],
+  "public.notification_health(timestamp with time zone)": ["service_role"],
 };
 // Functions that run with the rights of their owner and that the app itself
 // calls, so they stay in the schema the API exposes. Any other function of
 // that kind belongs in the private schema.
-const ownerRightsFunctionsInTheApi = ["public.accept_farm_invite(text)", "public.daily_reminders()", "public.retire_push_token(uuid, text)"];
+const ownerRightsFunctionsInTheApi = [
+  "public.accept_farm_invite(text)",
+  "public.claim_notification_deliveries(integer, timestamp with time zone)",
+  "public.claim_notification_receipts(integer, timestamp with time zone)",
+  "public.daily_reminders()",
+  "public.notification_health(timestamp with time zone)",
+  "public.retire_push_token(uuid, text)",
+  "public.settle_notification_deliveries(jsonb, timestamp with time zone)",
+  "public.settle_notification_receipts(jsonb, timestamp with time zone)",
+];
 
 const sameList = (first, second) => first.length === second.length && first.every((item, index) => item === second[index]);
 
@@ -4241,6 +4295,220 @@ const openedAt = async (database) => (await database.query("select now()::text a
     check(
       "it corrects a price and takes a sale back as before",
       price.sale_price === null && Number(price.purchase_price) === 35000 && price.sale_terms === null,
+    );
+  }
+  await old.close();
+}
+// A project on 0025 with its farms, its phones and a morning summary of its own. From
+// 0026 on people are told of each thing, as they choose.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0026_"));
+  const old = await createDatabase(step < 0 ? migrationFiles : migrationFiles.slice(0, step), projectDefaults.current);
+  const as = async (user, sql, values = []) => {
+    const outcome = await asUser(old, user, () => old.query(sql, values));
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.result.rows;
+  };
+  const [{ id: farmId }] = await as(userA, "insert into public.farms(name) values ('North') returning id");
+  const [{ id: otherFarm }] = await as(userC, "insert into public.farms(name) values ('Elsewhere') returning id");
+  const [{ code }] = await as(userA, "insert into public.farm_invites(farm_id,member_name) values ($1,'Moussa') returning code", [farmId]);
+  await as(userB, "select public.accept_farm_invite($1)", [code]);
+  const [{ id: ewe }] = await as(userA, "insert into public.sheep(farm_id,tag_number,sex) values ($1,'S-1','female') returning id", [farmId]);
+  await as(userA, "insert into public.sheep_health_records(farm_id,sheep_id,kind,title,next_due_on) values ($1,$2,'vaccination','PPR',current_date)", [
+    farmId,
+    ewe,
+  ]);
+  const [{ id: hay }] = await as(userA, "insert into public.feed_items(farm_id,name,unit) values ($1,'Hay','kg') returning id", [farmId]);
+  await as(userA, "insert into public.feed_movements(farm_id,feed_item_id,kind,quantity) values ($1,$2,'purchase',10),($1,$2,'usage',10)", [farmId, hay]);
+  await as(userA, "insert into public.farm_tasks(farm_id,title,kind,due_on) values ($1,'Fix the gate','general',current_date)", [farmId]);
+  for (const [user, token] of [
+    [userA, "owner-phone"],
+    [userB, "worker-phone"],
+  ]) {
+    await as(user, "insert into public.push_tokens(user_id,farm_id,device_id,token,platform,language) values ($1,$2,'own',$3,'android','en')", [
+      user,
+      farmId,
+      token,
+    ]);
+  }
+  const tables = ["farms", "farm_members", "sheep", "sheep_health_records", "feed_items", "feed_movements", "farm_tasks", "push_tokens"];
+  const added = [
+    "due_at",
+    "remind_before",
+    "repeat_days",
+    "important",
+    "assigned_to",
+    "assigned_by",
+    "emergency",
+    "app_level",
+    "time_zone",
+    "sound",
+    "vibration",
+    "own_reminders",
+  ];
+  const everything = async () => {
+    const rows = [];
+    for (const table of tables) rows.push((await old.query(`select (to_jsonb(t) - $1::text[])::text as row from public.${table} t order by 1`, [added])).rows);
+    return JSON.stringify(rows);
+  };
+  const before = await everything();
+  const summaryBefore = JSON.stringify((await asRole(old, "service_role", null, () => old.query("select * from public.daily_reminders()"))).result.rows);
+
+  check("the upgrade to 0026 is there", step >= 0);
+  if (step >= 0) {
+    for (const file of migrationFiles.slice(step)) await applyMigration(old, file);
+    check("the upgrade from 0025 rewrites no row of the farm", (await everything()) === before);
+    const after = await asRole(old, "service_role", null, () => old.query("select * from public.daily_reminders()"));
+    check("the summary of before counts the same, as the way back", JSON.stringify(after.result.rows) === summaryBefore, summaryBefore);
+
+    // The next morning, at the hour it always came: everybody has their summary, and nobody a second one.
+    const [{ next }] = (
+      await old.query(`select (date_trunc('day', now() at time zone 'UTC') + interval '7 hours'
+        + case when (now() at time zone 'UTC')::time < '07:00' then interval '0 days' else interval '1 day' end) at time zone 'UTC' as next`)
+    ).rows;
+    const tick = (moment) => old.query("select private.notifications_tick($1)", [moment]);
+    await tick(new Date());
+    const planned = await old.query("select distinct next_at, slot from private.notification_people");
+    check(
+      "everyone who is in a farm is told at 07:00 universal time from the day after",
+      planned.rows.length === 1 && planned.rows[0].slot === "morning" && planned.rows[0].next_at.getTime() === next.getTime(),
+      JSON.stringify(planned.rows),
+    );
+    check("nothing was sent by the upgrade itself", (await old.query("select 1 from private.notification_deliveries")).rows.length === 0);
+    await tick(next);
+    await tick(new Date(next.getTime() + 60000));
+    const sent = await asRole(old, "service_role", null, () =>
+      old.query("select token, app_level, kind from public.claim_notification_deliveries(500, $1)", [next]),
+    );
+    check(
+      "each phone gets one summary, written for the app it has",
+      JSON.stringify(sent.result.rows.map((row) => [row.token, row.app_level, row.kind]).sort()) ===
+        JSON.stringify([
+          ["owner-phone", 1, "summary"],
+          ["worker-phone", 1, "summary"],
+        ]),
+      JSON.stringify(sent.result.rows),
+    );
+    const lines = await old.query("select details::jsonb -> 'lines' as lines from public.notifications where kind = 'summary' limit 1");
+    check(
+      "with what the old one counted, and the tasks",
+      JSON.stringify(lines.rows[0].lines.map((line) => line.kind).sort()) === JSON.stringify(["care", "feed", "task"]),
+      JSON.stringify(lines.rows[0].lines),
+    );
+
+    // An app of before this goes on writing as it did.
+    expectOk(
+      "an app of before registers its phone again",
+      await asUser(old, userA, () =>
+        old.query(
+          `insert into public.push_tokens(user_id,farm_id,device_id,token,platform,language) values ($1,$2,'own','another','android','fr')
+         on conflict (user_id,farm_id,device_id) do update set token = excluded.token, language = excluded.language`,
+          [userA, farmId],
+        ),
+      ),
+    );
+    const [{ id: task }] = await as(
+      userB,
+      "insert into public.farm_tasks(farm_id,title,kind,due_on) values ($1,'Old app','general',current_date) returning id",
+      [farmId],
+    );
+    expectOk("and corrects a task", await asUser(old, userB, () => old.query("update public.farm_tasks set title='Older app' where id=$1", [task])));
+
+    // Who may see and change what ------------------------------------------------------
+    const [mine] = await as(userA, "select id, user_id, updated_at from public.notifications where kind = 'care'");
+    check("a person sees what they were told", mine?.user_id === userA);
+    check("and nothing of what another member was", (await as(userA, "select 1 from public.notifications where user_id <> $1", [userA])).length === 0);
+    check("somebody of another farm sees none of it", (await as(userC, "select 1 from public.notifications where farm_id = $1", [farmId])).length === 0);
+    const read = await as(userA, "update public.notifications set read_at = now() where id = $1 returning read_at", [mine.id]);
+    check("they say that they have read it", read.length === 1 && read[0].read_at !== null);
+    check("nobody says so for them", (await as(userB, "update public.notifications set read_at = null where id = $1 returning id", [mine.id])).length === 0);
+    for (const column of ["details", "priority", "resolved_at", "user_id", "created_at"]) {
+      expectError(
+        `the ${column} of a notification are the server's`,
+        await asUser(old, userA, () => old.query(`update public.notifications set ${column} = ${column} where id = $1`, [mine.id])),
+        "permission denied",
+      );
+    }
+    expectError(
+      "nobody writes a notification",
+      await asUser(old, userA, () =>
+        old.query(
+          "insert into public.notifications(farm_id,user_id,kind,category,priority,item_key,stage,details) values ($1,$2,'care','health','high','x','today','{}')",
+          [farmId, userA],
+        ),
+      ),
+      "permission denied",
+    );
+    expectError(
+      "or takes one away",
+      await asUser(old, userA, () => old.query("delete from public.notifications where id = $1", [mine.id])),
+      "permission denied",
+    );
+
+    const prefer = (user, farm, person, values = {}) => {
+      const row = { farm_id: farm, user_id: person, ...values };
+      const columns = Object.keys(row);
+      return asUser(old, user, () =>
+        old.query(
+          `insert into public.notification_preferences(${columns.join(",")}) values (${columns.map((_, index) => `$${index + 1}`).join(",")})`,
+          Object.values(row),
+        ),
+      );
+    };
+    expectOk("a person chooses what they are told", await prefer(userB, farmId, userB, { cleaning: false, morning_at: "05:30", time_zone: "Africa/Dakar" }));
+    expectError("not for somebody else", await prefer(userA, farmId, userB), "row-level security");
+    expectError("nor in a farm they are not in", await prefer(userA, otherFarm, userA), "row-level security");
+    check("the owner does not see what a worker chose", (await as(userA, "select 1 from public.notification_preferences")).length === 0);
+    for (const [column, value] of [
+      ["morning_at", "7:00"],
+      ["morning_at", "24:00"],
+      ["evening_at", "19:60"],
+      ["quiet_from", "late"],
+      ["health_days", 15],
+      ["money_days", -1],
+      ["keep_days", 1],
+      ["time_zone", ""],
+    ]) {
+      expectError(
+        `"${value}" is no ${column}`,
+        await asUser(old, userB, () => old.query(`update public.notification_preferences set ${column} = $1`, [value])),
+        "check",
+      );
+    }
+
+    // What is said of a task and of what cannot wait ------------------------------------
+    const change = (sql, values) => asUser(old, userB, () => old.query(sql, values));
+    expectOk(
+      "a task has an hour, a reminder, and someone who does it",
+      await change("update public.farm_tasks set due_at='15:00', remind_before=60, repeat_days=7, important=true, assigned_to=$2 where id=$1", [task, userA]),
+    );
+    const [given] = (await old.query("select assigned_to, assigned_by from public.farm_tasks where id=$1", [task])).rows;
+    check("the server writes who gave it to them", given.assigned_to === userA && given.assigned_by === userB);
+    await change("update public.farm_tasks set assigned_by=$2, title='Same task' where id=$1", [task, userA]);
+    check("whatever the phone says", (await old.query("select assigned_by from public.farm_tasks where id=$1", [task])).rows[0].assigned_by === userB);
+    expectError(
+      "only a member of the farm can be given a task",
+      await change("update public.farm_tasks set assigned_to=$2 where id=$1", [task, userC]),
+      "foreign key",
+    );
+    for (const [column, value] of [
+      ["due_at", "3 pm"],
+      ["remind_before", 10081],
+      ["repeat_days", 0],
+    ]) {
+      expectError(`"${value}" is no ${column} of a task`, await change(`update public.farm_tasks set ${column}=$2 where id=$1`, [task, value]), "check");
+    }
+    expectError("an emergency is open or over", await change("update public.sheep_health_records set emergency='maybe'"), "check");
+
+    // An account that is deleted -------------------------------------------------------
+    await change("update public.farm_tasks set assigned_to=$2 where id=$1", [task, userB]);
+    await old.query("delete from public.farm_invites where accepted_by = $1", [userB]);
+    await old.query("delete from auth.users where id = $1", [userB]);
+    const left = (await old.query("select assigned_to, completed_at from public.farm_tasks where id=$1", [task])).rows;
+    check("the task of an account that is deleted stays, and is everyone's", left.length === 1 && left[0].assigned_to === null);
+    check(
+      "and nothing of what that person was told is left",
+      (await old.query("select 1 from public.notifications where user_id=$1", [userB])).rows.length === 0,
     );
   }
   await old.close();

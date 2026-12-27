@@ -8,6 +8,9 @@ export type Recipient = {
   feed?: number;
   cleaning?: number;
   equipment?: number;
+  // Of a test message, as this phone wants to hear it.
+  channel?: string;
+  silent?: boolean;
 };
 
 export function message(row: Recipient) {
@@ -20,8 +23,8 @@ export function message(row: Recipient) {
     .join(" · ");
   return {
     to: row.token,
-    channelId: "reminders",
-    sound: "default",
+    channelId: row.channel ?? "reminders",
+    sound: row.silent ? null : "default",
     title: row.farm_name ?? "Farm Management",
     body: summary || (french ? "Les notifications fonctionnent sur ce téléphone." : "Notifications are working on this phone."),
   };
