@@ -248,6 +248,17 @@ type Word = "mine" | "theirs" | "conflict";
 // the other's. A line of a checklist has rules of its own on the server.
 const lastOneWins = ["farms", "farm_members", "farm_task_animals"];
 
+// What is one person's own, on all their phones: what they have read, and what they
+// want to be told. Nobody else has a word on it and there is nothing to settle: the
+// last choice counts, and what was read on one phone is read on the others. Of a row
+// that two of their phones made, an empty column is one that nobody has chosen.
+const ofOnePerson = ["notifications", "notification_preferences"];
+function ownWord({ tableName, changeable, mine, theirs, before, madeHere }: Reading): Verdict {
+  const said = madeHere ? changeable.filter((column) => mine[column] !== null) : Object.keys(before);
+  const stands = (column: string) => sameValue(column, mine[column], theirs[column]) || (tableName === "notifications" && theirs[column] !== null);
+  return { changes: Object.fromEntries(said.filter((column) => !stands(column)).map((column) => [column, theirs[column]])), values: {}, refusal: null };
+}
+
 // What the person had in view when they changed this column: what the server's
 // row said then. Of a row this phone made that is what it sent first.
 const inViewOf =
@@ -338,6 +349,9 @@ function weighNew(reading: Reading, asked: readonly ServerRow[], group: readonly
 // the same thing, or may have, the phone's word is kept and a person decides.
 export function afterReading(reading: Reading): Verdict {
   const { tableName, changeable, mine, theirs, before, madeHere, source, flight, waiting, given, ticked, hasAnimals } = reading;
+  if (ofOnePerson.includes(tableName)) {
+    return ownWord(reading);
+  }
   const asked = flight ? unanswered(flight).map(effectOf) : [];
   const answering = isAnswering(reading);
   // The removal of a worker was sent, and the worker is in the farm: they were

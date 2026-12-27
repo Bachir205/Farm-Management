@@ -646,8 +646,8 @@ describe("one whole run of the sync", () => {
 
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
 
-    // The sending, then the person's memberships and the seventeen tables of the farm.
-    assert.deepEqual(order, ["send", ...Array(18).fill("read")]);
+    // The sending, then the person's memberships and the nineteen tables of the farm.
+    assert.deepEqual(order, ["send", ...Array(20).fill("read")]);
     assert.equal((await onServer(server, userB)).name, "Changed on this phone", "the last change to reach the server wins");
     assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
     assert.equal((await phoneRows(database, "farm_members")).length, 4);
@@ -967,6 +967,8 @@ describe("a row made on this phone", () => {
       "read upkeep_item_animals by farm_id",
       "read sheep_washes by farm_id",
       "read upkeep_records by farm_id",
+      "read notification_preferences by farm_id",
+      "read notifications by farm_id",
     ]);
 
     const farms = await serverRows(server, "farms");
@@ -1068,6 +1070,8 @@ describe("a row made on this phone", () => {
         "upkeep_item_animals by farm_id",
         "sheep_washes by farm_id",
         "upkeep_records by farm_id",
+        "notification_preferences by farm_id",
+        "notifications by farm_id",
       ],
       "the phone asks for the farm it made, which the server does not know",
     );

@@ -62,6 +62,8 @@ const aWorkerAsks = [
   "upkeep_item_animals where farm_id",
   "sheep_washes where farm_id",
   "upkeep_records where farm_id",
+  "notification_preferences where farm_id",
+  "notifications where farm_id",
 ];
 const theOwnerAsks = [
   "farms where id",
@@ -81,6 +83,8 @@ const theOwnerAsks = [
   "upkeep_item_animals where farm_id",
   "sheep_washes where farm_id",
   "upkeep_records where farm_id",
+  "notification_preferences where farm_id",
+  "notifications where farm_id",
 ];
 const from = (start, asks) => asks.map((ask) => `${ask}: ${start}`);
 
@@ -211,6 +215,8 @@ describe("what is asked of the server", () => {
       "upkeep_item_animals",
       "sheep_washes",
       "upkeep_records",
+      "notification_preferences",
+      "notifications",
     ]);
     // A table whose name speaks of money is never for everyone.
     for (const feed of farmFeeds) {
@@ -252,6 +258,8 @@ describe("an owner's phone", () => {
       `feed_movements where farm_id = ${farmId}`,
       `feed_purchase_costs where farm_id = ${farmId}`,
       `finance_entries where farm_id = ${farmId}`,
+      `notification_preferences where farm_id = ${farmId}`,
+      `notifications where farm_id = ${farmId}`,
       `sheep where farm_id = ${farmId}`,
       `sheep_health_records where farm_id = ${farmId}`,
       `sheep_matings where farm_id = ${farmId}`,
@@ -262,7 +270,7 @@ describe("an owner's phone", () => {
       `upkeep_items where farm_id = ${farmId}`,
       `upkeep_records where farm_id = ${farmId}`,
     ]);
-    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 18 }, "the owner's own row comes twice and counts once");
+    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 20 }, "the owner's own row comes twice and counts once");
     assert.deepEqual(await database.all("select distinct local_state, local_error, local_revision from farm_members"), [
       { local_state: "synced", local_error: null, local_revision: 0 },
     ]);
@@ -272,7 +280,7 @@ describe("an owner's phone", () => {
     requests.length = 0;
     assert.deepEqual(await pullAccount(database, fetchPage, userA), { ok: true });
 
-    // A farm without animals, without feed, without health events, matings, tasks, upkeep or money has no last row to start from in those fifteen feeds.
+    // A farm without animals, without feed, without health events, matings, tasks, upkeep, money or notifications has no last row to start from in those seventeen feeds.
     assert.deepEqual(requests.map(shortly), [
       "farm_members where user_id: moment",
       "farms where id: moment",
@@ -292,15 +300,17 @@ describe("an owner's phone", () => {
       "upkeep_item_animals where farm_id: beginning",
       "sheep_washes where farm_id: beginning",
       "upkeep_records where farm_id: beginning",
+      "notification_preferences where farm_id: beginning",
+      "notifications where farm_id: beginning",
     ]);
-    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 18 }, "no screen is told to read again");
+    assert.deepEqual(heard, { farms: 1, farm_members: 1, sync_cursors: 20 }, "no screen is told to read again");
 
     // The owner renames the farm on another phone.
     await done(await asUser(server, userA, () => server.query("update public.farms set name = 'Ferme du Baobab' where id = $1", [farmId])));
     assert.deepEqual(await pullAccount(database, fetchPage, userA), { ok: true });
 
     assert.equal((await database.first("select name from farms")).name, "Ferme du Baobab");
-    assert.deepEqual(heard, { farms: 2, farm_members: 1, sync_cursors: 18 }, "only the farm changed");
+    assert.deepEqual(heard, { farms: 2, farm_members: 1, sync_cursors: 20 }, "only the farm changed");
 
     // A worker joins, is given another name, then is removed.
     await join(server, userA, farmId, userB, "Moussa");

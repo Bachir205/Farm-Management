@@ -10,7 +10,7 @@ import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-databas
 import { belongsTo, emptyEveryTable } from "../db/account.ts";
 import { attempted, acknowledge, eventsOfChecks, unanswered } from "./attempts.ts";
 import { has, isMadeHere, keyOf, readChanges, whereKey, type ServerRow } from "./rows.ts";
-import { pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
+import { pushedTables, readingMarks, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
 // Writes a row of the phone's own making, with the state the sync reads.
 async function writeNewRow(calls: DatabaseCalls, tableName: SyncedTableName, values: Record<string, SqlValue>, state: "pending" | "synced"): Promise<void> {
@@ -237,8 +237,10 @@ export async function dropChangesIn(transaction: DatabaseCalls, tableName: Synce
   return true;
 }
 
+// The tables that hold someone's work: what they only read is none (see readingMarks).
+const workTables = pushedTables.filter((tableName) => !readingMarks.includes(tableName));
 // The tables to listen to for a count that stays right.
-export const waitingTables: readonly string[] = [...pushedTables, "pending_photo_uploads"];
+export const waitingTables: readonly string[] = [...workTables, "pending_photo_uploads"];
 
 export type Waiting = {
   // Changes made on this phone that the server has not received yet.
@@ -266,7 +268,7 @@ export async function countWaiting(database: LocalDatabase, userId: string): Pro
     if (!(await belongsTo(transaction, userId))) {
       return counts;
     }
-    for (const tableName of pushedTables) {
+    for (const tableName of workTables) {
       const states = await transaction.all<{ local_state: string; rows: number }>(
         `select local_state, count(*) as rows from ${tableName} where local_state <> 'synced'
          ${tableName === "sheep_health_records" ? `and not ${countedWithItsTick}` : ""} group by local_state`,
@@ -289,7 +291,7 @@ export async function countWaiting(database: LocalDatabase, userId: string): Pro
 // Caller holds the write transaction. A read error aborts the whole decision.
 export async function allSent(transaction: DatabaseCalls): Promise<boolean> {
   if (await transaction.first("select 1 from pending_photo_uploads limit 1")) return false;
-  for (const tableName of pushedTables) {
+  for (const tableName of workTables) {
     if (await transaction.first(`select 1 from ${tableName} where local_state <> 'synced' limit 1`)) return false;
   }
   return true;

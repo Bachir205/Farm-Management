@@ -1,0 +1,215 @@
+// What a person was told, as the list behind the bell shows it, read from the phone's
+// own database: with or without a connection. The server writes these rows (see
+// 0028_notifications.sql) and the sync brings them. The person says that they have read
+// one, or puts it away, and that goes back to the server and to their other phones.
+//
+// Like every "...-records.ts" file, this one is run by the tests in Node on a real
+// SQLite: it imports types with "import type", and values from files named by their
+// path with the ".ts" at the end.
+import type { LocalDatabase } from "@/lib/db/local-database";
+
+import { dayAfter, dayOf } from "../../lib/calendar-date.ts";
+import { belongsTo } from "../../lib/db/account.ts";
+import { changeRowIn } from "../../lib/sync/local-changes.ts";
+import { tasksToDo, type Board } from "../tasks/task-records.ts";
+import { itemKinds, reminderItems, type ItemDetails } from "./reminder-items.ts";
+
+// The table the list depends on: read it again when it changes. Whether something is
+// settled is in the tables of the board (see taskTables).
+export const noticeTables = ["notifications"] as const;
+
+export const priorities = ["critical", "high", "normal"] as const;
+export type Priority = (typeof priorities)[number];
+
+// What it is about, as the person chooses it in the settings.
+export const categories = ["health", "breeding", "stocks", "cleaning", "equipment", "tasks", "money"] as const;
+export type Category = (typeof categories)[number];
+
+// What the words are made of: those of the thing it is about, and a few more.
+export type NoticeDetails = ItemDetails & {
+  // The hour of a task ("15:00") and who gave it.
+  at?: string;
+  by?: string;
+  buyer?: string;
+  month?: string;
+};
+
+export type Notice = {
+  id: string;
+  kind: string;
+  category: Category;
+  priority: Priority;
+  stage: string;
+  key: string;
+  day: string | null;
+  details: NoticeDetails;
+  // When the person was told.
+  at: string;
+  isRead: boolean;
+  // It is settled, or a later word on the same thing has taken its place.
+  isOver: boolean;
+};
+
+type NoticeRow = {
+  id: string;
+  kind: string;
+  category: string;
+  priority: string;
+  item_key: string;
+  stage: string;
+  day: string | null;
+  details: string;
+  read_at: string | null;
+  opened_at: string | null;
+  resolved_at: string | null;
+  created_at: string;
+};
+
+function detailsIn(text: string): NoticeDetails {
+  try {
+    const said: unknown = JSON.parse(text);
+    return typeof said === "object" && said !== null ? (said as NoticeDetails) : {};
+  } catch {
+    // Of a server that is ahead of this app: the line shows without its details.
+    return {};
+  }
+}
+
+// Whether what a notification speaks of is still to see to, by what this phone knows of
+// the farm. Someone who has just cleaned a shelter is not asked to read that it is due,
+// although the server says so only with the next sync. Null as long as the board has
+// not been read, or for something that is not on it.
+export function isSettledHere({ kind, item_key, details }: Pick<NoticeRow, "kind" | "item_key" | "details">, standing: Standing): boolean {
+  if (kind === "reminder" || kind === "assigned") {
+    const { id } = detailsIn(details);
+    return id !== undefined && !standing.tasks.has(id);
+  }
+  return (itemKinds as readonly string[]).includes(kind) && !standing.items.has(item_key);
+}
+
+// What is to see to in the farm: the things by their keys, and the tasks by their ids.
+export type Standing = { items: ReadonlySet<string>; tasks: ReadonlySet<string> };
+export const standingOf = (board: Board): Standing => ({
+  items: new Set(reminderItems(board).map((item) => item.key)),
+  tasks: new Set(tasksToDo(board).map((task) => task.id)),
+});
+
+const isPriority = (text: string): text is Priority => (priorities as readonly string[]).includes(text);
+const isCategory = (text: string): text is Category => (categories as readonly string[]).includes(text);
+
+// What this person was told in this farm, the last first, but for what they put away. A
+// summary is not a line of its own: what it spoke of is there line by line.
+export async function readNotices(database: Pick<LocalDatabase, "all">, farmId: string, userId: string, standing: Standing | null): Promise<Notice[]> {
+  const rows = await database.all<NoticeRow>(
+    `select id, kind, category, priority, item_key, stage, day, details, read_at, opened_at, resolved_at, created_at from notifications
+     where farm_id = ? and user_id = ? and dismissed_at is null and kind <> 'summary'
+     order by created_at desc, case priority when 'critical' then 0 when 'high' then 1 else 2 end, day, item_key, id`,
+    [farmId, userId],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    category: isCategory(row.category) ? row.category : "tasks",
+    priority: isPriority(row.priority) ? row.priority : "normal",
+    stage: row.stage,
+    key: row.item_key,
+    day: row.day,
+    details: detailsIn(row.details),
+    at: row.created_at,
+    isRead: row.read_at !== null || row.opened_at !== null,
+    isOver: row.resolved_at !== null || (standing !== null && isSettledHere(row, standing)),
+  }));
+}
+
+// What the bell counts: what nobody has read and is still to see to.
+export const isUnread = (notice: Notice) => !notice.isRead && !notice.isOver;
+export const unreadIn = (notices: readonly Notice[]) => notices.filter(isUnread).length;
+
+// What the list shows.
+export type NoticeFilter = { about: Category | "all"; only: "unread" | "urgent" | "all" };
+export const noticesFor = (notices: readonly Notice[], { about, only }: NoticeFilter) =>
+  notices.filter(
+    (notice) => (about === "all" || notice.category === about) && (only === "all" || (only === "unread" ? isUnread(notice) : notice.priority !== "normal")),
+  );
+
+// The parts of the list, by the day the person was told, where they are: today,
+// yesterday and before that. A part without a line is not there.
+export type NoticeGroup = { when: "today" | "yesterday" | "earlier"; notices: Notice[] };
+export function groupNotices(notices: readonly Notice[], today: string): NoticeGroup[] {
+  const yesterday = dayAfter(today, -1);
+  const whenOf = ({ at }: Notice): NoticeGroup["when"] => {
+    const day = dayOf(new Date(at));
+    // A phone whose clock is behind: what came a moment ago is for today.
+    return day >= today ? "today" : day === yesterday ? "yesterday" : "earlier";
+  };
+  return (["today", "yesterday", "earlier"] as const)
+    .map((when) => ({ when, notices: notices.filter((notice) => whenOf(notice) === when) }))
+    .filter((group) => group.notices.length > 0);
+}
+
+// --- What the person says of them ---------------------------------------------------------------
+
+type Mark = "read_at" | "opened_at" | "dismissed_at";
+
+// Writes one of the three moments on some of the rows. Nothing is written for someone
+// who has signed out, nor over a moment that is there. How many were changed.
+async function mark(database: LocalDatabase, userId: string, column: Mark, where: string, values: string[], at: string): Promise<number> {
+  return database.inOneTransaction(async (transaction) => {
+    if (!(await belongsTo(transaction, userId))) {
+      return 0;
+    }
+    const rows = await transaction.all<{ id: string }>(`select id from notifications where user_id = ? and ${column} is null and ${where}`, [
+      userId,
+      ...values,
+    ]);
+    for (const { id } of rows) {
+      await changeRowIn(transaction, "notifications", { id }, { [column]: at });
+    }
+    return rows.length;
+  });
+}
+
+const now = () => new Date().toISOString();
+
+export const markRead = (database: LocalDatabase, userId: string, noticeId: string, at = now()) => mark(database, userId, "read_at", "id = ?", [noticeId], at);
+
+export const markAllRead = (database: LocalDatabase, userId: string, farmId: string, at = now()) =>
+  mark(database, userId, "read_at", "farm_id = ? and dismissed_at is null and kind <> 'summary'", [farmId], at);
+
+// Opened from a push, which is having read it.
+export async function markOpened(database: LocalDatabase, userId: string, noticeId: string, at = now()): Promise<void> {
+  await mark(database, userId, "opened_at", "id = ?", [noticeId], at);
+  await mark(database, userId, "read_at", "id = ?", [noticeId], at);
+}
+
+export const dismiss = (database: LocalDatabase, userId: string, noticeId: string, at = now()) =>
+  mark(database, userId, "dismissed_at", "id = ?", [noticeId], at);
+
+// What the person was told longer ago than they keep it leaves the phone, by the same
+// rule as on the server (private.notifications_clean), which says nothing of it to the
+// phones. The usual is 90 days.
+export const usualKeepDays = 90;
+export async function forgetOldNotices(database: LocalDatabase, userId: string, today: string): Promise<number> {
+  return database.inOneTransaction(async (transaction) => {
+    if (!(await belongsTo(transaction, userId))) {
+      return 0;
+    }
+    const farms = await transaction.all<{ farm_id: string; keep_days: number | null }>(
+      `select distinct n.farm_id, p.keep_days from notifications n
+       left join notification_preferences p on p.farm_id = n.farm_id and p.user_id = n.user_id where n.user_id = ?`,
+      [userId],
+    );
+    let forgotten = 0;
+    for (const { farm_id: farmId, keep_days: days } of farms) {
+      forgotten += await transaction.run(
+        `delete from notifications where user_id = ? and farm_id = ? and local_state = 'synced' and created_at < ?
+           and (resolved_at is not null or kind in ('summary', 'reminder', 'month'))`,
+        [userId, farmId, dayAfter(today, -(days ?? usualKeepDays)) ?? today],
+      );
+    }
+    if (forgotten > 0) {
+      transaction.changed(["notifications"]);
+    }
+    return forgotten;
+  });
+}

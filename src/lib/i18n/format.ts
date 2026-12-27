@@ -37,6 +37,20 @@ export function formatTime(isoMoment: string, language: string) {
   }
 }
 
+// An hour of the day that is nobody's clock in particular ("15:00", as the hour of a
+// task is kept): "3:00 PM", "15:00".
+export function formatClock(hour: string, language: string) {
+  const parts = /^(\d{2}):(\d{2})$/.exec(hour);
+  if (!parts) {
+    return hour;
+  }
+  try {
+    return calendarWriter(language, { hour: "numeric", minute: "2-digit" }).format(new Date(Date.UTC(2026, 0, 1, Number(parts[1]), Number(parts[2]))));
+  } catch {
+    return hour;
+  }
+}
+
 // A day of the calendar with its year, as the server writes it ("2024-09-12"):
 // "Sep 12, 2024", "12 sept. 2024". Such a day has no hour and no time zone: it
 // is written as it is, wherever the phone is.

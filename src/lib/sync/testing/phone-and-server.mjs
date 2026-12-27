@@ -10,7 +10,7 @@ import { localSchema } from "../../db/schema.ts";
 import { openNodeDatabase } from "../../db/testing/node-sqlite.mjs";
 import { answerOfFailure } from "../push.ts";
 import { checkPayload } from "../task-checks.ts";
-import { syncedTables } from "../tables.ts";
+import { syncedTables, toServer } from "../tables.ts";
 
 // --- The phone -----------------------------------------------------------------------
 export async function openPhone() {
@@ -46,14 +46,16 @@ export function listenTo(database, tables) {
 export const newServer = () => createDatabase(listMigrationFiles(), projectDefaults.current);
 
 // The same rows read on the server by its administrator, as the API writes
-// them: every moment as text, to the millionth of a second.
+// them: every moment as text, to the millionth of a second. A yes or a no is a
+// number, as the phone keeps it.
 export async function serverRows(server, table, where = "true") {
-  const { columns, key } = syncedTables[table];
+  const { columns, key, booleans = [] } = syncedTables[table];
   const answer = await server.query(
     `select coalesce(json_agg(found), '[]'::json) as rows
      from (select ${columns.join(", ")} from public.${table} where ${where} order by ${key.join(", ")}) found`,
   );
-  return answer.rows[0].rows;
+  const asKept = (value) => (value === null ? null : Number(value));
+  return answer.rows[0].rows.map((row) => ({ ...row, ...Object.fromEntries(booleans.map((column) => [column, asKept(row[column])])) }));
 }
 
 export async function done(outcome) {
@@ -227,7 +229,8 @@ function statusOfDatabaseError(code = "") {
 //           a row with this key is already there
 //   read    the row with this key, if this user may read it
 export function changesFor(server, userId) {
-  return async ({ action, table, key, values, columns, version, check }) => {
+  return async ({ action, table, key, values: written, columns, version, check }) => {
+    const values = toServer(table, written);
     if (check) {
       const answer = await asUser(server, userId, () => server.query("select public.apply_task_check($1::jsonb) as item", [checkPayload(check)]));
       return answer.ok

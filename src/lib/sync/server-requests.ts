@@ -9,6 +9,7 @@ import { withConnectionCheck } from "./connection-check";
 import { afterRow, type FetchPage } from "./pull";
 import { checkPayload } from "./task-checks";
 import { answerOfFailure, type SendChange } from "./push";
+import { toServer } from "./tables";
 
 // The table and its columns are only known when the app runs, which the
 // generated types of the database cannot follow. The sync checks every row it
@@ -60,11 +61,11 @@ const send: SendChange = async ({ action, table, key, values, columns, version, 
   const asked = columns.join(", ");
   const request =
     action === "add"
-      ? rows.upsert(values, { onConflict: Object.keys(key).join(","), ignoreDuplicates: true }).select(asked)
+      ? rows.upsert(toServer(table, values), { onConflict: Object.keys(key).join(","), ignoreDuplicates: true }).select(asked)
       : action === "read"
         ? rows.select(asked).match(key).retry(false)
         : rows
-            .update(values)
+            .update(toServer(table, values))
             .match(version ? { ...key, updated_at: version } : key)
             .select(asked);
   const { data, error, status } = await request.abortSignal(patience.signal);

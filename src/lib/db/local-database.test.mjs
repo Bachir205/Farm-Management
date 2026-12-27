@@ -457,6 +457,7 @@ const releasedSteps = [
   "eb5e81772db3",
   "95a7e003c471",
   "b2626aa32000",
+  "327e56224b1d",
 ];
 
 const fingerprint = (step) => createHash("sha256").update(step.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 12);

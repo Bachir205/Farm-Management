@@ -23,7 +23,18 @@ export type SyncedTable = {
   // phone makes rows, each of these is also `creatable`: a new row changed
   // before it was sent goes with its last values.
   changeable: readonly string[];
+  // The columns that say yes or no: the integer 1 or 0 on the phone, and what the
+  // server calls a boolean (see toServer).
+  booleans?: readonly string[];
 };
+
+// What a person can choose of what they are told (see 0028_notifications.sql).
+const preferences = [
+  ...(["enabled", "urgent", "health", "breeding", "stocks", "cleaning", "equipment", "tasks", "money"] as const),
+  ...(["health_days", "breeding_days", "cleaning_days", "equipment_days", "task_days", "money_days"] as const),
+  ...(["morning", "morning_at", "evening_at", "quiet_from", "quiet_until", "urgent_anytime"] as const),
+  ...(["money_details", "money_monthly", "keep_days", "time_zone"] as const),
+] as const;
 
 export const syncedTables = {
   farms: {
@@ -166,6 +177,7 @@ export const syncedTables = {
       "next_due_on",
       "withdrawal_until",
       "plan_review",
+      "emergency",
       "notes",
       "created_at",
       "updated_at",
@@ -185,12 +197,13 @@ export const syncedTables = {
       "next_due_on",
       "withdrawal_until",
       "plan_review",
+      "emergency",
       "notes",
       "created_at",
       "deleted_at",
     ],
     // An event noted by mistake is corrected or removed. It stays with its animal.
-    changeable: ["kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "plan_review", "notes", "deleted_at"],
+    changeable: ["kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "plan_review", "emergency", "notes", "deleted_at"],
   },
   sheep_matings: {
     columns: [
@@ -227,8 +240,14 @@ export const syncedTables = {
       "health_next_due_on",
       "health_withdrawal_until",
       "notes",
-      // The server alone says who did what (see 0024_washing.sql): never sent.
+      "due_at",
+      "remind_before",
+      "repeat_days",
+      "important",
+      "assigned_to",
+      // The server alone says who did what, and who gave it to whom (see 0024_washing.sql): never sent.
       "completed_by",
+      "assigned_by",
       "created_at",
       "updated_at",
       "deleted_at",
@@ -247,6 +266,11 @@ export const syncedTables = {
       "health_next_due_on",
       "health_withdrawal_until",
       "notes",
+      "due_at",
+      "remind_before",
+      "repeat_days",
+      "important",
+      "assigned_to",
       "deleted_at",
     ],
     // A task is corrected, done, and removed when it was entered by mistake.
@@ -261,8 +285,14 @@ export const syncedTables = {
       "health_next_due_on",
       "health_withdrawal_until",
       "notes",
+      "due_at",
+      "remind_before",
+      "repeat_days",
+      "important",
+      "assigned_to",
       "deleted_at",
     ],
+    booleans: ["important"],
   },
   farm_task_animals: {
     columns: ["id", "task_id", "sheep_id", "farm_id", "done_at", "health_record_id", "done_by", "created_at", "updated_at", "deleted_at"],
@@ -283,6 +313,7 @@ export const syncedTables = {
       "first_due_on",
       "unit",
       "low_stock",
+      "essential",
       "notes",
       "stopped_on",
       "created_at",
@@ -302,12 +333,14 @@ export const syncedTables = {
       "first_due_on",
       "unit",
       "low_stock",
+      "essential",
       "notes",
       "stopped_on",
       "deleted_at",
     ],
     // Everything said of it can be corrected. A tool never becomes a cleaning.
-    changeable: ["name", "species", "flock_group", "every_days", "first_due_on", "unit", "low_stock", "notes", "stopped_on", "deleted_at"],
+    changeable: ["name", "species", "flock_group", "every_days", "first_due_on", "unit", "low_stock", "essential", "notes", "stopped_on", "deleted_at"],
+    booleans: ["essential"],
   },
   upkeep_item_animals: {
     columns: ["id", "farm_id", "item_id", "sheep_id", "created_at", "updated_at", "deleted_at"],
@@ -325,13 +358,14 @@ export const syncedTables = {
     changeable: ["washed_on", "notes", "deleted_at"],
   },
   upkeep_records: {
-    columns: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "notes", "done_by", "created_at", "updated_at", "deleted_at"],
+    columns: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "urgent", "notes", "done_by", "created_at", "updated_at", "deleted_at"],
     key: ["id"],
     // With the moment it was noted, as for the care: of a problem and a repair
     // of one day, the last one says whether the tool is broken.
-    creatable: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "notes", "created_at", "deleted_at"],
+    creatable: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "urgent", "notes", "created_at", "deleted_at"],
     // What was noted by mistake is corrected or removed. It stays with its entry.
-    changeable: ["kind", "done_on", "quantity", "notes", "deleted_at"],
+    changeable: ["kind", "done_on", "quantity", "urgent", "notes", "deleted_at"],
+    booleans: ["urgent"],
   },
   finance_entries: {
     columns: [
@@ -373,6 +407,41 @@ export const syncedTables = {
     // An entry is corrected or removed. An expense never becomes an income, and a cost stays with what it paid for.
     changeable: ["category", "amount", "entered_on", "species", "sheep_id", "notes", "deleted_at"],
   },
+  notification_preferences: {
+    columns: ["farm_id", "user_id", ...preferences, "created_at", "updated_at"],
+    // One row for a person in a farm: two of their phones that both make it make one.
+    key: ["farm_id", "user_id"],
+    creatable: ["farm_id", "user_id", ...preferences],
+    changeable: preferences,
+    booleans: [
+      ...["enabled", "urgent", "health", "breeding", "stocks", "cleaning", "equipment", "tasks", "money"],
+      ...["morning", "urgent_anytime", "money_details", "money_monthly"],
+    ],
+  },
+  notifications: {
+    columns: [
+      "id",
+      "farm_id",
+      "user_id",
+      "kind",
+      "category",
+      "priority",
+      "item_key",
+      "stage",
+      "day",
+      "details",
+      "read_at",
+      "opened_at",
+      "dismissed_at",
+      "resolved_at",
+      "created_at",
+      "updated_at",
+    ],
+    key: ["id"],
+    // The server writes what a person is told. They say what they have seen of it.
+    creatable: [],
+    changeable: ["read_at", "opened_at", "dismissed_at"],
+  },
 } as const satisfies Record<string, SyncedTable>;
 
 export type SyncedTableName = keyof typeof syncedTables;
@@ -401,7 +470,23 @@ export const pushedTables: readonly SyncedTableName[] = [
   "upkeep_records",
   // After everything that something can be paid for.
   "finance_entries",
+  // A person's own, after all that is the farm's.
+  "notification_preferences",
+  "notifications",
 ];
+
+// What says something of a person's own reading, and nothing of the farm. It goes to
+// the server with the rest, but nobody is told that it waits, or asked about it before
+// they sign out.
+export const readingMarks: readonly SyncedTableName[] = ["notifications"];
+
+// A row as the server takes it: a yes or a no is one there, and a number here.
+export function toServer<Value>(tableName: SyncedTableName, values: Record<string, Value>): Record<string, Value | boolean> {
+  const { booleans = [] }: SyncedTable = syncedTables[tableName];
+  return Object.fromEntries(
+    Object.entries(values).map(([column, value]) => [column, booleans.includes(column) && value !== null ? Number(value) !== 0 : value]),
+  );
+}
 
 // One question to the server: the rows of a table that have this value in this
 // column, in the order of their last change. The phone remembers how far it
@@ -464,6 +549,9 @@ export const farmFeeds: readonly FarmFeed[] = [
   // As they are sent: a washing that is over never comes before those that were washed for it.
   { table: "sheep_washes", scopeColumn: "farm_id", orderedBy: "id", of: "upkeep_items" },
   { table: "upkeep_records", scopeColumn: "farm_id", orderedBy: "id", of: "upkeep_items" },
+  // Last: nothing of the farm waits for what this person was told. The server gives each their own rows alone.
+  { table: "notification_preferences", scopeColumn: "farm_id", orderedBy: "user_id" },
+  { table: "notifications", scopeColumn: "farm_id", orderedBy: "id" },
 ];
 
 // The tables that hold money. Only the owner of a farm reads them, writes them on a phone, and sends them.

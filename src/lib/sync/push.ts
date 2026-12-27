@@ -17,7 +17,7 @@ import { answerIn } from "./care-answers.ts";
 import { belongsTo, ownsFarm } from "../db/account.ts";
 import { decidedWith, saleFirst, saysNoSale, sentColumns, type Sent } from "./merge.ts";
 import { isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
-import { holdsMoney, pushedTables, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
+import { holdsMoney, pushedTables, readingMarks, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
 export type ChangeRequest = {
   // What is asked of the server about one row:
@@ -610,6 +610,11 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         if (check) await refuseCheck(transaction, check, settled.refusal, settled.kept ?? null, revision);
         // A request sent before this one may still be on the server, unheard.
         await forget(transaction, tableName, key, farmOf(row), revision, again ? null : previous);
+        if (readingMarks.includes(tableName)) {
+          // What was read is no longer on the server, which clears old notifications away:
+          // it goes from here too, and nobody is asked about it.
+          return (await transaction.run(`delete from ${tableName} where ${whereKey(table)}`, key)) > 0;
+        }
         const marked = await transaction.run(`update ${tableName} set local_state = 'refused', local_error = ? ${ifUnchanged}`, [
           JSON.stringify(settled.refusal),
           ...key,

@@ -5,6 +5,7 @@ import { afterEach, describe, test } from "node:test";
 
 import {
   formatCalendarDay,
+  formatClock,
   formatDay,
   formatMoney,
   formatMonthTitle,
@@ -66,6 +67,28 @@ describe("a moment", () => {
     process.env.TZ = "Asia/Tokyo";
     assert.equal(formatTime("2026-12-14T21:32:00.000Z", "fr"), "6:32");
     assert.equal(formatDay("2026-12-14T21:32:00.000Z", "fr"), "15 décembre");
+  });
+});
+
+describe("an hour of the day", () => {
+  // Some writers put a narrow space before AM and PM.
+  const plainSpaces = (text) => text.replace(/[\u00a0\u202f]/g, " ");
+
+  test("is written as the language does, and is the same hour wherever the phone is", async () => {
+    for (const zone of ["America/Los_Angeles", "Africa/Dakar", "Asia/Tokyo"]) {
+      process.env.TZ = zone;
+      const phone = await import(`./format.ts?hour=${zone}`);
+      assert.equal(plainSpaces(phone.formatClock("15:00", "en")), "3:00 PM", zone);
+      assert.equal(plainSpaces(phone.formatClock("00:05", "en")), "12:05 AM", zone);
+      assert.equal(phone.formatClock("15:00", "fr"), "15:00", zone);
+      assert.equal(phone.formatClock("07:30", "fr"), "7:30", zone);
+    }
+  });
+
+  test("what is not an hour is shown as it is, and a language without words for hours still shows it", () => {
+    assert.equal(formatClock("soon", "en"), "soon");
+    assert.equal(formatClock("", "fr"), "");
+    assert.equal(formatClock("15:00", "not a language"), "15:00");
   });
 });
 

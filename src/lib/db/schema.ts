@@ -66,6 +66,8 @@ export const mirroredTables = [
   "upkeep_item_animals",
   "sheep_washes",
   "finance_entries",
+  "notification_preferences",
+  "notifications",
 ] as const;
 
 export const localSchema: readonly string[] = [
@@ -589,5 +591,94 @@ export const localSchema: readonly string[] = [
   create index finance_entries_waiting_idx on finance_entries (local_state) where local_state <> 'synced';
 
   update sync_cursors set updated_at = null, row_id = null where table_name = 'sheep_prices';
+  `,
+  // Version 19: what each person is told, and what they want to be told. A
+  // notification is a row of theirs that the server writes: the thing it is about
+  // (item_key), how far it has come (stage), and what its words are made of (details,
+  // as JSON: each phone writes them in its own language). The phone only says that it
+  // was read, opened or put away. A preference that is empty is the usual one.
+  //
+  // And what is said of a thing so that the right person hears of it in time: the hour
+  // of a task, how many minutes before to speak of it, after how many days it comes
+  // back, whether it matters and who does it; an animal in danger ('open', then
+  // 'over'), a breakdown that is urgent, a supply the farm cannot do without.
+  //
+  // As before, a phone can have read rows that had some of it with an app that did not
+  // know it. No server had it before 27 December 2026: what changed since is read again.
+  `
+  alter table farm_tasks add column due_at text;
+  alter table farm_tasks add column remind_before integer;
+  alter table farm_tasks add column repeat_days integer;
+  alter table farm_tasks add column important integer not null default 0;
+  alter table farm_tasks add column assigned_to text;
+  alter table farm_tasks add column assigned_by text;
+  alter table sheep_health_records add column emergency text;
+  alter table upkeep_records add column urgent integer not null default 0;
+  alter table upkeep_items add column essential integer not null default 0;
+
+  create table notification_preferences (
+    farm_id text not null,
+    user_id text not null,
+    enabled integer,
+    urgent integer,
+    health integer,
+    breeding integer,
+    stocks integer,
+    cleaning integer,
+    equipment integer,
+    tasks integer,
+    money integer,
+    health_days integer,
+    breeding_days integer,
+    cleaning_days integer,
+    equipment_days integer,
+    task_days integer,
+    money_days integer,
+    morning integer,
+    morning_at text,
+    evening_at text,
+    quiet_from text,
+    quiet_until text,
+    urgent_anytime integer,
+    money_details integer,
+    money_monthly integer,
+    keep_days integer,
+    time_zone text,
+    created_at text not null,
+    updated_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text,
+    primary key (farm_id, user_id)
+  ) strict;
+
+  create table notifications (
+    id text primary key not null,
+    farm_id text not null,
+    user_id text not null,
+    kind text not null,
+    category text not null,
+    priority text not null,
+    item_key text not null,
+    stage text not null,
+    day text,
+    details text not null,
+    read_at text,
+    opened_at text,
+    dismissed_at text,
+    resolved_at text,
+    created_at text not null,
+    updated_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index notifications_farm_idx on notifications (farm_id, created_at);
+  create index notifications_waiting_idx on notifications (local_state) where local_state <> 'synced';
+
+  update sync_cursors set updated_at = '2026-12-27T00:00:00+00:00', row_id = null
+    where table_name in ('farm_tasks', 'sheep_health_records', 'upkeep_records', 'upkeep_items') and updated_at > '2026-12-27T00:00:00+00:00';
   `,
 ];
