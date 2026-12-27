@@ -21,6 +21,7 @@ import {
   EmptyState,
   FieldGroup,
   FilterChips,
+  HourField,
   Icon,
   IconButton,
   iconNames,
@@ -31,6 +32,8 @@ import {
   ScreenHeader,
   SegmentedControl,
   StatCards,
+  Stepper,
+  SwitchRow,
   Tabs,
   TextField,
   Thumb,
@@ -61,6 +64,9 @@ export default function KitScreen() {
   const [otherDate, setOtherDate] = useState<DateParts>({ day: "31", month: "6", year: "" });
   const [sex, setSex] = useState<"none" | "female" | "male">("none");
   const [notesOpen, setNotesOpen] = useState(true);
+  const [told, setTold] = useState(true);
+  const [days, setDays] = useState(3);
+  const [hour, setHour] = useState<string | null>("06:30");
 
   if (!__DEV__) {
     return <Redirect href="/" />;
@@ -398,6 +404,22 @@ export default function KitScreen() {
               </AppText>
             }
           />
+        </Section>
+
+        <Section title="Yes or no, a few more or less, and an hour: nothing to type">
+          <Card className="gap-1">
+            <SwitchRow title="Feed and supplies" description="When the stock is low or empty" value={told} onChange={setTold} />
+            <SwitchRow title="Prévenir pour cette ferme" value={!told} onChange={(value) => setTold(!value)} />
+            <Stepper
+              label="Vaccins et vermifuges"
+              value={days === 0 ? "Jour même" : `${days} jours`}
+              lessLabel="Un jour de moins"
+              moreLabel="Un jour de plus"
+              onLess={days > 0 ? () => setDays(days - 1) : undefined}
+              onMore={days < 14 ? () => setDays(days + 1) : undefined}
+            />
+          </Card>
+          <HourField label="Hour" optional value={hour} onChange={setHour} none="No hour" onClear={() => setHour(null)} />
         </Section>
 
         <Section title="Date typed in three parts, and a label around another control">

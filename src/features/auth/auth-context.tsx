@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { AppState, Platform } from "react-native";
 
 import { forgetPhotos } from "@/features/sheep/photo-storage";
-import { unregister } from "@/features/notifications/registration";
+import { leaveThisPhone } from "@/features/notifications/registration";
 import { forgetAccount } from "@/lib/db/account";
 import { useDatabase } from "@/lib/db/database-context";
 import { forgetMadeFiles } from "@/lib/files/made-files";
@@ -178,7 +178,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     leaving.current = true;
     generation.current++;
     if (signedInId.current && Platform.OS !== "web") {
-      await unregister(signedInId.current).catch(() => undefined);
+      await leaveThisPhone(signedInId.current).catch(() => undefined);
     }
     try {
       // "local" removes the session from this phone first, then tells the
@@ -200,7 +200,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState(signedOut);
   };
 
-  const signedInNow = () => signedInId.current;
+  // Someone who is leaving is no longer there: nothing new is begun for them.
+  const signedInNow = () => (leaving.current ? null : signedInId.current);
 
   return <AuthContext.Provider value={{ ...state, signIn, signUp, signOut, signedInNow, recoveryRequired }}>{children}</AuthContext.Provider>;
 }

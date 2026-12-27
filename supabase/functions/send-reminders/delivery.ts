@@ -27,6 +27,8 @@ export function message(row: Recipient) {
     sound: row.silent ? null : "default",
     title: row.farm_name ?? "Farm Management",
     body: summary || (french ? "Les notifications fonctionnent sur ce téléphone." : "Notifications are working on this phone."),
+    // By this the app knows a test that has come through, and a second one takes the place of the first.
+    ...(row.channel ? { tag: "test", collapseId: "test", data: { kind: "test" } } : {}),
   };
 }
 

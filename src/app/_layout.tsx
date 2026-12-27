@@ -93,9 +93,11 @@ function RootNavigator({ fontsReady }: { fontsReady: boolean }) {
           headerShown: false,
           contentStyle: { backgroundColor: colors.background },
         }}>
-        {/* The app itself, for someone who is signed in and has a farm. */}
+        {/* The app itself, for someone who is signed in and has a farm. What they are told is
+            over the four tabs: closed, whoever opened it is where they were. */}
         <Stack.Protected guard={place === "(tabs)"} redirectTo={place}>
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="notifications/settings" />
         </Stack.Protected>
         {/* Signed in without a farm yet: create one or join one. */}
         <Stack.Protected guard={place === "farm-setup"} redirectTo={place}>

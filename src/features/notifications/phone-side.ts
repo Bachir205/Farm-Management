@@ -1,0 +1,109 @@
+// What the phone itself does for the notifications: whether it may show them, the ways it can
+// ring, and the name by which it is written to. A browser has none of it, and nothing here
+// is asked there (see `isPhone`).
+import Constants from "expo-constants";
+import * as Device from "expo-device";
+import { getCalendars } from "expo-localization";
+import { Platform } from "react-native";
+
+import type { Channel, Ring } from "./notification-names";
+import { channelOf } from "./notification-names";
+
+export type Push = typeof import("expo-notifications");
+
+export const isPhone = Platform.OS === "android" || Platform.OS === "ios";
+// A simulator shows what the app itself asks for, and cannot be written to.
+export const canBeWrittenTo = isPhone && Device.isDevice;
+// Apple has no vibration of its own to choose: it goes with the sound, and with the phone's settings.
+export const vibrates = Platform.OS === "android";
+
+// Loaded when it is needed: a browser does without it.
+export const loadPush = (): Promise<Push> => import("expo-notifications");
+
+// The name of the clock of this phone ("Africa/Dakar"), if it has one.
+export function zoneOfPhone(): string | null {
+  const zone = getCalendars()[0]?.timeZone;
+  return zone && zone.length <= 64 ? zone : null;
+}
+
+// Whether the phone lets the app show anything: "undetermined" as long as it can still be asked.
+export type Permission = "undetermined" | "granted" | "denied";
+type Answer = Awaited<ReturnType<Push["getPermissionsAsync"]>>;
+const toPermission = (push: Push, answer: Answer): Permission =>
+  answer.granted || answer.ios?.status === push.IosAuthorizationStatus.PROVISIONAL ? "granted" : answer.canAskAgain ? "undetermined" : "denied";
+export const readPermission = async (push: Push) => toPermission(push, await push.getPermissionsAsync());
+export const askPermission = async (push: Push) => toPermission(push, await push.requestPermissionsAsync());
+
+const shortBuzz = [0, 250, 150, 250];
+const longBuzz = [0, 400, 200, 400, 200, 400];
+
+// Android rings by channels, which it shows by name in its own settings: one for what is
+// urgent, and one for the way the person wants the rest. The first one is always there:
+// what an older server sends goes through it.
+export async function makeChannels(push: Push, ring: Ring, nameOf: (channel: Channel) => string): Promise<void> {
+  if (Platform.OS !== "android") {
+    return;
+  }
+  const wanted = new Set<Channel>(["reminders", "urgent", channelOf(ring, false)]);
+  for (const channel of wanted) {
+    const isUrgent = channel === "urgent";
+    const isLoud = channel !== "reminders-vibration" && channel !== "reminders-silent";
+    const buzzes = channel !== "reminders-sound" && channel !== "reminders-silent";
+    await push.setNotificationChannelAsync(channel, {
+      name: nameOf(channel),
+      importance: isUrgent ? push.AndroidImportance.HIGH : push.AndroidImportance.DEFAULT,
+      lightColor: "#2F5D3A",
+      enableVibrate: buzzes,
+      ...(buzzes ? { vibrationPattern: isUrgent ? longBuzz : shortBuzz } : {}),
+      // Without a word on it Android takes the usual sound.
+      ...(isLoud ? {} : { sound: null }),
+    });
+  }
+}
+
+type KnownToken = { device: string; expo: string; at: number };
+const tokenKey = "farm.push.token";
+const askedAgainAfter = 24 * 60 * 60 * 1000;
+
+function knownToken(): KnownToken | null {
+  try {
+    return JSON.parse(localStorage.getItem(tokenKey) ?? "null") as KnownToken | null;
+  } catch {
+    return null;
+  }
+}
+
+// The name by which Expo writes to this phone. Expo is asked when Google or Apple have
+// given the phone another one, and once a day: otherwise it is the one of the last time.
+export async function tokenOfPhone(push: Push): Promise<string> {
+  const devicePushToken = await push.getDevicePushTokenAsync();
+  const device = String(devicePushToken.data);
+  const known = knownToken();
+  const age = Date.now() - (known?.at ?? 0);
+  if (known?.device === device && age >= 0 && age < askedAgainAfter) {
+    return known.expo;
+  }
+  const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+  if (!projectId) {
+    throw new Error("Missing project id");
+  }
+  const { data } = await push.getExpoPushTokenAsync({ projectId, devicePushToken });
+  localStorage.setItem(tokenKey, JSON.stringify({ device, expo: data, at: Date.now() } satisfies KnownToken));
+  return data;
+}
+
+// Google or Apple can give the phone another name while the app is open. An iPhone also
+// says the one it has each time it is asked: that is no news.
+export const onAnotherToken = (push: Push, listener: () => void) =>
+  push.addPushTokenListener(({ data }) => {
+    const known = knownToken();
+    if (known && known.device !== String(data)) {
+      listener();
+    }
+  });
+
+// The phone stops listening: what is still sent to it finds nobody.
+export async function forgetTokenOfPhone(push: Push): Promise<void> {
+  await push.unregisterForNotificationsAsync();
+  localStorage.removeItem(tokenKey);
+}

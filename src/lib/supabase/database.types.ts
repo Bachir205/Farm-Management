@@ -509,38 +509,53 @@ export type Database = {
       }
       push_tokens: {
         Row: {
+          app_level: number
           created_at: string
           device_id: string
           farm_id: string
           id: string
           language: string
+          own_reminders: string[]
           platform: string
+          sound: boolean
+          time_zone: string | null
           token: string
           updated_at: string
           user_id: string
+          vibration: boolean
         }
         ComputedFields: never
         Insert: {
+          app_level?: number
           created_at?: string
           device_id: string
           farm_id: string
           id?: string
           language?: string
+          own_reminders?: string[]
           platform: string
+          sound?: boolean
+          time_zone?: string | null
           token: string
           updated_at?: string
           user_id: string
+          vibration?: boolean
         }
         Update: {
+          app_level?: number
           created_at?: string
           device_id?: string
           farm_id?: string
           id?: string
           language?: string
+          own_reminders?: string[]
           platform?: string
+          sound?: boolean
+          time_zone?: string | null
           token?: string
           updated_at?: string
           user_id?: string
+          vibration?: boolean
         }
         Relationships: [
           {
@@ -1152,6 +1167,7 @@ export type Database = {
           token: string
         }[]
       }
+      release_phone: { Args: { phone: string }; Returns: undefined }
       retire_push_token: {
         Args: { invalid_token: string; registration: string }
         Returns: undefined

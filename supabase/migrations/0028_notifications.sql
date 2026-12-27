@@ -113,6 +113,15 @@ alter table public.push_tokens
   add column vibration boolean not null default true,
   add column own_reminders text[] not null default '{}' constraint push_tokens_own_reminders_check check (cardinality(own_reminders) <= 100);
 
+-- Someone who signs out without a connection leaves their registration behind. It goes when
+-- the next person registers the phone (0020). A person who signs in there and wants no
+-- notifications registers nothing: their app says by this that the phone is no longer the
+-- other's. `phone` is a name that the app made up for the phone, and that only the phone knows.
+create function public.release_phone(phone text) returns void
+language sql security definer set search_path = '' as $$
+  delete from public.push_tokens t where t.device_id = phone and t.user_id <> (select auth.uid())
+$$;
+
 -- What the server keeps for itself --------------------------------------------------------
 
 -- When each person is looked at next, and for which summary: of the morning or of the
@@ -906,6 +915,8 @@ insert into private.notification_people (farm_id, user_id)
   where m.deleted_at is null and f.deleted_at is null;
 
 -- Nobody calls any of this but the scheduler, the triggers and, for the last five, the sender.
+revoke all on function public.release_phone(text) from public, anon, authenticated, service_role;
+grant execute on function public.release_phone(text) to authenticated;
 revoke all on function
   private.known_zone(text), private.after_quiet(timestamptz, text, text, text), private.people_to_tell(uuid, uuid), private.money_owed(uuid),
   private.is_task_of(public.farm_tasks, uuid), private.reminder_key(public.farm_tasks), private.notice_stage(text, text, date, date, boolean),

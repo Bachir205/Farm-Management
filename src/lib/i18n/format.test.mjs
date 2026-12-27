@@ -7,6 +7,7 @@ import {
   formatCalendarDay,
   formatClock,
   formatDay,
+  formatHour,
   formatMoney,
   formatMonthTitle,
   formatNearDay,
@@ -83,6 +84,17 @@ describe("an hour of the day", () => {
       assert.equal(phone.formatClock("15:00", "fr"), "15:00", zone);
       assert.equal(phone.formatClock("07:30", "fr"), "7:30", zone);
     }
+  });
+
+  test("by itself, to choose from, is as short as it can be", () => {
+    assert.deepEqual(
+      [0, 1, 11, 12, 13, 23].map((hour) => formatHour(hour, "en")),
+      ["12 AM", "1 AM", "11 AM", "12 PM", "1 PM", "11 PM"],
+    );
+    assert.deepEqual(
+      [0, 7, 12, 23].map((hour) => formatHour(hour, "fr")),
+      ["0 h", "7 h", "12 h", "23 h"],
+    );
   });
 
   test("what is not an hour is shown as it is, and a language without words for hours still shows it", () => {

@@ -153,6 +153,7 @@ const expectedFunctionCallers = {
   "private.settle_failed_deliveries(jsonb, text, timestamp with time zone)": [],
   "private.note_change()": [],
   "private.plan_again()": [],
+  "public.release_phone(text)": ["authenticated"],
   "public.claim_notification_deliveries(integer, timestamp with time zone)": ["service_role"],
   "public.settle_notification_deliveries(jsonb, timestamp with time zone)": ["service_role"],
   "public.claim_notification_receipts(integer, timestamp with time zone)": ["service_role"],
@@ -168,6 +169,7 @@ const ownerRightsFunctionsInTheApi = [
   "public.claim_notification_receipts(integer, timestamp with time zone)",
   "public.daily_reminders()",
   "public.notification_health(timestamp with time zone)",
+  "public.release_phone(text)",
   "public.retire_push_token(uuid, text)",
   "public.settle_notification_deliveries(jsonb, timestamp with time zone)",
   "public.settle_notification_receipts(jsonb, timestamp with time zone)",
@@ -737,6 +739,12 @@ const removal = expectOk(
 check("removal changes one row", removal.affectedRows === 1);
 check("a removed worker receives nothing", (await deliveryList()).result?.rows.length === 1);
 await db.query("delete from public.feed_items where id=$1", [emptyFeed.rows[0].id]);
+// Both have used the same phone, and the worker signed out of it without a connection.
+const phonesOf = async () => (await db.query("select user_id from public.push_tokens order by user_id")).rows.map((row) => row.user_id);
+expectOk("a phone that someone else has is released by its name", await asUser(db, userA, () => db.query("select public.release_phone('another')")));
+check("which releases no other phone", (await phonesOf()).length === 2);
+expectOk("the next person on a phone says so", await asUser(db, userA, () => db.query("select public.release_phone('phone')")));
+check("it is no longer registered for the one who left, and still for them", JSON.stringify(await phonesOf()) === JSON.stringify([userA]));
 expectOk("the owner unregisters", await asUser(db, userA, () => db.query("delete from public.push_tokens")));
 const removedWorkerSheep = expectOk("removed worker can still query", await asUser(db, userB, () => db.query("select * from public.sheep")));
 check("removed worker no longer sees sheep", removedWorkerSheep.rows.length === 0);

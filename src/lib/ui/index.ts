@@ -13,6 +13,7 @@ export { EmptyState, type EmptyStateProps } from "./empty-state";
 export { FieldGroup, type FieldGroupProps } from "./field-group";
 export { FilterChips, type FilterChip, type FilterChipsProps } from "./filter-chips";
 export { AboveKeyboard, BroughtIntoView, FormScrollView, type FormScrollViewProps } from "./form-scroll-view";
+export { HourField, type HourFieldProps } from "./hour-field";
 export { Icon, type IconProps } from "./icon";
 export { IconButton, type IconButtonProps } from "./icon-button";
 export { iconNames, type IconName } from "./icon-shapes";
@@ -24,6 +25,8 @@ export { BackHeader, Screen, ScreenHeader, ScreenPage, type BackHeaderProps, typ
 export { SectionTitle, type SectionTitleProps } from "./section-title";
 export { SegmentedControl, type Segment, type SegmentedControlProps } from "./segmented-control";
 export { StatCards, type StatCardsProps } from "./stat-cards";
+export { Stepper, type StepperProps } from "./stepper";
+export { SwitchRow, type SwitchRowProps } from "./switch-row";
 export { Tabs, type TabItem, type TabsProps } from "./tabs";
 export { TextField, type TextFieldInput, type TextFieldProps } from "./text-field";
 export { Thumb, type ThumbProps } from "./thumb";

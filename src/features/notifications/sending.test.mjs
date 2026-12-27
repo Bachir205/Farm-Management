@@ -475,6 +475,7 @@ describe("the function on the edge", () => {
         [message.channelId, message.sound, message.title, message.body],
         [isNew ? "reminders-vibration" : "reminders", isNew ? null : "default", "Farm Management", "Les notifications fonctionnent sur ce téléphone."],
       );
+      assert.deepEqual(message.data, { kind: "test" }, "by which the app sees that it has come through");
       const reading = calls.find((call) => call.address.includes("/push_tokens?"));
       assert.equal(reading.headers.Authorization, "Bearer of the owner", "never the key of the server");
       assert.ok(reading.address.includes(`user_id=eq.${owner}`) && reading.address.includes("device_id=eq.phone"));

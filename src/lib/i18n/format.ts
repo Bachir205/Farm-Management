@@ -51,6 +51,11 @@ export function formatClock(hour: string, language: string) {
   }
 }
 
+// One of the 24 hours of the day by itself, to choose from: "7 AM", "7 h".
+export function formatHour(hour: number, language: string) {
+  return language === "en" ? `${hour % 12 || 12} ${hour < 12 ? "AM" : "PM"}` : `${hour} h`;
+}
+
 // A day of the calendar with its year, as the server writes it ("2024-09-12"):
 // "Sep 12, 2024", "12 sept. 2024". Such a day has no hour and no time zone: it
 // is written as it is, wherever the phone is.

@@ -1,3 +1,4 @@
+import { useRouter } from "expo-router";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
@@ -10,10 +11,11 @@ import { SyncBanner, UpToDateChip } from "@/features/sync/sync-banner";
 import { setLanguage } from "@/lib/i18n";
 import { fallbackLanguage, isSupportedLanguage, languageNames, supportedLanguages } from "@/lib/i18n/language";
 import { useGoBack } from "@/lib/navigation";
-import { AppText, BackHeader, Button, Card, Banner, FormScrollView, Screen, SegmentedControl } from "@/lib/ui";
+import colors from "@/lib/theme/colors.json";
+import { AppText, BackHeader, Badge, FormScrollView, Icon, Row, Screen, SegmentedControl } from "@/lib/ui";
 
-// What belongs to the person and their phone, not to the farm: the language
-// of the app, when the phone last synced, and the account that is signed in.
+// What belongs to the person and their phone, not to the farm: the language of the
+// app, what they are told, when the phone last synced, and the account that is signed in.
 export function SettingsScreen() {
   const { t } = useTranslation("settings");
   const { t: tCommon } = useTranslation("common");
@@ -29,9 +31,7 @@ export function SettingsScreen() {
         <Section title={t("language")}>
           <LanguageChoice />
         </Section>
-        <Section title={t("notifications.title")}>
-          <NotificationCard />
-        </Section>
+        <NotificationsRow />
         <Section title={t("sync.title")} trailing={<UpToDateChip />}>
           <LastSyncCard />
         </Section>
@@ -73,23 +73,19 @@ function LanguageChoice() {
   );
 }
 
-function NotificationCard() {
-  const { t } = useTranslation("settings", { keyPrefix: "notifications" });
-  const { status, enabled, busy, error, sent, enable, disable, sendTest } = useNotifications();
-  const label = status === "unsupported" || status === "denied" ? status : enabled ? "on" : "off";
+// Whether this phone rings, in a line that opens all the choices.
+function NotificationsRow() {
+  const { t } = useTranslation("notifications");
+  const router = useRouter();
+  const { permission, on } = useNotifications();
+  const state = permission === "unsupported" || permission === "denied" ? permission : on ? "on" : "off";
   return (
-    <Card className="gap-3">
-      <AppText>{t(label)}</AppText>
-      {status !== "unsupported" ? (
-        <Button
-          variant="soft"
-          disabled={busy}
-          label={t(enabled ? "disable" : status === "denied" ? "settings" : "enable")}
-          onPress={enabled ? disable : enable}
-        />
-      ) : null}
-      {enabled ? <Button label={t("test")} loading={busy} onPress={sendTest} /> : null}
-      {error ? <Banner tone="warn" icon="alert" text={t("error")} /> : sent ? <Banner tone="neutral" icon="check" text={t("sent")} /> : null}
-    </Card>
+    <Row
+      leading={<Badge tone={state === "denied" ? "warn" : state === "on" ? "ok" : "neutral"} icon="bell" />}
+      title={t("title")}
+      description={t(`choices.entry.${state}`)}
+      trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+      onPress={() => router.push("/notifications/settings")}
+    />
   );
 }
