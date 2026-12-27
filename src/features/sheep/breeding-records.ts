@@ -9,6 +9,7 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayAfter, dayFromParts, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
+import { farmsRows } from "../../lib/sync/farms-rows.ts";
 import { addRow, changeRow, changeRowIn, dropChanges, ownAnswers } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
@@ -181,15 +182,30 @@ export const carryingOf = (matings: readonly Mating[], eweId: string): Mating | 
     .filter((mating) => mating.ewe.id === eweId)
     .sort((first, second) => second.matedOn.localeCompare(first.matedOn))[0] ?? null;
 
+// The matings that wait for their lambing, of the ewes of the flock, as the farm
+// has both: what the server refused of them changes neither the list of the flock
+// nor what the app reminds of.
+const carryingEwes = `from ${farmsRows("sheep_matings")} m join ${farmsRows("sheep")} ewe on ewe.id = m.ewe_id
+  where m.farm_id = ? and m.deleted_at is null and m.status in ('mated', 'pregnant') and ewe.deleted_at is null and ewe.status = 'alive'`;
+
 // The ewes that carry, by their id, for the list of the flock. A plain object,
 // not a Set: a reading is compared with the one before as JSON (see useLocalQuery).
 export async function readPregnantEwes(database: LocalDatabase, farmId: string): Promise<Record<string, true>> {
-  const rows = await database.all<{ ewe_id: string }>(
-    `select distinct m.ewe_id from sheep_matings m join sheep ewe on ewe.id = m.ewe_id
-     where m.farm_id = ? and m.deleted_at is null and m.status in ('mated', 'pregnant') and ewe.deleted_at is null and ewe.status = 'alive'`,
-    [farmId],
-  );
+  const rows = await database.all<{ ewe_id: string }>(`select distinct m.ewe_id ${carryingEwes}`, [farmId]);
   return Object.fromEntries(rows.map((row) => [row.ewe_id, true as const]));
+}
+
+// A lambing that is expected on a day.
+export type ExpectedLambing = { matingId: string; ewe: MatingAnimal; day: string };
+
+// Those that are expected up to a day, and those that are overdue, the first first.
+export async function readExpectedLambings(database: LocalDatabase, farmId: string, until: string): Promise<ExpectedLambing[]> {
+  const rows = await database.all<{ id: string; ewe_id: string; tag_number: string; name: string | null; expected_lambing_on: string }>(
+    `select m.id, m.ewe_id, ewe.tag_number, ewe.name, m.expected_lambing_on ${carryingEwes} and m.expected_lambing_on <= ?
+     order by m.expected_lambing_on, ewe.tag_number, m.id`,
+    [farmId, until],
+  );
+  return rows.map((row) => ({ matingId: row.id, ewe: { id: row.ewe_id, tag: row.tag_number, name: row.name }, day: row.expected_lambing_on }));
 }
 
 // --- What a person enters ----------------------------------------------------------------------

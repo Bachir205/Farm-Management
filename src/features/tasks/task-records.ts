@@ -13,14 +13,16 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayAfter, dayFromParts, dayOf, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
+import { farmsRows } from "../../lib/sync/farms-rows.ts";
 import { addRow, changeRow, changeRowIn, dropChanges, tryAgainIn } from "../../lib/sync/local-changes.ts";
 import { isMadeHere, readChanges } from "../../lib/sync/rows.ts";
+import { momentInOrderSql } from "../../lib/sync/server-time.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 import { removedCareOf, tickedAgain, undoTick, type ChecklistRow } from "../../lib/sync/task-checks.ts";
-import { readFeedOverview, type FeedSpecies } from "../farm/feed/feed-records.ts";
+import { readFeedOverview, stocksToWarnOf, type FeedSpecies } from "../farm/feed/feed-records.ts";
 import { readUpkeepDone, readUpkeepDue, upkeepTables, type UpkeepDone, type UpkeepDue } from "../farm/upkeep/upkeep-records.ts";
 import { readWashingBoard, type WashingDone, type WashingDue } from "../farm/upkeep/washing-records.ts";
-import { gestationOf, lambingSoonDays } from "../sheep/breeding-records.ts";
+import { lambingSoonDays, readExpectedLambings } from "../sheep/breeding-records.ts";
 import {
   careKey,
   countingRows,
@@ -96,6 +98,8 @@ export type Task = {
   refused: RefusedTask | null;
   // What the farm has of a task whose correction or removal was refused.
   accepted?: Pick<Task, "title" | "dueOn" | "health"> | "removed";
+  // Then the whole task as the farm has it. Null when it has none (any more).
+  farms?: Task | null;
 };
 
 // Whether it is for several animals, ticked one by one, also when none of them is left.
@@ -133,15 +137,17 @@ const doneBy = (row: string, moment: string, person: string) =>
      then (select value from local_meta where key = 'account') else ${row}.${person} end`;
 
 const eligible = "(a.done_at is not null or (s.status='alive' and s.deleted_at is null))";
+// How far a task is, as the farm has it: a tick that the server refused leaves it to do.
+const lines = farmsRows("farm_task_animals", { table: "farm_tasks", by: "task_id" });
 const taskSelect = `select t.id,t.created_at, t.title, t.kind, t.species, t.due_on, t.completed_at, t.health_kind, t.health_title, t.health_next_due_on,
     t.health_withdrawal_until, t.notes, t.updated_at, t.deleted_at, t.local_state, t.local_changes,
-    (select count(*) from farm_task_animals a where a.task_id=t.id and a.deleted_at is null) as assigned,
-    (select max(a.done_at) from farm_task_animals a where a.task_id=t.id and a.deleted_at is null) as last_tick,
-    (select count(*) from farm_task_animals a join sheep s on s.id=a.sheep_id and s.farm_id=t.farm_id where a.task_id=t.id and a.deleted_at is null and ${eligible}) as animals_total,
-    (select count(*) from farm_task_animals a where a.task_id = t.id and a.deleted_at is null and a.done_at is not null) as animals_done,
+    (select count(*) from ${lines} a where a.task_id=t.id and a.deleted_at is null) as assigned,
+    (select max(a.done_at) from ${lines} a where a.task_id=t.id and a.deleted_at is null) as last_tick,
+    (select count(*) from ${lines} a join ${farmsRows("sheep")} s on s.id=a.sheep_id and s.farm_id=t.farm_id where a.task_id=t.id and a.deleted_at is null and ${eligible}) as animals_total,
+    (select count(*) from ${lines} a where a.task_id = t.id and a.deleted_at is null and a.done_at is not null) as animals_done,
     ${doneBy("t", "completed_at", "completed_by")} as done_by,
     (select group_concat(person, ' ') from (
-      select ${doneBy("a", "done_at", "done_by")} as person from farm_task_animals a
+      select ${doneBy("a", "done_at", "done_by")} as person from ${lines} a
       where a.task_id = t.id and a.deleted_at is null and a.done_at is not null order by a.done_at, a.id)) as ticked_by
   from farm_tasks t`;
 
@@ -161,6 +167,12 @@ function acceptedOf(row: TaskRow): Task["accepted"] {
   return farms.deleted_at !== null ? "removed" : { title: farms.title, dueOn: farms.due_on, health: healthIn(farms) };
 }
 
+// The whole task as the farm goes by it, where something of it was refused.
+function farmsTask(row: TaskRow): Task | null {
+  const farms = { ...row, ...readChanges(row.local_changes, syncedTables.farm_tasks), local_state: "synced", local_changes: null } as TaskRow;
+  return isMadeHere(syncedTables.farm_tasks, row) || farms.deleted_at !== null ? null : taskOf(farms);
+}
+
 const taskOf = (row: TaskRow): Task => ({
   id: row.id,
   title: row.title,
@@ -175,6 +187,7 @@ const taskOf = (row: TaskRow): Task => ({
   animals: { total: row.animals_total, done: row.animals_done },
   refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.farm_tasks, row), removal: row.deleted_at !== null } : null,
   ...(acceptedOf(row) ? { accepted: acceptedOf(row) } : {}),
+  ...(row.local_state === "refused" ? { farms: farmsTask(row) } : {}),
 });
 
 // The tasks of the farm, the soonest first: those still to do and those done.
@@ -371,14 +384,15 @@ const comesAgain: readonly HealthKind[] = ["vaccination", "deworming"];
 // The vaccines and the dewormings due, grouped: one reminder per vaccine or
 // product and day, with the living animals it is due for. Only the latest
 // event of each animal's vaccine or product counts, and an event whose care is
-// still to be checked ends no reminder (see latestOfEachCare).
+// still to be checked ends no reminder (see latestOfEachCare). An animal whose
+// sale the server refused is still in the flock, and is not forgotten.
 async function readHealthReminders(database: LocalDatabase, farmId: string): Promise<Reminder[]> {
   const rows = await database.all<DueRow>(
     `select ${healthColumnsOf("h")}, s.tag_number, s.name
-     from sheep_health_records h join sheep s on s.id = h.sheep_id
+     from sheep_health_records h join ${farmsRows("sheep")} s on s.id = h.sheep_id
      where h.farm_id = ? and ${countingRows("h")} and s.deleted_at is null and s.status = 'alive'
        and s.id in (select sheep_id from sheep_health_records where farm_id = ? and (local_state = 'refused' or (deleted_at is null and next_due_on is not null)))
-     order by s.tag_number,h.recorded_on desc,h.created_at desc,h.id desc`,
+     order by s.tag_number, h.recorded_on desc, ${momentInOrderSql("h.created_at")} desc, h.id desc`,
     [farmId, farmId],
   );
   const bySheep = new Map<string, { tag: string; name: string | null; records: HealthRecord[] }>();
@@ -394,7 +408,10 @@ async function readHealthReminders(database: LocalDatabase, farmId: string): Pro
         continue;
       }
       const key = `${careKey(record)}\n${record.nextDueOn}`;
-      const group = groups.get(key) ?? { source: "health", care: record.kind, title: record.title.trim(), day: record.nextDueOn, animals: [] };
+      const title = record.title.trim();
+      const group = groups.get(key) ?? { source: "health", care: record.kind, title, day: record.nextDueOn, animals: [] };
+      // Of the ways it was written, the same one on every phone and on the server.
+      group.title = title < group.title ? title : group.title;
       group.animals.push({ id: sheepId, tag: animal.tag, name: animal.name });
       groups.set(key, group);
     }
@@ -404,33 +421,21 @@ async function readHealthReminders(database: LocalDatabase, farmId: string): Pro
 
 // The lambings expected within two weeks, and those overdue, of the ewes that carry.
 async function readLambingReminders(database: LocalDatabase, farmId: string, today: string): Promise<Reminder[]> {
-  const rows = await database.all<{ id: string; ewe_id: string; tag_number: string; name: string | null; mated_on: string; expected_lambing_on: string }>(
-    `select m.id, m.ewe_id, s.tag_number, s.name, m.mated_on, m.expected_lambing_on
-     from sheep_matings m join sheep s on s.id = m.ewe_id
-     where m.farm_id = ? and m.deleted_at is null and m.status in ('mated', 'pregnant') and s.deleted_at is null and s.status = 'alive'
-       and m.expected_lambing_on <= ?
-     order by m.expected_lambing_on, s.tag_number`,
-    [farmId, dayAfter(today, lambingSoonDays) ?? today],
-  );
-  return rows
-    .filter((row) => gestationOf({ matedOn: row.mated_on, expectedOn: row.expected_lambing_on }, today).state !== "later")
-    .map((row) => ({ source: "lambing", matingId: row.id, ewe: { id: row.ewe_id, tag: row.tag_number, name: row.name }, day: row.expected_lambing_on }));
+  const lambings = await readExpectedLambings(database, farmId, dayAfter(today, lambingSoonDays) ?? today);
+  return lambings.map((lambing) => ({ source: "lambing", ...lambing }));
 }
 
 // The feed that runs out within the days of its warning, or is out.
 async function readFeedReminders(database: LocalDatabase, farmId: string, today: string): Promise<Reminder[]> {
-  const overview = await readFeedOverview(database, farmId, today);
-  return overview.stocks
-    .filter((stock) => stock.item.refused === null && (stock.state.status === "empty" || stock.state.status === "low"))
-    .map((stock) => ({
-      source: "feed",
-      itemId: stock.item.id,
-      name: stock.item.name,
-      species: stock.item.species,
-      status: stock.state.status === "empty" ? "empty" : "low",
-      daysOfStock: stock.state.daysLeft,
-      day: stock.state.runsOutOn ?? today,
-    }));
+  return stocksToWarnOf(await readFeedOverview(database, farmId, today)).map((stock) => ({
+    source: "feed",
+    itemId: stock.item.id,
+    name: stock.item.name,
+    species: stock.item.species,
+    status: stock.state.status === "empty" ? "empty" : "low",
+    daysOfStock: stock.state.daysLeft,
+    day: stock.state.runsOutOn ?? today,
+  }));
 }
 
 // --- The board: the tasks and the reminders by their day ----------------------------------------
@@ -464,6 +469,14 @@ export type Board = {
   // The tasks the server refused, to be dealt with first.
   refused: Task[];
 };
+
+// The tasks that are to do in the farm, each as the farm has it, also where this
+// phone said something else that was refused.
+export const tasksToDo = (board: Board): Task[] =>
+  [
+    ...[...board.late, ...board.today, ...board.week, ...board.upcoming].flatMap((item) => (item.source === "task" ? [item.task] : [])),
+    ...board.refused.flatMap((task) => task.farms ?? []),
+  ].filter((task) => task.completedAt === null);
 
 // Whether a task or a reminder is for the animals looked at.
 const inFilter = (species: TaskSpecies | null, filter: TaskFilter) => filter === "all" || species === null || species === filter;

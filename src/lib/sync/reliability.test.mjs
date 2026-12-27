@@ -6191,7 +6191,8 @@ test("a purchase corrected on both phones after a lost reply is a question for t
   await b.connect();
   assert.deepEqual(await b.waiting(), refusedOne);
   assert.deepEqual(await countRefusedUpkeep(b.db, farm), { equipment: 0, cleaning: 0, supply: 1, washing: 0 });
-  assert.deepEqual([await left(a), await left(b)], [[["Diesel", 35]], [["Diesel", 32]]]);
+  // Until they have decided, what is left is what the farm has, on both phones.
+  assert.deepEqual([await left(a), await left(b)], [[["Diesel", 35]], [["Diesel", 35]]]);
   // Saved as it is, the person has decided.
   assert.deepEqual(await correct(b, bought, 12), { ok: true });
   await agree([b, a], [["Diesel", 32]]);

@@ -206,6 +206,43 @@ describe("what the events say of an animal", () => {
     assert.equal(nextDueOf([datesOnly, due], today)?.day, "2027-06-08");
   });
 
+  test("of one day, the care noted last says when the next is due, whoever wrote down the moment", () => {
+    const first = record({ id: "a", day: "2026-12-08", nextDueOn: "2026-12-20", notedAt: "2026-12-08T10:00:00.123Z" });
+    // The server writes a moment to the millionth of a second and without the zeros at its end, the phone to the thousandth.
+    const later = record({ id: "b", day: "2026-12-08", nextDueOn: "2027-06-08", notedAt: "2026-12-08T10:00:00.123456+00:00" });
+    for (const records of [
+      [first, later],
+      [later, first],
+    ]) {
+      assert.equal(nextDueOf(records, today)?.day, "2027-06-08");
+    }
+    // The same moment, written in both ways: the ids decide, as on the server.
+    const phone = record({ id: "c", day: "2026-12-08", nextDueOn: "2026-12-20", notedAt: "2026-12-08T10:00:00.120Z" });
+    const server = record({ id: "d", day: "2026-12-08", nextDueOn: "2027-06-08", notedAt: "2026-12-08T10:00:00.12+00:00" });
+    for (const records of [
+      [phone, server],
+      [server, phone],
+    ]) {
+      assert.equal(nextDueOf(records, today)?.day, "2027-06-08");
+    }
+  });
+
+  test("an event that the server refused as a new one ends no reminder, and still holds the animal back", () => {
+    const due = record({ day: "2026-06-14", nextDueOn: "2026-12-12" });
+    const refused = record({
+      day: "2026-12-08",
+      nextDueOn: "2027-06-08",
+      withdrawalUntil: "2026-12-20",
+      refused: { isNew: true, removal: false },
+    });
+    const records = [refused, due];
+    assert.equal(nextDueOf(records, today)?.day, "2026-12-12");
+    assert.equal(dueStatusOf(refused, records, today), null, "the farm plans nothing by it");
+    assert.equal(withdrawalOf(records, today)?.until, "2026-12-20");
+    // While it only waits to be sent, it counts.
+    assert.equal(nextDueOf([{ ...refused, refused: null }, due], today)?.day, "2027-06-08");
+  });
+
   test("the words around a question follow what its two sides are", () => {
     const dates = { wasDue: null, nowDue: null, wasUntil: "2026-12-22", nowUntil: "2027-01-05" };
     const care = { ...dates, wasKind: "vaccination", wasTitle: "PPR", nowKind: "vaccination", nowTitle: "Sheep pox" };
@@ -248,6 +285,24 @@ describe("what the events say of an animal", () => {
 });
 
 describe("the health events read from the phone", () => {
+  test("a day whose correction was refused goes back among those of its day, in the order they were noted", async () => {
+    const database = await phoneWithFarm();
+    const sheepId = await fromServer(database, {});
+    await cared(database, sheepId, { recorded_on: "2026-12-08", next_due_on: "2026-12-11", created_at: "2026-12-08T09:00:00.000000+00:00" });
+    // Noted an hour later for the same day. This phone has moved it to the day before, which the farm has not taken.
+    await cared(database, sheepId, {
+      recorded_on: "2026-12-07",
+      next_due_on: "2026-12-14",
+      created_at: "2026-12-08T10:00:00.000000+00:00",
+      local_state: "refused",
+      local_error: '{"code":"conflict"}',
+      local_changes: '{"recorded_on":"2026-12-08"}',
+    });
+    const records = await readHealth(database, baobab, sheepId);
+    assert.equal(nextDueOf(records, today)?.day, "2026-12-14", "by the event noted last");
+    assert.deepEqual((await readHealthFlags(database, baobab, today))[sheepId], { kind: "due", care: "vaccination", day: "2026-12-14", daysLeft: 5 });
+  });
+
   test("are the animal's, the latest first, without the removed ones, with the server's refusal", async () => {
     const database = await phoneWithFarm();
     const sheepId = await fromServer(database, {});
@@ -289,6 +344,7 @@ describe("the health events read from the phone", () => {
       nextDueOn: null,
       withdrawalUntil: "2026-12-20",
       notes: "foot rot",
+      notedAt: noon,
       refused: null,
     });
     assert.deepEqual(records[0].refused, { isNew: false, removal: false });

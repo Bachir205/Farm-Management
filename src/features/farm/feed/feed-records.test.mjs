@@ -26,6 +26,7 @@ import {
 import {
   correctFeedItem,
   correctMovement,
+  countedStocks,
   countRefusedFeed,
   createFeedItem,
   fedTodayOf,
@@ -190,6 +191,26 @@ describe("where a stock stands", () => {
     assert.equal(stockStateOf(12, 0.2, 14, today).daysLeft, 60);
   });
 
+  test("counts the days from what was used and in how many days, never from a usage a day that was rounded", () => {
+    // 30.2 in 30 days is 1.00666... a day: rounded to 1.01 it would make 14 days of these 15.
+    assert.equal(stockStateOf(15.1, { used: 30.2, days: 30 }, 14, today).daysLeft, 15);
+    assert.equal(stockStateOf(15.1, { used: 30.2, days: 30 }, 14, today).status, "ok");
+    assert.equal(stockStateOf(15.09, { used: 30.2, days: 30 }, 14, today).status, "low", "a hundredth less is a day less");
+    // The other way: 0.1 in 30 days, rounded to nothing, was a feed that nobody uses.
+    assert.equal(stockStateOf(0.04, { used: 0.1, days: 30 }, 14, today).daysLeft, 12);
+    assert.equal(stockStateOf(0.04, { used: 0.1, days: 30 }, 14, today).status, "low");
+    // Numbers a computer cannot write exactly.
+    for (const [used, days, wanted] of [
+      [0.3, 3, 7],
+      [1.1, 11, 14],
+      [2.3, 23, 90],
+      [4.35, 29, 14],
+    ]) {
+      const stock = Math.round(((used * 100) / days) * wanted) / 100;
+      assert.equal(stockStateOf(stock, { used, days }, 14, today).daysLeft, wanted, `${stock} at ${used} in ${days} days`);
+    }
+  });
+
   test("fills the bar up to four times the warning", () => {
     assert.equal(stockStateOf(56, 1, 14, today).fill, 1);
     assert.equal(stockStateOf(200, 1, 14, today).fill, 1);
@@ -269,6 +290,58 @@ describe("the feed as the Feed screen shows it", () => {
     // A feeding noted for after today (a phone whose clock is ahead) is not counted yet.
     await movementFromServer(database, hay, { quantity: 300, recorded_on: "2026-12-16" });
     assert.equal((await readFeedOverview(database, baobab, today)).stocks[0].perDay, 3);
+  });
+
+  test("a stock that lasts exactly one day more than its warning is not said to be low", async () => {
+    const database = await phoneWithFarm();
+    const hay = await itemFromServer(database, { name: "Hay" });
+    await movementFromServer(database, hay, { kind: "purchase", quantity: 45.3, recorded_on: "2026-11-01" });
+    await movementFromServer(database, hay, { quantity: 15.1, recorded_on: "2026-11-16" });
+    await movementFromServer(database, hay, { quantity: 15.1, recorded_on: today });
+    const [stock] = (await readFeedOverview(database, baobab, today)).stocks;
+    assert.equal(inWords(stock), "Hay 15.1 kg, 1.01 per day, ok, 15 days left, out on 2026-12-30");
+  });
+
+  test("what the server refused of a purchase or a feeding changes nothing of what is left: the farm's version counts", async () => {
+    const database = await phoneWithFarm();
+    const hay = await itemFromServer(database, { name: "Hay" });
+    const refused = { local_state: "refused", local_error: '{"code":"conflict"}', local_revision: 1 };
+    await movementFromServer(database, hay, { kind: "purchase", quantity: 100, recorded_on: "2026-12-01" });
+    const stocks = async () => (await readFeedOverview(database, baobab, today)).stocks.map(inWords);
+    // Never taken by the farm.
+    await movementFromServer(database, hay, { quantity: 90, recorded_on: today, updated_at: null, ...refused });
+    assert.deepEqual(await stocks(), ["Hay 100 kg, no usage, noUsage"]);
+    // Corrected here to another quantity and another day.
+    await movementFromServer(database, hay, {
+      quantity: 60,
+      recorded_on: today,
+      ...refused,
+      local_changes: '{"quantity":4,"recorded_on":"2026-12-14"}',
+    });
+    assert.deepEqual(await stocks(), ["Hay 96 kg, 2 per day, ok, 48 days left, out on 2027-02-01"]);
+    // Removed here: the farm keeps it.
+    await movementFromServer(database, hay, { quantity: 6, recorded_on: today, deleted_at: noon, ...refused, local_changes: '{"deleted_at":null}' });
+    assert.deepEqual(await stocks(), ["Hay 90 kg, 5 per day, ok, 18 days left, out on 2027-01-02"]);
+    assert.equal((await readFeedOverview(database, baobab, today)).stocks[0].fedToday, 6);
+    // What only waits to be sent counts at once.
+    await movementFromServer(database, hay, { quantity: 30, recorded_on: today, updated_at: null, local_state: "pending", local_revision: 1 });
+    assert.deepEqual(await stocks(), ["Hay 60 kg, 20 per day, low, 3 days left, out on 2026-12-18"]);
+  });
+
+  test("a feed whose correction was refused is warned of as the farm has it", async () => {
+    const database = await phoneWithFarm();
+    const refused = { local_state: "refused", local_error: '{"code":"conflict"}', local_revision: 1 };
+    // Seven days of hay are left: the farm warns from 14 days down, this phone says 3.
+    const hay = await itemFromServer(database, { name: "Straw", low_stock_days: 3, ...refused, local_changes: '{"name":"Hay","low_stock_days":14}' });
+    await movementFromServer(database, hay, { kind: "purchase", quantity: 80, recorded_on: "2026-12-01" });
+    await movementFromServer(database, hay, { quantity: 10, recorded_on: today });
+    // One that this phone alone put away, and one that the farm deleted.
+    await itemFromServer(database, { name: "Bran", stopped_on: today, ...refused, local_changes: '{"stopped_on":null}' });
+    await itemFromServer(database, { name: "Grain", notes: "By hand", ...refused, local_changes: `{"notes":null,"deleted_at":"${noon}"}` });
+    const overview = await readFeedOverview(database, baobab, today);
+    assert.deepEqual(countedStocks(overview).map(inWords), ["Bran 0 kg, no usage, empty", "Hay 70 kg, 10 per day, low, 7 days left, out on 2026-12-22"]);
+    assert.equal(overview.stocks.find((stock) => stock.item.id === hay).state.status, "ok", "the screen shows it as this phone has it, to be settled");
+    assert.equal(soonestOut(overview)?.item.name, "Bran");
   });
 
   test("a feeding on the first day it is counted from stands for one day", async () => {

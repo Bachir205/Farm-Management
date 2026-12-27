@@ -455,6 +455,75 @@ describe("the board of the farm", () => {
     assert.deepEqual(said((await readBoard(database, baobab, "2026-12-10")).week), ["washing all 0/2", "washing ewes 0/1"]);
   });
 
+  test("what the server refused changes no reminder: the farm goes by what it has", async () => {
+    const database = await phoneWithFarm();
+    const refused = { local_state: "refused", local_error: '{"code":"conflict"}', local_revision: 1 };
+    const ewe = await fromServer(database, { tag_number: "0101" });
+    const other = await fromServer(database, { tag_number: "0102" });
+    // Put off, removed, and marked as lambed on this phone alone.
+    await mated(database, ewe, { expected_lambing_on: "2027-03-01", ...refused, local_changes: '{"expected_lambing_on":"2026-12-12"}' });
+    await mated(database, other, { expected_lambing_on: "2026-12-08", status: "lambed", ...refused, local_changes: '{"status":"mated","lambed_on":null}' });
+    // Never taken by the farm.
+    await mated(database, other, { expected_lambing_on: "2026-12-10", updated_at: null, ...refused });
+    // An animal that this phone alone says is sold still has its care to come, and one the farm never took has none.
+    const sold = await fromServer(database, {
+      tag_number: "0103",
+      status: "sold",
+      sale_date: today,
+      ...refused,
+      local_changes: '{"status":"alive","sale_date":null}',
+    });
+    await cared(database, sold, { next_due_on: today });
+    const newcomer = await fromServer(database, { tag_number: "0101", updated_at: null, ...refused });
+    await cared(database, newcomer, { next_due_on: today, updated_at: null, ...refused, local_error: '{"code":"23503"}' });
+    // A vaccination that the farm never took does not settle the one that is due.
+    await cared(database, ewe, { title: "PPR", next_due_on: "2026-12-07" });
+    await cared(database, ewe, { title: "PPR", recorded_on: today, next_due_on: "2027-06-01", updated_at: null, ...refused });
+    const hay = await feedItem(database, { name: "Straw", low_stock_days: 1, ...refused, local_changes: '{"name":"Hay","low_stock_days":14}' });
+    await feedMovement(database, hay, { kind: "purchase", quantity: 100, recorded_on: "2026-12-01" });
+    await feedMovement(database, hay, { quantity: 10 });
+
+    const board = await readBoard(database, baobab, today);
+    assert.deepEqual(said(board.late), ["health PPR x1", "lambing 0102"]);
+    assert.deepEqual(said(board.today), ["health Sheep pox x1"]);
+    assert.deepEqual(said(board.week), ["lambing 0101"]);
+    assert.deepEqual(said(board.upcoming), ["feed Hay"]);
+  });
+
+  test("a checklist whose last tick was refused is still to do", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await fromServer(database, { tag_number: "0101" });
+    const ram = await fromServer(database, { tag_number: "0201", sex: "male" });
+    const task = await taskFromServer(database, { title: "Trim the hooves", kind: "general" });
+    const line = (sheepId, values) =>
+      written(database, "farm_task_animals", {
+        id: nextId(),
+        farm_id: baobab,
+        task_id: task,
+        sheep_id: sheepId,
+        done_at: null,
+        health_record_id: null,
+        created_at: noon,
+        updated_at: noon,
+        ...values,
+      });
+    await line(ewe, { done_at: noon });
+    const last = await line(ram, {
+      done_at: noon,
+      local_state: "refused",
+      local_error: '{"code":"conflict"}',
+      local_revision: 1,
+      local_changes: '{"done_at":null}',
+    });
+    const board = await readBoard(database, baobab, today);
+    assert.deepEqual([said(board.today), board.done.length], [["task Trim the hooves"], 0]);
+    assert.deepEqual(board.today[0].task.animals, { total: 2, done: 1 });
+    // While it only waits to be sent, it counts at once.
+    await database.run("update farm_task_animals set local_state = 'pending', local_error = null where id = ?", [last]);
+    const later = await readBoard(database, baobab, today);
+    assert.deepEqual([said(later.today), later.done.map((one) => one.title)], [[], ["Trim the hooves"]]);
+  });
+
   test("says what the board depends on", () => {
     assert.ok(taskTables.includes("farm_tasks") && taskTables.includes("sheep_health_records") && taskTables.includes("feed_movements"));
     assert.ok(taskTables.includes("upkeep_items") && taskTables.includes("upkeep_records"));

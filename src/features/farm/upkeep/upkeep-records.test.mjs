@@ -492,12 +492,88 @@ describe("what the forms write", () => {
   });
 });
 
+describe("what waits for the person after a refusal", () => {
+  const refused = { local_state: "refused", local_error: '{"code":"conflict"}', local_revision: 1 };
+
+  test("a cleaning, a repair and a purchase that the server refused leave the entry as the farm has it", async () => {
+    const database = await phoneWithFarm();
+    const shelter = await itemFromServer(database, { name: "Shelter A", first_due_on: "2026-12-10" });
+    await recordFromServer(database, shelter, { updated_at: null, ...refused });
+    assert.deepEqual((await listed(database, "cleaning")).inUse, ["Shelter A: due 2026-12-10, in -5 days"], "never taken by the farm");
+    await recordFromServer(database, shelter, { ...refused, local_changes: '{"done_on":"2026-12-02"}' });
+    assert.deepEqual((await listed(database, "cleaning")).inUse, ["Shelter A: due 2026-12-16, in 1 days, last 2026-12-02"], "moved here to today");
+    await recordFromServer(database, shelter, { done_on: "2026-12-05", deleted_at: noon, ...refused, local_changes: '{"deleted_at":null}' });
+    assert.deepEqual((await listed(database, "cleaning")).inUse, ["Shelter A: due 2026-12-19, in 4 days, last 2026-12-05"], "removed here, kept there");
+
+    const pump = await itemFromServer(database, { kind: "equipment", name: "Water pump", every_days: null });
+    await recordFromServer(database, pump, { kind: "problem", done_on: "2026-12-12" });
+    await recordFromServer(database, pump, { kind: "repair", updated_at: null, ...refused });
+    assert.deepEqual((await listed(database, "equipment")).inUse, ["Water pump: to repair, never due"]);
+    assert.deepEqual(
+      (await readUpkeepDue(database, baobab, today)).map((due) => [due.name, due.need, due.day]),
+      [
+        ["Shelter A", "done", "2026-12-19"],
+        ["Water pump", "repair", today],
+      ],
+    );
+
+    const diesel = await itemFromServer(database, { kind: "supply", name: "Diesel", every_days: null, unit: "L", low_stock: 5 });
+    await recordFromServer(database, diesel, { kind: "purchase", quantity: 4 });
+    await recordFromServer(database, diesel, { kind: "purchase", quantity: 40, updated_at: null, ...refused });
+    const [supply] = (await readUpkeepOverview(database, baobab, "supply", today)).inUse;
+    assert.deepEqual([supply.stock, supplyStateOf(supply), supply.toReview], [4, "low", 1]);
+  });
+
+  test("an entry whose correction was refused is still reminded of, as the farm has it", async () => {
+    const database = await phoneWithFarm();
+    // Put off to January on this phone.
+    const shelter = await itemFromServer(database, {
+      name: "Shelter B",
+      first_due_on: "2027-01-10",
+      ...refused,
+      local_changes: '{"name":"Shelter A","first_due_on":"2026-12-10"}',
+    });
+    // Put away on this phone, and deleted on this phone: the farm goes on with both.
+    const coop = await itemFromServer(database, { name: "Coop", stopped_on: today, ...refused, local_changes: '{"stopped_on":null}' });
+    const store = await itemFromServer(database, { name: "Store", deleted_at: noon, ...refused, local_changes: '{"deleted_at":null}' });
+    // Deleted by the farm while this phone corrected it, and one the farm never had.
+    await itemFromServer(database, { name: "Trough", ...refused, local_changes: `{"name":"Tank","deleted_at":"${noon}"}` });
+    await itemFromServer(database, { name: "Gutter", updated_at: null, ...refused });
+    assert.deepEqual(
+      (await readUpkeepDue(database, baobab, today)).map((due) => [due.itemId, due.name, due.day]).sort((one, other) => one[1].localeCompare(other[1])),
+      [
+        [coop, "Coop", today],
+        [shelter, "Shelter A", "2026-12-10"],
+        [store, "Store", today],
+      ],
+    );
+    // The screen still shows what this phone said, to be settled there.
+    const overview = await readUpkeepOverview(database, baobab, "cleaning", today);
+    assert.deepEqual(overview.inUse.map((upkeep) => upkeep.name).sort(), ["Coop", "Gutter", "Shelter B", "Store", "Trough"]);
+    assert.deepEqual(
+      countedUpkeep(overview)
+        .map((upkeep) => upkeep.name)
+        .sort(),
+      ["Coop", "Shelter A", "Store"],
+    );
+  });
+
+  test("a problem and a repair of the same moment, written by the phone and by the server, stand as on the server", async () => {
+    const database = await phoneWithFarm();
+    const pump = await itemFromServer(database, { kind: "equipment", name: "Water pump", every_days: null });
+    // By their text the repair would come last: it is a thousandth before.
+    await recordFromServer(database, pump, { kind: "repair", created_at: "2026-12-15T10:00:00.123Z" });
+    await recordFromServer(database, pump, { kind: "problem", created_at: "2026-12-15T10:00:00.123456+00:00" });
+    assert.deepEqual((await listed(database, "equipment")).inUse, ["Water pump: to repair, never due"]);
+  });
+});
+
 describe("what the Tasks tab takes from here", () => {
   test("a cleaning or a service on the day it is due, and a repair today, until it is done", async () => {
     const database = await phoneWithFarm();
     const shelter = await itemFromServer(database, { name: "Shelter A", species: "sheep", first_due_on: "2026-12-10" });
     const pump = await itemFromServer(database, { kind: "equipment", name: "Water pump", every_days: 90, first_due_on: "2026-12-18" });
-    await recordFromServer(database, pump, { kind: "problem", done_on: "2026-12-12", notes: "No water comes up" });
+    const broken = await recordFromServer(database, pump, { kind: "problem", done_on: "2026-12-12", notes: "No water comes up" });
     await itemFromServer(database, { kind: "equipment", name: "Wheelbarrow", every_days: null });
     await itemFromServer(database, { name: "Coop", stopped_on: "2026-12-01", first_due_on: "2026-12-01" });
     await itemFromServer(database, { name: "Refused", first_due_on: "2026-12-01", local_state: "refused", local_revision: 1, updated_at: null });
@@ -512,7 +588,7 @@ describe("what the Tasks tab takes from here", () => {
         species: null,
         everyDays: 90,
         doneToday: false,
-        problem: { day: "2026-12-12", notes: "No water comes up" },
+        problem: { recordId: broken, day: "2026-12-12", notes: "No water comes up" },
         day: today,
       },
       {
@@ -678,12 +754,12 @@ describe("the supplies", () => {
     await recordFromServer(database, diesel, { kind: "usage", quantity: 2.5, done_on: "2026-11-16" });
     await recordFromServer(database, diesel, { kind: "purchase", quantity: 3, done_on: "2026-12-01" });
     await recordFromServer(database, diesel, { kind: "usage", quantity: 1.25, notes: "For the pump" });
-    // Its removal waits for someone: it is in the log, and does not count.
+    // Its removal was refused and waits for someone: the farm still has it, and so it counts.
     const removed = await recordFromServer(database, diesel, { kind: "usage", quantity: 7, done_on: "2026-12-14", deleted_at: noon });
     await database.run("update upkeep_records set local_state = 'refused', local_changes = ? where id = ?", ['{"deleted_at":null}', removed]);
 
     const entry = await readUpkeepEntry(database, baobab, diesel, today);
-    assert.deepEqual([entry.unit, entry.lowStock, entry.stock, entry.notes, entry.toReview], ["L", 5, 31.25, "Behind the store", 1]);
+    assert.deepEqual([entry.unit, entry.lowStock, entry.stock, entry.notes, entry.toReview], ["L", 5, 24.25, "Behind the store", 1]);
     assert.deepEqual(
       entry.records.map((record) => [record.act, record.day, record.quantity, record.notes]),
       [
@@ -695,7 +771,9 @@ describe("the supplies", () => {
         ["purchase", "2026-11-10", 40, "At the station"],
       ],
     );
-    assert.equal(usedLately(entry.records, today), 3.75);
+    assert.equal(usedLately(entry.records, today), 10.75);
+    // The purchase of 40 litres and the usage of 8 are from before those days.
+    assert.equal(usedLately(entry.records, "2027-01-20"), 0);
     const record = await readUpkeepRecord(database, baobab, entry.records[0].id);
     assert.deepEqual([record.quantity, record.item.kind, record.item.unit], [1.25, "supply", "L"]);
   });
@@ -1193,7 +1271,8 @@ describe("with the server", () => {
     await sync(owner);
     await sync(worker);
     assert.deepEqual(await countRefusedUpkeep(worker.database, farmId), { equipment: 0, cleaning: 0, supply: 1, washing: 0 });
-    assert.deepEqual([await stockOn(owner, farmId), await stockOn(worker, farmId)], [["Diesel: 25 L, ok"], ["Diesel: 30 L, ok"]]);
+    // Until they decide, both go by what the farm has.
+    assert.deepEqual([await stockOn(owner, farmId), await stockOn(worker, farmId)], [["Diesel: 25 L, ok"], ["Diesel: 25 L, ok"]]);
     // Both quantities are there to compare.
     const { quantity, refused, accepted } = await readUpkeepRecord(worker.database, farmId, bought);
     assert.deepEqual([quantity, refused, accepted], [30, { isNew: false, removal: false }, { day: "2026-12-10", quantity: 25, notes: null }]);

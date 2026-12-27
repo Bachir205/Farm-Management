@@ -1356,6 +1356,54 @@ describe("the morning summary of the server", () => {
 });
 
 describe("what the server refuses of a washing", () => {
+  test("a wash, a sheep that was picked and the word that it was over count as the farm has them", async () => {
+    const { database, flock } = await phoneWithFlock();
+    const refused = { local_state: "refused", local_error: '{"code":"conflict"}', local_revision: 1 };
+    const washing = await washingFromServer(database, { flock_group: "picked" });
+    const pick = (sheepId, values = {}) =>
+      insert(database, "upkeep_item_animals", {
+        id: nextId(),
+        farm_id: baobab,
+        item_id: washing,
+        sheep_id: sheepId,
+        created_at: noon,
+        updated_at: noon,
+        ...values,
+      });
+    await pick(flock.ewe);
+    await pick(flock.ram);
+    // Taken off here and kept by the farm; picked here, and not taken by it.
+    await pick(flock.old, { deleted_at: noon, ...refused, local_changes: '{"deleted_at":null}' });
+    await pick(flock.lamb, { updated_at: null, ...refused });
+    assert.equal(await stands(database, washing), "0 of 3, due 2026-12-15");
+
+    await washFromServer(database, flock.ewe, washing, today);
+    await washFromServer(database, flock.ram, washing, today, { updated_at: null, ...refused });
+    await washFromServer(database, flock.old, washing, today, { deleted_at: noon, ...refused, local_changes: '{"deleted_at":null}' });
+    assert.equal(await stands(database, washing), "2 of 3, due 2026-12-15");
+    assert.deepEqual(await washedTags(database, washing), ["0101 2026-12-15", "0102 2026-12-15"]);
+    await overFromServer(database, washing, today, { updated_at: null, ...refused });
+    assert.equal(await stands(database, washing), "2 of 3, due 2026-12-15", "it is not over for the farm");
+    assert.equal((await readWashingBoard(database, baobab, today)).due[0].day, today);
+  });
+
+  test("a washing whose correction was refused is reminded of as the farm has it", async () => {
+    const { database } = await phoneWithFlock();
+    const refused = { local_state: "refused", local_error: '{"code":"conflict"}', local_revision: 1 };
+    const washing = await washingFromServer(database, {
+      flock_group: "rams",
+      name: "rams",
+      first_due_on: "2027-01-20",
+      ...refused,
+      local_changes: '{"flock_group":"ewes","name":"ewes","first_due_on":"2026-12-12"}',
+    });
+    const { due } = await readWashingBoard(database, baobab, today);
+    assert.deepEqual(
+      due.map((one) => [one.itemId, one.group, one.day, one.total]),
+      [[washing, "ewes", "2026-12-12", 2]],
+    );
+  });
+
   test("a new sheep whose tag is taken takes her wash with her: both go once the tag is right", async () => {
     const { server, farmId, owner, worker, syncAll, agree } = await twoPhones();
     const washing = await addWashing(server, userA, farmId, { first_due_on: today });

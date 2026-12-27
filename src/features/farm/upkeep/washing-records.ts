@@ -18,15 +18,19 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayAfter, daysBetween } from "../../../lib/calendar-date.ts";
 import { belongsTo } from "../../../lib/db/account.ts";
+import { farmsRows } from "../../../lib/sync/farms-rows.ts";
 import { addRow, changeRowIn, dropChanges, ownAnswers, tryAgainIn } from "../../../lib/sync/local-changes.ts";
 import { isMadeHere, readChanges } from "../../../lib/sync/rows.ts";
+import { momentInOrderSql } from "../../../lib/sync/server-time.ts";
 import { syncedTables } from "../../../lib/sync/tables.ts";
 import { compareTags, groupOf, stageOf, type SheepSex } from "../../sheep/sheep-records.ts";
 import {
+  asTheFarmHas,
   byUrgency,
   checkedDay,
   checkedNotes,
   doneListDays,
+  notedRecords,
   pickedSheep,
   readItems,
   stillTheirs,
@@ -115,11 +119,12 @@ function timesOf(said: readonly string[], washes: readonly WashRow[], sheep: rea
   return times;
 }
 
-// An animal of the farm is there to be washed once the farm has it: one that
-// the server refused as a new animal waits to be put right first.
-const animalSelect = `select id, tag_number, name, sex, birth_date,
-    status = 'alive' and not (local_state = 'refused' and updated_at is null) as in_flock
-  from sheep where farm_id = ? and deleted_at is null`;
+// The sheep that are washed, those that are picked for it and the flock count as
+// the farm has them: what the server refused of them waits to be put right first.
+const washRows = farmsRows("sheep_washes", { table: "upkeep_items", by: "item_id" });
+const pickRows = farmsRows("upkeep_item_animals", { table: "upkeep_items", by: "item_id" });
+const animalSelect = `select id, tag_number, name, sex, birth_date, status = 'alive' as in_flock
+  from ${farmsRows("sheep")} where farm_id = ? and deleted_at is null`;
 
 const sexOf = (sex: string): SheepSex => (sex === "male" ? "male" : "female");
 const isLiving = (animal: AnimalRow) => animal.in_flock === 1;
@@ -139,19 +144,19 @@ async function plansOf(calls: DatabaseCalls, items: readonly Upkeep[], animals: 
   const plans: Plan[] = [];
   for (const item of items) {
     const group = item.flockGroup ?? "all";
-    const picked = group === "picked" ? new Set(await pickedSheep(calls, item.id)) : null;
+    const picked = group === "picked" ? new Set(await pickedSheep(calls, item.id, pickRows)) : null;
     const isOneOfThem = (animal: AnimalRow) =>
       picked ? picked.has(animal.id) : group === "all" || groupOf(stageOf({ sex: sexOf(animal.sex), birthDay: animal.birth_date }, today).stage) === group;
     const records = await calls.all<{ done_on: string }>(
-      "select distinct done_on from upkeep_records where item_id = ? and kind = 'done' and deleted_at is null order by done_on",
+      `select distinct done_on from ${notedRecords} where item_id = ? and kind = 'done' and deleted_at is null order by done_on`,
       [item.id],
     );
     const all = records.map((record) => record.done_on);
     const first = firstTimeRead(all, from);
     const last = all.slice(first);
     const washes = await calls.all<WashRow>(
-      `select ${washColumns} from sheep_washes
-       where item_id = ? and deleted_at is null and washed_on >= ? order by washed_on, created_at, id`,
+      `select ${washColumns} from ${washRows}
+       where item_id = ? and deleted_at is null and washed_on >= ? order by washed_on, ${momentInOrderSql("created_at")}, id`,
       [item.id, first > 0 ? (last[0] ?? "") : ""],
     );
     const sheep = animals.filter((animal) => isLiving(animal) && isOneOfThem(animal));
@@ -249,13 +254,16 @@ function washingOf(plan: Plan, standing: Standing, animals: readonly AnimalRow[]
   };
 }
 
+// `farms` for what the farm goes by: a washing whose correction was refused is then
+// the one the farm has, and not what this person said of it.
 async function readPlans(
   calls: DatabaseCalls,
   farmId: string,
   today: string,
-  { itemId, from }: { itemId?: string; from: string | null },
+  { itemId, from, farms = false }: { itemId?: string; from: string | null; farms?: boolean },
 ): Promise<{ plans: Plan[]; animals: AnimalRow[] }> {
-  const items = (await readItems(calls, farmId, today, "washing")).filter((item) => itemId === undefined || item.id === itemId);
+  const all = await readItems(calls, farmId, today, "washing");
+  const items = (farms ? asTheFarmHas(all) : all).filter((item) => itemId === undefined || item.id === itemId);
   if (items.length === 0) {
     return { plans: [], animals: [] };
   }
@@ -382,17 +390,14 @@ export type WashingDone = WashingName & { itemId: string; day: string; at: strin
 
 export async function readWashingBoard(database: LocalDatabase, farmId: string, today: string): Promise<{ due: WashingDue[]; done: WashingDone[] }> {
   const first = dayAfter(today, -doneListDays) ?? today;
-  const { plans, animals } = await readPlans(database, farmId, today, { from: first });
+  const { plans, animals } = await readPlans(database, farmId, today, { from: first, farms: true });
   const due: WashingDue[] = [];
   const done: WashingDone[] = [];
   for (const plan of plans) {
     const { item } = plan;
-    if (item.removed) {
-      continue;
-    }
     const standing = standingOf(plan, today);
     const washing = washingOf(plan, standing, animals, today);
-    if (item.stoppedOn === null && item.refused === null && washing.dueOn !== null) {
+    if (item.stoppedOn === null && washing.dueOn !== null) {
       // The time that is due, not the last one: that shows on its page for a while.
       const next = washesFor({ ...plan, over: standing.over }, null, today);
       const washed = plan.sheep.filter((animal) => next.has(animal.id)).length;
@@ -409,7 +414,7 @@ export async function readWashingBoard(database: LocalDatabase, farmId: string, 
     for (const day of standing.over.filter((one) => one >= first)) {
       const washes = washesFor({ ...plan, over: standing.over }, day, today);
       const noted = await database.first<{ at: string | null }>(
-        "select max(created_at) as at from upkeep_records where item_id = ? and kind = 'done' and done_on = ? and deleted_at is null",
+        `select max(created_at) as at from ${notedRecords} where item_id = ? and kind = 'done' and done_on = ? and deleted_at is null`,
         [item.id, day],
       );
       done.push({
@@ -484,9 +489,9 @@ export async function readSheepWashing(database: LocalDatabase, farmId: string, 
     days.add(wash.day);
     return isFirst;
   });
-  const { plans } = await readPlans(database, farmId, today, { from: today });
+  const { plans } = await readPlans(database, farmId, today, { from: today, farms: true });
   const next = plans
-    .filter(({ item, sheep }) => item.stoppedOn === null && item.refused === null && !item.removed && sheep.some((animal) => animal.id === sheepId))
+    .filter(({ item, sheep }) => item.stoppedOn === null && sheep.some((animal) => animal.id === sheepId))
     .flatMap((plan) => {
       const { everyDays } = plan.item;
       const { over, dueOn } = standingOf(plan, today);
@@ -664,8 +669,8 @@ async function forgetTime(tx: DatabaseCalls, hand: Hand, plan: Plan, time: strin
 async function recordsOf(tx: DatabaseCalls, plan: Plan, time: string) {
   const days = plan.said.get(time) ?? [];
   return tx.all<{ id: string; notes: string | null; created_at: string }>(
-    `select id, notes, created_at from upkeep_records where item_id = ? and kind = 'done' and done_on in (${days.map(() => "?").join(", ")}) and deleted_at is null
-     order by created_at desc, id desc`,
+    `select id, notes, created_at from ${notedRecords} where item_id = ? and kind = 'done' and done_on in (${days.map(() => "?").join(", ")}) and deleted_at is null
+     order by ${momentInOrderSql("created_at")} desc, id desc`,
     [plan.item.id, ...days],
   );
 }
@@ -948,8 +953,9 @@ export async function closeWashed(database: LocalDatabase, hand: Omit<Hand, "far
     if (!(await belongsTo(tx, hand.userId))) {
       return false;
     }
+    // Of one whose correction was refused nothing is concluded before the person has settled it.
     const washings = await tx.all<{ id: string; farm_id: string }>(
-      "select id, farm_id from upkeep_items where kind = 'washing' and deleted_at is null and stopped_on is null",
+      "select id, farm_id from upkeep_items where kind = 'washing' and deleted_at is null and stopped_on is null and local_state <> 'refused'",
     );
     let isWritten = false;
     for (const washing of washings) {

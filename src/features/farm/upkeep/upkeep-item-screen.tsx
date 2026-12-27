@@ -232,7 +232,11 @@ function SupplyCard({ entry, today }: { entry: UpkeepEntry; today: string }) {
         chip: isUsed ? stateOf(entry, today).chip : null,
       }}
       lines={[
-        { name: "used", label: t("usedLately", { days: usageWindowDays }), value: quantityWords(usedLately(entry.records, today), entry.unit) },
+        {
+          name: "used",
+          label: t("usedLately", { days: usageWindowDays }),
+          value: quantityWords(usedLately(entry.records, today, entry.refused?.isNew), entry.unit),
+        },
         ...(isUsed ? [{ name: "reminder", label: t("reminder"), value: reminder }] : []),
         ...(entry.notes === null ? [] : [{ name: "notes", label: t("notes"), value: entry.notes }]),
       ]}

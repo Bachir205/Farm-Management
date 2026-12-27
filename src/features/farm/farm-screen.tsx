@@ -12,7 +12,7 @@ import colors from "@/lib/theme/colors.json";
 import { Badge, Icon, Row, Screen, ScreenHeader, Tile, type IconName, type TileProps } from "@/lib/ui";
 
 import { useFarm } from "./farm-context";
-import { soonestOut, type FeedOverview } from "./feed/feed-records";
+import { countedStocks, soonestOut, type FeedOverview } from "./feed/feed-records";
 import { useFeedOverview } from "./feed/use-feed";
 import { monthOf, totalsOf, type MoneyLine } from "./finance/finance-records";
 import { useMoneyOf } from "./finance/use-finance";
@@ -180,7 +180,7 @@ function useFeedTileWords() {
   const none = useNoneWords();
 
   return (feed: FeedOverview): TileWords => {
-    const stocks = feed.stocks.filter((stock) => stock.item.refused === null);
+    const stocks = countedStocks(feed);
     if (stocks.length === 0) {
       return none(t("tile.none"));
     }

@@ -101,6 +101,7 @@ const expectedFunctionCallers = {
   "private.require_sale()": [],
   "private.withdraw_sale()": [],
   "private.release_push_token()": [],
+  "private.reminder_items(uuid, date, integer)": [],
   "public.daily_reminders()": ["service_role"],
   "public.retire_push_token(uuid, text)": ["service_role"],
   "public.set_updated_at()": [],

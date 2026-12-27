@@ -13,6 +13,7 @@ import { belongsTo } from "../../lib/db/account.ts";
 import { answerIn, answerText, careColumns, saysUndone, undoneText } from "../../lib/sync/care-answers.ts";
 import { addRow, changeRowIn, dropChangesIn, tryAgainIn } from "../../lib/sync/local-changes.ts";
 import { has, isMadeHere, readChanges, type LocalChanges } from "../../lib/sync/rows.ts";
+import { momentInOrder, momentInOrderSql } from "../../lib/sync/server-time.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 import { dropCheckIn, releaseCare, undoTick, type ChecklistRow } from "../../lib/sync/task-checks.ts";
 
@@ -79,6 +80,8 @@ export type HealthRecord = {
   // Until when the animal must not be sold, after a treatment.
   withdrawalUntil: string | null;
   notes: string | null;
+  // The moment it was noted: of one day, the last one counts.
+  notedAt?: string;
   // Set when the server refused what this phone said of this event.
   refused: RefusedHealth | null;
   // What the farm has of an event whose correction or removal was refused:
@@ -102,6 +105,7 @@ export type HealthRow = {
   next_due_on: string | null;
   withdrawal_until: string | null;
   notes: string | null;
+  created_at: string;
   updated_at: string | null;
   deleted_at: string | null;
   local_state: string;
@@ -117,7 +121,7 @@ const refusedAs = (name: string, code: string) =>
 export const healthColumnsOf = (name: string) =>
   [
     ...["id", "sheep_id", "kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "plan_review", "notes"],
-    ...["updated_at", "deleted_at", "local_state", "local_changes"],
+    ...["created_at", "updated_at", "deleted_at", "local_state", "local_changes"],
   ]
     .map((column) => `${name}.${column}`)
     .join(", ") + `, ${refusedAs(name, "otherDose")} as other_dose, ${refusedAs(name, "careReported")} as reported`;
@@ -236,6 +240,7 @@ export const recordOf = (row: HealthRow): HealthRecord => {
     nextDueOn: row.next_due_on,
     withdrawalUntil: row.withdrawal_until,
     notes: row.notes,
+    notedAt: row.created_at,
     refused:
       row.local_state === "refused"
         ? {
@@ -257,7 +262,7 @@ export async function readHealth(database: LocalDatabase, farmId: string, sheepI
   const rows = await database.all<HealthRow>(
     `select ${healthColumns} from sheep_health_records
      where sheep_id = ? and farm_id = ? and (deleted_at is null or local_state = 'refused')
-     order by recorded_on desc, created_at desc, id desc`,
+     order by recorded_on desc, ${momentInOrderSql("created_at")} desc, id desc`,
     [sheepId, farmId],
   );
   return rows.map(recordOf);
@@ -342,15 +347,29 @@ export const careKey = (record: Pick<HealthRecord, "kind" | "title">) =>
 // same tick. Until someone decides, nobody knows that this care was given.
 export const careToCheck = (record: Pick<HealthRecord, "review">) => record.review?.wasKind !== undefined;
 
+// Of two events, which one counts: the one of the later day, and within a day the
+// one that was noted last. The server has the same order (private.reminder_items).
+// The day can be the farm's, not the one this phone shows: the order the events
+// were read in says nothing then.
+const latestFirst = (first: HealthRecord, second: HealthRecord) => {
+  if (first.day !== second.day) {
+    return first.day < second.day ? 1 : -1;
+  }
+  const [one, other] = [first, second].map(({ notedAt, id }) => (notedAt === undefined ? null : `${momentInOrder(notedAt)} ${id}`));
+  return one === null || other === null || one === other ? 0 : one < other ? 1 : -1;
+};
+
 // The events that still say when a vaccine or a product is due, the latest
 // first: the latest of each, and before it whatever an event still to be
 // checked has not settled. Such an event ends no reminder: a vaccine that a
-// task planned and nobody confirmed is still due. Only the kinds that come
-// again have a next due day that matters.
+// task planned and nobody confirmed is still due. Nor does one that the server
+// refused as a new one: the farm does not know of it, and goes on being
+// reminded. Only the kinds that come again have a next due day that matters.
 export function latestOfEachCare(records: readonly HealthRecord[]): HealthRecord[] {
   const settled = new Set<string>();
   const latest: HealthRecord[] = [];
-  for (const record of standingCare(records).sort((first, second) => second.day.localeCompare(first.day))) {
+  const known = standingCare(records).filter((record) => !record.refused?.isNew);
+  for (const record of known.sort(latestFirst)) {
     const key = careKey(record);
     if (settled.has(key)) {
       continue;
@@ -430,7 +449,7 @@ export async function readHealthOfAll(database: Pick<LocalDatabase, "all">, farm
   const rows = await database.all<HealthRow>(
     `select ${healthColumns} from sheep_health_records
      where farm_id = ? and ${countingRows("sheep_health_records")}
-     order by sheep_id, recorded_on desc, created_at desc, id desc`,
+     order by sheep_id, recorded_on desc, ${momentInOrderSql("created_at")} desc, id desc`,
     [farmId],
   );
   const bySheep = new Map<string, HealthRecord[]>();
