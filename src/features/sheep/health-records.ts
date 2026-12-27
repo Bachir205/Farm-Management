@@ -82,6 +82,9 @@ export type HealthRecord = {
   notes: string | null;
   // The moment it was noted: of one day, the last one counts.
   notedAt?: string;
+  // The animal needs help: "open" until someone says that it is over, which stays on
+  // the card. Not there for any other event.
+  emergency?: "open" | "over";
   // Set when the server refused what this phone said of this event.
   refused: RefusedHealth | null;
   // What the farm has of an event whose correction or removal was refused:
@@ -89,7 +92,7 @@ export type HealthRecord = {
   accepted?: AcceptedCare | "removed";
 };
 
-export type AcceptedCare = Pick<HealthRecord, "kind" | "title" | "day" | "nextDueOn" | "withdrawalUntil" | "review"> & {
+export type AcceptedCare = Pick<HealthRecord, "kind" | "title" | "day" | "nextDueOn" | "withdrawalUntil" | "review" | "emergency"> & {
   // Only where this phone changed them: otherwise both versions have the same.
   notes?: string | null;
 };
@@ -97,6 +100,7 @@ export type AcceptedCare = Pick<HealthRecord, "kind" | "title" | "day" | "nextDu
 export type HealthRow = {
   checklist_id?: string | null;
   plan_review: string | null;
+  emergency: string | null;
   id: string;
   sheep_id: string;
   kind: string;
@@ -120,7 +124,7 @@ const refusedAs = (name: string, code: string) =>
 // What a reading asks of the events, under the name it gives their table.
 export const healthColumnsOf = (name: string) =>
   [
-    ...["id", "sheep_id", "kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "plan_review", "notes"],
+    ...["id", "sheep_id", "kind", "title", "recorded_on", "next_due_on", "withdrawal_until", "plan_review", "emergency", "notes"],
     ...["created_at", "updated_at", "deleted_at", "local_state", "local_changes"],
   ]
     .map((column) => `${name}.${column}`)
@@ -201,6 +205,9 @@ const sameQuestion = (first: PlanReview, second: PlanReview) => {
   return parts(first) === parts(second);
 };
 
+// What an event says of an animal that needs help, or needed it.
+const emergencyIn = (said: string | null): Pick<HealthRecord, "emergency"> => (said === "open" || said === "over" ? { emergency: said } : {});
+
 // The farm's version of an event, kept beside what this phone said of it.
 function acceptedOf(row: HealthRow): AcceptedCare | "removed" | undefined {
   if (row.local_state !== "refused" || row.updated_at === null) {
@@ -221,6 +228,7 @@ function acceptedOf(row: HealthRow): AcceptedCare | "removed" | undefined {
     day: said("recorded_on"),
     nextDueOn: said("next_due_on"),
     withdrawalUntil: said("withdrawal_until"),
+    ...emergencyIn(said("emergency")),
     ...(has(before, "notes") ? { notes: said("notes") } : {}),
     ...(review ? { review } : {}),
   };
@@ -241,6 +249,7 @@ export const recordOf = (row: HealthRow): HealthRecord => {
     withdrawalUntil: row.withdrawal_until,
     notes: row.notes,
     notedAt: row.created_at,
+    ...emergencyIn(row.emergency),
     refused:
       row.local_state === "refused"
         ? {
@@ -305,7 +314,7 @@ export function standingCare(records: readonly HealthRecord[]): StandingCare[] {
     if (accepted === "removed") {
       standing.push({ ...record, farmRemoved: true });
     } else if (accepted) {
-      const { review: _own, ...rest } = record;
+      const { review: _own, emergency: _mine, ...rest } = record;
       const own = record.refused?.removal ? null : record.withdrawalUntil;
       const theirs = accepted.withdrawalUntil;
       standing.push({ ...rest, ...accepted, withdrawalUntil: own !== null && (theirs === null || own > theirs) ? own : theirs });
@@ -424,19 +433,28 @@ export function nextDueOf(records: readonly HealthRecord[], today: string): Due 
 }
 
 // What the list of the flock says of an animal's health, when there is
-// something to say: a withdrawal period, which comes first, or a vaccination
-// or a deworming due within a week or overdue.
+// something to say: a withdrawal period, which comes first, that it needs help
+// now, or a vaccination or a deworming due within a week or overdue.
 // If the dates disagree, even the later date expiring is not a review.
 export const withdrawalDiffers = (review: PlanReview) =>
   [review.nowUntil, ...(review.more ?? []).map((pair) => pair.until)].some((until) => until !== review.wasUntil);
 export const disputedWithdrawal = (record: HealthRecord) => !!record.review && withdrawalDiffers(record.review);
 
-export type HealthFlag = { kind: "review" } | { kind: "withdrawal"; until: string } | { kind: "due"; care: HealthKind; day: string; daysLeft: number };
+// The last event that says the animal needs help now: as the farm has it, where the
+// server refused what this phone said of it. Null when nobody waits for any.
+export const emergencyOf = (records: readonly HealthRecord[]): HealthRecord | null =>
+  standingCare(records).find((record) => record.emergency === "open" && !record.farmRemoved) ?? null;
+
+export type HealthFlag =
+  { kind: "review" } | { kind: "withdrawal"; until: string } | { kind: "emergency" } | { kind: "due"; care: HealthKind; day: string; daysLeft: number };
 
 export function healthFlagOf(records: readonly HealthRecord[], today: string): HealthFlag | null {
   const withdrawal = withdrawalOf(records, today);
   if (withdrawal) {
     return { kind: "withdrawal", until: withdrawal.until };
+  }
+  if (emergencyOf(records)) {
+    return { kind: "emergency" };
   }
   if (standingCare(records).some(disputedWithdrawal)) return { kind: "review" };
   const due = nextDueOf(records, today);
@@ -508,6 +526,8 @@ export type HealthEntry = {
   nextDueOn: string | null;
   withdrawalUntil: string | null;
   notes: string | null;
+  // Whether the animal needs help now. Left out, what the event says of it stays.
+  isEmergency?: boolean;
   // What it cost, from the owner's phone only: left out, the cost is not
   // touched. And the cost as the form showed it, null when it had none.
   cost?: Cost;
@@ -548,6 +568,10 @@ const valuesOf = (entry: HealthEntry) => ({
   withdrawal_until: entry.withdrawalUntil,
   notes: entry.notes === null || entry.notes.trim() === "" ? null : entry.notes.trim(),
 });
+
+// An emergency that is over stays one that was: its card says so.
+const emergencyTyped = ({ isEmergency }: HealthEntry, before: string | null): Record<string, string | null> =>
+  isEmergency === undefined ? {} : { emergency: isEmergency ? "open" : before === null ? null : "over" };
 
 export type NewHealth = HealthEntry & {
   // Made on the phone, see newId.
@@ -591,6 +615,7 @@ export async function recordHealth(database: LocalDatabase, event: NewHealth): P
       farm_id: event.farmId,
       sheep_id: event.sheepId,
       ...valuesOf(event),
+      ...emergencyTyped(event, null),
       created_at: at,
       deleted_at: null,
     });
@@ -608,8 +633,8 @@ export async function readHealthCost(database: LocalDatabase, recordId: string):
 }
 
 // What a person has in view of an event when they open it, the farm's version of it included.
-const inViewOf = ({ kind, title, day, nextDueOn, withdrawalUntil, notes, accepted }: HealthRecord) =>
-  JSON.stringify([kind, title, day, nextDueOn, withdrawalUntil, notes, accepted ?? null]);
+const inViewOf = ({ kind, title, day, nextDueOn, withdrawalUntil, notes, accepted, emergency }: HealthRecord) =>
+  JSON.stringify([kind, title, day, nextDueOn, withdrawalUntil, notes, accepted ?? null, emergency ?? null]);
 
 // Corrects an event that was recorded. One the server refused gets another
 // try with its new values.
@@ -651,7 +676,7 @@ export async function correctHealth(
     // answers are never merged part by part, and one sent twice is written
     // once. An answer that still waits on this phone follows a later
     // correction of what it says.
-    const values = valuesOf(entry);
+    const values = { ...valuesOf(entry), ...emergencyTyped(entry, found.emergency) };
     const asked = question?.id ?? answerIn(found.plan_review)?.answer;
     const care = { kind: values.kind, title: values.title, day: values.recorded_on, due: values.next_due_on, until: values.withdrawal_until };
     const answered = asked ? { ...values, plan_review: answerText(asked, care) } : values;
@@ -668,6 +693,20 @@ export async function correctHealth(
       await tryAgainIn(transaction, "farm_task_animals", { id: tick.item_id });
     } else {
       await writeCost(transaction, { table: "sheep_health_records", id: recordId, farmId }, "care", cost, at);
+    }
+    return { ok: true };
+  });
+}
+
+// Says that an animal needs no help any more. The event stays on its card.
+export async function endEmergency(database: LocalDatabase, farmId: string, recordId: string): Promise<HealthResult> {
+  return database.inOneTransaction(async (transaction): Promise<HealthResult> => {
+    const open = await transaction.first(
+      "select 1 as found from sheep_health_records where id = ? and farm_id = ? and deleted_at is null and emergency = 'open'",
+      [recordId, farmId],
+    );
+    if (open) {
+      await changeRowIn(transaction, "sheep_health_records", { id: recordId }, { emergency: "over" });
     }
     return { ok: true };
   });

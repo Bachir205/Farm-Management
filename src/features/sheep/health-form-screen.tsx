@@ -17,12 +17,14 @@ import {
   Banner,
   BroughtIntoView,
   Button,
+  Card,
   DateField,
   EmptyState,
   FieldGroup,
   FormScrollView,
   Screen,
   SegmentedControl,
+  SwitchRow,
   TextField,
   type Segment,
   type TextFieldInput,
@@ -39,6 +41,8 @@ import { useHealthCost, useHealthEntry, useHealthWriter } from "./use-health";
 
 // What the form holds while someone types.
 type Typed = {
+  // The animal needs help now.
+  isEmergency: boolean;
   kind: HealthKind;
   title: string;
   day: DateParts;
@@ -62,13 +66,14 @@ type Problems = {
 // done, the vaccine or the product, the day, when the next is due, until when
 // the animal must not be sold, what it cost on the owner's phone, and notes. Opened from the profile, from the
 // quick add sheet once the animal is picked, and from the checklist that wrote
-// the event (`overChecklist`), which is then the screen under this one.
+// the event (`overChecklist`), which is then the screen under this one. One that says that
+// the animal needs help now (`emergency`) asks first what is wrong with it.
 export function HealthFormScreen({ overChecklist = false }: { overChecklist?: boolean }) {
   const { t } = useTranslation("sheep");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();
   const goBack = useGoBack("/animals");
-  const { id, record } = useLocalSearchParams<{ id?: string | string[]; record?: string | string[] }>();
+  const { id, record, emergency } = useLocalSearchParams<{ id?: string | string[]; record?: string | string[]; emergency?: string | string[] }>();
   const sheepId = typeof id === "string" && id !== "" ? id : null;
   const recordId = typeof record === "string" && record !== "" ? record : null;
   const { profile } = useSheepProfile(sheepId);
@@ -106,6 +111,7 @@ export function HealthFormScreen({ overChecklist = false }: { overChecklist?: bo
           profile={profile}
           editing={entry ?? undefined}
           cost={cost ?? null}
+          startsAsEmergency={recordId === null && emergency !== undefined}
           overChecklist={overChecklist}
           onRemoving={setRemoving}
           onDone={goBack}
@@ -121,12 +127,13 @@ type HealthFormProps = {
   editing?: HealthRecord;
   // What it cost, on the owner's phone, and whether that has to wait for the server.
   cost: { cost: Cost | null; waits: boolean } | null;
+  startsAsEmergency: boolean;
   overChecklist: boolean;
   onRemoving: (removing: boolean) => void;
   onDone: () => void;
 };
 
-function HealthForm({ profile, editing, cost, overChecklist, onRemoving, onDone }: HealthFormProps) {
+function HealthForm({ profile, editing, cost, startsAsEmergency, overChecklist, onRemoving, onDone }: HealthFormProps) {
   const { t, i18n } = useTranslation("sheep");
   const { t: tFinance } = useTranslation("finance");
   const router = useRouter();
@@ -161,7 +168,8 @@ function HealthForm({ profile, editing, cost, overChecklist, onRemoving, onDone 
   const { record, correct, remove } = useHealthWriter();
 
   const [typed, setTyped] = useState<Typed>(() => ({
-    kind: editing?.kind ?? "vaccination",
+    isEmergency: editing ? editing.emergency === "open" : startsAsEmergency,
+    kind: editing?.kind ?? (startsAsEmergency ? "treatment" : "vaccination"),
     title: editing?.title ?? "",
     // Most often an event is recorded the day it is done: today is there, to be changed.
     day: partsOfDay(editing ? editing.day : dayOf(new Date())),
@@ -249,6 +257,7 @@ function HealthForm({ profile, editing, cost, overChecklist, onRemoving, onDone 
     setSaving(andAnother ? "another" : "one");
     const values = {
       ...{ kind: typed.kind, title, day, nextDueOn, withdrawalUntil, notes: typed.notes.trim() === "" ? null : typed.notes.trim() },
+      isEmergency: typed.isEmergency,
       ...(saysCost ? { cost: { amount: amountFrom(typed.cost) }, openedCost } : {}),
     };
     const result = editing ? await correct(editing.id, { ...values, confirmReview: openedReview, opened }) : await record(profile.id, values);
@@ -266,7 +275,7 @@ function HealthForm({ profile, editing, cost, overChecklist, onRemoving, onDone 
     }
     if (andAnother) {
       // The kind and the day stay: the next event of the round is often the same but for its title.
-      setTyped((current) => ({ ...current, title: "", nextDueOn: emptyDate, withdrawalUntil: emptyDate, cost: "", notes: "" }));
+      setTyped((current) => ({ ...current, isEmergency: false, title: "", nextDueOn: emptyDate, withdrawalUntil: emptyDate, cost: "", notes: "" }));
       setSaved((before) => ({ words: title, times: (before?.times ?? 0) + 1 }));
       return;
     }
@@ -309,6 +318,19 @@ function HealthForm({ profile, editing, cost, overChecklist, onRemoving, onDone 
                 ].join("\n")}
               />
             ) : null}
+            {/* An animal of the flock can need help now. Pressed, what is wrong with it is the thing to say. */}
+            {profile.status === "alive" ? (
+              <Card padding="tight">
+                <SwitchRow
+                  title={t("health.emergency.title")}
+                  description={t(editing?.emergency === "over" && !typed.isEmergency ? "health.emergency.was" : "health.emergency.text")}
+                  value={typed.isEmergency}
+                  onChange={(isEmergency) =>
+                    type({ isEmergency, ...(isEmergency && !editing && typed.title === "" ? { kind: "treatment" as const } : {}) }, [])
+                  }
+                />
+              </Card>
+            ) : null}
             <FieldGroup label={t("health.kind")}>
               <SegmentedControl
                 twoColumns
@@ -320,10 +342,10 @@ function HealthForm({ profile, editing, cost, overChecklist, onRemoving, onDone 
             </FieldGroup>
             <TextField
               ref={titleInput}
-              label={t("health.title")}
+              label={t(typed.isEmergency ? "health.emergency.what" : "health.title")}
               value={typed.title}
               onChangeText={(title) => type({ title }, ["title"])}
-              placeholder={t("health.titlePlaceholder")}
+              placeholder={t(typed.isEmergency ? "health.emergency.whatPlaceholder" : "health.titlePlaceholder")}
               // The first thing this screen asks: the keys are there when it opens.
               autoFocus={!editing}
               autoCapitalize="sentences"
@@ -431,12 +453,14 @@ function HealthForm({ profile, editing, cost, overChecklist, onRemoving, onDone 
 }
 
 // The list to pick one animal of the flock from, for a health event: what the
-// "Vaccine or treatment" of the quick add sheet opens. A press on an animal
-// opens the form of a new event in the place of this list.
+// "Vaccine or treatment" of the quick add sheet opens, and its "Emergency"
+// (`emergency` in the address). A press on an animal opens the form of a new
+// event in the place of this list.
 export function PickForHealthScreen() {
   const { t } = useTranslation("sheep");
   const router = useRouter();
   const goBack = useGoBack("/animals");
+  const { emergency } = useLocalSearchParams<{ emergency?: string | string[] }>();
   const { animals } = useFlock();
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
@@ -444,7 +468,7 @@ export function PickForHealthScreen() {
   return (
     <Screen>
       <SheepPicker
-        title={t("health.pickTitle")}
+        title={t(emergency === undefined ? "health.pickTitle" : "health.emergency.title")}
         banner={<SyncBanner />}
         // An event is recorded for an animal of the flock that is not waiting for the server.
         animals={animals?.filter((animal) => animal.status === "alive" && animal.refused === null)}
@@ -452,7 +476,9 @@ export function PickForHealthScreen() {
         autoFocus
         emptyTitle={t("health.pickEmpty.title")}
         emptyText={t("health.pickEmpty.text")}
-        onPick={(animal) => router.replace({ pathname: "/animals/sheep/health", params: { id: animal.id } })}
+        onPick={(animal) =>
+          router.replace({ pathname: "/animals/sheep/health", params: { id: animal.id, ...(emergency === undefined ? {} : { emergency: "yes" }) } })
+        }
         onClose={goBack}
       />
     </Screen>

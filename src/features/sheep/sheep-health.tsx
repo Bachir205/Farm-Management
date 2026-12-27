@@ -8,6 +8,7 @@ import { AppText, Badge, Banner, Button, Card, Chip, EmptyState, Icon, Row, type
 import {
   dueStatusOf,
   disputedWithdrawal,
+  emergencyOf,
   groupHealth,
   healthKinds,
   nextDueOf,
@@ -52,12 +53,45 @@ export function useHealthChips() {
     label: t("health.until", { date: formatNearDay(withdrawal.until, i18n.language, today) }),
   });
   // The chip of a row of the flock, when the animal's health has something to say.
-  const flagChip = (flag: HealthFlag): ChipProps =>
-    flag.kind === "withdrawal" || flag.kind === "review"
-      ? { tone: "danger", icon: "alert", label: t("health.doNotSell") }
-      : { tone: "warn", icon: "syringe", label: t(flag.care === "deworming" ? "health.dewormingDue" : "health.vaccineDue") };
+  const emergencyChip: ChipProps = { tone: "danger", icon: "alert", label: t("health.emergency.title") };
+  const flagChip = (flag: HealthFlag): ChipProps => {
+    switch (flag.kind) {
+      case "withdrawal":
+      case "review":
+        return { tone: "danger", icon: "alert", label: t("health.doNotSell") };
+      case "emergency":
+        return emergencyChip;
+      case "due":
+        return { tone: "warn", icon: "syringe", label: t(flag.care === "deworming" ? "health.dewormingDue" : "health.vaccineDue") };
+    }
+  };
 
-  return { dueChip, withdrawalChip, flagChip };
+  return { dueChip, withdrawalChip, emergencyChip, flagChip };
+}
+
+// An animal that needs help now, under its head on every section of its profile: what is
+// wrong with it, since when, and the way to say that it is over.
+export function EmergencyCard({ records, today, onOver }: { records: readonly HealthRecord[]; today: string; onOver: (recordId: string) => void }) {
+  const { t, i18n } = useTranslation("sheep");
+  const emergency = emergencyOf(records);
+  if (!emergency) {
+    return null;
+  }
+  return (
+    <Card className="gap-3 border-danger" testID="emergency">
+      <View accessibilityRole="alert" className="flex-row items-center gap-3">
+        <Badge tone="danger" icon="alert" />
+        <View className="flex-1">
+          <AppText variant="strong" color="danger">
+            {t("health.emergency.since", { date: formatNearDay(emergency.day, i18n.language, today) })}
+          </AppText>
+          <AppText>{emergency.title}</AppText>
+        </View>
+      </View>
+      {/* What the server refused of it is put right first, on its card. */}
+      {emergency.refused ? null : <Button variant="soft" size="small" icon="check" label={t("health.emergency.over")} onPress={() => onOver(emergency.id)} />}
+    </Card>
+  );
 }
 
 // The red banner of an animal that must not be sold yet, under its head on
@@ -178,7 +212,7 @@ export function SheepHealth({ records, today, canRecord, onOpen, onRecord, onGiv
 // notes, and its chip. A press opens it to be corrected.
 function HealthEvent({ record, records, today, onOpen }: { record: HealthRecord; records: readonly HealthRecord[]; today: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation("sheep");
-  const { dueChip, withdrawalChip } = useHealthChips();
+  const { dueChip, withdrawalChip, emergencyChip } = useHealthChips();
   const careWords = useCareWords();
   const due = dueStatusOf(record, records, today);
   // What there is to check, in a sentence that names every product it is about.
@@ -198,8 +232,11 @@ function HealthEvent({ record, records, today, onOpen }: { record: HealthRecord;
               : t("health.reviewEntryDay", { date: formatCalendarDay(review.wasDay ?? record.day, i18n.language) });
   const withdrawal =
     record.withdrawalUntil !== null && record.withdrawalUntil >= today ? { until: record.withdrawalUntil, day: record.day, title: record.title } : null;
-  const chip = withdrawal ? withdrawalChip(withdrawal, today) : due ? dueChip(due) : undefined;
+  const chip = withdrawal ? withdrawalChip(withdrawal, today) : record.emergency === "open" ? emergencyChip : due ? dueChip(due) : undefined;
   const parts = [formatCalendarDay(record.day, i18n.language)];
+  if (record.emergency === "over") {
+    parts.push(t("health.emergency.was"));
+  }
   if (due) {
     parts.push(t("health.next", { date: formatNearDay(due.day, i18n.language, today) }));
   } else if (record.notes) {
@@ -229,8 +266,8 @@ function HealthEvent({ record, records, today, onOpen }: { record: HealthRecord;
 }
 
 // One version of a care, whole: what was given, its day and its two dates. Its
-// notes are there as well when they are what differs.
-function CareVersion({ from, care }: { from: string; care: AcceptedCare }) {
+// notes are there as well when they are what differs, and so is whether it was an emergency.
+function CareVersion({ from, care, saysEmergency }: { from: string; care: AcceptedCare; saysEmergency: boolean }) {
   const { t, i18n } = useTranslation("sheep");
   const careWords = useCareWords();
   const day = (value: string) => formatCalendarDay(value, i18n.language);
@@ -239,6 +276,9 @@ function CareVersion({ from, care }: { from: string; care: AcceptedCare }) {
     parts.push(t("health.next", { date: day(care.nextDueOn) }));
   }
   parts.push(care.withdrawalUntil !== null ? t("health.doNotSellBefore", { date: day(care.withdrawalUntil) }) : t("health.refused.noWithdrawal"));
+  if (saysEmergency) {
+    parts.push(t(care.emergency === "open" ? "health.emergency.title" : care.emergency === "over" ? "health.emergency.was" : "health.emergency.none"));
+  }
   return (
     <View>
       <AppText variant="description" color="muted">
@@ -278,6 +318,7 @@ function RefusedHealthCard({
   // The notes of this phone are shown beside other ones of the farm, and when they would go with an event that was removed.
   const notes = accepted === "removed" ? (record.notes ?? undefined) : accepted?.notes === undefined ? undefined : record.notes;
   const giveUp = refused.isNew ? "refused.remove" : accepted === "removed" ? "health.refused.removeHere" : accepted ? "health.refused.useFarm" : "refused.undo";
+  const saysEmergency = accepted !== undefined && accepted !== "removed" && accepted.emergency !== record.emergency;
 
   return (
     <Card className="gap-3">
@@ -293,8 +334,14 @@ function RefusedHealthCard({
       </View>
       {accepted ? (
         <View className="gap-2">
-          {refused.removal ? null : <CareVersion from={t("health.refused.thisPhone")} care={{ ...record, notes }} />}
-          {accepted === "removed" ? null : <CareVersion from={t("health.refused.farm")} care={accepted} />}
+          {refused.removal ? null : (
+            <CareVersion
+              from={t("health.refused.thisPhone")}
+              care={{ ...record, notes }}
+              saysEmergency={saysEmergency || (accepted === "removed" && record.emergency !== undefined)}
+            />
+          )}
+          {accepted === "removed" ? null : <CareVersion from={t("health.refused.farm")} care={accepted} saysEmergency={saysEmergency} />}
           {refused.removal ? null : (
             <AppText variant="description" color="muted">
               {t("health.refused.keepMine")}

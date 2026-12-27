@@ -8,9 +8,9 @@
 // (see farmsRows).
 import type { UpkeepKind } from "../farm/upkeep/upkeep-records.ts";
 import { careKey } from "../sheep/health-records.ts";
-import { tasksToDo, type Board, type BoardItem } from "../tasks/task-records.ts";
+import { itemsOf, tasksToDo, type Board, type BoardItem } from "../tasks/task-records.ts";
 
-export const itemKinds = ["care", "lambing", "feed", "supply", "cleaning", "washing", "service", "repair", "task"] as const;
+export const itemKinds = ["emergency", "care", "lambing", "feed", "supply", "cleaning", "washing", "service", "repair", "task"] as const;
 export type ItemKind = (typeof itemKinds)[number];
 
 // due     on its day
@@ -18,7 +18,8 @@ export type ItemKind = (typeof itemKinds)[number];
 //         down to the quantity the farm gave
 // empty   nothing is left of it
 // broken  a tool, since its day
-export type ItemState = "due" | "low" | "empty" | "broken";
+// open    an animal that needs help, since its day
+export type ItemState = "due" | "low" | "empty" | "broken" | "open";
 
 // What the words of a notification need, and the way to what it is about.
 export type ItemDetails = {
@@ -38,6 +39,8 @@ export type ItemDetails = {
   days?: number;
   left?: number;
   unit?: string;
+  // The hour of a task.
+  at?: string;
 };
 
 export type ReminderItem = {
@@ -46,6 +49,11 @@ export type ReminderItem = {
   // Nothing for a stock, which has no day.
   day: string | null;
   state: ItemState;
+  // What cannot wait: an emergency, an urgent breakdown, a feed or a supply the farm cannot
+  // do without once it was there; and a task that matters.
+  pressing: boolean;
+  // Whom a task is for. Nobody in particular when it is null.
+  person: string | null;
   details: ItemDetails;
 };
 
@@ -59,7 +67,20 @@ const inOrder = (one: string, other: string) => (one < other ? -1 : one > other 
 // A cleaning or a service, by the kind of its entry.
 const dueKinds: Partial<Record<UpkeepKind, "cleaning" | "service">> = { cleaning: "cleaning", equipment: "service" };
 
-function itemOf(item: BoardItem): ReminderItem | null {
+type Item = Omit<ReminderItem, "pressing" | "person"> & { pressing?: true };
+
+function itemOf(item: BoardItem): Item | null {
+  if (item.source === "emergency") {
+    const { recordId: id, care, title, animal } = item;
+    return {
+      kind: "emergency",
+      key: `emergency:${id}`,
+      day: item.since,
+      state: "open",
+      pressing: true,
+      details: { id, care, title, sheep: animal.id, tag: animal.tag },
+    };
+  }
   if (item.source === "health") {
     const { care, title, day, animals } = item;
     const [one] = animals;
@@ -73,9 +94,16 @@ function itemOf(item: BoardItem): ReminderItem | null {
     };
   }
   if (item.source === "feed") {
-    const { itemId, name, status, daysOfStock } = item;
+    const { itemId, name, status, daysOfStock, neverStocked } = item;
     const days = status === "low" && daysOfStock !== null ? { days: daysOfStock } : {};
-    return { kind: "feed", key: `feed:${itemId}`, day: null, state: status, details: { id: itemId, name, ...days } };
+    return {
+      kind: "feed",
+      key: `feed:${itemId}`,
+      day: null,
+      state: status,
+      ...(neverStocked ? {} : { pressing: true }),
+      details: { id: itemId, name, ...days },
+    };
   }
   if (item.source === "washing") {
     const left = item.total - item.washed;
@@ -96,17 +124,20 @@ function itemOf(item: BoardItem): ReminderItem | null {
   if (item.need === "buy") {
     const { quantity, unit } = item.left;
     const left = Math.max(quantity, 0);
-    return { kind: "supply", key: `supply:${id}`, day: null, state: quantity <= 0 ? "empty" : "low", details: { id, name, left, unit } };
+    const pressing = item.isPressing ? { pressing: true as const } : {};
+    return { kind: "supply", key: `supply:${id}`, day: null, state: quantity <= 0 ? "empty" : "low", ...pressing, details: { id, name, left, unit } };
   }
   if (item.need === "repair") {
-    return item.problem && { kind: "repair", key: `repair:${item.problem.recordId}`, day: item.problem.day, state: "broken", details: { id, name } };
+    const { problem } = item;
+    const pressing = problem?.isUrgent ? { pressing: true as const } : {};
+    return problem && { kind: "repair", key: `repair:${problem.recordId}`, day: problem.day, state: "broken", ...pressing, details: { id, name } };
   }
   const kind = dueKinds[item.kind];
   return kind === undefined || item.doneToday ? null : { kind, key: `${kind}:${id}:${day}`, day, state: "due", details: { id, name } };
 }
 
 // The lambings of one day are one line, as a care is for all the animals of its day.
-function lambingsOf(items: readonly BoardItem[]): ReminderItem[] {
+function lambingsOf(items: readonly BoardItem[]): Item[] {
   const days = new Map<string, Map<string, string>>();
   for (const item of items) {
     if (item.source === "lambing") {
@@ -123,13 +154,16 @@ function lambingsOf(items: readonly BoardItem[]): ReminderItem[] {
 }
 
 export function reminderItems(board: Board): ReminderItem[] {
-  const items = [...board.late, ...board.today, ...board.week, ...board.upcoming];
-  const tasks = tasksToDo(board).map(({ id, title, dueOn }): ReminderItem => ({
+  const items = itemsOf(board);
+  const tasks = tasksToDo(board).map(({ id, title, dueOn, dueAt, isImportant, assignedTo }): ReminderItem => ({
     kind: "task",
     key: `task:${id}:${dueOn}`,
     day: dueOn,
     state: "due",
-    details: { id, title },
+    pressing: isImportant,
+    person: assignedTo,
+    details: { id, title, ...(dueAt === null ? {} : { at: dueAt }) },
   }));
-  return [...items.map(itemOf).filter((item) => item !== null), ...lambingsOf(items), ...tasks];
+  const others = [...items.map(itemOf).filter((item) => item !== null), ...lambingsOf(items)];
+  return [...others.map((item) => ({ ...item, pressing: item.pressing ?? false, person: null })), ...tasks];
 }

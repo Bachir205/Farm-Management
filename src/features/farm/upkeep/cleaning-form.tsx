@@ -5,6 +5,7 @@ import { Keyboard, View } from "react-native";
 import { countFlock, type FlockAnimal } from "@/features/sheep/sheep-records";
 import { SheepPicker } from "@/features/sheep/sheep-picker";
 import { useFlock } from "@/features/sheep/use-flock";
+import { planOf, TaskPlanFields, typedPlanOf, type TypedPlan } from "@/features/tasks/task-plan-fields";
 import { longestTaskTitle } from "@/features/tasks/task-records";
 import { dayFromParts, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { newId } from "@/lib/db/new-id";
@@ -47,6 +48,8 @@ type Typed = {
   every: string;
   day: DateParts;
   species: SpeciesChoice;
+  // Of a place to clean once, which is a task.
+  plan: TypedPlan;
   notes: string;
 };
 
@@ -59,7 +62,7 @@ type Problems = {
 };
 
 // What another form has asked already, when a cleaning is entered from there.
-export type CleaningStart = Pick<Typed, "name" | "day" | "notes"> & { species: Upkeep["species"] };
+export type CleaningStart = Pick<Typed, "name" | "day" | "notes" | "plan"> & { species: Upkeep["species"] };
 
 type CleaningFormProps = {
   // The head of the screen: it is away with the form while sheep are picked, which has a head of its own.
@@ -107,6 +110,7 @@ export function CleaningForm({ head, today, editing, start, before, usually = "r
     every: opened?.everyDays == null ? "" : String(opened.everyDays),
     day: opened ? partsOfDay(opened.firstDueOn) : (start?.day ?? partsOfDay(today)),
     species: (opened ? opened.species : start?.species) ?? "farm",
+    plan: start?.plan ?? typedPlanOf(),
     notes: opened?.notes ?? start?.notes ?? "",
   }));
   const [problems, setProblems] = useState<Problems>({});
@@ -191,7 +195,7 @@ export function CleaningForm({ head, today, editing, start, before, usually = "r
               }
             : {}),
         })
-      : await create({ ...values, day, picked });
+      : await create({ ...values, day, picked, ...(isTask ? { plan: planOf(typed.plan, false) } : {}) });
     inFlight.current = false;
     setSaving(false);
 
@@ -227,7 +231,7 @@ export function CleaningForm({ head, today, editing, start, before, usually = "r
         {head}
         <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
           <AboveKeyboard className="gap-3">
-            {before?.({ name: typed.name, day: typed.day, notes: typed.notes, species: typed.species === "farm" ? null : typed.species })}
+            {before?.({ name: typed.name, day: typed.day, notes: typed.notes, plan: typed.plan, species: typed.species === "farm" ? null : typed.species })}
             {opened ? null : (
               <FieldGroup label={t("cleaning.form.what")}>
                 <SegmentedControl
@@ -326,6 +330,9 @@ export function CleaningForm({ head, today, editing, start, before, usually = "r
                 />
               </FieldGroup>
             )}
+            {isTask && !opened ? (
+              <TaskPlanFields value={typed.plan} onChange={(plan) => type({ plan: { ...typed.plan, ...plan } }, [])} canRepeat={false} />
+            ) : null}
             <TextField
               label={t("notes")}
               optional

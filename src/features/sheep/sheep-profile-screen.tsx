@@ -19,7 +19,7 @@ import { RefusedAnimal, RemoveQuestion } from "./refused-animal";
 import { BreedingRow, SheepBreeding } from "./sheep-breeding";
 import { SheepDetailsCard } from "./sheep-details-card";
 import { FamilyTree, MatingCard, Offspring, useTieChip } from "./sheep-family";
-import { HealthRow, SheepHealth, WithdrawalBanner } from "./sheep-health";
+import { EmergencyCard, HealthRow, SheepHealth, WithdrawalBanner } from "./sheep-health";
 import { SheepPicker } from "./sheep-picker";
 import type { SheepProfile, SheepStatus } from "./sheep-records";
 import { WashingRow } from "./sheep-washing";
@@ -27,7 +27,7 @@ import { titleOf, useLeftWords, useStageWords } from "./sheep-words";
 import { useMatingsOf } from "./use-breeding";
 import { useFamily, useMatingChoices } from "./use-family";
 import { useSheepProfile } from "./use-flock";
-import { useSheepHealth } from "./use-health";
+import { useHealthWriter, useSheepHealth } from "./use-health";
 import { WeightCard } from "./weight-card";
 
 // How each status shows: never by its colour alone.
@@ -63,6 +63,7 @@ export function SheepProfileScreen() {
   const { profile, giveUp } = useSheepProfile(sheepId);
   const family = useFamily(sheepId);
   const health = useSheepHealth(sheepId);
+  const { endEmergency } = useHealthWriter();
   const breeding = useMatingsOf(sheepId);
   // Only an animal of the flock is mated, and the check is only read where it shows.
   const mating = useMatingChoices(sheepId, section === "family" && profile?.status === "alive");
@@ -159,6 +160,9 @@ export function SheepProfileScreen() {
           <ScrollView contentContainerClassName="gap-4 px-5 pb-6 pt-1.5">
             <Refusal profile={profile} onCorrect={edit} onGiveUp={giveUp} onGone={goBack} />
             <Identity profile={profile} today={today} carrying={carrying !== null} />
+            {health.records && profile.status === "alive" ? (
+              <EmergencyCard records={health.records} today={today} onOver={(recordId) => void endEmergency(recordId)} />
+            ) : null}
             {health.records ? <WithdrawalBanner records={health.records} today={today} onOpen={openHealth} /> : null}
             <Tabs<Section>
               accessibilityLabel={t("profile.tabs.label")}

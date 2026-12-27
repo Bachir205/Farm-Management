@@ -187,7 +187,7 @@ function DueCard({ kind, entry, today }: { kind: Exclude<PageKind, "supply">; en
         <Banner
           tone="danger"
           icon="alert"
-          title={t("toRepair")}
+          title={t(problem.isUrgent ? "toRepairNow" : "toRepair")}
           text={[t("reported", { date: date(problem.day) }), problem.notes].filter((part) => part !== null).join(" · ")}
         />
       ) : null}
@@ -238,6 +238,7 @@ function SupplyCard({ entry, today }: { entry: UpkeepEntry; today: string }) {
           value: quantityWords(usedLately(entry.records, today, entry.refused?.isNew), entry.unit),
         },
         ...(isUsed ? [{ name: "reminder", label: t("reminder"), value: reminder }] : []),
+        ...(isUsed && entry.isEssential ? [{ name: "essential", label: t("supply.form.essential"), value: t("supply.form.essentialText") }] : []),
         ...(entry.notes === null ? [] : [{ name: "notes", label: t("notes"), value: entry.notes }]),
       ]}
     />

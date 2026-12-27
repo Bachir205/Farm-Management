@@ -99,7 +99,7 @@ Deno.serve(async (request) => {
     // What the database has written down to send (0028_notifications.sql).
     if (body?.mode === "run") return Response.json(await run(database, expo, { until: Date.now() + longestRun }));
 
-    // The summary of before that, which nothing calls any more once 0029 is applied. It
+    // The summary of before that, which nothing calls any more once 0030 is applied. It
     // stays as the way back.
     if (body?.mode !== "daily") return reply(401);
     // Read the delivery list before retiring stale registrations to keep offsets stable.

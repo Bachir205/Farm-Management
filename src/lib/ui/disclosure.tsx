@@ -33,7 +33,7 @@ export function Disclosure({ icon, title, description, open, onToggle, children 
         <View className="flex-1">
           <AppText variant="strong">{title}</AppText>
           {description ? (
-            <AppText variant="description" color="muted" numberOfLines={3}>
+            <AppText variant="description" color="muted">
               {description}
             </AppText>
           ) : null}

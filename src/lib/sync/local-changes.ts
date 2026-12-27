@@ -9,6 +9,7 @@ import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-databas
 
 import { belongsTo, emptyEveryTable } from "../db/account.ts";
 import { attempted, acknowledge, eventsOfChecks, unanswered } from "./attempts.ts";
+import { isFollowing } from "./following.ts";
 import { has, isMadeHere, keyOf, readChanges, whereKey, type ServerRow } from "./rows.ts";
 import { pushedTables, readingMarks, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
@@ -106,7 +107,7 @@ export async function changeRowIn(
   if (different.length === 0) {
     return true;
   }
-  if (isMadeHere(table, row)) {
+  if (isMadeHere(table, row) && !isFollowing(tableName, key.id)) {
     // On a shared companion key keep evidence of an explicit clear, even
     // before the first insert has been acknowledged.
     const clears = readChanges(row.local_changes, table);

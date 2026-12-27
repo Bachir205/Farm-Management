@@ -164,6 +164,8 @@ export type FeedStock = {
   // those days. Null when nothing was given in those days.
   perDay: number | null;
   state: StockState;
+  // Nothing was ever bought or given of it: it is empty, and has not run out.
+  neverStocked?: true;
   // The same stock as the farm has it, when what this phone said of the item was
   // refused. Null when the farm has no such item (any more).
   farms?: Omit<FeedStock, "farms"> | null;
@@ -242,13 +244,13 @@ export async function readFeedOverview(database: LocalDatabase, farmId: string, 
   const month = monthAround(today);
   // Every movement is read once, whatever is asked of it: a farm has thousands of them.
   const rows = await database.all<
-    ItemRow & { stock: number; first_usage_day: string | null; recent_usage: number; fed_today: number; cost_this_month: number }
+    ItemRow & { stock: number; was_there: number; first_usage_day: string | null; recent_usage: number; fed_today: number; cost_this_month: number }
   >(
     `select ${itemColumns
       .split(", ")
       .map((column) => `i.${column}`)
       .join(", ")},
-            coalesce(moved.stock, 0) as stock, moved.first_usage_day, coalesce(moved.recent_usage, 0) as recent_usage, coalesce(moved.fed_today, 0) as fed_today,
+            coalesce(moved.stock, 0) as stock, moved.stock is not null as was_there, moved.first_usage_day, coalesce(moved.recent_usage, 0) as recent_usage, coalesce(moved.fed_today, 0) as fed_today,
             (select coalesce(sum(c.total_cost), 0) from feed_purchase_costs c join feed_movements m on m.id = c.movement_id
              where m.feed_item_id = i.id and m.deleted_at is null and c.deleted_at is null
                and m.kind = 'purchase' and m.recorded_on >= ? and m.recorded_on < ?) as cost_this_month
@@ -279,6 +281,7 @@ export async function readFeedOverview(database: LocalDatabase, farmId: string, 
         // Less than a hundredth a day is nothing that a screen can show.
         perDay: usage && (toHundredths(usage.used / usage.days) || null),
         state: stockStateOf(stock, usage, item.lowStockDays, today),
+        ...(row.was_there ? {} : { neverStocked: true as const }),
         fedToday: toHundredths(row.fed_today),
         costThisMonth: toHundredths(row.cost_this_month),
       });

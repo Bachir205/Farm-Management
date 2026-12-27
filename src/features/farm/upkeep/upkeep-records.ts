@@ -72,8 +72,11 @@ export type RefusedUpkeep = {
 // was refused: someone else's version as a rule, to compare with this phone's.
 // "removed" when it is gone from there.
 export type FarmsVersion<Version> = Version | "removed";
-export type ItemVersion = Pick<Upkeep, "name" | "everyDays" | "flockGroup" | "unit" | "lowStock" | "notes">;
-export type RecordVersion = Pick<UpkeepRecord, "day" | "quantity" | "notes">;
+export type ItemVersion = Pick<Upkeep, "name" | "everyDays" | "flockGroup" | "unit" | "lowStock" | "isEssential" | "notes">;
+export type RecordVersion = Pick<UpkeepRecord, "day" | "quantity" | "notes" | "isUrgent">;
+
+// What is to repair: since when, what is wrong, and whether it cannot wait.
+export type Problem = { recordId: string; day: string; notes: string | null; isUrgent?: true };
 
 // Something the farm looks after again and again, and where it stands.
 export type Upkeep = {
@@ -97,13 +100,16 @@ export type Upkeep = {
   dueOn: string | null;
   daysLeft: number | null;
   // What broke and was not repaired since.
-  problem: { recordId: string; day: string; notes: string | null } | null;
+  problem: Problem | null;
   // Of a supply: how it is counted, what is left of it when it is time to buy
   // (null: once nothing is left), and what is left now, which is what was
   // bought minus what was used. Nothing for the others.
   unit: string | null;
   lowStock: number | null;
   stock: number | null;
+  // Of a supply: the farm cannot do without it, and whether anything was ever noted of it.
+  isEssential?: true;
+  neverStocked?: true;
   // Set when the server refused what this phone said of this entry.
   refused: RefusedUpkeep | null;
   accepted?: FarmsVersion<ItemVersion>;
@@ -125,6 +131,7 @@ type ItemRow = {
   first_due_on: string;
   unit: string | null;
   low_stock: number | null;
+  essential: number;
   notes: string | null;
   stopped_on: string | null;
   updated_at: string | null;
@@ -138,6 +145,7 @@ type ItemRow = {
   fault_kind: string | null;
   fault_day: string | null;
   fault_notes: string | null;
+  fault_urgent: number | null;
   refused_records: number;
 };
 
@@ -150,17 +158,22 @@ const refusedPick = "p.local_state <> 'synced' and p.local_state = 'refused'";
 export const notedRecords = farmsRows("upkeep_records", { table: "upkeep_items", by: "item_id" });
 
 // The last of the problems and the repairs of an entry says whether it is to
-// repair. Of one day, the one that was noted last.
-const lastFault = `select r.id from ${notedRecords} r where r.item_id = i.id and r.deleted_at is null and r.kind in ('problem', 'repair')
-  order by r.done_on desc, ${momentInOrderSql("r.created_at")} desc, r.id desc limit 1`;
+// repair. Of one day, the one that was noted last. A problem that cannot wait
+// goes before what was noted after it, until the tool is repaired: someone else
+// who notes the same breakdown can leave that out.
+const lastFault = `select id from (
+    select r.id, r.urgent, row_number() over later as place, sum(r.kind = 'repair') over later as repairs
+    from ${notedRecords} r where r.item_id = i.id and r.deleted_at is null and r.kind in ('problem', 'repair')
+    window later as (order by r.done_on desc, ${momentInOrderSql("r.created_at")} desc, r.id desc))
+  order by (repairs = 0 and urgent) desc, place limit 1`;
 
-const itemSelect = `select i.id, i.kind, i.name, i.species, i.flock_group, i.every_days, i.first_due_on, i.unit, i.low_stock, i.notes, i.stopped_on,
+const itemSelect = `select i.id, i.kind, i.name, i.species, i.flock_group, i.every_days, i.first_due_on, i.unit, i.low_stock, i.essential, i.notes, i.stopped_on,
     i.updated_at, i.deleted_at, i.local_state, i.local_changes,
     (select count(*) from upkeep_item_animals p where p.item_id = i.id and ${refusedPick}) as refused_picks,
     (select max(r.done_on) from ${notedRecords} r where r.item_id = i.id and r.deleted_at is null and r.kind = 'done') as last_done,
     (select sum(case r.kind when 'purchase' then r.quantity else -r.quantity end) from ${notedRecords} r
      where r.item_id = i.id and r.deleted_at is null and r.kind in ('purchase', 'usage')) as stock,
-    f.id as fault_id, f.kind as fault_kind, f.done_on as fault_day, f.notes as fault_notes,
+    f.id as fault_id, f.kind as fault_kind, f.done_on as fault_day, f.notes as fault_notes, f.urgent as fault_urgent,
     (select count(*) from upkeep_records r where r.item_id = i.id and ${refusedRecord}) as refused_records
   from upkeep_items i left join ${notedRecords} f on f.id = (${lastFault})`;
 
@@ -210,10 +223,15 @@ function upkeepOf(row: ItemRow, today: string): Upkeep {
     lastDoneOn: row.last_done,
     dueOn,
     daysLeft: dueOn === null ? null : daysBetween(today, dueOn),
-    problem: isBroken && row.fault_id !== null && row.fault_day !== null ? { recordId: row.fault_id, day: row.fault_day, notes: row.fault_notes } : null,
+    problem:
+      isBroken && row.fault_id !== null && row.fault_day !== null
+        ? { recordId: row.fault_id, day: row.fault_day, notes: row.fault_notes, ...(row.fault_urgent ? { isUrgent: true } : {}) }
+        : null,
     unit: row.unit,
     lowStock: row.low_stock,
     stock: kind === "supply" ? toHundredths(row.stock ?? 0) : null,
+    ...(kind === "supply" && row.essential ? { isEssential: true } : {}),
+    ...(kind === "supply" && row.stock === null ? { neverStocked: true } : {}),
     // The sheep picked for a washing are part of it: one that is refused is settled with the washing.
     refused:
       isRefused || row.refused_picks > 0
@@ -229,6 +247,7 @@ function upkeepOf(row: ItemRow, today: string): Upkeep {
               flockGroup: groupOf(kind, farms.flock_group),
               unit: farms.unit,
               lowStock: farms.low_stock,
+              ...(kind === "supply" && farms.essential ? { isEssential: true } : {}),
               notes: farms.notes,
             },
     }),
@@ -337,6 +356,8 @@ export type UpkeepRecord = {
   // How much of a supply was bought or used, in its unit. Null for the others.
   quantity: number | null;
   notes: string | null;
+  // Of a problem: it cannot wait.
+  isUrgent?: true;
   // The account of whoever noted it. Null when nobody knows.
   by: string | null;
   refused: RefusedUpkeep | null;
@@ -350,6 +371,7 @@ type RecordRow = {
   done_on: string;
   quantity: number | null;
   notes: string | null;
+  urgent: number;
   done_by: string | null;
   updated_at: string | null;
   deleted_at: string | null;
@@ -357,19 +379,24 @@ type RecordRow = {
   local_changes: string | null;
 };
 
-const recordColumns = "r.id, r.item_id, r.kind, r.done_on, r.quantity, r.notes, r.done_by, r.updated_at, r.deleted_at, r.local_state, r.local_changes";
+const recordColumns =
+  "r.id, r.item_id, r.kind, r.done_on, r.quantity, r.notes, r.urgent, r.done_by, r.updated_at, r.deleted_at, r.local_state, r.local_changes";
 
 function recordOf(row: RecordRow): UpkeepRecord {
   const farms = farmsRow("upkeep_records", row);
+  const urgencyOf = ({ kind, urgent }: RecordRow): Pick<UpkeepRecord, "isUrgent"> => (kind === "problem" && urgent ? { isUrgent: true } : {});
   return {
     id: row.id,
     act: actOf(row.kind),
     day: row.done_on,
     quantity: row.quantity,
     notes: row.notes,
+    ...urgencyOf(row),
     by: row.done_by,
     refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.upkeep_records, row), removal: row.deleted_at !== null } : null,
-    ...(farms && { accepted: farms.deleted_at !== null ? "removed" : { day: farms.done_on, quantity: farms.quantity, notes: farms.notes } }),
+    ...(farms && {
+      accepted: farms.deleted_at !== null ? "removed" : { day: farms.done_on, quantity: farms.quantity, notes: farms.notes, ...urgencyOf(farms) },
+    }),
   };
 }
 
@@ -393,8 +420,10 @@ export async function readUpkeepEntry(database: LocalDatabase, farmId: string, i
 }
 
 // A record as the farm has it, where something of it was refused. Null when it has none.
-const farmsRecord = (record: UpkeepRecord): UpkeepRecord | null =>
-  record.refused?.isNew || record.accepted === "removed" ? null : { ...record, ...record.accepted };
+function farmsRecord(record: UpkeepRecord): UpkeepRecord | null {
+  const { isUrgent: _mine, ...rest } = record;
+  return record.refused?.isNew || record.accepted === "removed" ? null : { ...(record.accepted ? rest : record), ...record.accepted };
+}
 
 // What was used of a supply in the last days (usageWindowDays), `today` included,
 // by the same records as what is left of it (see notedRecords). Of an entry that
@@ -425,7 +454,8 @@ export async function readUpkeepRecord(database: LocalDatabase, farmId: string, 
 // the day it is due; the repair of a tool, which is for today until it is done;
 // or a supply to buy, today when nothing is left, within the week when it runs
 // low, with what is left of it.
-export type UpkeepDue = DueEntry & ({ need: "done" | "repair" } | { need: "buy"; left: { quantity: number; unit: string } });
+// `isPressing` is for what the farm cannot do without, once it was there.
+export type UpkeepDue = DueEntry & ({ need: "done" | "repair" } | { need: "buy"; left: { quantity: number; unit: string }; isPressing?: true });
 
 type DueEntry = {
   itemId: string;
@@ -436,7 +466,7 @@ type DueEntry = {
   // It was done today: what is due is the next time.
   doneToday: boolean;
   // What is to repair, and since when.
-  problem: { recordId: string; day: string; notes: string | null } | null;
+  problem: Problem | null;
   day: string;
 };
 
@@ -450,7 +480,9 @@ export async function readUpkeepDue(database: LocalDatabase, farmId: string, tod
       const state = supplyStateOf(upkeep);
       if (state === "empty" || state === "low") {
         const left = { quantity: upkeep.stock ?? 0, unit: upkeep.unit ?? "" };
-        due.push({ ...entry, need: "buy", problem: null, left, day: state === "empty" ? today : (dayAfter(today, buyWithinDays) ?? today) });
+        const day = state === "empty" ? today : (dayAfter(today, buyWithinDays) ?? today);
+        const isPressing = upkeep.isEssential && !upkeep.neverStocked;
+        due.push({ ...entry, need: "buy", problem: null, left, day, ...(isPressing ? { isPressing } : {}) });
       }
       if (problem) {
         due.push({ ...entry, need: "repair", problem, day: today });
@@ -544,6 +576,8 @@ export type UpkeepValues = {
   // For a supply alone, which always has its unit.
   unit?: string | null;
   lowStock?: number | null;
+  // Whether the farm cannot do without it. Left out, that is not touched.
+  isEssential?: boolean;
   notes: string | null;
 };
 
@@ -604,6 +638,7 @@ function columnsOf(kind: UpkeepKind, values: UpkeepValues) {
     first_due_on: checkedDay(values.firstDueOn),
     unit,
     low_stock: lowStock === null ? null : checkedQuantity(lowStock),
+    ...(values.isEssential === undefined ? {} : { essential: Number(isSupply && values.isEssential) }),
     notes: checkedNotes(values.notes),
   };
 }
@@ -728,7 +763,7 @@ export async function correctUpkeepItem(
   checkedCost(typedPrice, true);
   return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
     const found = await transaction.first<Record<string, unknown> & { kind: string }>(
-      "select kind, name, species, flock_group, every_days, first_due_on, unit, low_stock, notes from upkeep_items where id = ? and farm_id = ? and deleted_at is null",
+      "select kind, name, species, flock_group, every_days, first_due_on, unit, low_stock, essential, notes from upkeep_items where id = ? and farm_id = ? and deleted_at is null",
       [itemId, farmId],
     );
     if (!found) {
@@ -845,6 +880,8 @@ export type UpkeepRecordValues = {
   // How much of a supply was bought or used, in its unit: always for those two, never for the others.
   quantity?: number | null;
   notes: string | null;
+  // Whether a problem cannot wait. Left out, that is not touched.
+  isUrgent?: boolean;
 };
 
 // What can cost something: a service, a repair and a purchase. From the owner's
@@ -893,6 +930,7 @@ async function writeRecord(transaction: DatabaseCalls, record: NewUpkeepRecord, 
     kind: record.act,
     done_on: record.day,
     quantity: record.quantity ?? null,
+    ...(record.act === "problem" && record.isUrgent ? { urgent: 1 } : {}),
     notes: record.notes,
     // The server writes the same: the phone sends nobody's name.
     done_by: record.userId,
@@ -1008,18 +1046,28 @@ export async function correctUpkeepRecord(
   // The moment by the phone's clock, for a cost that is noted for the first time.
   at: string = new Date().toISOString(),
 ): Promise<UpkeepResult> {
-  const columns = ({ day, quantity = null, notes }: UpkeepRecordValues) => ({ done_on: day, quantity, notes });
+  const columns = ({ day, quantity = null, notes, isUrgent }: UpkeepRecordValues) => ({
+    done_on: day,
+    quantity,
+    notes,
+    ...(isUrgent === undefined ? {} : { urgent: Number(isUrgent) }),
+  });
   return database.inOneTransaction(async (transaction): Promise<UpkeepResult> => {
-    const found = await transaction.first<{ item_id: string; kind: string; done_on: string; quantity: number | null; notes: string | null }>(
-      "select item_id, kind, done_on, quantity, notes from upkeep_records where id = ? and farm_id = ? and deleted_at is null",
-      [recordId, farmId],
-    );
+    const found = await transaction.first<{
+      item_id: string;
+      kind: string;
+      done_on: string;
+      quantity: number | null;
+      notes: string | null;
+      urgent: number;
+    }>("select item_id, kind, done_on, quantity, notes, urgent from upkeep_records where id = ? and farm_id = ? and deleted_at is null", [recordId, farmId]);
     if (!found) {
       return { ok: false, error: "notHere" };
     }
     const act = actOf(found.kind);
     checkedActCost(act, typed.cost);
-    const mine = ownAnswers(found, opened && columns(opened), columns(checkedRecord(act, typed)));
+    const urgency = act === "problem" && typed.isUrgent !== undefined ? { isUrgent: typed.isUrgent } : {};
+    const mine = ownAnswers(found, opened && columns(opened), columns({ ...checkedRecord(act, typed), ...urgency }));
     const cost = canCost.includes(act) ? await ownCost(transaction, recordId, typed.cost, openedCost) : "same";
     if (mine === null || cost === null) {
       return { ok: false, error: "changed" };

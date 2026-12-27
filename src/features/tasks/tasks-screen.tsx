@@ -14,6 +14,7 @@ import type { WashingDone, WashingDue } from "@/features/farm/upkeep/washing-rec
 import { useWashingWords } from "@/features/farm/upkeep/washing-words";
 import { Bell } from "@/features/notifications/bell";
 import { useCareWords } from "@/features/sheep/sheep-health";
+import { useHealthWriter } from "@/features/sheep/use-health";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
 import { dayOf } from "@/lib/calendar-date";
@@ -22,8 +23,8 @@ import { useOnScreenFocus, useCloseAboveWhenChanged } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { AppText, Badge, Button, Card, Chip, Icon, IconButton, Row, Screen, ScreenHeader, Tabs } from "@/lib/ui";
 
-import { boardFor, doneOf, isChecklist, type Board, type BoardItem, type Bucket, type Standing, type Task } from "./task-records";
-import { kindIcons, useDayChip, useDoneWords } from "./task-words";
+import { boardFor, countToDo, doneOf, isChecklist, samePlan, type Board, type BoardItem, type Bucket, type Standing, type Task } from "./task-records";
+import { kindIcons, useDayChip, useDoneWords, usePlanWords } from "./task-words";
 import { useBoard, useTaskWriter } from "./use-tasks";
 
 type List = "toDo" | "upcoming" | "done";
@@ -56,15 +57,17 @@ export function TasksScreen() {
   };
 
   const shown = board ? boardFor(board, species) : undefined;
-  const toDoCount = shown ? shown.late.length + shown.today.length + shown.week.length : 0;
+  const toDoCount = shown ? countToDo(shown) + shown.week.length : 0;
   // A line is kept over the title while the phone's database is read, so the title does not move.
-  const eyebrow = shown === undefined ? "\u00a0" : t("toDoToday", { count: shown.late.length + shown.today.length });
+  const eyebrow = shown === undefined ? "\u00a0" : t("toDoToday", { count: countToDo(shown) });
 
   const openTask = (task: Task) => router.push({ pathname: isChecklist(task) ? oncePaths.tasks.checklist : oncePaths.tasks.form, params: { id: task.id } });
   // A reminder leads to what it is about, in another tab: that tab opens on it, its own screen behind.
   const openElsewhere = (href: Href) => router.push(href, { withAnchor: true });
   const openReminder = (item: BoardItem) => {
-    if (item.source === "health") {
+    if (item.source === "emergency") {
+      openElsewhere({ pathname: "/animals/sheep/profile", params: { id: item.animal.id, tab: "health" } });
+    } else if (item.source === "health") {
       if (item.animals.length === 1) {
         openElsewhere({ pathname: "/animals/sheep/profile", params: { id: item.animals[0]?.id ?? "", tab: "health" } });
       } else {
@@ -163,7 +166,7 @@ type ToDoProps = {
 function ToDo({ board, today, onOpenTask, onOpenReminder, onDone, onGiveUp }: ToDoProps) {
   const { t } = useTranslation("tasks");
   const router = useRouter();
-  const nothing = board.late.length + board.today.length + board.week.length === 0;
+  const nothing = countToDo(board) + board.week.length === 0;
 
   return (
     <>
@@ -180,7 +183,7 @@ function ToDo({ board, today, onOpenTask, onOpenReminder, onDone, onGiveUp }: To
           <Button icon="plus" label={t("add")} onPress={() => router.push("/tasks/new")} />
         </NothingYet>
       ) : (
-        (["late", "today", "week"] as const).map((bucket) =>
+        (["urgent", "late", "today", "week"] as const).map((bucket) =>
           board[bucket].length === 0 ? null : (
             <Section key={bucket} bucket={bucket} items={board[bucket]} today={today} onOpenTask={onOpenTask} onOpenReminder={onOpenReminder} onDone={onDone} />
           ),
@@ -219,18 +222,24 @@ function Section({ bucket, items, today, onOpenTask, onOpenReminder, onDone }: S
   );
 }
 
-export const reminderKey = (item: BoardItem) =>
-  item.source === "health"
-    ? `health ${item.care} ${item.title} ${item.day}`
-    : item.source === "lambing"
-      ? `lambing ${item.matingId}`
-      : item.source === "feed"
-        ? `feed ${item.itemId}`
-        : item.source === "upkeep"
-          ? `upkeep ${item.need} ${item.itemId}`
-          : item.source === "washing"
-            ? `washing ${item.itemId}`
-            : "";
+export function reminderKey(item: BoardItem): string {
+  switch (item.source) {
+    case "emergency":
+      return `emergency ${item.recordId}`;
+    case "health":
+      return `health ${item.care} ${item.title} ${item.day}`;
+    case "lambing":
+      return `lambing ${item.matingId}`;
+    case "feed":
+      return `feed ${item.itemId}`;
+    case "upkeep":
+      return `upkeep ${item.need} ${item.itemId}`;
+    case "washing":
+      return `washing ${item.itemId}`;
+    case "task":
+      return item.task.id;
+  }
+}
 
 type TaskRowProps = {
   task: Task;
@@ -248,21 +257,25 @@ type TaskRowProps = {
 export function TaskRow({ item, task, today, amongItsKind = false, onOpen, onDone }: TaskRowProps) {
   const { t } = useTranslation("tasks");
   const dayChip = useDayChip();
+  const planWords = usePlanWords();
   const chip = dayChip(item, today);
+  const plan = planWords.onRow(task);
   const batch = task.animals.total > 0;
   // A checklist says how far it is, with its day as a chip; one thing to do
   // says its day in words, so that its Done button has the room of the row.
-  const parts = batch
+  const [first, ...rest] = batch
     ? [t("progress", { done: task.animals.done, total: task.animals.total }), task.health?.title ?? null, task.notes]
     : amongItsKind
       ? [chip.label, task.notes]
-      : [item.bucket === "today" ? null : chip.label, task.notes ?? t(`kinds.${task.kind}`)];
-  const described = parts.filter((part) => part !== null);
+      : [item.bucket === "today" ? null : chip.label, task.notes ?? (plan.before.length + plan.after.length > 0 ? null : t(`kinds.${task.kind}`))];
+  const described = [first, ...plan.before, ...plan.after, ...rest].filter((part) => part !== null);
 
   return (
     <View testID="task-row">
       <Row
-        leading={<Badge tone={chip.tone === "danger" || chip.tone === "warn" ? chip.tone : "neutral"} icon={kindIcons[task.kind]} />}
+        leading={
+          <Badge tone={chip.tone === "danger" || chip.tone === "warn" ? chip.tone : task.isImportant ? "warn" : "neutral"} icon={kindIcons[task.kind]} />
+        }
         title={task.title}
         description={described.length > 0 ? described.join(" · ") : t(`kinds.${task.kind}`)}
         beside={batch ? <Chip {...chip} /> : <Button className="ml-auto" variant="soft" size="small" icon="check" label={t("done")} onPress={onDone} />}
@@ -284,6 +297,9 @@ export function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: s
   const chip = dayChip(item, today);
   const badgeTone = chip.tone === "danger" || chip.tone === "warn" ? chip.tone : "neutral";
 
+  if (item.source === "emergency") {
+    return <EmergencyRow item={item} today={today} onOpen={onOpen} />;
+  }
   if (item.source === "health") {
     const one = item.animals.length === 1 ? item.animals[0] : undefined;
     return (
@@ -352,6 +368,38 @@ export function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: s
   return item.source === "upkeep" ? <UpkeepReminderRow item={item} today={today} onOpen={onOpen} /> : null;
 }
 
+// An animal that needs help now: what is wrong with it and since when. It stays there
+// until someone says that it is over; a press opens its health.
+function EmergencyRow({ item, today, onOpen }: { item: Extract<BoardItem, { source: "emergency" }>; today: string; onOpen: () => void }) {
+  const { t, i18n } = useTranslation("tasks");
+  const { endEmergency } = useHealthWriter();
+  const since = item.since === today ? null : t("reminders.since", { date: formatNearDay(item.since, i18n.language, today) });
+
+  return (
+    <View testID="reminder-row">
+      <Row
+        leading={<Badge tone="danger" icon="alert" />}
+        title={t("reminders.emergency", { tag: item.animal.tag })}
+        description={[item.title, since].filter((part) => part !== null).join(" · ")}
+        beside={
+          item.isRefused ? undefined : (
+            <Button
+              className="ml-auto"
+              variant="soft"
+              size="small"
+              icon="check"
+              label={t("reminders.emergencyOver")}
+              onPress={() => void endEmergency(item.recordId)}
+            />
+          )
+        }
+        trailing={item.isRefused ? <Icon name="chevron-right" size={20} color={colors["ink-2"]} /> : undefined}
+        onPress={onOpen}
+      />
+    </View>
+  );
+}
+
 // Sheep to wash: how many of them are, and how often. A press opens the list of
 // them, where they are ticked one by one or all together.
 function WashingReminderRow({ item, today, onOpen }: { item: WashingDue & Standing; today: string; onOpen: () => void }) {
@@ -396,6 +444,9 @@ function UpkeepReminderRow({ item, today, onOpen }: { item: UpkeepToDo; today: s
   const parts = isRepair
     ? [item.problem?.notes ?? t("reminders.reported", { date: formatNearDay(item.problem?.day ?? today, i18n.language, today) })]
     : [item.bucket === "today" ? null : chip.label, t("reminders.every", { count: item.everyDays ?? 0 })];
+  if (isRepair && item.problem?.isUrgent) {
+    parts.unshift(chip.label);
+  }
 
   return (
     <View testID="reminder-row">
@@ -506,13 +557,14 @@ function DoneRow({ task, says, onOpen, onToDoAgain }: { task: Task; says: string
   );
 }
 
-// One version of a task: its title, its day and the care it plans, whole.
-function PlanVersion({ from, plan }: { from: string; plan: Pick<Task, "title" | "dueOn" | "health"> }) {
+// One version of a task: its title, its day and the care it plans, whole, with what else
+// is said of it where the two are not the same.
+function PlanVersion({ from, plan, others }: { from: string; plan: Pick<Task, "title" | "dueOn" | "health">; others: readonly string[] }) {
   const { t: tSheep, i18n } = useTranslation("sheep");
   const careWords = useCareWords();
   const day = (value: string) => formatCalendarDay(value, i18n.language);
   const { health } = plan;
-  const parts = [plan.title, day(plan.dueOn)];
+  const parts = [plan.title, day(plan.dueOn), ...others];
   if (health) {
     parts.push(careWords(health.kind, health.title));
     if (health.nextDueOn !== null) {
@@ -537,10 +589,13 @@ function PlanVersion({ from, plan }: { from: string; plan: Pick<Task, "title" | 
 // version of it, someone else's as a rule, both are there to compare.
 function RefusedTaskCard({ task, onCorrect, onGiveUp }: { task: Task; onCorrect: () => void; onGiveUp: () => void }) {
   const { t } = useTranslation("tasks");
-  const { refused, accepted } = task;
+  const planWords = usePlanWords();
+  const { refused, accepted, farms } = task;
   if (!refused) {
     return null;
   }
+  const isSame = !farms || samePlan(task, farms);
+  const others = (version: Task | null | undefined) => (isSame || !version ? [] : planWords.whole(version));
   const giveUp = refused.isNew ? "refused.remove" : accepted === "removed" ? "refused.removeHere" : accepted ? "refused.useFarm" : "refused.undo";
 
   return (
@@ -556,8 +611,8 @@ function RefusedTaskCard({ task, onCorrect, onGiveUp }: { task: Task; onCorrect:
       </View>
       {accepted ? (
         <View className="gap-2">
-          {refused.removal ? null : <PlanVersion from={t("refused.thisPhone")} plan={task} />}
-          {accepted === "removed" ? null : <PlanVersion from={t("refused.farm")} plan={accepted} />}
+          {refused.removal ? null : <PlanVersion from={t("refused.thisPhone")} plan={task} others={others(task)} />}
+          {accepted === "removed" ? null : <PlanVersion from={t("refused.farm")} plan={accepted} others={others(farms)} />}
           {refused.removal ? null : (
             <AppText variant="description" color="muted">
               {t("refused.keepMine")}

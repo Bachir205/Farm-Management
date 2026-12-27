@@ -86,7 +86,7 @@ export function useRefusedVersions() {
   const quantityWords = useQuantityWords();
   const inOneLine = (parts: (string | null)[]) => parts.filter((part) => part !== null).join(" · ");
 
-  const itemWords = (kind: UpkeepKind, { name, everyDays, flockGroup, unit, lowStock, notes }: ItemVersion) => {
+  const itemWords = (kind: UpkeepKind, { name, everyDays, flockGroup, unit, lowStock, isEssential, notes }: ItemVersion) => {
     if (flockGroup !== null) {
       // How many are picked is not known of the farm's side: they are not counted.
       const sheep = flockGroup === "picked" ? t("washing.somePicked") : t(`washing.sheep.${flockGroup}`);
@@ -96,10 +96,10 @@ export function useRefusedVersions() {
     }
     const often = everyDays === null ? t("noService") : t("every", { count: everyDays });
     const reminder = lowStock === null ? t("reminderAtNothing") : t("reminderAt", { quantity: quantityWords(lowStock, unit) });
-    return inOneLine(kind === "supply" ? [name, unit, reminder, notes] : [name, often, notes]);
+    return inOneLine(kind === "supply" ? [name, unit, reminder, isEssential ? t("supply.form.essential") : null, notes] : [name, often, notes]);
   };
-  const recordWords = ({ day, quantity, notes }: RecordVersion, unit: string | null, today: string) =>
-    inOneLine([quantity === null ? null : quantityWords(quantity, unit), formatNearDay(day, i18n.language, today), notes]);
+  const recordWords = ({ day, quantity, notes, isUrgent }: RecordVersion, unit: string | null, today: string) =>
+    inOneLine([isUrgent ? t("toRepairNow") : null, quantity === null ? null : quantityWords(quantity, unit), formatNearDay(day, i18n.language, today), notes]);
 
   return {
     versionsOfItem: (upkeep: Upkeep) => compared(upkeep, upkeep.accepted, (version) => itemWords(upkeep.kind, version)),

@@ -14,7 +14,7 @@ begin;
 --   a task          can have a reminder of its own, and is told to whoever it is given to
 --
 -- This migration changes nothing that people receive: the summary of 0010 goes on. The
--- next one (0029) starts the minute that calls all this.
+-- last one (0030) starts the minute that calls all this.
 
 -- What each person wants to be told ---------------------------------------------------
 -- One row for a person in a farm, for all their phones. An empty value is the usual one,
@@ -378,7 +378,7 @@ language sql stable set search_path = '' as $$
   select coalesce(jsonb_agg(jsonb_build_object('kind', t.kind, 'category', private.notice_category(t.kind), 'key', t.item_key, 'stage', t.stage,
       'priority', t.priority, 'day', t.day, 'details', t.details)
     order by array_position(array['critical', 'high', 'normal'], t.priority),
-      array_position(array['open', 'urgent', 'empty', 'overdue', 'late', 'today', 'broken', 'low', 'soon'], t.stage), t.day, t.item_key), '[]')
+      array_position(array['open', 'urgent', 'empty', 'overdue', 'late', 'today', 'broken', 'low', 'soon'], t.stage), t.day, t.item_key collate "C"), '[]')
   from private.people_to_tell(for_farm, for_user) w
     cross join lateral (
       select i.kind, i.item_key, i.day, i.state, i.pressing, i.person, i.details from private.reminder_items(for_farm, on_day, 14) i
@@ -585,6 +585,9 @@ begin
           and t.completed_at is null and t.deleted_at is null
           and t.id in (select (c ->> 'subject')::uuid from jsonb_array_elements(changes) c)
           and not exists (select 1 from public.notifications n where n.farm_id = for_farm and n.user_id = t.assigned_to and n.item_key = 'assigned:' || t.id and n.resolved_at is null)
+          -- One that comes back is theirs already: it is in their summary on its day.
+          and not exists (select 1 from public.farm_tasks b
+            where b.farm_id = t.farm_id and b.assigned_to = t.assigned_to and b.repeat_days is not null and private.following_id(b.id) = t.id)
         on conflict do nothing returning id
       loop
         perform private.send_out(given, at);

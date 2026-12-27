@@ -13,7 +13,21 @@ import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
 import { useGoBack } from "@/lib/navigation";
-import { AboveKeyboard, AppText, BackHeader, Banner, BroughtIntoView, Button, DateField, EmptyState, FormScrollView, Screen, TextField } from "@/lib/ui";
+import {
+  AboveKeyboard,
+  AppText,
+  BackHeader,
+  Banner,
+  BroughtIntoView,
+  Button,
+  Card,
+  DateField,
+  EmptyState,
+  FormScrollView,
+  Screen,
+  SwitchRow,
+  TextField,
+} from "@/lib/ui";
 
 import { upkeepIcons, upkeepPaths } from "./upkeep-paths";
 import { longestUpkeepNotes, type UpkeepAct, type UpkeepRecordEntry } from "./upkeep-records";
@@ -120,6 +134,8 @@ function RecordForm({ itemId, act, name, unit, left, editing, cost, onRemoving, 
   // As typed, with the comma or the point of the keyboard.
   const [quantity, setQuantity] = useState(() => (editing?.quantity == null ? "" : quantityToType(editing.quantity, decimalSignOf(i18n.language))));
   const [notes, setNotes] = useState(editing?.notes ?? "");
+  // Of a problem alone.
+  const [isUrgent, setUrgent] = useState(editing?.isUrgent ?? false);
   const [openedCost] = useState(cost);
   // Digits.
   const [typedCost, setTypedCost] = useState(() => amountToType(cost?.amount));
@@ -151,8 +167,15 @@ function RecordForm({ itemId, act, name, unit, left, editing, cost, onRemoving, 
 
     inFlight.current = true;
     setSaving(true);
-    const values = { day: typedDay, quantity: typedQuantity, notes, ...(asksCost ? { cost: { amount: amountFrom(typedCost) } } : {}) };
-    const result = opened ? await correctRecord(opened.id, { ...values, opened, openedCost }) : await record(itemId, act, values);
+    const values = {
+      day: typedDay,
+      quantity: typedQuantity,
+      notes,
+      ...(act === "problem" ? { isUrgent } : {}),
+      ...(asksCost ? { cost: { amount: amountFrom(typedCost) } } : {}),
+    };
+    const seen = opened && { ...opened, ...(act === "problem" ? { isUrgent: opened.isUrgent ?? false } : {}) };
+    const result = seen ? await correctRecord(seen.id, { ...values, opened: seen, openedCost }) : await record(itemId, act, values);
     inFlight.current = false;
     setSaving(false);
 
@@ -222,6 +245,11 @@ function RecordForm({ itemId, act, name, unit, left, editing, cost, onRemoving, 
           multiline
           autoCapitalize="sentences"
         />
+        {act === "problem" ? (
+          <Card padding="tight">
+            <SwitchRow title={t("record.urgent")} description={t("record.urgentText")} value={isUrgent} onChange={setUrgent} />
+          </Card>
+        ) : null}
         {problems.form ? <Banner tone="danger" icon="alert" text={t(`record.errors.${problems.form}`)} /> : null}
         <View className="pt-1">
           <Button label={t("record.save")} loading={saving} onPress={() => void save()} />

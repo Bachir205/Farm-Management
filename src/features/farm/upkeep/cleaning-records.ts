@@ -13,7 +13,7 @@ import type { LocalDatabase } from "@/lib/db/local-database";
 
 import { dayOf, daysBetween } from "../../../lib/calendar-date.ts";
 import { changeRowIn } from "../../../lib/sync/local-changes.ts";
-import { createTask, isAsOpened, readTasks, taskTables, type Task } from "../../tasks/task-records.ts";
+import { createTask, isAsOpened, readTasks, taskTables, type Task, type TaskPlan } from "../../tasks/task-records.ts";
 import { inSpecies, type FeedFilter, type FeedSpecies } from "../feed/feed-records.ts";
 import { byUrgency, createUpkeepItem, createUpkeepItemIn, readUpkeepOverview, type FlockGroup, type NewUpkeep, type Upkeep } from "./upkeep-records.ts";
 import { isOver, readWashings, type Hand, type Washing } from "./washing-records.ts";
@@ -105,6 +105,8 @@ export type CleaningValues = {
   day: string;
   // The sheep that were picked, when the group says so.
   picked: readonly string[];
+  // The hour, the reminder and who does it, of a place to clean once.
+  plan?: TaskPlan;
   notes: string | null;
 };
 
@@ -140,6 +142,7 @@ export async function createCleaning(database: LocalDatabase, hand: Hand, values
           species: values.species,
           dueOn: values.day,
           health: null,
+          plan: values.plan,
           notes: values.notes,
           animals: [],
           at: hand.at,

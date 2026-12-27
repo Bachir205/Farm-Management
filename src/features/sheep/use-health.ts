@@ -7,6 +7,7 @@ import { useLocalQuery } from "@/lib/db/use-local-query";
 
 import {
   correctHealth,
+  endEmergency,
   healthTables,
   readHealth,
   readHealthCost,
@@ -118,5 +119,7 @@ export function useHealthWriter() {
     correct: (recordId: string, entry: HealthEntry) => written((farmId) => correctHealth(database, farmId, recordId, entry)),
     // Removes an event that was recorded by mistake.
     remove: (recordId: string) => written((farmId) => removeHealth(database, farmId, recordId)),
+    // Says that an animal needs no help any more.
+    endEmergency: (recordId: string) => written((farmId) => endEmergency(database, farmId, recordId)),
   };
 }

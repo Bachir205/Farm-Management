@@ -6,8 +6,12 @@ import { AppText, Button, TextField } from "@/lib/ui";
 import { mostEveryDays } from "./upkeep-records";
 
 // The numbers of days most farms go by, offered under the field: a press fills it in.
-const usualDays = { week: 7, twoWeeks: 14, month: 30, threeMonths: 90, sixMonths: 180, year: 365 } as const;
-const offered = { service: ["month", "threeMonths", "sixMonths", "year"], cleaning: ["week", "twoWeeks", "month"] } as const;
+const usualDays = { day: 1, week: 7, twoWeeks: 14, month: 30, threeMonths: 90, sixMonths: 180, year: 365 } as const;
+const offered = {
+  service: ["month", "threeMonths", "sixMonths", "year"],
+  cleaning: ["week", "twoWeeks", "month"],
+  task: ["day", "week", "twoWeeks", "month"],
+} as const;
 
 export type EveryProblem = "daysRequired" | "daysInvalid";
 

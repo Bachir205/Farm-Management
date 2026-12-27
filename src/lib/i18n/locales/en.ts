@@ -86,6 +86,7 @@ export const en = {
       feeding: "Feeding",
       expense: "Expense",
       income: "Income",
+      emergency: "Emergency: an animal in danger",
     },
   },
   notBuilt: {
@@ -652,6 +653,8 @@ export const en = {
         openingHint: "Counted as a purchase of today.",
         low: "Warn me at",
         lowHint: "Leave it empty to be told only when nothing is left.",
+        essential: "The farm cannot do without it",
+        essentialText: "Everyone is alerted at once when nothing is left.",
         notesPlaceholder: "Supplier, where it is kept, what it is for",
         stop: {
           action: "Stop using it",
@@ -679,6 +682,7 @@ export const en = {
     add: "Add",
     // On a row: the state of a tool, and how often an entry is due.
     toRepair: "To repair",
+    toRepairNow: "Urgent repair",
     works: "Works",
     serviceEvery_one: "Service every day",
     serviceEvery_other: "Service every {{count}} days",
@@ -728,7 +732,7 @@ export const en = {
     form: {
       daysUnit: "days",
       // Pressed, they fill in the days.
-      usual: { week: "1 week", twoWeeks: "2 weeks", month: "1 month", threeMonths: "3 months", sixMonths: "6 months", year: "1 year" },
+      usual: { day: "1 day", week: "1 week", twoWeeks: "2 weeks", month: "1 month", threeMonths: "3 months", sixMonths: "6 months", year: "1 year" },
       save: "Save",
       errors: {
         nameRequired: "Give it a name.",
@@ -758,6 +762,9 @@ export const en = {
       service: { title: "Service done", editTitle: "Edit service", notes: "What was done", notesPlaceholder: "For example Oil and filter changed" },
       cleaned: { title: "Cleaning done", editTitle: "Edit cleaning", notes: "Notes", notesPlaceholder: "For example Straw changed" },
       problem: { title: "Report a problem", editTitle: "Edit problem", notes: "What is wrong", notesPlaceholder: "For example No water comes up" },
+      // Of a problem, for one that stops the work of the farm.
+      urgent: "It cannot wait",
+      urgentText: "Everyone in the farm is alerted at once.",
       repair: { title: "Repair done", editTitle: "Edit repair", notes: "What was done", notesPlaceholder: "For example New seal" },
       purchase: { title: "Purchase", editTitle: "Edit purchase", notes: "Notes", notesPlaceholder: "Where it was bought, who brought it" },
       usage: { title: "Quantity used", editTitle: "Edit quantity used", notes: "Notes", notesPlaceholder: "For example For the generator" },
@@ -1759,6 +1766,17 @@ export const en = {
         "Two people reported the same tick differently. It is one event, and both reports are kept. Check what was really given and when, correct it below if needed, then confirm.",
       reviewChoicesHelp:
         "Two people confirmed this care differently. Until someone decides, the later withdrawal date and the earlier follow-up apply. Check together what was given and when, correct it below, then confirm.",
+      // An animal that needs help now.
+      emergency: {
+        title: "Emergency",
+        text: "Everyone in the farm is alerted at once.",
+        what: "What is wrong",
+        whatPlaceholder: "For example Snake bite",
+        since: "Emergency since {{date}}",
+        over: "It is over",
+        was: "Was an emergency",
+        none: "Not an emergency",
+      },
       withdrawalAfter: "Withdrawal period after the {{date}} treatment",
       doNotSell: "Do not sell",
       vaccineDue: "Vaccine due",
@@ -2105,13 +2123,18 @@ export const en = {
     toDoToday_other: "{{count}} to do today",
     // The three parts of the tab.
     tabs: { label: "Lists", toDo: "To do ({{count}})", upcoming: "Upcoming", done: "Done" },
-    sections: { late: "Late", today: "Today", week: "This week", upcoming: "Upcoming", done: "Done" },
+    sections: { urgent: "Urgent", late: "Late", today: "Today", week: "This week", upcoming: "Upcoming", done: "Done" },
     // What the kinds of task are called.
     kinds: { health: "Health", breeding: "Breeding", feed: "Feed", cleaning: "Cleaning", maintenance: "Maintenance", general: "Other" },
     // On a row: how late it is, when it is due, and how far a checklist is.
     late_one: "{{count}} day late",
     late_other: "{{count}} days late",
     dueToday: "Today",
+    urgent: "Urgent",
+    important: "Important",
+    // Whom a task was given to: "For Moussa".
+    forPerson: "For {{name}}",
+    forYou: "For you",
     inDays_one: "In {{count}} day",
     inDays_other: "In {{count}} days",
     before: "Before {{date}}",
@@ -2126,6 +2149,9 @@ export const en = {
     toDoAgain: "To do again",
     // The reminders the app reads from what it knows.
     reminders: {
+      emergency: "Emergency: #{{tag}}",
+      since: "Since {{date}}",
+      emergencyOver: "It is over",
       health: "{{care}}: {{title}}",
       healthFor_one: "Due for {{count}} animal",
       healthFor_other: "Due for {{count}} animals",
@@ -2239,6 +2265,35 @@ export const en = {
       healthWithdrawalUntil: "Do not sell until",
       notes: "Notes",
       notesPlaceholder: "Where, with what, who",
+      markDone: "Mark as done",
+      // What most tasks do without: a closed part of the form.
+      plan: {
+        title: "Hour, reminder, who does it",
+        hint: "And whether it comes back, or matters more",
+        hour: "Hour",
+        noHour: "No hour",
+        reminder: "Reminder",
+        // Of a task without an hour, a reminder comes with the hour of the morning summary.
+        reminderHint: "It comes in the morning, at the hour of your summary.",
+        reminders: {
+          none: "None",
+          atHour: "At that hour",
+          sameDay: "That day",
+          minutes_one: "{{count}} min before",
+          minutes_other: "{{count}} min before",
+          hours_one: "{{count}} hour before",
+          hours_other: "{{count}} hours before",
+          days_one: "The day before",
+          days_other: "{{count}} days before",
+        },
+        reminded: "Reminder: {{when}}",
+        who: "Who does it",
+        everyone: "Everyone",
+        every: "Comes back after",
+        everyHint: "Once it is done, the next one is there by itself.",
+        important: "Important",
+        importantText: "It is told first when it is due, and when it is late.",
+      },
       save: "Save",
       errors: {
         titleRequired: "Say what is to do.",

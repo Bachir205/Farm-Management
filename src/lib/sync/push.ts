@@ -14,6 +14,7 @@ import { checkFor, hearLine, refuseCheck, settleCheck, type StandingCheck, type 
 
 import { attempted, remember, acknowledge, eventsOfChecks, forget, unanswered, type Attempt } from "./attempts.ts";
 import { answerIn } from "./care-answers.ts";
+import { isFollowing } from "./following.ts";
 import { belongsTo, ownsFarm } from "../db/account.ts";
 import { decidedWith, saleFirst, saysNoSale, sentColumns, type Sent } from "./merge.ts";
 import { isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
@@ -420,16 +421,19 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         // A tick gives its task a new version over there, and so does an animal
         // that is put on it. When a line is newer than the task, or a request
         // about one has no answer, the farm's version of the task is read
-        // before anything is sent for the one the phone has.
+        // before anything is sent for the one the phone has. And the task after
+        // one that comes back was made by the server as that one was done.
+        const awaited = isMadeHere(table, row) && isFollowing(tableName, row.id);
         const outdated =
-          tableName === "farm_tasks" &&
-          row.updated_at !== null &&
-          !merged.has(row.place) &&
-          (await transaction.first(
-            `select 1 from farm_task_animals a where a.task_id = ? and (a.updated_at > ?
+          awaited ||
+          (tableName === "farm_tasks" &&
+            row.updated_at !== null &&
+            !merged.has(row.place) &&
+            (await transaction.first(
+              `select 1 from farm_task_animals a where a.task_id = ? and (a.updated_at > ?
              or exists (select 1 from sync_attempts t where t.table_name = 'farm_task_animals' and t.row_key = json_array(a.id)))`,
-            [row.id, row.updated_at],
-          )) !== null;
+              [row.id, row.updated_at],
+            )) !== null);
         if ((!again || (check && !retry)) && !outdated && fields.length && (row.updated_at !== null || table.creatable.length)) {
           await remember(transaction, tableName, key, farmOf(row), {
             revision: row.local_revision,
@@ -566,7 +570,10 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         if (known) ruling = await ask("read", {});
         outcome = "serverRow" in ruling ? { serverRow: ruling.serverRow, sent: { values, revision, known } } : "noRow" in ruling ? noRowChanged : ruling;
       } else if (madeHere) {
-        outcome = await sendNewRow(ask, table, row);
+        // Of a task that this phone expected, the farm's own is read first. Where it has
+        // none, as the one before it was not done there after all, what the person said of it stands as a new one.
+        const farms = next.result.outdated ? await ask("read", {}) : { noRow: true as const };
+        outcome = "noRow" in farms ? await sendNewRow(ask, table, row) : "serverRow" in farms ? { newer: farms.serverRow } : farms;
       } else {
         if (changed.length === 0) {
           // Marked as waiting with nothing to send.
@@ -591,7 +598,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       }
 
       const settled = outcome;
-      let onceMore = "newer" in settled && !madeHere;
+      let onceMore = "newer" in settled && (!madeHere || next.result.outdated);
       const noted = await write(async (transaction) => {
         if ("newer" in settled) {
           return takeServerRow(transaction, tableName, table, settled.newer, undefined, "found");

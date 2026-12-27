@@ -1,13 +1,13 @@
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { Modal, Pressable, useWindowDimensions, View } from "react-native";
+import { Modal, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 
 import { useFarm, type Species } from "@/features/farm/farm-context";
 import { useFeedItems } from "@/features/farm/feed/use-feed";
 import colors from "@/lib/theme/colors.json";
-import { AppText, Badge, Icon, IconButton, useNavigationBarInset, type IconName } from "@/lib/ui";
+import { AppText, Badge, Button, Icon, IconButton, useNavigationBarInset, type IconName } from "@/lib/ui";
 
-import { farmActions, feedingWithoutFeed, speciesActions, type QuickAction } from "./quick-add-actions";
+import { emergencyAction, farmActions, feedingWithoutFeed, speciesActions, type QuickAction } from "./quick-add-actions";
 
 const speciesIcons: Record<Species, IconName> = {
   sheep: "sheep",
@@ -85,6 +85,7 @@ function GroupLabel({ icon, label }: { icon: IconName; label: string }) {
 // The content of the sheet: actions for the current species, then for the farm.
 export function QuickAddPanel({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation("quickAdd");
+  const router = useRouter();
   const { t: tCommon } = useTranslation("common");
   const { t: tSpecies } = useTranslation("species");
   const { farm, species } = useFarm();
@@ -112,6 +113,19 @@ export function QuickAddPanel({ onClose }: { onClose: () => void }) {
 
       <GroupLabel icon="grid" label={t("farmGroup")} />
       <ActionGrid actions={actionsForTheFarm} onDone={onClose} />
+
+      {currentSpecies === "sheep" ? (
+        <Button
+          variant="danger"
+          icon="alert"
+          label={t("actions.emergency")}
+          className="mt-1"
+          onPress={() => {
+            onClose();
+            router.push(emergencyAction, { withAnchor: true });
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -130,8 +144,11 @@ export function QuickAddSheet({ visible, onClose }: QuickAddSheetProps) {
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       <View className="flex-1 justify-end">
         <Pressable accessibilityRole="button" accessibilityLabel={t("close")} onPress={onClose} className="absolute inset-0 bg-ink/50" />
-        <View className="rounded-t-3xl bg-background px-5 pt-2" style={{ paddingBottom: navigationBar + 16 }}>
-          <QuickAddPanel onClose={onClose} />
+        {/* On a small phone, or with large letters, the sheet is as tall as the screen lets it and scrolls. */}
+        <View className="max-h-[92%] rounded-t-3xl bg-background">
+          <ScrollView className="grow-0" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: navigationBar + 16 }}>
+            <QuickAddPanel onClose={onClose} />
+          </ScrollView>
         </View>
       </View>
     </Modal>

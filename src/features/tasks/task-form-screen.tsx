@@ -36,7 +36,18 @@ import {
   type Segment,
 } from "@/lib/ui";
 
-import { isChecklist, longestTaskNotes, longestTaskTitle, taskKinds, type TaskEntry, type TaskKind, type TaskSpecies, type TaskValues } from "./task-records";
+import { everyProblemOf, planOf, TaskPlanFields, typedPlanOf, type TypedPlan } from "./task-plan-fields";
+import {
+  isChecklist,
+  itemsOf,
+  longestTaskNotes,
+  longestTaskTitle,
+  taskKinds,
+  type TaskEntry,
+  type TaskKind,
+  type TaskSpecies,
+  type TaskValues,
+} from "./task-records";
 import { useBoard, useTaskEntry, useTaskWriter } from "./use-tasks";
 
 type Typed = {
@@ -52,6 +63,7 @@ type Typed = {
   healthTitle: string;
   healthNextDueOn: DateParts;
   healthWithdrawalUntil: DateParts;
+  plan: TypedPlan;
   notes: string;
 };
 
@@ -62,6 +74,7 @@ type Problems = {
   healthTitle?: "healthTitleRequired";
   healthNextDueOn?: "nextInvalid";
   healthWithdrawalUntil?: "withdrawalInvalid";
+  repeat?: EveryProblem;
   form?: "unknown" | "changed";
 };
 
@@ -70,7 +83,8 @@ type Group = "lambs" | "ewes" | "rams";
 // A task: a new one, or one that is corrected (`id` in the address). Its kind,
 // what to do, the animals it is for, its day, for a task done animal by
 // animal the animals (a group of the flock, or picked one by one), what each
-// tick writes on the health cards, and notes. A reminder of a vaccine or a
+// tick writes on the health cards, what most tasks do without (the hour, a reminder,
+// who does it, whether it comes back), and notes. A reminder of a vaccine or a
 // product due opens it with the animals it is due for (`care`, `title`, `day`).
 // A new cleaning has the form of the page of the cleaning, where one that is to
 // do once is corrected as well (`place`).
@@ -127,9 +141,9 @@ export function TaskFormScreen({ place }: { place: OpenedFrom }) {
           }
           today={dayOf(new Date())}
           usually="once"
-          start={{ name: typedSoFar.title, day: typedSoFar.dueOn, notes: typedSoFar.notes, species: typedSoFar.species }}
-          before={({ name, day: dueOn, notes, species }) => (
-            <KindField value="cleaning" onChange={(kind) => setTypedSoFar({ ...typedSoFar, title: name, dueOn, notes, species, kind })} />
+          start={{ name: typedSoFar.title, day: typedSoFar.dueOn, notes: typedSoFar.notes, species: typedSoFar.species, plan: typedSoFar.plan }}
+          before={({ name, day: dueOn, notes, species, plan }) => (
+            <KindField value="cleaning" onChange={(kind) => setTypedSoFar({ ...typedSoFar, title: name, dueOn, notes, species, plan, kind })} />
           )}
           onDone={leave}
         />
@@ -184,7 +198,7 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
   const { t: tSheep } = useTranslation("sheep");
   const { t: tSpecies } = useTranslation("species");
   const { t: tUpkeep } = useTranslation("upkeep");
-  const { create, correct, remove } = useTaskWriter();
+  const { create, correct, remove, complete } = useTaskWriter();
   const { makeRegular } = useWashingWriter();
   // The task as this form was opened with it: what the person has in view.
   const [opened] = useState(editing);
@@ -193,9 +207,9 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
   // The animals a reminder is for: read from the board, which groups them.
   const { board } = useBoard(today);
   const reminded = reminder
-    ? (board?.late
-        .concat(board.today, board.week, board.upcoming)
-        .find((item) => item.source === "health" && item.care === reminder.care && item.title === reminder.title && item.day === reminder.day) ?? null)
+    ? ((board ? itemsOf(board) : []).find(
+        (item) => item.source === "health" && item.care === reminder.care && item.title === reminder.title && item.day === reminder.day,
+      ) ?? null)
     : null;
 
   const [typed, setTyped] = useState<Typed>(
@@ -211,6 +225,7 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
         healthTitle: editing?.health?.title ?? reminder?.title ?? "",
         healthNextDueOn: editing?.health?.nextDueOn ? partsOfDay(editing.health.nextDueOn) : emptyDate,
         healthWithdrawalUntil: editing?.health?.withdrawalUntil ? partsOfDay(editing.health.withdrawalUntil) : emptyDate,
+        plan: typedPlanOf(editing),
         notes: editing?.notes ?? "",
       },
   );
@@ -220,6 +235,7 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
     setFilledFromReminder(true);
     setTyped((current) => ({ ...current, animals: reminded.animals.map((animal) => animal.id) }));
   }
+  const [asOpened] = useState(typed);
   const [problems, setProblems] = useState<Problems>({});
   const [saving, setSaving] = useState(false);
   const [animalsOpen, setAnimalsOpen] = useState(reminder !== null || typed.animals.length > 0);
@@ -244,6 +260,10 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
   const isSettled = opened !== undefined && opened.refused === null;
   const canComeBack = isSettled && typed.kind === "cleaning" && !isHalfTicked && (!isForSheep || itsSheep.length > 0);
   const isRegular = canComeBack && often === "regularly";
+  // A notification opens the task here: it is done from here too, as long as nothing was typed that would be lost.
+  const canBeDone = isSettled && !isDone && !isForSheep && typed === asOpened && often === "once";
+  // What is written on the health cards says itself when it is due again.
+  const canRepeat = typed.kind !== "cleaning" && !(typed.kind === "health" && typed.writesHealth);
   const regularWords = isForSheep ? "washing.form" : "cleaning.form";
   // Of one that is done the next time follows its days, until the person says otherwise.
   const lastDay = opened?.completedAt ? dayOf(new Date(opened.completedAt)) : null;
@@ -311,6 +331,10 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
     } else if (dueOn === null) {
       found.dueOn = "dayInvalid";
     }
+    const repeat = canRepeat ? everyProblemOf(typed.plan) : undefined;
+    if (repeat) {
+      found.repeat = repeat;
+    }
     const writesHealth = typed.kind === "health" && typed.writesHealth;
     let nextDueOn: string | null = null;
     let withdrawalUntil: string | null = null;
@@ -345,6 +369,7 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
       species: typed.species,
       dueOn,
       health: writesHealth ? { kind: typed.healthKind, title: typed.healthTitle, nextDueOn, withdrawalUntil } : null,
+      plan: planOf(typed.plan, canRepeat),
       notes: typed.notes.trim() === "" ? null : typed.notes.trim(),
     };
     // Made regular, the task that was to do is replaced.
@@ -392,6 +417,18 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
         <SyncBanner />
         <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
           <AboveKeyboard className="gap-3">
+            {canBeDone ? (
+              <Button
+                variant="soft"
+                icon="check"
+                label={t("form.markDone")}
+                onPress={async () => {
+                  if ((await complete(opened.id, true)).ok) {
+                    onDone();
+                  }
+                }}
+              />
+            ) : null}
             <KindField value={typed.kind} onChange={chooseKind} />
             {/* A cleaning is also asked how often, and then the days: the form stays where the choice was pressed. */}
             <BroughtIntoView when={Object.keys(problems).length > 0} className="gap-3">
@@ -533,6 +570,15 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
                 </BroughtIntoView>
               </Disclosure>
             ) : null}
+            {/* Made regular, it is no longer a task: none of this is said of an entry that comes again. */}
+            {isRegular ? null : (
+              <TaskPlanFields
+                value={typed.plan}
+                onChange={(plan) => type({ plan: { ...typed.plan, ...plan } }, ["repeat"])}
+                canRepeat={canRepeat}
+                problem={problems.repeat}
+              />
+            )}
             <TextField
               label={t("form.notes")}
               optional

@@ -6,7 +6,7 @@ import { useFarm } from "@/features/farm/farm-context";
 import { largestQuantity, longestUnit, quantityAsTyped, quantityFrom, quantityToType } from "@/features/farm/feed/feed-records";
 import { amountFrom, CostField } from "@/features/farm/finance/cost-field";
 import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
-import { AboveKeyboard, AppText, Banner, BroughtIntoView, Button, FormScrollView, TextField } from "@/lib/ui";
+import { AboveKeyboard, AppText, Banner, BroughtIntoView, Button, Card, FormScrollView, SwitchRow, TextField } from "@/lib/ui";
 
 import { UpkeepEntryEnd, type EntryFormProps } from "./upkeep-entry-end";
 import { longestUpkeepName, longestUpkeepNotes } from "./upkeep-records";
@@ -22,6 +22,7 @@ type Typed = {
   low: string;
   // What it cost, in digits, on the owner's phone.
   cost: string;
+  isEssential: boolean;
   notes: string;
 };
 
@@ -65,6 +66,7 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
     opening: "",
     cost: "",
     low: editing?.lowStock == null ? "" : quantityToType(editing.lowStock, decimalSignOf(language)),
+    isEssential: editing?.isEssential ?? false,
     notes: editing?.notes ?? "",
   }));
   const [problems, setProblems] = useState<Problems>({});
@@ -114,11 +116,14 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
       firstDueOn: editing?.firstDueOn ?? today,
       unit: typed.unit,
       lowStock: quantityFrom(typed.low),
+      isEssential: typed.isEssential,
       notes: typed.notes,
     };
     const quantity = quantityFrom(typed.opening);
     const inStock = quantity === null ? null : { quantity, ...(asksCost ? { cost: { amount: amountFrom(typed.cost) } } : {}) };
-    const result = opened ? await correctItem(opened.id, { ...values, opened }) : await createItem("supply", { ...values, inStock });
+    const result = opened
+      ? await correctItem(opened.id, { ...values, opened: { ...opened, isEssential: opened.isEssential ?? false } })
+      : await createItem("supply", { ...values, inStock });
     inFlight.current = false;
     setSaving(false);
 
@@ -203,6 +208,14 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
           {asksCost ? <CostField label={tFinance("cost.opening")} value={typed.cost} onChange={(cost) => type({ cost }, [])} /> : null}
           {quantityField("low", t("supply.form.low"), t("supply.form.lowHint"))}
         </BroughtIntoView>
+        <Card padding="tight">
+          <SwitchRow
+            title={t("supply.form.essential")}
+            description={t("supply.form.essentialText")}
+            value={typed.isEssential}
+            onChange={(isEssential) => type({ isEssential }, [])}
+          />
+        </Card>
         <TextField
           label={t("notes")}
           optional

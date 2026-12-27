@@ -40,7 +40,7 @@ export function HomeDashboard({ today }: { today: string }) {
   const counts = animals && pregnant ? countFlock(animals, today, pregnant) : null;
   const numberOf = (count: number | undefined) => (count === undefined ? "\u00a0" : formatNumber(count, i18n.language));
   const shown = board ? boardFor(board, species) : undefined;
-  const toDo = shown ? [...shown.late, ...shown.today, ...shown.week] : [];
+  const toDo = shown ? [...shown.urgent, ...shown.late, ...shown.today, ...shown.week] : [];
   const preview = toDo.slice(0, shownLimit);
 
   // Every destination lives in another tab's stack: `withAnchor` keeps that tab's
@@ -48,7 +48,9 @@ export function HomeDashboard({ today }: { today: string }) {
   const openElsewhere = (href: Href) => router.push(href, { withAnchor: true });
   const openTask = (task: Task) => openElsewhere({ pathname: isChecklist(task) ? oncePaths.tasks.checklist : oncePaths.tasks.form, params: { id: task.id } });
   const openReminder = (item: BoardItem) => {
-    if (item.source === "health") {
+    if (item.source === "emergency") {
+      openElsewhere({ pathname: "/animals/sheep/profile", params: { id: item.animal.id, tab: "health" } });
+    } else if (item.source === "health") {
       if (item.animals.length === 1) {
         openElsewhere({ pathname: "/animals/sheep/profile", params: { id: item.animals[0]?.id ?? "", tab: "health" } });
       } else {

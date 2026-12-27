@@ -14,7 +14,7 @@ begin;
 -- the hour of the person's morning summary when it has none.
 --
 -- A task that comes back is done like any other and stays among what was done. The next
--- one is a task of its own, so many days later (see task-records.ts).
+-- one is a task of its own, so many days later (0029).
 alter table public.farm_tasks
   add column due_at text constraint farm_tasks_due_at_check check (due_at ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
   add column remind_before integer constraint farm_tasks_remind_before_check check (remind_before between 0 and 10080),
@@ -29,8 +29,29 @@ create index farm_tasks_assigned_idx on public.farm_tasks (farm_id, assigned_to)
 -- The reminders that are still to come (see private.remind_of_tasks).
 create index farm_tasks_remind_idx on public.farm_tasks (due_on) where remind_before is not null and completed_at is null and deleted_at is null;
 
+-- The id of the task that comes after another one. It follows from the id of that one, so
+-- that a phone without a connection shows the next task under the very id that the server
+-- gives it, and two phones that finish the same task make one, not two (the phone has the
+-- same in src/lib/sync/following.ts). The version says that it was worked out: 8,
+-- where those that are drawn by chance have 4. The last twelve digits count.
+create function private.following_id(id uuid) returns uuid
+language sql immutable set search_path = '' as $$
+  select (left(t, 14) || '8' || substr(t, 16, 9)
+    || lpad(to_hex((('x' || right(t, 12))::bit(48)::bigint + 1) & 281474976710655), 12, '0'))::uuid
+  from (select id::text as t) given
+$$;
+
+-- The day it is for: so many days after the day of the one before, as often as it takes to
+-- be after the day that one was done.
+create function private.following_day(due date, every integer, done date) returns date
+language sql immutable set search_path = '' as $$
+  select due + every * greatest(1, ceil((done - due + 1)::numeric / every)::integer)
+$$;
+revoke all on function private.following_id(uuid), private.following_day(date, integer, date) from public, anon, authenticated, service_role;
+
 -- As in 0024, with whoever gave the task to someone: the server writes it, from the
--- account, whatever the phone says.
+-- account, whatever the phone says. A task that comes back by itself (0029) stays given by
+-- whoever gave the first one: the trigger that makes it says who.
 create or replace function private.sign_work() returns trigger
 language plpgsql set search_path = '' as $$
 begin
@@ -44,10 +65,10 @@ begin
     end if;
     if new.assigned_to is null then
       new.assigned_by := null;
-    elsif tg_op = 'INSERT' or new.assigned_to is distinct from old.assigned_to then
-      new.assigned_by := auth.uid();
-    else
+    elsif tg_op = 'UPDATE' and new.assigned_to is not distinct from old.assigned_to then
       new.assigned_by := old.assigned_by;
+    elsif tg_op = 'UPDATE' or pg_trigger_depth() = 1 then
+      new.assigned_by := auth.uid();
     end if;
   elsif tg_table_name = 'farm_task_animals' then
     if new.done_at is null then
@@ -191,12 +212,16 @@ language sql stable set search_path = '' as $$
       || case when u.name in ('all', 'ewes', 'rams', 'lambs', 'picked') then '{}' else jsonb_build_object('name', u.name) end
   from upkeep u join to_wash w on w.id = u.id
   union all
-  -- The last of the problems and the repairs says whether a tool is to repair.
+  -- The last of the problems and the repairs says whether a tool is to repair. A problem that
+  -- cannot wait goes before what was noted after it, until the tool is repaired: someone else
+  -- who notes the same breakdown can leave that out.
   select 'repair', 'repair:' || p.id, p.done_on, 'broken', p.urgent, null, null, jsonb_build_object('id', u.id, 'name', u.name)
   from upkeep u cross join lateral (
-    select r.id, r.kind, r.done_on, r.urgent from public.upkeep_records r
-    where r.item_id = u.id and r.deleted_at is null and r.kind in ('problem', 'repair')
-    order by r.done_on desc, r.created_at desc, r.id desc limit 1) p
+    select n.id, n.kind, n.done_on, n.urgent from (
+      select r.id, r.kind, r.done_on, r.urgent, row_number() over later as place, count(*) filter (where r.kind = 'repair') over later as repairs
+      from public.upkeep_records r where r.item_id = u.id and r.deleted_at is null and r.kind in ('problem', 'repair')
+      window later as (order by r.done_on desc, r.created_at desc, r.id desc)) n
+    order by (n.repairs = 0 and n.urgent) desc, n.place limit 1) p
   where u.kind = 'equipment' and p.kind = 'problem'
   union all
   select 'task', 'task:' || t.id || ':' || t.due_on, t.due_on, 'due', t.important,
