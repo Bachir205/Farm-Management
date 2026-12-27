@@ -97,13 +97,16 @@ export const standingOf = (board: Board): Standing => ({
 const isPriority = (text: string): text is Priority => (priorities as readonly string[]).includes(text);
 const isCategory = (text: string): text is Category => (categories as readonly string[]).includes(text);
 
+// More than anybody goes through, and little enough to be read again after each change.
+const mostListed = 1000;
+
 // What this person was told in this farm, the last first, but for what they put away. A
 // summary is not a line of its own: what it spoke of is there line by line.
 export async function readNotices(database: Pick<LocalDatabase, "all">, farmId: string, userId: string, standing: Standing | null): Promise<Notice[]> {
   const rows = await database.all<NoticeRow>(
     `select id, kind, category, priority, item_key, stage, day, details, read_at, opened_at, resolved_at, created_at from notifications
      where farm_id = ? and user_id = ? and dismissed_at is null and kind <> 'summary'
-     order by created_at desc, case priority when 'critical' then 0 when 'high' then 1 else 2 end, day, item_key, id`,
+     order by created_at desc, case priority when 'critical' then 0 when 'high' then 1 else 2 end, day, item_key, id limit ${mostListed}`,
     [farmId, userId],
   );
   return rows.map((row) => ({
@@ -173,13 +176,20 @@ const now = () => new Date().toISOString();
 
 export const markRead = (database: LocalDatabase, userId: string, noticeId: string, at = now()) => mark(database, userId, "read_at", "id = ?", [noticeId], at);
 
-export const markAllRead = (database: LocalDatabase, userId: string, farmId: string, at = now()) =>
-  mark(database, userId, "read_at", "farm_id = ? and dismissed_at is null and kind <> 'summary'", [farmId], at);
+// Those of these that still wait to be read. What was settled in the meantime waits for
+// nobody: each mark is a change to send, and a long list has many of them.
+export const markAllRead = (database: LocalDatabase, userId: string, notices: readonly Notice[], at = now()) =>
+  mark(database, userId, "read_at", "id in (select value from json_each(?))", [JSON.stringify(notices.filter(isUnread).map(({ id }) => id))], at);
 
-// Opened from a push, which is having read it.
-export async function markOpened(database: LocalDatabase, userId: string, noticeId: string, at = now()): Promise<void> {
-  await mark(database, userId, "opened_at", "id = ?", [noticeId], at);
-  await mark(database, userId, "read_at", "id = ?", [noticeId], at);
+// Opened by a press on the phone, which is having read it. A reminder that the phone gave by
+// itself is known by its key alone. False when the row has not reached this phone yet.
+export type Opened = { notification: string | null; farm: string; key: string | null };
+export async function markOpened(database: LocalDatabase, userId: string, { notification, farm, key }: Opened, at = now()): Promise<boolean> {
+  const where = notification === null ? "farm_id = ? and item_key = ?" : "id = ?";
+  const values = notification === null ? [farm, key ?? ""] : [notification];
+  await mark(database, userId, "opened_at", where, values, at);
+  await mark(database, userId, "read_at", where, values, at);
+  return (await database.first(`select 1 as found from notifications where user_id = ? and ${where}`, [userId, ...values])) !== null;
 }
 
 export const dismiss = (database: LocalDatabase, userId: string, noticeId: string, at = now()) =>

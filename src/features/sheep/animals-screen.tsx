@@ -1,5 +1,5 @@
 import { useSheepPhotoUri } from "./use-sheep-photo-uri";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FlatList, KeyboardAvoidingView, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
@@ -8,6 +8,7 @@ import { useFarm } from "@/features/farm/farm-context";
 import { NothingYet } from "@/features/farm/nothing-yet";
 import { RefusedChanges } from "@/features/farm/refused-changes";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
+import { Bell } from "@/features/notifications/bell";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
 import { dayOf } from "@/lib/calendar-date";
@@ -97,6 +98,15 @@ export function AnimalsScreen() {
     setAsking(null);
   }
   useCloseAboveWhenChanged(farmId);
+  // Several lambings expected lead here, to the breeding (`section` in the address). Where the person goes from there is theirs.
+  const { section: asked } = useLocalSearchParams<{ section?: string | string[] }>();
+  const [lastAsked, setLastAsked] = useState<typeof asked>();
+  if (asked !== lastAsked) {
+    setLastAsked(asked);
+    if (asked === "breeding") {
+      setSection("breeding");
+    }
+  }
 
   useOnScreenFocus(() => {
     setToday(dayOf(new Date()));
@@ -120,6 +130,10 @@ export function AnimalsScreen() {
   const foundAmongGone = filter !== "gone" && typed.trim() !== "" && found.length === 0 ? searchFlock(others, "gone", typed, today, pregnant).length : 0;
 
   const chooseSection = (chosen: Section) => {
+    if (asked !== undefined) {
+      // The address has had its say, and can have it again later.
+      router.setParams({ section: undefined });
+    }
     if (chosen === "weighing") {
       router.push("/animals/sheep/weighing");
     } else {
@@ -166,7 +180,7 @@ export function AnimalsScreen() {
   if (section === "breeding") {
     return (
       <Screen>
-        <ScreenHeader eyebrow={eyebrow} title={tTabs("animals")} />
+        <ScreenHeader eyebrow={eyebrow} title={tTabs("animals")} trailing={<Bell />} />
         <SyncBanner />
         <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
           <RefusedChanges inAnimals />
@@ -193,7 +207,7 @@ export function AnimalsScreen() {
 
   return (
     <Screen>
-      <ScreenHeader eyebrow={eyebrow} title={tTabs("animals")} />
+      <ScreenHeader eyebrow={eyebrow} title={tTabs("animals")} trailing={<Bell />} />
       <SyncBanner />
       {/* The list ends where the keyboard of the search starts, so its last animal can be reached. */}
       <KeyboardAvoidingView className="flex-1" behavior="padding">

@@ -102,6 +102,15 @@ export const onAnotherToken = (push: Push, listener: () => void) =>
     }
   });
 
+// Takes what the phone still shows of a farm out of its own list. That of another farm stays.
+export async function clearShown(push: Push, farmId: string): Promise<void> {
+  for (const { request } of await push.getPresentedNotificationsAsync()) {
+    if (request.content.data?.farm === farmId) {
+      await push.dismissNotificationAsync(request.identifier);
+    }
+  }
+}
+
 // The phone stops listening: what is still sent to it finds nobody.
 export async function forgetTokenOfPhone(push: Push): Promise<void> {
   await push.unregisterForNotificationsAsync();

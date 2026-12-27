@@ -3,7 +3,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RefreshControl, ScrollView } from "react-native";
 
-import { SyncBanner, UpToDateChip } from "@/features/sync/sync-banner";
+import { Bell } from "@/features/notifications/bell";
+import { SyncBanner, UpToDateNote } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
 import { dayOf } from "@/lib/calendar-date";
 import { useOnScreenFocus } from "@/lib/navigation";
@@ -61,12 +62,13 @@ export function HomeScreen() {
     <Screen>
       <ScreenHeader
         eyebrow={t(greeting)}
+        eyebrowEnd={<UpToDateNote />}
         title={farm?.name ?? t("myFarm")}
         // The farms of this person are a screen of the Farm tab: opened from here,
         // the Farm screen is put under it (see "withAnchor" in setup-checklist.tsx).
         onTitlePress={() => router.push("/farm/farms", { withAnchor: true })}
         titleAction={tFarm("farms.change")}
-        trailing={<UpToDateChip />}
+        trailing={<Bell />}
       />
       <SyncBanner />
       <ScrollView

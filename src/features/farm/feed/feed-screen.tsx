@@ -1,7 +1,7 @@
-import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useRef, useState, type ComponentRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
 import { NothingYet } from "@/features/farm/nothing-yet";
@@ -22,6 +22,7 @@ import { useFeedOverview, useFeedWriter } from "./use-feed";
 // purchases of this month cost. From here a feeding or a purchase is
 // recorded, a kind of feed is added or corrected, and the history is opened.
 // The feed the farm no longer uses is under the rest, to be found again.
+// A notification leads to one of them (`item` in the address), which is brought up.
 export function FeedScreen() {
   const { t } = useTranslation("feed");
   const { t: tCommon } = useTranslation("common");
@@ -34,6 +35,8 @@ export function FeedScreen() {
   useOnScreenFocus(() => setToday(dayOf(new Date())));
   const overview = useFeedOverview(today);
   const { giveUpItem } = useFeedWriter();
+  const { item: asked } = useLocalSearchParams<{ item?: string | string[] }>();
+  const { scroll, onList, onCard } = useCardBroughtUp(typeof asked === "string" ? asked : null);
 
   const stocks = overview ? stocksFor(overview, species) : [];
   const stopped = overview ? stoppedFor(overview, species) : [];
@@ -47,7 +50,7 @@ export function FeedScreen() {
       <SyncBanner />
       {overview == null ? null : (
         <>
-          <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+          <ScrollView ref={scroll} contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
             <RefusedChanges inFeed />
             <SpeciesSwitcher includeAll />
             {/* Money is the owner's: a worker's phone holds no cost, and shows no card. What is no longer used was paid for all the same. */}
@@ -61,20 +64,21 @@ export function FeedScreen() {
                 <Button icon="plus" label={t("empty.button")} onPress={() => openItem()} />
               </NothingYet>
             ) : (
-              <View className="gap-2.5">
-                {stocks.map((stock) =>
-                  stock.item.refused ? (
-                    <RefusedItemCard
-                      key={stock.item.id}
-                      stock={stock}
-                      refused={stock.item.refused}
-                      onCorrect={() => openItem(stock.item.id)}
-                      onGiveUp={() => void giveUpItem(stock.item.id)}
-                    />
-                  ) : (
-                    <StockCard key={stock.item.id} stock={stock} today={today} onOpen={() => openItem(stock.item.id)} />
-                  ),
-                )}
+              <View className="gap-2.5" onLayout={onList}>
+                {stocks.map((stock) => (
+                  <View key={stock.item.id} onLayout={(event) => onCard(stock.item.id, event)}>
+                    {stock.item.refused ? (
+                      <RefusedItemCard
+                        stock={stock}
+                        refused={stock.item.refused}
+                        onCorrect={() => openItem(stock.item.id)}
+                        onGiveUp={() => void giveUpItem(stock.item.id)}
+                      />
+                    ) : (
+                      <StockCard stock={stock} today={today} onOpen={() => openItem(stock.item.id)} />
+                    )}
+                  </View>
+                ))}
               </View>
             )}
             {fedToday.length > 0 ? <FedToday stocks={fedToday} /> : null}
@@ -90,6 +94,31 @@ export function FeedScreen() {
       )}
     </Screen>
   );
+}
+
+// Scrolls to the card of `asked`, once, when it is drawn. A phone says where the card is in
+// its list, and where the list is on the page, in no order that can be counted on.
+function useCardBroughtUp(asked: string | null) {
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const places = useRef<{ list?: number; card?: number; shown?: string }>({});
+  const bringUp = () => {
+    const { list, card, shown } = places.current;
+    if (asked && shown !== asked && list !== undefined && card !== undefined) {
+      places.current.shown = asked;
+      scroll.current?.scrollTo({ y: Math.max(list + card - 8, 0), animated: true });
+    }
+  };
+  const onList = ({ nativeEvent }: LayoutChangeEvent) => {
+    places.current.list = nativeEvent.layout.y;
+    bringUp();
+  };
+  const onCard = (id: string, { nativeEvent }: LayoutChangeEvent) => {
+    if (id === asked) {
+      places.current.card = nativeEvent.layout.y;
+      bringUp();
+    }
+  };
+  return { scroll, onList, onCard };
 }
 
 // What the feed of this month cost, and per head of the flock when there is one:

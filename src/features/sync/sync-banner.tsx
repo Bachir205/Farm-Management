@@ -2,16 +2,33 @@ import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
-import { Banner, Chip, type BannerProps } from "@/lib/ui";
+import colors from "@/lib/theme/colors.json";
+import { AppText, Banner, Chip, Icon, type BannerProps } from "@/lib/ui";
 
 import { useSync } from "./sync-context";
 
-// The only positive message about the sync, in the header of Home.
+// The only positive message about the sync, beside its title in the settings.
 export function UpToDateChip() {
   const { t } = useTranslation("sync");
   const { status } = useSync();
 
   return status === "upToDate" ? <Chip tone="ok" icon="check-circle" label={t("upToDate")} /> : null;
+}
+
+// The same in the header of Home, on its small first line: the name of the farm keeps the
+// room that a chip would take from it.
+export function UpToDateNote() {
+  const { t } = useTranslation("sync");
+  const { status } = useSync();
+
+  return status === "upToDate" ? (
+    <View className="flex-row items-center gap-1">
+      <Icon name="check-circle" size={16} color={colors.primary} />
+      <AppText variant="label" color="primary">
+        {t("upToDate")}
+      </AppText>
+    </View>
+  ) : null;
 }
 
 type SyncBannerProps = {

@@ -46,6 +46,8 @@ export function ScreenPage({ hidden, children }: { hidden: boolean; children: Re
 export type ScreenHeaderProps = {
   // Small line above the title: a greeting, a count.
   eyebrow?: string;
+  // After that line, in small as well: that everything is up to date.
+  eyebrowEnd?: ReactNode;
   title: string;
   // With onTitlePress the title is a button, with an arrow after it: it opens
   // a choice of what the screen is about (which farm). `titleAction` says what
@@ -56,7 +58,7 @@ export type ScreenHeaderProps = {
 };
 
 // Header of a main tab: a small line above a large title.
-export function ScreenHeader({ eyebrow, title, onTitlePress, titleAction, trailing }: ScreenHeaderProps) {
+export function ScreenHeader({ eyebrow, eyebrowEnd, title, onTitlePress, titleAction, trailing }: ScreenHeaderProps) {
   const heading = (
     <AppText variant="title" accessibilityRole="header" numberOfLines={1} className={onTitlePress ? "shrink" : ""}>
       {title}
@@ -67,9 +69,12 @@ export function ScreenHeader({ eyebrow, title, onTitlePress, titleAction, traili
     <View className="min-h-[62px] flex-row items-center justify-between gap-3 px-5 pb-1 pt-0.5">
       <View className="flex-1">
         {eyebrow ? (
-          <AppText variant="eyebrow" color="muted">
-            {eyebrow}
-          </AppText>
+          <View className="flex-row flex-wrap items-center gap-x-2.5">
+            <AppText variant="eyebrow" color="muted">
+              {eyebrow}
+            </AppText>
+            {eyebrowEnd}
+          </View>
         ) : null}
         {onTitlePress ? (
           // As wide as its words, so that a press beside a short name does nothing. The header keeps its height:

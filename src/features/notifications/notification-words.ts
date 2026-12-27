@@ -9,7 +9,8 @@ import { formatClock, formatMonthTitle, formatNearDay, formatNumber } from "../.
 import type { NoticeDetails } from "./notification-records.ts";
 
 export type Said = { title: string; text: string };
-export type Told = { kind: string; stage: string; day: string | null; details: NoticeDetails };
+// `isOver`: it is settled, and its day is only when it was.
+export type Told = { kind: string; stage: string; day: string | null; details: NoticeDetails; isOver?: boolean };
 
 const joined = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" \u00b7 ");
 
@@ -27,9 +28,12 @@ export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string):
   const named = (before: string, name: string) => t("named", { before, name });
 
   // When it is, or was: by the day of whoever reads it, not by the day it was written down.
-  const when = (day: string | null, today: string, about: "due" | "expected" = "due"): string | null => {
+  const when = ({ day, isOver }: Told, today: string, about: "due" | "expected" = "due"): string | null => {
     if (day === null) {
       return null;
+    }
+    if (isOver && day < today) {
+      return t(`${about}.over`, { date: formatNearDay(day, language, today) });
     }
     if (day === today) {
       return t(`${about}.today`);
@@ -40,10 +44,11 @@ export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string):
     return t(day > today ? `${about}.on` : `${about}.was`, { date: formatNearDay(day, language, today) });
   };
 
-  const say = ({ kind, stage, day, details }: Told, today: string): Said => {
+  const say = (told: Told, today: string): Said => {
+    const { kind, stage, day, details, isOver } = told;
     const { count = 0, tag } = details;
     const name = details.name ?? details.title ?? "";
-    const due = when(day, today);
+    const due = when(told, today);
     const animals = details.count === undefined ? null : count === 1 && tag ? `#${tag}` : t("animals", { count });
     switch (kind) {
       case "emergency":
@@ -54,7 +59,7 @@ export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string):
       }
       case "lambing": {
         const [first] = details.tags ?? [];
-        return { title: named(t("lambing"), count === 1 && first ? `#${first}` : t("ewes", { count })), text: when(day, today, "expected") ?? "" };
+        return { title: named(t("lambing"), count === 1 && first ? `#${first}` : t("ewes", { count })), text: when(told, today, "expected") ?? "" };
       }
       case "feed":
       case "supply": {
@@ -77,7 +82,7 @@ export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string):
       case "repair":
         return {
           title: named(t(stage === "urgent" ? "urgentRepair" : "repair"), name),
-          text: day === null ? "" : t("since", { date: formatNearDay(day, language, today) }),
+          text: day === null ? "" : t(isOver ? "brokenOn" : "since", { date: formatNearDay(day, language, today) }),
         };
       case "payment":
         return { title: t("payment"), text: joined(details.buyer ? t("owes", { buyer: details.buyer }) : animals, due) };

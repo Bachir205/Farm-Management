@@ -12,6 +12,7 @@ import type { UpkeepDone, UpkeepDue } from "@/features/farm/upkeep/upkeep-record
 import { useUpkeepWriter } from "@/features/farm/upkeep/use-upkeep";
 import type { WashingDone, WashingDue } from "@/features/farm/upkeep/washing-records";
 import { useWashingWords } from "@/features/farm/upkeep/washing-words";
+import { Bell } from "@/features/notifications/bell";
 import { useCareWords } from "@/features/sheep/sheep-health";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
@@ -88,7 +89,12 @@ export function TasksScreen() {
       <ScreenHeader
         eyebrow={eyebrow}
         title={tTabs("tasks")}
-        trailing={<IconButton icon="plus" accessibilityLabel={t("add")} onPress={() => router.push("/tasks/new")} />}
+        trailing={
+          <View className="flex-row items-center">
+            <IconButton icon="plus" accessibilityLabel={t("add")} onPress={() => router.push("/tasks/new")} />
+            <Bell />
+          </View>
+        }
       />
       <SyncBanner />
       <ScrollView

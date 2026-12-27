@@ -91,6 +91,18 @@ describe("the words of a notification", () => {
     });
   }
 
+  test("of something that is settled do not ask for it any more", () => {
+    const over = (kind, stage, details) => ({ kind, stage, day: "2026-12-10", details, isOver: true });
+    const textsOf = (language) =>
+      [
+        over("cleaning", "today", { name: "Shelter A" }),
+        over("lambing", "soon", { count: 1, tags: ["SN-014"] }),
+        over("repair", "broken", { name: "Pump" }),
+      ].map((told) => noticeWordsIn(texts, language).say(told, "2026-12-15").text);
+    assert.deepEqual(textsOf("en"), ["Was due Dec 10", "Was expected Dec 10", "Broken on Dec 10"]);
+    assert.deepEqual(textsOf("fr"), ["Prévu le 10 déc.", "Prévu le 10 déc.", "En panne le 10 déc."]);
+  });
+
   test("in a few of them", () => {
     const told = { kind: "care", stage: "late", day: "2026-12-14", details: { care: "vaccination", title: "PPR", count: 12 } };
     assert.deepEqual(noticeWordsIn(texts, "en").say(told, "2026-12-15"), { title: "Vaccination: PPR", text: "12 animals · Was due Dec 14" });
@@ -159,9 +171,13 @@ describe("the list", () => {
 
     assert.equal(await markRead(database, owner, cleaning), 1);
     assert.equal(await markRead(database, owner, cleaning), 0, "a second press says nothing new");
-    assert.equal(unreadIn(await readNotices(database, baobab, owner, null)), 3);
-    assert.equal(await markAllRead(database, owner, baobab), 4);
-    assert.equal(unreadIn(await readNotices(database, baobab, owner, null)), 0);
+    const waiting = await readNotices(database, baobab, owner, null);
+    assert.equal(unreadIn(waiting), 3);
+    assert.equal(await markAllRead(database, owner, noticesFor(waiting, { about: "health", only: "all" })), 1, "of those that are shown");
+    assert.equal(await markAllRead(database, owner, await readNotices(database, baobab, owner, null)), 2);
+    const read = await readNotices(database, baobab, owner, null);
+    assert.equal(unreadIn(read), 0);
+    assert.equal(read.find((notice) => notice.id === old).isRead, false, "nobody waited for what was settled: nothing is sent of it");
     assert.equal(await dismiss(database, owner, urgent), 1);
     assert.equal((await readNotices(database, baobab, owner, null)).length, 4);
     assert.equal(await markRead(database, worker, care), 0, "nobody writes on the phone of someone else");
@@ -251,7 +267,7 @@ describe("on the phones of the farm", () => {
     assert.equal(unreadIn(await first.list()), 3);
 
     const [care, one, two] = await first.list();
-    await markOpened(first.database, owner, care.id);
+    assert.equal(await markOpened(first.database, owner, { notification: care.id, farm: found.farm, key: null }), true);
     await dismiss(first.database, owner, one.id);
     assert.deepEqual(await countWaiting(first.database, owner), { waiting: 0, refused: 0 }, "nobody is told that this waits");
     assert.equal(await allSent(first.database), true, "nor asked about it when they sign out");

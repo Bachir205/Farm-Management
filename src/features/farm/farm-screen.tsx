@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, useWindowDimensions, View } from "react-native";
 
+import { Bell } from "@/features/notifications/bell";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { weekDays } from "@/features/tasks/task-records";
 import { dayOf } from "@/lib/calendar-date";
@@ -80,7 +81,13 @@ export function FarmScreen() {
 
   return (
     <Screen>
-      <ScreenHeader eyebrow={tTabs("farm")} title={farm?.name ?? tHome("myFarm")} onTitlePress={openFarms} titleAction={t("farms.change")} />
+      <ScreenHeader
+        eyebrow={tTabs("farm")}
+        title={farm?.name ?? tHome("myFarm")}
+        onTitlePress={openFarms}
+        titleAction={t("farms.change")}
+        trailing={<Bell />}
+      />
       <SyncBanner onRetry={refresh} />
       <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
         <RefusedChanges />

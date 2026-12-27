@@ -5,6 +5,7 @@ import { uploadPhoto } from "@/features/sheep/photo-storage";
 import { uploadWaitingPhotos } from "@/features/sheep/sheep-photos";
 import { useAuth } from "@/features/auth/auth-context";
 import { closeWashed } from "@/features/farm/upkeep/washing-records";
+import { forgetOldNotices } from "@/features/notifications/notification-records";
 import { dayOf } from "@/lib/calendar-date";
 import { useDatabase } from "@/lib/db/database-context";
 import { newId } from "@/lib/db/new-id";
@@ -119,6 +120,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         if (answer.ok && signedInNow() === mine.forUser) {
           // Two people may have washed the last sheep each on their own phone: what this writes is sent by the next run.
           await closeWashed(database, { userId: mine.forUser, today: dayOf(new Date()), newId });
+          await forgetOldNotices(database, mine.forUser, dayOf(new Date()));
           await uploadWaitingPhotos(database, mine.forUser, () => signedInNow() === mine.forUser, uploadPhoto);
         }
         const left = await countWaiting(database, mine.forUser);

@@ -1,11 +1,9 @@
 import { TabTrigger, type TabTriggerSlotProps } from "expo-router/ui";
-import { useState, type ComponentRef, type ReactNode, type Ref } from "react";
+import type { ComponentRef, ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, Text, View } from "react-native";
 
-import { useToDoCount } from "@/features/tasks/use-tasks";
-import { dayOf } from "@/lib/calendar-date";
-import { useCalendarRefresh } from "@/lib/navigation";
+import { useNotices } from "@/features/notifications/notices-context";
 import colors from "@/lib/theme/colors.json";
 import { Icon, useNavigationBarInset, type IconName } from "@/lib/ui";
 
@@ -31,11 +29,9 @@ function TabCount({ count }: { count: number }) {
   );
 }
 
-// This badge remains mounted, even when the board is not the current tab.
+// What is late and what is for today.
 function TasksCount() {
-  const [today, setToday] = useState(() => dayOf(new Date()));
-  useCalendarRefresh(() => setToday(dayOf(new Date())));
-  const toDo = useToDoCount(today);
+  const { toDo } = useNotices();
   return <TabCount count={toDo} />;
 }
 

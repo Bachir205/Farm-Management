@@ -2,6 +2,7 @@ import { TabList, Tabs, TabSlot, TabTrigger } from "expo-router/ui";
 import { useState } from "react";
 
 import { MembersProvider } from "@/features/farm/members/members-context";
+import { TappedNotification } from "@/features/notifications/tapped-notification";
 import { QuickAddSheet } from "@/features/shell/quick-add-sheet";
 import { TabBar } from "@/features/shell/tab-bar";
 import colors from "@/lib/theme/colors.json";
@@ -23,6 +24,7 @@ export default function TabsLayout() {
           <TabTrigger name="farm" href="/farm" />
         </TabList>
         <QuickAddSheet visible={quickAddOpen} onClose={() => setQuickAddOpen(false)} />
+        <TappedNotification />
       </Tabs>
     </MembersProvider>
   );

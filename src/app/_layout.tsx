@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 
 import { AuthProvider, useAuth } from "@/features/auth/auth-context";
 import { FarmProvider, useFarm } from "@/features/farm/farm-context";
+import { NoticesProvider } from "@/features/notifications/notices-context";
 import { NotificationsProvider } from "@/features/notifications/notifications-context";
 import { DatabaseFailedScreen } from "@/features/shell/database-failed-screen";
 import { SyncProvider } from "@/features/sync/sync-context";
@@ -44,7 +45,9 @@ export default function RootLayout() {
         <SyncProvider>
           <FarmProvider>
             <NotificationsProvider>
-              <RootNavigator fontsReady={fontsReady} />
+              <NoticesProvider>
+                <RootNavigator fontsReady={fontsReady} />
+              </NoticesProvider>
             </NotificationsProvider>
           </FarmProvider>
         </SyncProvider>
@@ -97,6 +100,7 @@ function RootNavigator({ fontsReady }: { fontsReady: boolean }) {
             over the four tabs: closed, whoever opened it is where they were. */}
         <Stack.Protected guard={place === "(tabs)"} redirectTo={place}>
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="notifications/index" />
           <Stack.Screen name="notifications/settings" />
         </Stack.Protected>
         {/* Signed in without a farm yet: create one or join one. */}
