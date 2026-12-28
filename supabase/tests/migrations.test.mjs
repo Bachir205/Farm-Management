@@ -144,7 +144,7 @@ const expectedFunctionCallers = {
   "private.send_out(uuid, timestamp with time zone, integer)": [],
   "private.note_told(uuid[], timestamp with time zone)": [],
   "private.alert(uuid, uuid, uuid[], timestamp with time zone)": [],
-  "private.write_down(uuid, uuid, jsonb, boolean, uuid[], timestamp with time zone)": [],
+  "private.write_down(uuid, uuid, jsonb, boolean, timestamp with time zone)": [],
   "private.tell(uuid, uuid, text, date, timestamp with time zone)": [],
   "private.look_again(uuid, jsonb, timestamp with time zone)": [],
   "private.remind_of_tasks(timestamp with time zone)": [],

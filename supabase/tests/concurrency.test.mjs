@@ -67,8 +67,11 @@ import {
   unwashSheep,
   washSheep,
 } from "../../src/features/farm/upkeep/washing-records.ts";
+import { dismiss, markAllRead, readNotices } from "../../src/features/notifications/notification-records.ts";
+import { choose } from "../../src/features/notifications/preference-records.ts";
+import { mostDaysAhead, reminderItems } from "../../src/features/notifications/reminder-items.ts";
 import { correctMating, readMatingEntry, recordBirth, recordMating } from "../../src/features/sheep/breeding-records.ts";
-import { correctHealth, readHealthCost, readHealthEntry, recordHealth, removeHealth } from "../../src/features/sheep/health-records.ts";
+import { correctHealth, endEmergency, readHealthCost, readHealthEntry, recordHealth, removeHealth } from "../../src/features/sheep/health-records.ts";
 import {
   correctSheep,
   createSheep,
@@ -79,8 +82,20 @@ import {
   removeSheep,
 } from "../../src/features/sheep/sheep-records.ts";
 import { correctWeight, noteWeight, readWeights, removeWeight } from "../../src/features/sheep/weight-records.ts";
-import { correctTask, createTask, readTaskEntry, removeTask, tickAnimals, untickAnimal } from "../../src/features/tasks/task-records.ts";
+import {
+  completeTask,
+  correctTask,
+  createTask,
+  noPlan,
+  readBoard,
+  readTaskEntry,
+  removeTask,
+  tickAnimals,
+  untickAnimal,
+} from "../../src/features/tasks/task-records.ts";
+import { dayAfter } from "../../src/lib/calendar-date.ts";
 import { restoreConflict, reviewConflict } from "../../src/lib/sync/conflicts.ts";
+import { followingId } from "../../src/lib/sync/following.ts";
 import { countWaiting } from "../../src/lib/sync/local-changes.ts";
 import { syncAccount } from "../../src/lib/sync/sync.ts";
 import { checkPayload } from "../../src/lib/sync/task-checks.ts";
@@ -191,6 +206,7 @@ async function openTheirPhone(farm, letter, user) {
       await did(correctHealth(db, farmId, recordId, { ...opened, ...change, opened, confirmReview: opened.review }));
     },
     removeCare: (recordId) => did(removeHealth(db, farmId, recordId)),
+    endsEmergency: (recordId) => did(endEmergency(db, farmId, recordId)),
 
     plan: (name, values, animals) => did(createTask(db, { farmId, userId, id: farm.newId(name), ...values, animals })),
     async editTask(change) {
@@ -198,6 +214,14 @@ async function openTheirPhone(farm, letter, user) {
       await did(correctTask(db, farmId, farm.task, { ...opened, ...change, opened }));
     },
     removeTask: () => did(removeTask(db, farmId, farm.task)),
+    // Its hour, its reminder, whom it is for: what is not said stays.
+    async replans(change) {
+      const opened = await readTaskEntry(db, farmId, farm.task);
+      const { dueAt, remindBefore, repeatDays, isImportant, assignedTo } = opened;
+      await did(correctTask(db, farmId, farm.task, { ...opened, opened, plan: { dueAt, remindBefore, repeatDays, isImportant, assignedTo, ...change } }));
+    },
+    // A task by its name, done at noon of the day; each phone has its own minute.
+    completes: (name, isDone = true) => did(completeTask(db, farmId, farm.idOf(name), isDone, `${day}T12:0${letter === "A" ? 1 : 2}:00.000Z`)),
     tick: (rowIds, today = day) =>
       did(tickAnimals(db, { farmId, userId, taskId: farm.task, rowIds, today, newId: () => farm.newId(`event ${(events += 1)} of ${letter}`) })),
     untick: (rowId) => did(untickAnimal(db, farmId, rowId)),
@@ -323,7 +347,8 @@ async function openTheirPhone(farm, letter, user) {
     },
     stopUpkeep: (itemId) => did(stopUpkeepItem(db, farmId, itemId, day)),
     removeUpkeep: (itemId) => did(removeUpkeepItem(db, farmId, itemId)),
-    notes: (name, itemId, act, quantity = null) => did(recordUpkeep(db, { farmId, userId, id: farm.newId(name), itemId, act, day, quantity, notes: null })),
+    notes: (name, itemId, act, quantity = null, more = {}) =>
+      did(recordUpkeep(db, { farmId, userId, id: farm.newId(name), itemId, act, day, quantity, notes: null, ...more })),
     marksDone: (name, itemId, need = "done") => did(markUpkeepDone(db, { farmId, userId, id: farm.newId(name), itemId, need, day })),
     async editNote(recordId, change) {
       const opened = await readUpkeepRecord(db, farmId, recordId);
@@ -358,7 +383,33 @@ async function openTheirPhone(farm, letter, user) {
     closesWashings: () => closeWashed(db, { userId, today: day, newId: () => farm.newId(`the end by ${letter}`) }),
     showsWashing: (itemId) => readWashing(db, farmId, itemId, day),
     showsWashes: (sheepId) => readSheepWashing(db, farmId, sheepId, day),
+
+    // What its person wants to be told, and what they say of what they were told.
+    async chooses(change) {
+      assert.equal(await choose(db, { farmId, userId, zone: "Africa/Dakar" }, change), true);
+    },
+    notices: () => readNotices(db, farmId, userId, null),
+    async readsAll() {
+      assert.ok((await markAllRead(db, userId, await readNotices(db, farmId, userId, null))) > 0, "there is something to read");
+    },
+    async putsAway(noticeId) {
+      assert.equal(await dismiss(db, userId, noticeId), 1);
+    },
+    // What it reminds of on that day (see reminder-items.ts).
+    async remindsOf() {
+      const items = reminderItems(await readBoard(db, farmId, day));
+      return items.filter((item) => item.day === null || item.day <= dayAfter(day, mostDaysAhead)).sort(byKey);
+    },
   };
+}
+
+// The same list as the server makes it, from what it holds.
+const byKey = (one, other) => (one.key < other.key ? -1 : one.key > other.key ? 1 : 0);
+async function theServerRemindsOf(farm) {
+  const { rows } = await server.query(
+    `select kind, item_key as key, day::text as day, state, pressing, person, details from private.reminder_items('${farm.id}', '${day}')`,
+  );
+  return rows.sort(byKey);
 }
 
 // A farm with five animals. `twoPhonesOfTheOwner` gives the second phone to the
@@ -442,6 +493,8 @@ async function settle(farm) {
     const told = (await countWaiting(phone.db, phone.user)).refused;
     assert.ok(told <= refused.length && told > 0 === refused.length > 0, `phone ${phone.letter} tells of ${told} refused changes`);
     lists[`refused${phone.letter}`] = refused;
+    // Whatever was refused, it reminds of what the farm has to see to, and of nothing else.
+    assert.deepEqual(await phone.remindsOf(), await theServerRemindsOf(farm), `what phone ${phone.letter} reminds of`);
   }
   for (const phone of farm.phones) assert.deepEqual(await phone.sync(), fine);
   assert.deepEqual(await heldByTheServer(server, farm.id), there, "another round of syncs changes nothing");
@@ -2548,6 +2601,358 @@ describe("a bad connection", () => {
     }
     const outcome = await settle(farm);
     assert.deepEqual([named(outcome.sheep, "ewe").breed, named(outcome.sheep, "lamb").name], ["Ladoum", "Awa"]);
+  });
+});
+
+// --- Work that comes back --------------------------------------------------------------------------------------
+// The server makes the next task when one is done, under an id that follows from it (see
+// following.ts): whoever comes first, there is one.
+const milking = { title: "Milk", kind: "general", species: null, dueOn: day, health: null, notes: null, plan: { ...noPlan, repeatDays: 7 } };
+describe("a task that comes back", () => {
+  const nextWeek = "2026-12-22";
+  const isPlanned = async (farm) => {
+    await farm.a.plan("the task", milking, []);
+    farm.task = farm.idOf("the task");
+    farm.names.set(followingId(farm.task), "the next one").set(followingId(followingId(farm.task)), "the one after it");
+    await farm.share();
+  };
+  const isDone = async (farm) => {
+    await isPlanned(farm);
+    await farm.a.completes("the task");
+    await farm.share();
+  };
+  const theTask = (farm) => theRow("farm_tasks", farm.task);
+  const tasksOf = ({ farm_tasks }) =>
+    alive(farm_tasks)
+      .sort((one, other) => (one.due_on < other.due_on ? -1 : 1))
+      .map(({ id, due_on, title, completed_at }) => `${id}, ${due_on}, ${title}${completed_at ? ", done" : ""}`);
+
+  situation("both say that it is done", {
+    prepare: isPlanned,
+    a: (phone) => phone.completes("the task"),
+    b: (phone) => phone.completes("the task"),
+    held: theTask,
+    expected({ refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(tasksOf(records), [`the task, ${day}, Milk, done`, `the next one, ${nextWeek}, Milk`]);
+    },
+  });
+
+  situation("one says that it is done while the other calls it something else", {
+    prepare: isPlanned,
+    a: (phone) => phone.completes("the task"),
+    b: (phone) => phone.editTask({ title: "Milk both sheds" }),
+    held: theTask,
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(tasksOf(records), [
+        `the task, ${day}, Milk both sheds, done`,
+        `the next one, ${nextWeek}, ${first === "a" ? "Milk" : "Milk both sheds"}`,
+      ]);
+    },
+  });
+
+  situation("one takes it back while the other does the next one", {
+    prepare: isDone,
+    a: (phone) => phone.completes("the task", false),
+    b: (phone) => phone.completes("the next one"),
+    held: (farm) => theRow("farm_tasks", followingId(farm.task)),
+    anyOrder: true,
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      const taskIsBack = `the task, ${day}, Milk`;
+      assert.deepEqual(
+        tasksOf(records),
+        first === "a" ? [taskIsBack] : [taskIsBack, `the next one, ${nextWeek}, Milk, done`, "the one after it, 2026-12-29, Milk"],
+      );
+    },
+  });
+
+  situation("one removes it while the other says that it is done", {
+    prepare: isPlanned,
+    a: (phone) => phone.removeTask(),
+    b: (phone) => phone.completes("the task"),
+    held: theTask,
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(tasksOf(records), first === "a" ? [] : [`the next one, ${nextWeek}, Milk`]);
+    },
+  });
+
+  situation("each does one of its two animals", {
+    prepare: async (farm) => {
+      await farm.checklist(milking);
+      farm.names.set(followingId(farm.task), "the next one");
+      farm.names.set(followingId(farm.items[0]), "the ewe's next line").set(followingId(farm.items[1]), "the lamb's next line");
+    },
+    a: (phone, farm) => phone.tick([farm.items[0]]),
+    b: (phone, farm) => phone.tick([farm.items[1]]),
+    held: theTask,
+    expected({ refused, farm_tasks, farm_task_animals }) {
+      assert.deepEqual(refused, nothingRefused);
+      const isOver = (moment) => (moment === null ? "to do" : "done");
+      assert.deepEqual(
+        alive(farm_tasks)
+          .map(({ id, completed_at }) => `${id}: ${isOver(completed_at)}`)
+          .sort(),
+        ["the next one: to do", "the task: done"],
+      );
+      assert.deepEqual(
+        alive(farm_task_animals)
+          .map(({ id, task_id, sheep_id, done_at }) => `${id}, ${sheep_id}, of ${task_id}: ${isOver(done_at)}`)
+          .sort(),
+        [
+          "the ewe's line, ewe, of the task: done",
+          "the ewe's next line, ewe, of the next one: to do",
+          "the lamb's line, lamb, of the task: done",
+          "the lamb's next line, lamb, of the next one: to do",
+        ],
+      );
+    },
+  });
+});
+
+// --- Who does it, and when ---------------------------------------------------------------------------------------
+describe("the plan of a task", () => {
+  const isPlanned = async (farm) => {
+    await farm.a.plan("the task", { ...milking, plan: noPlan }, []);
+    farm.task = farm.idOf("the task");
+    await farm.share();
+  };
+  const theTask = (farm) => theRow("farm_tasks", farm.task);
+
+  situation("it is given to two people", {
+    prepare: isPlanned,
+    a: (phone, farm) => phone.replans({ assignedTo: farm.worker }),
+    b: (phone, farm) => phone.replans({ assignedTo: farm.owner }),
+    held: theTask,
+    expected({ first, refused, farm_tasks: [{ assigned_to, assigned_by }] }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "farm_tasks conflict"));
+      assert.deepEqual([assigned_to, assigned_by], first === "a" ? ["the worker", "the owner"] : ["the owner", "the worker"]);
+    },
+  });
+
+  situation("one gives it to somebody while the other says at what hour", {
+    prepare: isPlanned,
+    a: (phone, farm) => phone.replans({ assignedTo: farm.worker }),
+    b: (phone) => phone.replans({ dueAt: "15:00", remindBefore: 30 }),
+    held: theTask,
+    expected({ refused, farm_tasks: [task] }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual([task.assigned_to, task.due_at, task.remind_before], ["the worker", "15:00", 30]);
+    },
+  });
+});
+
+// --- What cannot wait --------------------------------------------------------------------------------------------
+describe("an emergency", () => {
+  const isInDanger = async (farm) => {
+    await farm.a.care("the emergency", farm.ewe, { title: "Bleeding", isEmergency: true });
+    farm.emergency = farm.idOf("the emergency");
+    await farm.share();
+    assert.deepEqual(
+      (await farm.b.remindsOf()).map(({ kind }) => kind),
+      ["emergency"],
+    );
+  };
+  const theEmergency = (farm) => theRow("sheep_health_records", farm.emergency);
+  const isOver = ({ sheep_health_records: [record] }) => assert.equal(record.emergency, "over");
+
+  situation("both say that it is over", {
+    prepare: isInDanger,
+    a: (phone, farm) => phone.endsEmergency(farm.emergency),
+    b: (phone, farm) => phone.endsEmergency(farm.emergency),
+    held: theEmergency,
+    expected({ refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      isOver(records);
+    },
+  });
+
+  situation("one says that it is over while the other writes a note", {
+    prepare: isInDanger,
+    a: (phone, farm) => phone.endsEmergency(farm.emergency),
+    b: (phone, farm) => phone.editCare(farm.emergency, { notes: "The vet was called" }),
+    held: theEmergency,
+    expected({ refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      isOver(records);
+      assert.equal(records.sheep_health_records[0].notes, "The vet was called");
+    },
+  });
+
+  situation("a tool breaks down on one phone, and cannot wait on the other", {
+    prepare: async (farm) => {
+      await farm.a.looksAfter("the pump", { kind: "equipment", name: "Pump" });
+      farm.pump = farm.idOf("the pump");
+      await farm.share();
+    },
+    a: (phone, farm) => phone.notes("the word of A", farm.pump, "problem", null, { isUrgent: true }),
+    b: (phone, farm) => phone.notes("the word of B", farm.pump, "problem"),
+    held: (farm) => theRow("upkeep_items", farm.pump),
+    anyOrder: true,
+    async expected({ farm, refused, upkeep_records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.equal(alive(upkeep_records).length, 2);
+      const [repair] = (await theServerRemindsOf(farm)).filter(({ kind }) => kind === "repair");
+      assert.deepEqual(
+        [farm.names.get(repair.key.slice("repair:".length)), repair.pressing],
+        ["the word of A", true],
+        "what cannot wait stays the one that counts",
+      );
+    },
+  });
+});
+
+// --- What a person is told ------------------------------------------------------------------------------------------
+describe("what a person wants to be told, and was told", () => {
+  const farm = { twoPhonesOfTheOwner: true };
+  // The farms of the situations before this one were never looked at: all of them at once would take the whole minute.
+  before(async () => {
+    await server.exec("delete from private.farm_changes");
+    await server.exec("update private.notification_people set next_at = now() + interval '1 day'");
+  });
+
+  situation("two things are chosen for the first time", {
+    farm,
+    a: (phone) => phone.chooses({ urgent: false }),
+    b: (phone) => phone.chooses({ about: { health: false }, days: { breeding: 10 } }),
+    held: (farm) => `select 1 from public.farm_members where farm_id = '${farm.id}' and user_id = '${farm.owner}' for update`,
+    anyOrder: true,
+    expected({ refused, notification_preferences }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(
+        notification_preferences.map(({ urgent, health, breeding_days, breeding }) => [urgent, health, breeding_days, breeding]),
+        [[false, false, 10, null]],
+      );
+    },
+  });
+
+  situation("one thing is chosen in two ways", {
+    farm,
+    prepare: async (farm) => {
+      await farm.a.chooses({ keepDays: 60 });
+      await farm.share();
+    },
+    a: (phone) => phone.chooses({ keepDays: 30 }),
+    b: (phone) => phone.chooses({ keepDays: 365 }),
+    held: (farm) => `select 1 from public.notification_preferences where farm_id = '${farm.id}' for update`,
+    expected({ first, refused, notification_preferences: [{ keep_days }] }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.equal(keep_days, first === "a" ? 365 : 30, "the last word");
+    },
+  });
+
+  // The worker writes it, the server tells the owner.
+  const isTold = async (farm) => {
+    const record = {
+      id: farm.newId("the emergency"),
+      farm_id: farm.id,
+      sheep_id: farm.ewe,
+      kind: "treatment",
+      title: "Bleeding",
+      recorded_on: day,
+      emergency: "open",
+    };
+    await asked(farm.worker, (api) => api.from("sheep_health_records").insert(record).select("id"));
+    await server.exec("select private.notifications_tick()");
+    await farm.share();
+    const [notice, ...others] = await farm.a.notices();
+    assert.deepEqual([notice.kind, notice.priority, notice.isRead, others.length], ["emergency", "critical", false, 0]);
+    farm.notice = notice.id;
+    farm.names.set(notice.id, "the word on it");
+  };
+  const theNotice = (farm) => theRow("notifications", farm.notice);
+
+  situation("it is read on one phone and put away on the other", {
+    farm,
+    prepare: isTold,
+    a: (phone) => phone.readsAll(),
+    b: (phone, farm) => phone.putsAway(farm.notice),
+    held: theNotice,
+    expected({ refused, notifications }) {
+      assert.deepEqual(refused, nothingRefused);
+      const { read_at, dismissed_at } = named(notifications, "the word on it");
+      assert.ok(read_at && dismissed_at);
+    },
+  });
+
+  situation("it is read on both phones", {
+    farm,
+    prepare: isTold,
+    a: (phone) => phone.readsAll(),
+    b: (phone) => phone.readsAll(),
+    held: theNotice,
+    expected({ refused, notifications }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.ok(named(notifications, "the word on it").read_at);
+    },
+  });
+
+  // While people write, the server looks at the farm twice at once, then two senders ask for what is to go.
+  test("the run of each minute misses nothing and tells nothing twice", async () => {
+    const farm = await newFarm({});
+    const sessions = [openSession(), openSession()];
+    try {
+      for (const [person, device] of [
+        [farm.owner, "first"],
+        [farm.owner, "second"],
+        [farm.worker, "third"],
+      ]) {
+        const phone = {
+          farm_id: farm.id,
+          user_id: person,
+          device_id: `${device} ${farm.id}`,
+          token: `token ${randomUUID()}`,
+          platform: "android",
+          language: "en",
+          app_level: 2,
+        };
+        await asked(person, (api) => api.from("push_tokens").insert(phone).select("id"));
+      }
+      const looks = (session) => session.exec("select private.notifications_tick()");
+      const times = rounds * 4;
+      for (let round = 0; round < times; round += 1) {
+        await farm.a.care(`emergency ${round} of the owner`, farm.ewe, { title: `Bleeding ${round}`, isEmergency: true });
+        await farm.b.care(`emergency ${round} of the worker`, farm.lamb, { title: `Choking ${round}`, isEmergency: true });
+        const [first, , second] = await Promise.all([farm.a.sync(), looks(sessions[0]), farm.b.sync(), looks(sessions[1])]);
+        assert.deepEqual([first, second], [fine, fine]);
+      }
+      await looks(sessions[0]);
+
+      const { rows: told } = await server.query(`
+        select n.details::jsonb ->> 'title' as title, n.user_id as person, n.read_at is not null as is_known, a.told
+        from public.notifications n left join private.notification_alerts a on a.notification_id = n.id
+        where n.farm_id = '${farm.id}' and n.kind = 'emergency' order by n.details::jsonb ->> 'title', n.user_id = '${farm.worker}'`);
+      const expected = Array.from({ length: times }, (_, round) => round)
+        .flatMap((round) => [
+          // Whoever wrote it knows: only the other one is told, once.
+          { title: `Bleeding ${round}`, person: farm.owner, is_known: true, told: null },
+          { title: `Bleeding ${round}`, person: farm.worker, is_known: false, told: 1 },
+          { title: `Choking ${round}`, person: farm.owner, is_known: false, told: 1 },
+          { title: `Choking ${round}`, person: farm.worker, is_known: true, told: null },
+        ])
+        .sort((one, other) => (one.title < other.title ? -1 : one.title > other.title ? 1 : 0));
+      assert.deepEqual(told, expected);
+      const countOf = async (sql) => (await server.query(`select count(*) as count from ${sql}`)).rows[0].count;
+      assert.equal(await countOf(`private.farm_changes where farm_id = '${farm.id}'`), 0);
+      assert.equal(await countOf(`private.notification_failures where farm_id = '${farm.id}' or farm_id is null`), 0);
+
+      const ofThisFarm = `private.notification_deliveries d join public.notifications n on n.id = d.notification_id where n.farm_id = '${farm.id}'`;
+      const waiting = await countOf(`${ofThisFarm} and d.status = 'queued'`);
+      assert.ok(waiting >= times, `${waiting} deliveries`);
+      const handed = await Promise.all(
+        sessions.map((session) => session.query(`select delivery from public.claim_notification_deliveries(500) where farm = '${farm.id}'`)),
+      );
+      const deliveries = handed.flatMap(({ rows }) => rows.map(({ delivery }) => delivery));
+      assert.deepEqual([deliveries.length, new Set(deliveries).size], [waiting, waiting], "each is handed to one sender");
+      const answersOf = ({ rows }) => JSON.stringify(rows.map(({ delivery }) => ({ delivery, ticket: `ticket ${delivery}` })));
+      await Promise.all(sessions.map((session, index) => session.exec(`select public.settle_notification_deliveries('${answersOf(handed[index])}')`)));
+      assert.equal(await countOf(`${ofThisFarm} and d.status = 'accepted'`), waiting);
+    } finally {
+      for (const session of sessions) await session.close();
+    }
+    await settle(farm);
   });
 });
 

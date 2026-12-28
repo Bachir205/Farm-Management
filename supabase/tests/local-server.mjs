@@ -300,6 +300,8 @@ export async function openServer() {
   let administrator = openSession();
   try {
     await applyWhatIsMissing(administrator);
+    // Here the tests say when a minute has passed. The scheduler would write to the people of a farm in the middle of one.
+    await administrator.exec("select cron.alter_job(jobid, active := false) from cron.job where jobname in ('notifications', 'notifications-clean')");
   } catch (error) {
     await administrator.close();
     throw error;

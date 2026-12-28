@@ -456,10 +456,11 @@ end $$;
 
 -- Brings what a person was told in step with what there is to tell. What is settled, and
 -- what a later stage has replaced, is over; what is new is written down: all of it for a
--- summary (`whole`), or only what is urgent. `known` are the things that this person has
--- just written themselves: they are told nothing about those. Gives the urgent ones that
--- are new to them.
-create function private.write_down(for_farm uuid, for_user uuid, things jsonb, whole boolean, known uuid[], at timestamptz) returns uuid[]
+-- summary (`whole`), or only what is urgent. This person is told nothing about what they
+-- have just written themselves: the changes are looked up here, after the things, as
+-- somebody can write one while the run is under way. Gives the urgent ones that are new to
+-- them.
+create function private.write_down(for_farm uuid, for_user uuid, things jsonb, whole boolean, at timestamptz) returns uuid[]
 language sql set search_path = '' as $$
   with wanted as (
     select * from jsonb_to_recordset(things) as w(kind text, category text, key text, stage text, priority text, day date, details jsonb)
@@ -477,7 +478,7 @@ language sql set search_path = '' as $$
   ), new as (
     insert into public.notifications (farm_id, user_id, kind, category, priority, item_key, stage, day, details, created_at, read_at)
     select for_farm, for_user, w.kind, w.category, w.priority, w.key, w.stage, w.day, w.details::text, at,
-      case when (w.details ->> 'id')::uuid = any (known) then at end
+      case when exists (select 1 from private.farm_changes c where c.farm_id = for_farm and c.actor = for_user and c.subject = (w.details ->> 'id')::uuid) then at end
     from wanted w where (whole or w.priority = 'critical')
       and not exists (select 1 from public.notifications n where n.farm_id = for_farm and n.user_id = for_user and n.resolved_at is null and n.item_key = w.key and n.stage = w.stage)
     on conflict do nothing
@@ -506,7 +507,7 @@ begin
     return;
   end if;
   things := private.things_to_tell(for_farm, for_user, this_day);
-  perform private.write_down(for_farm, for_user, things, true, '{}', at);
+  perform private.write_down(for_farm, for_user, things, true, at);
 
   if this_slot = 'morning' and not who.morning then
     perform private.alert(for_farm, for_user, array(
@@ -559,7 +560,6 @@ create function private.look_again(for_farm uuid, changes jsonb, at timestamptz)
 language plpgsql set search_path = '' as $$
 declare
   who record;
-  known uuid[];
   given uuid;
 begin
   -- The word on a task that is done, gone, given to someone else or put on another day is over.
@@ -571,9 +571,8 @@ begin
 
   for who in select * from private.people_to_tell(for_farm) loop
     continue when not who.enabled;
-    known := array(select (c ->> 'subject')::uuid from jsonb_array_elements(changes) c where (c ->> 'actor')::uuid = who.user_id);
     perform private.alert(for_farm, who.user_id, private.write_down(for_farm, who.user_id,
-      private.things_to_tell(for_farm, who.user_id, (at at time zone who.zone)::date), false, known, at), at);
+      private.things_to_tell(for_farm, who.user_id, (at at time zone who.zone)::date), false, at), at);
 
     if who.tasks then
       for given in
@@ -720,7 +719,7 @@ begin
     begin
       if person.slot is null then
         -- They have just joined, or chosen something else: what they no longer want to hear of is over.
-        perform private.write_down(person.farm_id, person.user_id, private.things_to_tell(person.farm_id, person.user_id, (at at time zone w.zone)::date), false, '{}', at)
+        perform private.write_down(person.farm_id, person.user_id, private.things_to_tell(person.farm_id, person.user_id, (at at time zone w.zone)::date), false, at)
         from private.people_to_tell(person.farm_id, person.user_id) w where w.enabled;
       elsif at - person.next_at <= interval '3 hours' then
         perform private.tell(person.farm_id, person.user_id, person.slot, person.on_day, at);
@@ -942,7 +941,7 @@ revoke all on function
   private.is_task_of(public.farm_tasks, uuid), private.reminder_key(public.farm_tasks), private.notice_stage(text, text, date, date, boolean),
   private.notice_priority(text, text, date, date, boolean), private.notice_category(text), private.things_to_tell(uuid, uuid, date, boolean),
   private.send_out(uuid, timestamptz, integer), private.note_told(uuid[], timestamptz), private.alert(uuid, uuid, uuid[], timestamptz),
-  private.write_down(uuid, uuid, jsonb, boolean, uuid[], timestamptz), private.tell(uuid, uuid, text, date, timestamptz),
+  private.write_down(uuid, uuid, jsonb, boolean, timestamptz), private.tell(uuid, uuid, text, date, timestamptz),
   private.look_again(uuid, jsonb, timestamptz), private.remind_of_tasks(timestamptz), private.note_failure(text, uuid, text),
   private.next_summary(uuid, uuid, timestamptz), private.call_sender(), private.notifications_tick(timestamptz, interval),
   private.notifications_clean(timestamptz), private.settle_failed_deliveries(jsonb, text, timestamptz), private.note_change(), private.plan_again(),
