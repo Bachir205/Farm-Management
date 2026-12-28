@@ -21,7 +21,7 @@ What people are told of, when, and how it reaches them. The database part is in 
 
 Farm, Settings, Notifications (or the wheel in the list behind the bell).
 
-- For **this phone**: whether it rings, with a sound, with a vibration (Android), and a test. Android 14 and later ask for one more permission before a reminder may come to the minute ("Alarms and reminders"): the page says so and leads there.
+- For **this phone**: whether it rings, with a sound, with a vibration (Android), and a test. On Android also whether what is urgent rings on Do Not Disturb: only the phone can change that, and the line leads to where it does. A reminder comes to its minute, and nobody is asked for that.
 - For **this farm, on all their phones**: everything on or off, what is urgent at once or with the rest, each subject, how many days before (0 to 14), the hours of the morning and of the evening, quiet hours and whether what is urgent may pass, how long the list is kept (30 days, 90 days, a year).
 - For **the owner alone**: payments to receive, off as long as they do not ask. A push says "Payment to receive" and nothing else. Names and amounts come on a locked phone only when the owner asks for that too, and so does a word on the money of each month. A worker is never told anything of the money: the server does not even read it for them.
 
@@ -44,22 +44,23 @@ A failure that can pass is tried again after 1, 2, 4... minutes, 8 times at most
 ## Without a connection
 
 - **The list behind the bell** is on the phone. Reading and putting away work, and are sent later.
-- **The reminders of tasks** are given to the phone itself, which shows them at their moment with the app closed, after a restart and after an update. The phone tells the server which ones it has taken (`own_reminders`), and the server does not send those. The nearest 48 are planned: an iPhone holds 64.
+- **The reminders of tasks** are given to the phone itself, which shows them at their moment with the app closed, after a restart and after an update. An Android phone that was off at that moment shows them when it is on again, connection or not: for 12 hours, outside the quiet hours, and in the words of the day it is by then ([`plugins/missed-reminders`](../plugins/missed-reminders)). The phone tells the server which ones it has taken (`own_reminders`), and the server does not send those. The nearest 48 are planned: an iPhone holds 64.
 - **The summaries** are the phone's own for as long as the server cannot reach it: at the last sync there was no connection, or the phone has no push at all (no Google services). It plans the next 7 days from what it knows, without the money. They have the same name as those of the server: if both come, one is shown.
 
 What that cannot do:
 
 - A phone that has been away does not know what others did in the meantime: it can remind of a task that is done, or put off, elsewhere. It puts that right as soon as the app is opened with a connection.
 - Nothing urgent from another phone arrives without a connection. Google and Apple keep it until the phone is back, for as long as it is worth something.
-- A phone that is switched off at the minute of a reminder does not show it afterwards. The task is then in the app, for today or late, and in the next summary.
+- An iPhone that is switched off at the minute of a reminder may not show it afterwards: Apple does not say what happens then, reports disagree, and the app cannot help it there. The task is then in the app, for today or late, and in the next summary. To be seen on a real one (step 5 below).
 - A phone whose maker closes apps for good ("force stop", some battery savers) shows nothing until the app is opened again. This is true of every app, for pushes too.
 - What the server refused of a phone reminds of nothing: it is not the farm's.
-- An owner who corrects a sale with 0.5.0 takes the day it is to be paid by away: that version does not know it.
 
 ## What the phone decides
 
-- **Do Not Disturb, the silent switch and the focus modes** of the phone are stronger than the app, also for what is urgent. Apple can let an app pass them, with a permission that it gives to few: the app does not ask for it.
-- **Android** shows each way to ring in its own settings ("Reminders", "Urgent alerts"...). What the person changes there counts, and the app does not see it.
+- **Do Not Disturb** silences everything, also what is urgent, until the person says otherwise in the phone: the app cannot do it for them. On Android that is "Override Do Not Disturb" on the page of the "Urgent alerts", where the settings of the app lead. Its name and its place depend on the brand; on some Samsung phones the page only shows it once "Manage notification categories" is on (Settings, Notifications, Advanced settings).
+- **The focus modes of an iPhone** let what is urgent through, as it is sent as "time-sensitive", unless the person turned that off in the settings of the phone. The silent switch stays stronger. Apple can let an app pass that too, with a permission that it gives to few: the app does not ask for it.
+- **Android** shows each way to ring in its own settings ("Reminders", "Urgent alerts"...). What the person changes there counts.
+- **Reminders on their minute** need a permission that Android gives with the installation (`USE_EXACT_ALARM`). Google Play only takes it from alarm clocks and calendars. The app is given out by a link, where that does not matter. To publish it there, `plugins/missed-reminders` has to ask for `SCHEDULE_EXACT_ALARM` alone, and each person allows it with the button that the settings still have for that.
 - **An iPhone** has no choice of vibration for an app: it goes with the sound and with the settings of the phone.
 - **Google and Apple** say that they have taken a push, never that the phone showed it. A phone that is off or away gets it when it is back, for as long as it is worth something.
 
@@ -94,10 +95,10 @@ An Android phone installs the app from the link of the build, as it did the vers
 Android, then the same on an iPhone:
 
 1. Settings, Notifications, turn it on. The phone asks for permission. "Send a test": the page says that it is on its way, then that it has arrived.
-2. On Android 14 or later press "Let it come on time" and allow it. The line goes away.
+2. Android: press "Urgent alerts in Do Not Disturb" and turn on what the phone calls "Override Do Not Disturb". Back in the app the line is on. Then put the phone on Do Not Disturb for step 3: the emergency rings all the same. On an iPhone turn on a focus mode and try the same, without changing anything first.
 3. As the worker note an emergency on a sheep, from the + button. The owner's phone rings within about a minute, also when it is locked. A press opens the sheep. "It is over" on one phone: it is settled on the other after a sync.
 4. A task for the worker, today, in ten minutes, with a reminder 5 minutes before. The worker is told at once that it is theirs. Then put the phone in flight mode: the reminder comes at its minute. Press it: the task opens. Mark it as done.
-5. The same with the app closed, then after the phone was started again.
+5. The same with the app closed, then after the phone was started again. Then switch the phone off a minute before a reminder and on again after it: an Android phone shows it once it is unlocked. Write down what an iPhone does.
 6. Quiet hours over the next hour: an emergency still rings. Turn off "Let urgent alerts through": it no longer does.
 7. The summary: choose an hour a few minutes ahead. It comes once, on each phone of that person, with what the Tasks tab shows.
 8. Sign out: nothing comes any more. Sign in as somebody else on that phone: only what is theirs.
@@ -111,7 +112,7 @@ Each step needs the owner's word. Nothing is lost if it stops between two of the
 
 1. **A copy of the data**, as before each migration.
 2. **The function** `send-reminders`. It still answers the daily call and the test of today's app, in the same words: nothing changes yet.
-3. **Migrations 0026 to 0029**, after a dry run that shows these alone (the tool applies all that it finds: 0030 is put aside for this step). They add columns and tables and rewrite no row of the farms. The summary of 07:00 goes on: 0026 only makes it count as the app does.
+3. **Migrations 0026 to 0029**, after a dry run that shows these alone (the tool applies all that it finds: 0030 is put aside for this step). They add columns and tables and rewrite no row of the farms. The summary of 07:00 goes on: 0026 only makes it count as the app does. The app of today does not know the day by which a buyer is to pay: when it corrects a sale, the server keeps that day.
 4. **Migration 0030**, which starts the run of each minute in the place of the daily one. People keep what they have: those who have chosen nothing get their summary at 07:00 as before. From here on what is urgent goes out by itself, also to the app of today, in the words it knows.
 5. `npm run db:types`, the security advisor (one known notice more: `release_phone` can be called by anybody who is signed in, and only takes a phone away from somebody else), then `notification_health()` after a few minutes.
 6. **The app**, version 0.6.0. It needs the new columns: not before step 3. The app of today works with the new server.
