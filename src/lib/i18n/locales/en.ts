@@ -146,6 +146,8 @@ export const en = {
     noAmount: "no amount",
     // A sale whose price was not paid whole.
     amountReceived: "{{amount}}, {{received}} received",
+    payBy: "to be paid by {{date}}",
+    noPayDay: "no day to pay by",
     // Two phones of the owner said something else of one amount.
     whichAmount: "Another phone changed it too. Which one is right?",
     keepMine: "Use this phone's",
@@ -880,6 +882,8 @@ export const en = {
       unnamed: "Buyer not named",
       since: "Sold on {{date}}",
       leftOf: "{{left}} left of {{price}}",
+      dueBy: "To be paid by {{date}}",
+      wasDue: "Was to be paid by {{date}}",
       pay: "Payment",
       empty: { title: "Nobody owes you anything", text: "When a buyer does not pay everything, choose “Not all yet” as you record the sale." },
     },
@@ -1534,11 +1538,15 @@ export const en = {
       paidSince: "Paid since: {{amount}}.",
       buyer: "Buyer",
       buyerPlaceholder: "For example Ousmane",
+      due: "To be paid by",
+      dueHint: "To be reminded of it, turn on “Payments to receive” in your notifications.",
       stillOwed: "Still owed: {{amount}}",
       save: "Save",
       errors: {
         priceRequired: "Enter the price, to know what is still owed.",
         receivedTooMuch: "Less than the price. If everything was paid, choose “All paid”.",
+        dueInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
+        dueBeforeSale: "Not before the day of the sale.",
         changed: "The buyer has paid something since. Nothing was saved. Go back and open the sale again.",
         kindRequired: "Choose what happened.",
         dayRequired: "Enter the day.",

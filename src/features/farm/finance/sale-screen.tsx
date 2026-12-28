@@ -51,7 +51,10 @@ function OneSale() {
         <>
           <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
             <AppText variant="description" color="muted">
-              {sale.buyer ? t("sale.soldTo", { date: date(sale.day), buyer: sale.buyer }) : t("sale.soldOn", { date: date(sale.day) })}
+              {inOneLine([
+                sale.buyer ? t("sale.soldTo", { date: date(sale.day), buyer: sale.buyer }) : t("sale.soldOn", { date: date(sale.day) }),
+                sale.due === undefined || sale.owed <= 0 ? null : t(sale.due < today ? "owed.wasDue" : "owed.dueBy", { date: date(sale.due) }),
+              ])}
             </AppText>
             <SaleCard sale={sale} />
             <AppText variant="subtitle" accessibilityRole="header" className="pt-1">

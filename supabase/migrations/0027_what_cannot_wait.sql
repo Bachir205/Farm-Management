@@ -3,7 +3,7 @@ begin;
 -- What the farm says of a thing, so that the right person is told of it in time: the
 -- hour of a task, how long before, whether it comes back, who does it and whether it
 -- matters; that an animal needs help now; that a breakdown cannot wait; that the farm
--- cannot do without a supply.
+-- cannot do without a supply; and by which day a buyer is to pay the rest.
 --
 -- All of it is optional. What is there already says none of it, and neither does an app
 -- of before this: its rows are as valid as they were.
@@ -96,6 +96,11 @@ create index sheep_health_records_emergency_idx on public.sheep_health_records (
 alter table public.upkeep_records add column urgent boolean not null default false;
 -- A supply that the farm cannot do without.
 alter table public.upkeep_items add column essential boolean not null default false;
+-- The terms of a sale can say by which day the rest is to be paid: "due": "2027-01-15" (0025).
+-- An app of before leaves it out, and a sale without it is as it was.
+alter table public.sheep_prices add constraint sheep_prices_sale_due_check check (
+  sale_terms is null or sale_terms::jsonb ->> 'due' is null
+  or (sale_terms::jsonb ->> 'due' ~ '^\d{4}-\d{2}-\d{2}$' and (sale_terms::jsonb ->> 'due')::date is not null));
 
 -- What a farm has to see to, as in 0026, with what is said of it above:
 --   pressing  what cannot wait: an emergency, an urgent breakdown, a supply the farm

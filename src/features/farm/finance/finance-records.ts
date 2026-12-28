@@ -130,6 +130,8 @@ export type Sale = {
   // What the owner said when not everything was paid: what the payments point to, and who owes the rest.
   termsId: string | null;
   buyer: string | null;
+  // The day by which the rest is to be paid, when they have agreed on one.
+  due?: string;
   // What was paid since, the first payment first.
   payments: Payment[];
   // What the buyer still owes. Less than 0 when more than the price was paid.
@@ -183,6 +185,7 @@ export async function readSales(calls: Pick<DatabaseCalls, "all">, farmId: strin
       received,
       termsId: terms?.id ?? null,
       buyer: terms?.buyer ?? null,
+      ...(terms?.due ? { due: terms.due } : {}),
       payments,
       owed: terms ? toHundredths((row.sale_price ?? 0) - received - payments.reduce((sum, payment) => sum + payment.amount, 0)) : 0,
       outdated: terms === null && row.sale_price !== null && termsIn(row.sale_terms) !== null,

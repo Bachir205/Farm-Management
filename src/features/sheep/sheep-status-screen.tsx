@@ -6,7 +6,7 @@ import { Keyboard, View } from "react-native";
 import { useFarm } from "@/features/farm/farm-context";
 import { amountFrom, amountToType, CostField } from "@/features/farm/finance/cost-field";
 import { SyncBanner } from "@/features/sync/sync-banner";
-import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
+import { dayFromParts, dayOf, emptyDate, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { formatMoney } from "@/lib/i18n/format";
 import { useGoBack } from "@/lib/navigation";
 import {
@@ -43,10 +43,11 @@ type Typed = {
   // Digits only.
   price: string;
   // Whether the buyer paid the whole price on the day of the sale. If not, what
-  // was received then, in digits, and who owes the rest.
+  // was received then, in digits, who owes the rest, and by which day they pay it.
   paidWhole: boolean;
   received: string;
   buyer: string;
+  due: DateParts;
 };
 
 type Problems = {
@@ -54,6 +55,7 @@ type Problems = {
   day?: "dayRequired" | "dayInvalid" | "dayInFuture" | "dayBeforeBirth";
   price?: "priceRequired";
   received?: "receivedTooMuch";
+  due?: "dueInvalid" | "dueBeforeSale";
   form?: "unknown" | "saleChanged" | "changed";
 };
 
@@ -107,6 +109,7 @@ function StatusForm({ profile, isSale, onDone }: { profile: SheepProfile; isSale
     paidWhole: terms === undefined,
     received: amountToType(terms?.received || null),
     buyer: terms?.buyer ?? "",
+    due: terms?.due ? partsOfDay(terms.due) : emptyDate,
   }));
   const [problems, setProblems] = useState<Problems>({});
   const [saving, setSaving] = useState(false);
@@ -152,6 +155,12 @@ function StatusForm({ profile, isSale, onDone }: { profile: SheepProfile; isSale
     } else if (partly && price !== null && received >= price) {
       found.received = "receivedTooMuch";
     }
+    const due = !partly || isEmptyDate(typed.due) ? null : dayFromParts(typed.due);
+    if (partly && !isEmptyDate(typed.due) && due === null) {
+      found.due = "dueInvalid";
+    } else if (due !== null && day !== null && due < day) {
+      found.due = "dueBeforeSale";
+    }
     if (typed.kind === null || day === null || Object.keys(found).length > 0) {
       // The messages are at the start of the form: the keyboard would keep the screen on the field that has the cursor.
       Keyboard.dismiss();
@@ -166,7 +175,7 @@ function StatusForm({ profile, isSale, onDone }: { profile: SheepProfile; isSale
       expectedSaleId: openedSaleId,
       kind: typed.kind,
       day,
-      ...(isOwner ? { salePrice: price, terms: partly ? { received, buyer: typed.buyer } : null } : {}),
+      ...(isOwner ? { salePrice: price, terms: partly ? { received, buyer: typed.buyer, due } : null } : {}),
     });
     inFlight.current = false;
     setSaving(false);
@@ -213,7 +222,7 @@ function StatusForm({ profile, isSale, onDone }: { profile: SheepProfile; isSale
           />
         </BroughtIntoView>
         {isOwner && typed.kind === "sold" ? (
-          <BroughtIntoView when={Boolean(problems.price || problems.received)} className="gap-3">
+          <BroughtIntoView when={Boolean(problems.price || problems.received || problems.due)} className="gap-3">
             <CostField
               label={t("leave.price")}
               value={typed.price}
@@ -258,6 +267,14 @@ function StatusForm({ profile, isSale, onDone }: { profile: SheepProfile; isSale
                   autoCorrect={false}
                   autoComplete="off"
                   returnKeyType="done"
+                />
+                <DateField
+                  label={t("leave.due")}
+                  optional
+                  value={typed.due}
+                  onChange={(due) => type({ due }, ["due"])}
+                  hint={t("leave.dueHint")}
+                  error={problems.due ? t(`leave.errors.${problems.due}`) : undefined}
                 />
               </>
             ) : null}

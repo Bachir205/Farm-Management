@@ -192,10 +192,13 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
   const wordOf = (category: string) =>
     entry ? categoryWords(entry.kind === "income" ? "income" : "expense", categoryOf(entry.kind === "income" ? "income" : "expense", category)) : "";
   // One side of the question: its amount, with what else it says otherwise than the other side.
-  const side = (amount: number | null | undefined, received: number | null | undefined, category?: string, day?: string | null) => {
+  const payDay = (due: string | null | undefined) =>
+    conflict.due === conflict.serverDue ? null : due ? t("payBy", { date: formatCalendarDay(due, i18n.language) }) : t("noPayDay");
+  const side = (amount: number | null | undefined, received: number | null | undefined, due: string | null, category?: string, day?: string | null) => {
     const said = received == null ? money(amount) : t("amountReceived", { amount: money(amount), received: money(received) });
     return [
       said,
+      due,
       entry && category && entry.category !== entry.farmCategory ? wordOf(category) : null,
       entry && day && entry.day !== entry.farmDay ? formatCalendarDay(day, i18n.language) : null,
     ]
@@ -213,8 +216,8 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
           })
         : t("amountConflict", {
             entry: conflict.label || wordOf(entry?.category ?? ""),
-            phone: side(conflict.amount, conflict.received, entry?.category, entry?.day),
-            farm: side(conflict.serverAmount, conflict.serverReceived, entry?.farmCategory, entry?.farmDay),
+            phone: side(conflict.amount, conflict.received, payDay(conflict.due), entry?.category, entry?.day),
+            farm: side(conflict.serverAmount, conflict.serverReceived, payDay(conflict.serverDue), entry?.farmCategory, entry?.farmDay),
           });
   if (!asking) return <Banner tone="danger" icon="alert" title={title} text={text} onPress={() => setAsking(true)} />;
   const resolve = async (choice: "restore" | "keep") => {

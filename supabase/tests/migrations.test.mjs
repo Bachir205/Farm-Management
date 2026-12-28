@@ -2421,9 +2421,13 @@ const openedAt = async (database) => (await database.query("select now()::text a
       ["and not less than nothing", JSON.stringify(termsOf(seller.sale_id, { received: -1 })), "sheep_prices_sale_terms_check"],
       ["the sale is one", JSON.stringify(termsOf("yesterday")), "invalid input syntax for type uuid"],
       ["terms are short", JSON.stringify({ ...termsOf(seller.sale_id), more: "x".repeat(400) }), "sheep_prices_sale_terms_check"],
+      ["the rest is to be paid by a day", JSON.stringify(termsOf(seller.sale_id, { due: "after the feast" })), "sheep_prices_sale_due_check"],
+      ["which is one of the calendar", JSON.stringify(termsOf(seller.sale_id, { due: "2026-02-30" })), "out of range"],
     ]) {
       expectError(label, await runAsOwner(change, [seller.id, terms]), rule);
     }
+    expectOk("a day by which the rest is to be paid", await runAsOwner(change, [seller.id, JSON.stringify(termsOf(seller.sale_id, { due: "2026-02-28" }))]));
+    expectOk("or none", await runAsOwner(change, [seller.id, JSON.stringify(termsOf(seller.sale_id, { due: null }))]));
     await runAsOwner(change, [seller.id, said]);
     expectOk(
       "an earlier version of the app corrects the price",

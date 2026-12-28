@@ -361,6 +361,7 @@ function Leaving({ profile, isOwner, onOpen }: { profile: SheepProfile; isOwner:
 // the sale and its payments. Nothing once all of it is paid.
 function StillOwed({ profile }: { profile: SheepProfile }) {
   const { t, i18n } = useTranslation("sheep");
+  const { t: tFinance } = useTranslation("finance");
   const router = useRouter();
   const { salePrice, saleTerms: terms } = profile;
   const owed = terms && salePrice !== null ? salePrice - terms.received - terms.paidSince : 0;
@@ -372,7 +373,9 @@ function StillOwed({ profile }: { profile: SheepProfile }) {
     <Row
       leading={<Badge tone="warn" icon="clock" />}
       title={t("leave.stillOwed", { amount: formatMoney(owed, i18n.language) })}
-      description={terms.buyer ?? undefined}
+      description={
+        [terms.buyer, terms.due ? tFinance("owed.dueBy", { date: formatCalendarDay(terms.due, i18n.language) }) : null].filter(Boolean).join(" · ") || undefined
+      }
       trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
       // The Farm tab's own screen goes under the screen opened (see setup-checklist.tsx).
       onPress={() => router.push({ pathname: "/farm/finance/sale", params: { id: profile.id } }, { withAnchor: true })}

@@ -20,6 +20,9 @@ export type Conflict = {
   // What was received of a sale price on the day of the sale, when the buyer did not pay it whole.
   received?: number | null;
   serverReceived?: number | null;
+  // By which day the rest is to be paid, where the two sides do not say the same.
+  due?: string | null;
+  serverDue?: string | null;
   // Another phone wrote an amount there too: the person says which one is right.
   choice?: number;
   // An entry of the money of the farm. Its label is what it is about, when it
@@ -64,10 +67,11 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
     // What the farm has there: what this phone found when it changed it, else what both have.
     const farms = (column: string) =>
       `case when json_type(p.local_changes,'$.${column}') is not null then json_extract(p.local_changes,'$.${column}') else p.${column} end`;
-    // What was received on the day of the sale, by the terms of that very sale.
-    const receivedOf = (from: (column: string) => string) =>
+    // What the terms of that very sale say: what was received on its day, or by which day the rest is to be paid.
+    const inTerms = (name: "received" | "due", from: (column: string) => string) =>
       `case when (${from("sale_price")}) is not null and json_extract((${from("sale_terms")}),'$.sale')=(${from("sale_id")})
-        then json_extract((${from("sale_terms")}),'$.received') end`;
+        then json_extract((${from("sale_terms")}),'$.${name}') end`;
+    const mine = (column: string) => `p.${column}`;
     const price = await first(`select 'price' as type,p.sheep_id as id,'#'||s.tag_number as label,p.local_revision as revision,
       json_extract(p.local_error,'$.code')='saleChanged' as saleChanged, s.sale_id as currentSale,
       case when json_extract(p.local_error,'$.code')='saleChanged' or (${aboutSale}) or (p.updated_at is null and p.sale_price is not null)
@@ -78,10 +82,15 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
         when ${aboutSale} then ${farms("sale_price")}
         else json_extract(p.local_changes,'$.purchase_price') end as serverAmount,
       json_extract(p.local_error,'$.code')='conflict' and json_extract(p.local_error,'$.message') is not '${saleFirst.message.replaceAll("'", "''")}' as choice,
-      case when ${aboutSale} then ${receivedOf((column) => `p.${column}`)} end as received,
-      case when ${aboutSale} then ${receivedOf(farms)} end as serverReceived
+      case when ${aboutSale} then ${inTerms("received", mine)} end as received,
+      case when ${aboutSale} then ${inTerms("received", farms)} end as serverReceived,
+      case when ${aboutSale} then ${inTerms("due", mine)} end as due,
+      case when ${aboutSale} then ${inTerms("due", farms)} end as serverDue
       from sheep_prices p join sheep s on s.id=p.sheep_id where p.farm_id=? and p.local_state='refused'`);
-    if (price) return price;
+    if (price) {
+      const { due, serverDue, ...conflict } = price;
+      return { ...conflict, ...(due === serverDue ? {} : { due, serverDue }) };
+    }
     // A cost that was taken off is no amount, on either side.
     const cost = await first(`select 'feed' as type,c.movement_id as id,i.name||' · '||m.recorded_on as label,c.local_revision as revision,
       case when c.deleted_at is null then c.total_cost end as amount,

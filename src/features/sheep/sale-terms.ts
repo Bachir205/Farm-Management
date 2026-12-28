@@ -3,6 +3,8 @@
 // beside the price of the sale, in the same row and for the owner alone, so that
 // a connection that drops never brings one without the other. A sale without
 // terms was paid whole.
+import { dayFromParts, partsOfDay } from "../../lib/calendar-date.ts";
+
 export type SaleTerms = {
   // What the later payments of the buyer point to (sale_terms_id of
   // finance_entries). It stays when the day or the price of the sale is corrected.
@@ -13,12 +15,17 @@ export type SaleTerms = {
   received: number;
   // Who bought the animal, when the owner has said so.
   buyer: string | null;
+  // The day by which the rest is to be paid, when they have agreed on one.
+  due?: string;
 };
 
 // As many characters as the server takes for a name.
 export const longestBuyer = 60;
 
-export const termsText = ({ id, sale, received, buyer }: SaleTerms): string => JSON.stringify({ id, sale, received, buyer });
+export const termsText = ({ id, sale, received, buyer, due }: SaleTerms): string => JSON.stringify({ id, sale, received, buyer, ...(due ? { due } : {}) });
+
+// A day as the server writes one.
+const isDay = (text: unknown): text is string => typeof text === "string" && dayFromParts(partsOfDay(text)) === text;
 
 // What the text says, whatever sale it is of. Null for no text, and for one that says nothing of a sale.
 export function termsIn(text: string | null | undefined): SaleTerms | null {
@@ -27,7 +34,8 @@ export function termsIn(text: string | null | undefined): SaleTerms | null {
     if (typeof said?.id !== "string" || typeof said.sale !== "string" || typeof said.received !== "number") {
       return null;
     }
-    return { id: said.id, sale: said.sale, received: said.received, buyer: typeof said.buyer === "string" ? said.buyer : null };
+    const { id, sale, received, buyer, due } = said;
+    return { id, sale, received, buyer: typeof buyer === "string" ? buyer : null, ...(isDay(due) ? { due } : {}) };
   } catch {
     return null;
   }

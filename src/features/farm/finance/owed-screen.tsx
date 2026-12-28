@@ -13,7 +13,7 @@ import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { AppText, BackHeader, Badge, Button, Card, Icon, Row, Screen } from "@/lib/ui";
 
-import { debtsOf, owedInAll } from "./finance-records";
+import { debtsOf, owedInAll, type Sale } from "./finance-records";
 import { OwnerOnly } from "./owner-only";
 import { useSales } from "./use-finance";
 
@@ -75,23 +75,37 @@ function Owed() {
                 />
               </View>
               {debt.sales.map((sale) => (
-                <Row
-                  key={sale.sheep.id}
-                  compact
-                  leading={<Badge tone="warn" icon="clock" />}
-                  title={titleOf(sale.sheep)}
-                  description={`${t("owed.since", { date: formatNearDay(sale.day, i18n.language, today) })}\n${t("owed.leftOf", {
-                    left: money(sale.owed),
-                    price: money(sale.price ?? 0),
-                  })}`}
-                  trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
-                  onPress={() => router.push({ pathname: "/farm/finance/sale", params: { id: sale.sheep.id } })}
-                />
+                <OwedSale key={sale.sheep.id} sale={sale} today={today} />
               ))}
             </View>
           ))}
         </ScrollView>
       )}
     </Screen>
+  );
+}
+
+// One sheep of a buyer: since when, what is left of its price, and by which day it is to be paid.
+function OwedSale({ sale, today }: { sale: Sale; today: string }) {
+  const { t, i18n } = useTranslation("finance");
+  const router = useRouter();
+  const money = (amount: number) => formatMoney(amount, i18n.language);
+  const date = (day: string) => formatNearDay(day, i18n.language, today);
+  const isLate = sale.due !== undefined && sale.due < today;
+  const said = [
+    t("owed.since", { date: date(sale.day) }),
+    t("owed.leftOf", { left: money(sale.owed), price: money(sale.price ?? 0) }),
+    sale.due === undefined ? null : t(isLate ? "owed.wasDue" : "owed.dueBy", { date: date(sale.due) }),
+  ];
+
+  return (
+    <Row
+      compact
+      leading={<Badge tone={isLate ? "danger" : "warn"} icon={isLate ? "alert" : "clock"} />}
+      title={titleOf(sale.sheep)}
+      description={said.filter((line) => line !== null).join("\n")}
+      trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+      onPress={() => router.push({ pathname: "/farm/finance/sale", params: { id: sale.sheep.id } })}
+    />
   );
 }

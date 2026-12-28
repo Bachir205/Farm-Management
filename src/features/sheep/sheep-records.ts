@@ -723,7 +723,7 @@ export type SheepProfile = {
   salePrice: number | null;
   // When the buyer did not pay everything on the day of the sale: what was
   // received then, who owes the rest, and what was paid since in how many times.
-  saleTerms?: { id: string; received: number; buyer: string | null; paidSince: number; payments: number };
+  saleTerms?: { id: string; received: number; buyer: string | null; due?: string; paidSince: number; payments: number };
   saleId?: string;
   // Its parents, when the phone can name them.
   sire: SheepParent | null;
@@ -811,7 +811,18 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
     ...(row.sale_id ? { saleId: row.sale_id } : {}),
     // A price only means something for an animal that was sold.
     salePrice: row.status === "sold" ? (price?.sale_price ?? null) : null,
-    ...(terms && paid ? { saleTerms: { id: terms.id, received: terms.received, buyer: terms.buyer, paidSince: paid.total, payments: paid.payments } } : {}),
+    ...(terms && paid
+      ? {
+          saleTerms: {
+            id: terms.id,
+            received: terms.received,
+            buyer: terms.buyer,
+            ...(terms.due ? { due: terms.due } : {}),
+            paidSince: paid.total,
+            payments: paid.payments,
+          },
+        }
+      : {}),
     sire: await readParent(database, row.sire_id),
     dam: await readParent(database, row.dam_id),
     colors: row.colors,
@@ -1022,8 +1033,8 @@ async function newSaleId(tx: DatabaseCalls): Promise<string> {
 }
 
 // What was received on the day of a sale, as the form gives it: a part of the
-// price, a whole number of the farm's money too, and who owes the rest.
-function checkedTerms({ salePrice, terms }: Pick<SheepLeaving, "salePrice" | "terms">): SheepLeaving["terms"] {
+// price, a whole number of the farm's money too, who owes the rest and until when.
+function checkedTerms({ salePrice, terms, day }: Pick<SheepLeaving, "salePrice" | "terms" | "day">): SheepLeaving["terms"] {
   if (!terms) {
     return terms;
   }
@@ -1034,7 +1045,12 @@ function checkedTerms({ salePrice, terms }: Pick<SheepLeaving, "salePrice" | "te
   if (lengthOf(buyer ?? "") > longestBuyer) {
     throw new Error(`The name of a buyer has ${longestBuyer} characters at most.`);
   }
-  return { received: terms.received, buyer };
+  // Days written this way compare as texts.
+  const due = terms.due ?? null;
+  if (due !== null && (dayFromParts(partsOfDay(due)) !== due || due < day)) {
+    throw new Error("The rest is to be paid by a day of the calendar, not before the day of the sale.");
+  }
+  return { received: terms.received, buyer, due };
 }
 
 // The terms of a sale as they are written beside its price. Those that the sale
@@ -1054,7 +1070,8 @@ async function termsToWrite(tx: DatabaseCalls, sheepId: string, sale: { before: 
     const payment = known && (await tx.first("select 1 as found from finance_entries where sale_terms_id = ? and deleted_at is null", [known.id]));
     return payment ? ("paid" as const) : null;
   }
-  return termsText({ id: known?.id ?? (await newSaleId(tx)), sale: sale.now, ...terms });
+  const { received, buyer, due } = terms;
+  return termsText({ id: known?.id ?? (await newSaleId(tx)), sale: sale.now, received, buyer, ...(due ? { due } : {}) });
 }
 
 // Neither an ordinary correction nor a return to the flock is permission to
@@ -1080,9 +1097,9 @@ export type SheepLeaving = {
   // alone, on a phone that holds none.
   salePrice?: number | null;
   // How it was paid, said with the price. Null: whole, on the day of the sale.
-  // Else what was received on that day, and who owes the rest. Left out, what
-  // was said of this sale before stays.
-  terms?: { received: number; buyer: string | null } | null;
+  // Else what was received on that day, who owes the rest, and by which day they
+  // are to pay it. Left out, what was said of this sale before stays.
+  terms?: { received: number; buyer: string | null; due?: string | null } | null;
 };
 
 // Records that an animal was sold or died: it leaves the flock of this phone at
