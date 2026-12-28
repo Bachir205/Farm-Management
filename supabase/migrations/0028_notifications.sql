@@ -681,7 +681,8 @@ end $$;
 -- whose moment has come, and the people whose hour it is. With nothing to do it asks a
 -- few empty tables and ends. One run at a time; a farm that fails is noted and holds
 -- nobody else back; and it stops after some seconds, so that phones which read in the
--- meantime miss nothing (see secondsReadAgain in pull.ts): the next minute goes on.
+-- meantime miss nothing (see secondsReadAgain in pull.ts): the next minute goes on. The
+-- changes have a part of that time, so that a busy minute leaves some for the summaries.
 create function private.notifications_tick(at timestamptz default now(), longest interval default '15 seconds') returns void
 language plpgsql set search_path = '' as $$
 declare
@@ -699,7 +700,7 @@ begin
     select c.farm_id, array_agg(c.id) as ids, jsonb_agg(distinct jsonb_build_object('subject', c.subject, 'actor', c.actor)) as changes
     from (select * from private.farm_changes order by id limit 5000) c group by c.farm_id order by min(c.id)
   loop
-    exit when clock_timestamp() - began > longest;
+    exit when clock_timestamp() - began > longest * 0.6;
     begin
       perform private.look_again(changed.farm_id, changed.changes, at);
     exception when others then
@@ -736,25 +737,41 @@ begin
   end loop;
 
   if exists (select 1 from private.notification_deliveries d where d.status in ('queued', 'sending', 'accepted') and d.next_at <= at) then
-    perform private.call_sender();
+    begin
+      perform private.call_sender();
+    exception when others then
+      -- What was written down stays, for the bell of the app. Each minute would say the same: once an hour is enough.
+      if not exists (select 1 from private.notification_failures f where f.step = 'sender' and f.at > clock_timestamp() - interval '1 hour') then
+        perform private.note_failure('sender', null, sqlerrm);
+      end if;
+    end;
   end if;
 end $$;
 
 -- Once a night: what is older than the person wants to keep, unless it still waits for
--- someone, and what the server noted for itself.
+-- someone who is in the farm, and what the server noted for itself. The run of each minute
+-- takes the changes away as it goes: those of a day ago are left from a time when it was
+-- turned off, and nobody is to hear of them any more.
 create function private.notifications_clean(at timestamptz default now()) returns void
 language plpgsql set search_path = '' as $$
 begin
   delete from public.notifications n
-  where (n.resolved_at is not null or n.kind in ('summary', 'reminder', 'month'))
+  where (n.resolved_at is not null or n.kind in ('summary', 'reminder', 'month') or not exists (
+      select 1 from public.farm_members m join public.farms f on f.id = m.farm_id
+      where m.farm_id = n.farm_id and m.user_id = n.user_id and m.deleted_at is null and f.deleted_at is null))
     and n.created_at < at - make_interval(days => coalesce(
       (select p.keep_days from public.notification_preferences p where p.farm_id = n.farm_id and p.user_id = n.user_id), 90));
   delete from private.notification_deliveries d where d.settled_at < at - interval '30 days';
   delete from private.notification_failures f where f.at < notifications_clean.at - interval '30 days';
+  delete from private.farm_changes c where c.at < notifications_clean.at - interval '1 day';
   -- The scheduler keeps a line for each run, and one runs each minute.
   if to_regclass('cron.job_run_details') is not null then
-    execute $clean$delete from cron.job_run_details d using cron.job j
-      where j.jobid = d.jobid and j.jobname in ('notifications', 'notifications-clean') and d.start_time < now() - interval '3 days'$clean$;
+    begin
+      execute $clean$delete from cron.job_run_details d using cron.job j
+        where j.jobid = d.jobid and j.jobname in ('notifications', 'notifications-clean') and d.start_time < now() - interval '3 days'$clean$;
+    exception when others then
+      perform private.note_failure('clean', null, sqlerrm);
+    end;
   end if;
 end $$;
 

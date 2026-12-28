@@ -717,6 +717,80 @@ describe("the run of each minute", () => {
     await server.close();
   });
 
+  test("a sender that cannot be called costs nobody what was written down, and is noted once in an hour", async () => {
+    const { server, tick, all, toldWords } = await farmWithWork();
+    await server.exec(`
+      create schema vault; create table vault.decrypted_secrets (name text, decrypted_secret text);
+      insert into vault.decrypted_secrets values ('reminders_url', 'https://example.test/send'), ('reminders_cron_secret', 'the key');
+      create schema net;
+      create function net.http_post(url text, headers jsonb, body jsonb, timeout_milliseconds integer) returns bigint language plpgsql as $$
+        begin raise exception 'no way out'; end $$;`);
+    for (const minute of ["06:59", "07:00", "07:01"]) await tick(at(minute));
+    assert.deepEqual(await toldWords(worker), ["high care today", "normal cleaning late", "high summary sent"]);
+    assert.deepEqual(await all("select step, farm_id, message from private.notification_failures"), [{ step: "sender", farm_id: null, message: "no way out" }]);
+    await server.close();
+  });
+
+  test("a minute with too many changes still leaves time for the people whose hour it is", async () => {
+    const { server, farm, tick, as, told, all } = await farmWithWork();
+    const others = [farm, await createFarm(server, userC, "Second"), await createFarm(server, userC, "Third")];
+    await tick(at("06:58"));
+    await server.query("alter function private.look_again(uuid, jsonb, timestamptz) rename to true_look_again");
+    await server.query(`create function private.look_again(for_farm uuid, changes jsonb, at timestamptz) returns void language plpgsql as $$ begin
+      perform pg_sleep(1.5);
+      perform private.true_look_again(for_farm, changes, at);
+    end $$`);
+    for (const one of others) {
+      await done(
+        await as(one === farm ? owner : userC, "insert into public.farm_tasks (farm_id, title, kind, due_on) values ($1, 'Any', 'general', $2)", [one, day]),
+      );
+    }
+    await server.query("select private.notifications_tick($1::timestamptz, '4 seconds')", [at("07:00")]);
+    assert.ok((await all("select 1 from private.farm_changes")).length > 0, "the last farm waits for the next minute");
+    const summaries = [...(await told(owner, "kind = 'summary'")), ...(await told(worker, "kind = 'summary'"))];
+    assert.ok(summaries.length > 0, "and the summaries have begun");
+    await tick(at("07:01"));
+    assert.equal((await all("select 1 from private.farm_changes")).length, 0);
+    assert.deepEqual([(await told(owner, "kind = 'summary'")).length, (await told(worker, "kind = 'summary'")).length], [1, 1]);
+    await server.close();
+  });
+
+  test("what somebody was told who is no longer in the farm is not kept for ever", async () => {
+    const { server, farm, tick, toldWords, all } = await farmWithWork();
+    await tick(at("07:00"));
+    assert.deepEqual(await toldWords(worker), ["high care today", "normal cleaning late", "high summary sent"]);
+    await removeMember(server, owner, farm, worker);
+    await tick(at("07:05"));
+    await server.query("select private.notifications_clean($1)", [at("07:00", dayFrom(91))]);
+    assert.deepEqual(await toldWords(worker), []);
+    assert.deepEqual(await toldWords(owner), ["high care today", "normal cleaning late"], "what still waits for somebody stays");
+    await server.query("update public.farms set deleted_at = now() where id = $1", [farm]);
+    await server.query("select private.notifications_clean($1)", [at("07:00", dayFrom(91))]);
+    assert.equal((await all("select 1 from public.notifications")).length, 0);
+    await server.close();
+  });
+
+  test("with the run of each minute turned off, the changes that wait for it do not pile up; the scheduler's own notes cost the cleaning nothing", async () => {
+    const { server, farm, as, tick, all } = await farmWithWork();
+    const enter = (title) => as(worker, "insert into public.farm_tasks (farm_id, title, kind, due_on) values ($1, $2, 'general', $3)", [farm, title, day]);
+    await tick(at("08:02", "2026-12-14"));
+    await done(await enter("Old"));
+    await server.query("update private.farm_changes set at = $1", [at("08:00", "2026-12-14")]);
+    await done(await enter("New"));
+    await server.query("update private.farm_changes set at = $1 where at <> $2", [at("20:00"), at("08:00", "2026-12-14")]);
+    // Notes that nobody may take away, as a view is.
+    await server.exec(`create schema cron; create table cron.job (jobid bigint, jobname text);
+      create view cron.job_run_details as select 1::bigint as jobid, now() as start_time group by 1;`);
+    await server.query("select private.notifications_clean($1)", [at("02:40", dayFrom(1))]);
+    const titles = await all("select t.title from private.farm_changes c join public.farm_tasks t on t.id = c.subject");
+    assert.deepEqual(titles, [{ title: "New" }]);
+    assert.deepEqual(
+      (await all("select step from private.notification_failures")).map(({ step }) => step),
+      ["clean"],
+    );
+    await server.close();
+  });
+
   test("what is old is cleaned away by what the person chose, and what still waits for them stays", async () => {
     const { server, farm, tick, goesOut, prefer, toldWords, all } = await farmWithWork();
     await tick(at("07:00"));

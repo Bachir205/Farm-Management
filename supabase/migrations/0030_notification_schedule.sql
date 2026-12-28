@@ -5,8 +5,8 @@ begin;
 -- call a day of 0010 ends with it, so that nobody has two summaries on one morning.
 --
 -- The function has to know the mode "run" before this is applied. The way back is in
--- docs/NOTIFICATIONS.md: it takes these two jobs away and puts the old one back, with
--- what 0010 already has in the vault.
+-- docs/NOTIFICATIONS.md: it takes the first of these two jobs away and puts the old one
+-- back, with what 0010 already has in the vault.
 --
 -- Embedded Postgres has no scheduler.
 do $setup$
