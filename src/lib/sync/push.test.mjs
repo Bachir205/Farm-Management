@@ -646,8 +646,8 @@ describe("one whole run of the sync", () => {
 
     assert.deepEqual(await syncAccount(database, calls, userA), { ok: true });
 
-    // The sending, then the person's memberships and the nineteen tables of the farm.
-    assert.deepEqual(order, ["send", ...Array(20).fill("read")]);
+    // The sending, then the person's memberships and the twenty-one tables of the farm.
+    assert.deepEqual(order, ["send", ...Array(22).fill("read")]);
     assert.equal((await onServer(server, userB)).name, "Changed on this phone", "the last change to reach the server wins");
     assert.deepEqual(await phoneRows(database, "farm_members"), await serverRows(server, "farm_members"));
     assert.equal((await phoneRows(database, "farm_members")).length, 4);
@@ -962,6 +962,8 @@ describe("a row made on this phone", () => {
       "read feed_items by farm_id",
       "read feed_purchase_costs by farm_id",
       "read feed_movements by farm_id",
+      "read feed_rounds by farm_id",
+      "read feed_round_items by farm_id",
       "read finance_entries by farm_id",
       "read upkeep_items by farm_id",
       "read upkeep_item_animals by farm_id",
@@ -1065,6 +1067,8 @@ describe("a row made on this phone", () => {
         "feed_items by farm_id",
         "feed_purchase_costs by farm_id",
         "feed_movements by farm_id",
+        "feed_rounds by farm_id",
+        "feed_round_items by farm_id",
         "finance_entries by farm_id",
         "upkeep_items by farm_id",
         "upkeep_item_animals by farm_id",
@@ -1618,6 +1622,8 @@ describe("an animal entered on this phone", () => {
       "feed_items",
       "feed_movements",
       "feed_purchase_costs",
+      "feed_rounds",
+      "feed_round_items",
       "farm_tasks",
       "farm_task_animals",
       "upkeep_items",

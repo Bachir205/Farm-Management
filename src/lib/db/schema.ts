@@ -57,6 +57,8 @@ export const mirroredTables = [
   "feed_items",
   "feed_movements",
   "feed_purchase_costs",
+  "feed_rounds",
+  "feed_round_items",
   "sheep_health_records",
   "sheep_matings",
   "farm_tasks",
@@ -685,5 +687,54 @@ export const localSchema: readonly string[] = [
 
   update sync_cursors set updated_at = '2026-12-27T00:00:00+00:00', row_id = null
     where table_name in ('farm_tasks', 'sheep_health_records', 'upkeep_records', 'upkeep_items') and updated_at > '2026-12-27T00:00:00+00:00';
+  `,
+  // Version 20: the feed as the farm buys it and gives it. What one pack of it holds, in
+  // the unit of the feed; who gave a feeding, as the server knows them; and the rounds, each
+  // a list of feeds with how much of them, in their order ("place").
+  //
+  // As before, a phone can have read rows that had some of it with an app that did not know
+  // it. No server had it before 28 December 2026: what changed since is read again.
+  `
+  alter table feed_items add column pack_unit text;
+  alter table feed_items add column pack_size real;
+  alter table feed_movements add column done_by text;
+
+  create table feed_rounds (
+    id text primary key not null,
+    farm_id text not null,
+    name text not null,
+    species text,
+    notes text,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index feed_rounds_farm_idx on feed_rounds (farm_id);
+  create index feed_rounds_waiting_idx on feed_rounds (local_state) where local_state <> 'synced';
+
+  create table feed_round_items (
+    id text primary key not null,
+    farm_id text not null,
+    round_id text not null,
+    feed_item_id text not null,
+    quantity real not null,
+    place integer not null,
+    created_at text not null,
+    updated_at text,
+    deleted_at text,
+    local_state text not null default 'synced' check (local_state in ('synced', 'pending', 'refused')),
+    local_error text,
+    local_revision integer not null default 0,
+    local_changes text
+  ) strict;
+  create index feed_round_items_round_idx on feed_round_items (round_id);
+  create index feed_round_items_waiting_idx on feed_round_items (local_state) where local_state <> 'synced';
+
+  update sync_cursors set updated_at = '2026-12-28T00:00:00+00:00', row_id = null
+    where table_name in ('feed_items', 'feed_movements') and updated_at > '2026-12-28T00:00:00+00:00';
   `,
 ];

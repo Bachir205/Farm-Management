@@ -145,15 +145,29 @@ export const syncedTables = {
     changeable: ["purchase_price", "sale_price", "sale_id", "sale_terms", "deleted_at"],
   },
   feed_items: {
-    columns: ["id", "farm_id", "name", "unit", "species", "low_stock_days", "notes", "stopped_on", "created_at", "updated_at", "deleted_at"],
+    columns: [
+      "id",
+      "farm_id",
+      "name",
+      "unit",
+      "pack_unit",
+      "pack_size",
+      "species",
+      "low_stock_days",
+      "notes",
+      "stopped_on",
+      "created_at",
+      "updated_at",
+      "deleted_at",
+    ],
     key: ["id"],
     // A kind of feed is entered on the phone of whoever keeps the stock, owner or worker.
-    creatable: ["id", "farm_id", "name", "unit", "species", "low_stock_days", "notes", "stopped_on", "deleted_at"],
+    creatable: ["id", "farm_id", "name", "unit", "pack_unit", "pack_size", "species", "low_stock_days", "notes", "stopped_on", "deleted_at"],
     // Everything said of it can be corrected. It never changes farm.
-    changeable: ["name", "unit", "species", "low_stock_days", "notes", "stopped_on", "deleted_at"],
+    changeable: ["name", "unit", "pack_unit", "pack_size", "species", "low_stock_days", "notes", "stopped_on", "deleted_at"],
   },
   feed_movements: {
-    columns: ["id", "farm_id", "feed_item_id", "kind", "quantity", "recorded_on", "species", "notes", "created_at", "updated_at", "deleted_at"],
+    columns: ["id", "farm_id", "feed_item_id", "kind", "quantity", "recorded_on", "species", "notes", "done_by", "created_at", "updated_at", "deleted_at"],
     key: ["id"],
     creatable: ["id", "farm_id", "feed_item_id", "kind", "quantity", "recorded_on", "species", "notes", "deleted_at"],
     // A movement noted by mistake is corrected or removed. It stays with its item and keeps its kind.
@@ -165,6 +179,21 @@ export const syncedTables = {
     key: ["movement_id"],
     creatable: ["movement_id", "farm_id", "total_cost", "deleted_at"],
     changeable: ["total_cost", "deleted_at"],
+  },
+  feed_rounds: {
+    columns: ["id", "farm_id", "name", "species", "notes", "created_at", "updated_at", "deleted_at"],
+    key: ["id"],
+    // What is given together each day is written down by whoever gives it, owner or worker.
+    creatable: ["id", "farm_id", "name", "species", "notes", "deleted_at"],
+    changeable: ["name", "species", "notes", "deleted_at"],
+  },
+  feed_round_items: {
+    columns: ["id", "farm_id", "round_id", "feed_item_id", "quantity", "place", "created_at", "updated_at", "deleted_at"],
+    // Worked out from its round and its feed: two phones that add the same feed make one line (see shared-ids.ts).
+    key: ["id"],
+    creatable: ["id", "farm_id", "round_id", "feed_item_id", "quantity", "place", "deleted_at"],
+    // A line stays in its round, with its feed: another feed is another line.
+    changeable: ["quantity", "place", "deleted_at"],
   },
   sheep_health_records: {
     columns: [
@@ -458,6 +487,8 @@ export const pushedTables: readonly SyncedTableName[] = [
   "sheep_health_records",
   "sheep_matings",
   "feed_items",
+  "feed_rounds",
+  "feed_round_items",
   "feed_movements",
   "feed_purchase_costs",
   // After the animals and the health events the rows of their animals point to.
@@ -542,6 +573,9 @@ export const farmFeeds: readonly FarmFeed[] = [
   { table: "feed_items", scopeColumn: "farm_id", orderedBy: "id" },
   { table: "feed_purchase_costs", scopeColumn: "farm_id", orderedBy: "movement_id", of: "feed_items", ownerOnly: true },
   { table: "feed_movements", scopeColumn: "farm_id", orderedBy: "id", of: "feed_items" },
+  // After the feeds that their lines name.
+  { table: "feed_rounds", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "feed_round_items", scopeColumn: "farm_id", orderedBy: "id", of: "feed_rounds" },
   // Before the supplies: a purchase that is there without its cost is one the owner is asked for.
   { table: "finance_entries", scopeColumn: "farm_id", orderedBy: "id", ownerOnly: true },
   { table: "upkeep_items", scopeColumn: "farm_id", orderedBy: "id" },

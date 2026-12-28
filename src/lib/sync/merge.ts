@@ -7,6 +7,7 @@ import type { SqlValue } from "../db/local-database";
 
 import { unanswered, type Attempt } from "./attempts.ts";
 import { answerIn, careColumns, confirmedIn, saysUndone } from "./care-answers.ts";
+import { isWorkedOut } from "../db/shared-ids.ts";
 import type { Refusal } from "./push.ts";
 
 // A row with the columns of the server.
@@ -29,6 +30,8 @@ const healthCare: readonly string[] = [...careColumns, "deleted_at"];
 const plannedCare: readonly string[] = ["health_kind", "health_title", "health_next_due_on", "health_withdrawal_until", "deleted_at"];
 const wholeCost: readonly string[] = ["total_cost", "deleted_at"];
 const wholeEntry: readonly string[] = ["category", "amount", "entered_on", "species", "sheep_id", "deleted_at"];
+// A pack is a word and what one holds: a bag of 50 is not a bale of 50.
+const wholePack: readonly string[] = ["pack_unit", "pack_size"];
 
 // The columns that hold only together with these ones. Two people who each
 // changed some of them made two decisions: a person chooses between them, no
@@ -40,6 +43,9 @@ export function decidedWith(table: string, fields: readonly string[]): readonly 
   }
   if (table === "feed_purchase_costs") {
     return fields.length > 0 ? wholeCost : [];
+  }
+  if (table === "feed_items") {
+    return fields.some((field) => wholePack.includes(field)) ? wholePack : [];
   }
   return table === "farm_tasks" && fields.some((field) => plannedCare.includes(field)) ? plannedCare : [];
 }
@@ -56,6 +62,8 @@ const removedAlike = [
   "feed_items",
   "feed_movements",
   "feed_purchase_costs",
+  "feed_rounds",
+  "feed_round_items",
   "farm_tasks",
   "upkeep_items",
   "upkeep_records",
@@ -302,12 +310,16 @@ function weigh(reading: Reading, asked: readonly ServerRow[], group: readonly st
   return source !== "pull" || (waiting && !lastOneWins.includes(tableName)) ? "conflict" : "mine";
 }
 
-// The column of the amount in a row that says what something cost, and that is
-// under the id of that very thing. Null for any other row: its id was made here,
-// and nobody else has made it.
-function costUnderSharedKey(tableName: string, row: ServerRow): string | null {
+// The column of the amount in a row that someone else can have made too: what something
+// cost, under the id of that very thing, and what a round gives, or gave on a day, under an
+// id that both phones worked out (see shared-ids.ts). Null for any other row: its id was
+// drawn here, and nobody else has made it.
+function amountUnderSharedKey(tableName: string, row: ServerRow): string | null {
   if (tableName === "feed_purchase_costs") {
     return "total_cost";
+  }
+  if (tableName === "feed_movements" || tableName === "feed_round_items") {
+    return isWorkedOut(String(row.id)) ? "quantity" : null;
   }
   return tableName === "finance_entries" && [row.health_record_id, row.upkeep_record_id, row.upkeep_item_id].some((id) => id != null) ? "amount" : null;
 }
@@ -318,10 +330,11 @@ function costUnderSharedKey(tableName: string, row: ServerRow): string | null {
 function weighNew(reading: Reading, asked: readonly ServerRow[], group: readonly string[]): Word {
   const { tableName, mine, theirs, source } = reading;
   const shows = (request: ServerRow) => group.every((column) => sameValue(column, theirs[column], request[column]));
-  const amount = costUnderSharedKey(tableName, mine);
+  const amount = amountUnderSharedKey(tableName, mine);
   if (amount) {
-    // One row for each thing that was paid for: another phone of the owner can
-    // have made it as well.
+    // One row for each thing: another phone can have made it as well. One that is no
+    // more over there is made again by this one, and one that this person took back
+    // is the other's.
     if (asked.some(shows)) {
       return "mine";
     }
@@ -393,6 +406,10 @@ export function afterReading(reading: Reading): Verdict {
     }
     if (tableName === "farm_task_animals" && source === "conflict") {
       return "mine";
+    }
+    // The order of a list is nothing that a person has to settle: the last one who changed it is right.
+    if (tableName === "feed_round_items" && column === "place") {
+      return madeHere ? "theirs" : "mine";
     }
     if (given && madeHere) {
       return mine[column] === given[column] ? "theirs" : "mine";

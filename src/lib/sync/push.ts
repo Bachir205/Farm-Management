@@ -277,6 +277,7 @@ async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: 
   if (row.ewe_id) dependencies.push(["sheep", row.ewe_id]);
   if (row.ram_id) dependencies.push(["sheep", row.ram_id]);
   if (row.feed_item_id) dependencies.push(["feed_items", row.feed_item_id]);
+  if (row.round_id) dependencies.push(["feed_rounds", row.round_id]);
   if (row.movement_id) dependencies.push(["feed_movements", row.movement_id]);
   if (row.task_id) dependencies.push(["farm_tasks", row.task_id]);
   if (row.item_id) dependencies.push(["upkeep_items", row.item_id]);

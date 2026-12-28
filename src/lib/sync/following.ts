@@ -4,6 +4,7 @@
 // task have one next task, not two. The tests hold the two against each other.
 import { dayAfter, daysBetween } from "../calendar-date.ts";
 import type { DatabaseCalls } from "../db/local-database";
+import { isWorkedOut } from "../db/shared-ids.ts";
 
 // The place in an id of the digit that says how it was made: 4 is by chance, 8 was worked out.
 const version = 14;
@@ -15,7 +16,7 @@ export const followingId = (id: string): string =>
 // Whether a row is the task after another one: its id was worked out. As long as it has no
 // moment of the server, it is the server's to make, and this phone only expects it: what
 // a person says of it in the meantime is a change of that task, and not a task of its own.
-export const isFollowing = (tableName: string, id: unknown): boolean => tableName === "farm_tasks" && typeof id === "string" && id.charAt(version) === "8";
+export const isFollowing = (tableName: string, id: unknown): boolean => tableName === "farm_tasks" && typeof id === "string" && isWorkedOut(id);
 
 // So many days after the day of the one before, as often as it takes to be after the day
 // that one was done.
