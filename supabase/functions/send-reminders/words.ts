@@ -102,7 +102,7 @@ const words = {
     repair: "Réparer",
     urgentRepair: "Réparation urgente",
     forYou: "Pour vous",
-    out: (name: string) => `Plus de ${name}`,
+    out: (name: string) => `${name} : stock vide`,
     low: (name: string) => `${name} : stock bas`,
     animals: (count: number) => `${count} ${isOne(count, "fr") ? "animal" : "animaux"}`,
     ewes: (count: number) => `${count} brebis`,
