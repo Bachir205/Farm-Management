@@ -34,6 +34,7 @@ export type Message = {
   channelId: string;
   sound: "default" | null;
   priority: "high";
+  interruptionLevel?: "time-sensitive";
   ttl: number;
   tag: string;
   collapseId: string;
@@ -87,6 +88,9 @@ export function messageOf(job: Job, now: number): Message {
     sound: job.app_level < 2 || job.sound || job.priority === "critical" ? "default" : null,
     // Shown at once, also on a phone that sleeps: each of these is made to be read.
     priority: "high",
+    // An iPhone lets what is urgent through its focus modes, unless the person says no to that in its
+    // settings. On Android the person allows it for the channel.
+    ...(job.platform === "ios" && job.priority === "critical" ? { interruptionLevel: "time-sensitive" as const } : {}),
     ttl: Math.max(60, Math.round((Date.parse(job.expires_at) - now) / 1000)),
     tag,
     collapseId: tag,

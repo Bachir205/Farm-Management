@@ -18,7 +18,9 @@ import {
   loadPush,
   makeChannels,
   onAnotherToken,
+  openUrgentChannel,
   readExact,
+  readPassesDnd,
   readPermission,
   tokenOfPhone,
   zoneOfPhone,
@@ -50,6 +52,8 @@ type State = {
   isKnown: boolean | null;
   // What the phone gives by itself comes on the minute, or can be made to (see readExact).
   exact: { isExact: boolean; canAsk: boolean };
+  // What is urgent rings on Do Not Disturb, or null where nobody can choose that (see readPassesDnd).
+  passesDnd: boolean | null;
   test: Test;
 };
 
@@ -60,6 +64,8 @@ type Notifications = Omit<State, "forUser" | "isKnown"> & {
   sendTest: () => Promise<void>;
   openPhoneSettings: () => void;
   allowExact: () => Promise<void>;
+  // Leads to the page of the phone where it is chosen whether what is urgent rings on Do Not Disturb.
+  choosePassesDnd: () => void;
 };
 
 const NotificationsContext = createContext<Notifications | null>(null);
@@ -72,6 +78,7 @@ const nothingYet = (forUser: string | null): State => ({
   late: false,
   isKnown: null,
   exact: { isExact: true, canAsk: false },
+  passesDnd: null,
   test: "none",
 });
 
@@ -168,12 +175,13 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       const decision = registrations.decision(userId);
       const on = allowed && (decision === "on" || decision === "blocked");
       const exact = await readExact(push);
+      const passesDnd = await readPassesDnd(push);
       if (!isCurrent()) {
         return;
       }
       setState((known) => {
         const isSame = known.exact.isExact === exact.isExact && known.exact.canAsk === exact.canAsk;
-        return known.forUser === userId ? { ...known, permission, on, exact: isSame ? known.exact : exact } : known;
+        return known.forUser === userId ? { ...known, permission, on, passesDnd, exact: isSame ? known.exact : exact } : known;
       });
       await bringInStep(registrations, userId, deviceId(), allowed, isCurrent);
       // The server is told once the phone has taken its own reminders upon itself: before that it would send them too.
@@ -328,7 +336,17 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     );
 
   return (
-    <NotificationsContext.Provider value={{ ...state, ring, setOn, setRing, sendTest, allowExact, openPhoneSettings: () => void Linking.openSettings() }}>
+    <NotificationsContext.Provider
+      value={{
+        ...state,
+        ring,
+        setOn,
+        setRing,
+        sendTest,
+        allowExact,
+        openPhoneSettings: () => void Linking.openSettings(),
+        choosePassesDnd: () => void openUrgentChannel(),
+      }}>
       {children}
     </NotificationsContext.Provider>
   );

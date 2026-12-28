@@ -4,7 +4,7 @@
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { getCalendars } from "expo-localization";
-import { Platform } from "react-native";
+import { Linking, Platform } from "react-native";
 
 import type { Channel, Ring } from "./notification-names";
 import { channelOf } from "./notification-names";
@@ -18,6 +18,8 @@ export const isPhone = Platform.OS === "android" || Platform.OS === "ios";
 export const canBeWrittenTo = isPhone && Device.isDevice;
 // Apple has no vibration of its own to choose: it goes with the sound, and with the phone's settings.
 export const vibrates = Platform.OS === "android";
+
+const urgentChannel: Channel = "urgent";
 
 // Loaded when it is needed: a browser does without it.
 export const loadPush = (): Promise<Push> => import("expo-notifications");
@@ -49,6 +51,24 @@ export async function readExact(push: Push): Promise<{ isExact: boolean; canAsk:
 }
 // Opens the page of the phone's settings where it is allowed, and ends when the person is back.
 export const askExact = async (push: Push): Promise<boolean> => (await push.requestExactAlarmPermissionsAsync()).granted;
+
+// Whether what is urgent rings while the phone is on Do Not Disturb. Android leaves that to
+// the person, for each way to ring: the app can only ask, and lead to where it is said. Null
+// where there is no such choice, as on an iPhone, which has one for all that is urgent.
+export async function readPassesDnd(push: Push): Promise<boolean | null> {
+  return Platform.OS === "android" ? ((await push.getNotificationChannelAsync(urgentChannel))?.bypassDnd ?? null) : null;
+}
+export async function openUrgentChannel(): Promise<void> {
+  try {
+    await Linking.sendIntent("android.settings.CHANNEL_NOTIFICATION_SETTINGS", [
+      { key: "android.provider.extra.APP_PACKAGE", value: Constants.expoConfig?.android?.package ?? "" },
+      { key: "android.provider.extra.CHANNEL_ID", value: urgentChannel },
+    ]);
+  } catch {
+    // A phone without that page: the one of the app leads there.
+    await Linking.openSettings();
+  }
+}
 
 // Gives the phone what it is to show by itself of one kind, and takes back what is no longer
 // to come. The phone keeps it when the app is closed, when it is started again and when the
@@ -84,9 +104,9 @@ export async function makeChannels(push: Push, ring: Ring, nameOf: (channel: Cha
   if (Platform.OS !== "android") {
     return;
   }
-  const wanted = new Set<Channel>(["reminders", "urgent", channelOf(ring, false)]);
+  const wanted = new Set<Channel>(["reminders", urgentChannel, channelOf(ring, false)]);
   for (const channel of wanted) {
-    const isUrgent = channel === "urgent";
+    const isUrgent = channel === urgentChannel;
     const isLoud = channel !== "reminders-vibration" && channel !== "reminders-silent";
     const buzzes = channel !== "reminders-sound" && channel !== "reminders-silent";
     await push.setNotificationChannelAsync(channel, {

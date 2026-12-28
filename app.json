@@ -9,7 +9,10 @@
     "scheme": "farmmanagement",
     "userInterfaceStyle": "light",
     "ios": {
-      "bundleIdentifier": "com.bachir205.farm"
+      "bundleIdentifier": "com.bachir205.farm",
+      "entitlements": {
+        "com.apple.developer.usernotifications.time-sensitive": true
+      }
     },
     "android": {
       "package": "com.bachir205.farm",

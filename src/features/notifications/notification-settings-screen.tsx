@@ -94,7 +94,8 @@ function Section({ title, text, children }: { title: string; text?: string; chil
 
 function ThisPhone() {
   const { t } = useTranslation("notifications", { keyPrefix: "phone" });
-  const { permission, on, busy, late, exact, test, ring, setOn, setRing, sendTest, allowExact, openPhoneSettings } = useNotifications();
+  const phone = useNotifications();
+  const { permission, on, busy, late, exact, passesDnd, test, ring, setOn, setRing, sendTest, allowExact, openPhoneSettings } = phone;
 
   if (permission === "unsupported") {
     return (
@@ -124,6 +125,10 @@ function ThisPhone() {
             onChange={(sound) => setRing({ ...ring, sound })}
           />
           {vibrates ? <SwitchRow title={t("vibration")} value={ring.vibration} onChange={(vibration) => setRing({ ...ring, vibration })} /> : null}
+          {/* Android changes this in its own settings alone: the switch leads there, and turns once it was done. */}
+          {passesDnd === null ? null : (
+            <SwitchRow title={t("passesDnd")} description={t(passesDnd ? "passesDndYes" : "passesDndNo")} value={passesDnd} onChange={phone.choosePassesDnd} />
+          )}
           {exact.canAsk && !exact.isExact ? (
             <>
               <Banner tone="neutral" icon="clock" text={t("inexact")} />

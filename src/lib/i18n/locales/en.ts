@@ -1292,6 +1292,10 @@ export const en = {
       sound: "Sound",
       vibration: "Vibration",
       urgentRings: "An urgent alert always rings.",
+      // Only the settings of an Android phone can change it: a press leads there.
+      passesDnd: "Urgent alerts in Do Not Disturb",
+      passesDndYes: "They ring all the same.",
+      passesDndNo: "They stay silent. Press to let them ring, in the phone's settings.",
       // A phone that sleeps may put it off, unless the person lets the app be exact.
       inexact: "On this phone the reminder of a task can come late, by up to an hour.",
       allowExact: "Let it come on time",

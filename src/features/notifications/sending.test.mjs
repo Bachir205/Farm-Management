@@ -4,6 +4,7 @@
 // real Postgres in memory. And the function on the edge itself, with its two keys.
 // Run with: npm run test:local
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import { channelOf, messageOf, tagOf } from "../../../supabase/functions/send-reminders/messages.ts";
@@ -189,6 +190,15 @@ describe("the message for one phone", () => {
     assert.equal(channelOf({ ...phone, app_level: 1, priority: "critical" }), "reminders", "an app of before has that one alone");
     assert.equal(messageOf(job(1, { sound: false, priority: "high" }), now).sound, null);
     assert.equal(messageOf(job(1, { sound: false }), now).sound, "default");
+  });
+
+  test("passes the focus modes of an iPhone when it is urgent, and only then", () => {
+    const levelOf = (values) => messageOf(job(1, values), now).interruptionLevel;
+    assert.equal(levelOf({ platform: "ios" }), "time-sensitive");
+    for (const priority of ["high", "normal"]) assert.equal(levelOf({ platform: "ios", priority }), undefined, priority);
+    assert.equal("interruptionLevel" in messageOf(job(1), now), false, "Android has its channels for that");
+    const { ios } = JSON.parse(readFileSync("app.json", "utf8")).expo;
+    assert.equal(ios.entitlements["com.apple.developer.usernotifications.time-sensitive"], true, "without it an iPhone takes it for any other");
   });
 
   test("lasts as long as it is worth something, and the same thing has the same name on a phone", () => {
