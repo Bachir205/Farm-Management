@@ -28,15 +28,13 @@ import {
   type Segment,
 } from "@/lib/ui";
 
+import { largestQuantity, quantityAsTyped, quantityFrom } from "./feed-quantities";
 import {
   highestCost,
-  largestQuantity,
   longestFeedName,
   longestFeedNotes,
   longestUnit,
   mostLowStockDays,
-  quantityAsTyped,
-  quantityFrom,
   usualLowStockDays,
   type FeedItemEntry,
   type FeedSpecies,

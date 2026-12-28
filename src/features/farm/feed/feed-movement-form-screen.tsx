@@ -29,18 +29,8 @@ import {
   type TextFieldInput,
 } from "@/lib/ui";
 
-import {
-  highestCost,
-  largestQuantity,
-  longestFeedNotes,
-  quantityAsTyped,
-  quantityFrom,
-  quantityToType,
-  type FeedItem,
-  type FeedMovement,
-  type FeedSpecies,
-  type MovementKind,
-} from "./feed-records";
+import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "./feed-quantities";
+import { highestCost, longestFeedNotes, type FeedItem, type FeedMovement, type FeedSpecies, type MovementKind } from "./feed-records";
 import { useFeedItems, useFeedMovementEntry, useFeedWriter } from "./use-feed";
 
 // Which animals a feeding is for, as the choice names it: the whole farm, or one species.

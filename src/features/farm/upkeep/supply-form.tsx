@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
-import { largestQuantity, longestUnit, quantityAsTyped, quantityFrom, quantityToType } from "@/features/farm/feed/feed-records";
+import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "@/features/farm/feed/feed-quantities";
+import { longestUnit } from "@/features/farm/feed/feed-records";
 import { amountFrom, CostField } from "@/features/farm/finance/cost-field";
 import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
 import { AboveKeyboard, AppText, Banner, BroughtIntoView, Button, Card, FormScrollView, SwitchRow, TextField } from "@/lib/ui";

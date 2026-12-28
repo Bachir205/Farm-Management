@@ -227,7 +227,11 @@ export const groupOf = (stage: SheepStage): Exclude<FlockFilter, "all" | "pregna
 export type Pregnant = Readonly<Record<string, true>>;
 
 // How many animals each choice of the list holds.
-export function countFlock(animals: readonly FlockAnimal[], today: string, pregnant: Pregnant = {}): Record<FlockFilter, number> {
+export function countFlock(
+  animals: readonly Pick<FlockAnimal, "id" | "sex" | "birthDay" | "status">[],
+  today: string,
+  pregnant: Pregnant = {},
+): Record<FlockFilter, number> {
   const counts: Record<FlockFilter, number> = { all: 0, ewes: 0, rams: 0, lambs: 0, pregnant: 0, gone: 0 };
   for (const animal of animals) {
     if (animal.status === "alive") {

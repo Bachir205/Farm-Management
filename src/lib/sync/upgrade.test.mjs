@@ -8,6 +8,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { applyMigration, asUser, createDatabase, listMigrationFiles, projectDefaults, userA, userB } from "../../../supabase/tests/server-database.mjs";
+import * as feed from "../../features/farm/feed/feed-records.ts";
+import { createRound, givePortions, readFedOn, readFeedRound } from "../../features/farm/feed/feed-rounds.ts";
 import { readSales, recordPayment } from "../../features/farm/finance/finance-records.ts";
 import { correctHealth, readHealth, readHealthEntry, undoHealthChange } from "../../features/sheep/health-records.ts";
 import { readSheepProfile, putBackInFlock, recordLeaving as recordExit } from "../../features/sheep/sheep-records.ts";
@@ -20,6 +22,8 @@ import { openNodeDatabase } from "../db/testing/node-sqlite.mjs";
 import { changeRow, countWaiting, dropChanges } from "./local-changes.ts";
 import { syncAccount } from "./sync.ts";
 import {
+  addFeedItem,
+  addFeedMovement,
   addHealthRecord,
   addSheep,
   addTask,
@@ -68,6 +72,8 @@ const v9 = await oldApp(itsPhone);
 const released = await oldApp([...itsPhone, "src/lib/sync/local-changes.ts", "src/features/farm/upkeep/upkeep-records.ts"], "3a4bda7");
 // Version 0.5.0, in the same way: the last one before the notifications.
 const beforeNotices = await oldApp([...itsPhone, "src/lib/sync/local-changes.ts", "src/features/farm/upkeep/upkeep-records.ts"], "311adb5");
+// Version 0.6.0: the last one before the packs and the rounds of the feed.
+const beforeRounds = await oldApp([...itsPhone, "src/lib/sync/local-changes.ts", "src/features/farm/feed/feed-records.ts"], "819d263");
 const day = "2026-12-15";
 const files = listMigrationFiles();
 const audit = readFileSync("supabase/tests/stabilization-preflight.sql", "utf8");
@@ -346,9 +352,9 @@ test("a care question asked before 0016: named by the upgrade, and an older colu
   const short = "2026-12-22";
   const long = "2027-01-05";
   const step = files.findIndex((file) => path.basename(file).startsWith("0016_"));
-  // The phones run the app of today, which reads the column of 0021 and what 0023 to 0028 add: a server without them cannot answer their reading.
-  const readByTheApp = files.filter((file) => /^(0021|0023|0024|0025|0026|0027|0028)_/.test(path.basename(file)));
-  assert.equal(readByTheApp.length, 7);
+  // The phones run the app of today, which reads the column of 0021 and what 0023 to 0028 and 0031 add: a server without them cannot answer their reading.
+  const readByTheApp = files.filter((file) => /^(0021|0023|0024|0025|0026|0027|0028|0031)_/.test(path.basename(file)));
+  assert.equal(readByTheApp.length, 8);
   const server = await createDatabase([...files.slice(0, step), ...readByTheApp], projectDefaults.current);
   t.after(() => server.close());
   const farm = await createFarm(server, userA, "Asked before");
@@ -571,6 +577,99 @@ test("0.5.0 on a server that tells people of things goes on working, and its upd
   assert.equal((await database.first("select completed_at from farm_tasks where id = ?", [gate])).completed_at, null);
   assert.ok((await database.all("select 1 from notifications where user_id = ?", [userA])).length > 0, "what its owner was told in the meantime");
   assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+});
+
+test("0.6.0 on a server that knows packs and rounds goes on working, and its update brings what it did not know", async (t) => {
+  const step = files.findIndex((file) => path.basename(file).startsWith("0031_"));
+  const server = await createDatabase(files.slice(0, step), projectDefaults.current);
+  t.after(() => server.close());
+  const farm = await createFarm(server, userA, "Baobab");
+  await join(server, userA, farm, userB, "Moussa");
+  const hay = await addFeedItem(server, userA, farm, { name: "Hay" });
+  const grain = await addFeedItem(server, userA, farm, { name: "Grain" });
+  await addFeedMovement(server, userA, farm, hay, { kind: "purchase", quantity: 500, recorded_on: "2026-12-01" });
+
+  const api = { sendChange: changesFor(server, userA), fetchPage: pagesFor(server, userA) };
+  const file = path.join(folder, randomUUID() + ".db");
+  const opened = openNodeDatabase(file);
+  t.after(() => {
+    if (opened.connection.isOpen) opened.connection.close();
+  });
+  const old = beforeRounds.createLocalDatabase(opened.driver);
+  await beforeRounds.migrate(old, beforeRounds.localSchema);
+  assert.equal(await readSchemaVersion(old), 19);
+  const oldSync = async () => assert.deepEqual(await beforeRounds.syncAccount(old, api, userA), { ok: true });
+  await oldSync();
+
+  // The server is updated first. A worker with the new app says what a bag holds, and gives a round.
+  for (const migration of files.slice(step)) await applyMigration(server, migration);
+  await oldSync();
+  const other = createLocalDatabase(openNodeDatabase().driver);
+  await migrate(other, localSchema);
+  const otherSync = async () => {
+    const theirs = { sendChange: changesFor(server, userB), fetchPage: pagesFor(server, userB) };
+    assert.deepEqual(await syncAccount(other, theirs, userB), { ok: true });
+  };
+  await otherSync();
+  const item = await feed.readFeedItem(other, farm, hay);
+  assert.deepEqual(await feed.correctFeedItem(other, farm, hay, { ...item, pack: { unit: "bag", size: 20 }, opened: item }), { ok: true });
+  const round = randomUUID();
+  const lines = [{ itemId: hay, quantity: 23 }];
+  assert.deepEqual(await createRound(other, { id: round, farmId: farm, userId: userB, name: "Morning", species: null, notes: null, lines }), { ok: true });
+  const [line] = (await readFeedRound(other, farm, round)).lines;
+  await givePortions(other, { farmId: farm, userId: userB, day, portions: [{ base: line.id, itemId: hay, quantity: 23, species: null }] });
+  await otherSync();
+  await oldSync();
+
+  // The old app has the feeding and the stock, and what it corrects leaves the pack as it is.
+  const oldItem = await beforeRounds.readFeedItem(old, farm, hay);
+  assert.equal((await beforeRounds.readFeedOverview(old, farm, day)).stocks.find((stock) => stock.item.id === hay).stock, 477);
+  assert.deepEqual(await beforeRounds.correctFeedItem(old, farm, hay, { ...oldItem, lowStockDays: 21, opened: oldItem }), { ok: true });
+  const fed = randomUUID();
+  const feeding = { id: fed, farmId: farm, userId: userA, itemId: hay, kind: "usage", quantity: 7, day, species: null, notes: null };
+  assert.deepEqual(await beforeRounds.recordMovement(old, feeding), { ok: true });
+  await oldSync();
+  const [theHay] = await serverRows(server, "feed_items", `id = '${hay}'`);
+  assert.deepEqual([theHay.low_stock_days, theHay.pack_unit, theHay.pack_size], [21, "bag", 20]);
+  assert.equal((await serverRows(server, "feed_movements", `id = '${fed}'`))[0].done_by, userA, "the server names whoever fed, also with the old app");
+
+  // More is done just before the update, without a connection: one that waits, and one that the server refused.
+  const waits = randomUUID();
+  assert.deepEqual(await beforeRounds.recordMovement(old, { ...feeding, id: waits, quantity: 9 }), { ok: true });
+  assert.deepEqual(await beforeRounds.correctFeedItem(old, farm, grain, { ...(await beforeRounds.readFeedItem(old, farm, grain)), notes: "Dry" }), {
+    ok: true,
+  });
+  await old.run(`update feed_items set local_state = 'refused', local_error = '{"code":"conflict"}' where id = ?`, [grain]);
+  const later = new Date(Date.now() + 120000).toISOString();
+  await old.run("update sync_cursors set updated_at = ? where updated_at is not null", [later]);
+  opened.connection.close();
+
+  const updated = openNodeDatabase(file);
+  t.after(() => updated.connection.close());
+  const database = createLocalDatabase(updated.driver);
+  assert.deepEqual(await migrate(database, localSchema), { from: 19, to: localSchema.length });
+  assert.deepEqual(await countWaiting(database, userA), { waiting: 1, refused: 1 }, "what waited is still there");
+  assert.equal((await feed.readFeedItem(database, farm, hay)).pack, null, "the old app did not ask for it");
+  assert.equal((await feed.readFeedMovement(database, farm, waits)).doneBy, null);
+
+  assert.deepEqual(await syncAccount(database, api, userA), { ok: true });
+  for (const table of ["feed_movements", "feed_rounds", "feed_round_items"]) {
+    assert.deepEqual(await phoneRows(database, table), await serverRows(server, table), `${table}: as a phone that starts from nothing has it`);
+  }
+  assert.deepEqual((await feed.readFeedItem(database, farm, hay)).pack, { unit: "bag", size: 20 });
+  assert.equal((await feed.readFeedMovement(database, farm, waits)).doneBy, userA);
+  assert.deepEqual(
+    (await readFedOn(database, farm, day)).map((one) => [one.quantity, one.doneBy]).sort(([first], [second]) => first - second),
+    [
+      [7, userA],
+      [9, userA],
+      [23, userB],
+    ],
+  );
+  assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 1 });
+  assert.equal(await feed.undoFeedItemChange(database, grain), true);
+  assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+  assert.deepEqual(await phoneRows(database, "feed_items"), await serverRows(server, "feed_items"));
 });
 
 test("0.5.0 corrects a sale and leaves the day by which the rest is to be paid, which it does not know", async (t) => {

@@ -130,9 +130,9 @@ describe("the morning summary of the server", () => {
     await addFeedMovement(server, userA, farmId, hay, { quantity: 15.1, recorded_on: dayFrom(today, -29) });
     await addFeedMovement(server, userA, farmId, hay, { quantity: 15.1, recorded_on: today });
     assert.equal((await summary(server)).feed, 1, "nothing was bought yet");
-    const bought = await addFeedMovement(server, userA, farmId, hay, { kind: "purchase", quantity: 45.3, recorded_on: dayFrom(today, 1) });
-    assert.equal(await summary(server), null, "15.1 left at 30.2 in 30 days is 15 days");
-    await done(await asUser(server, userA, () => server.query("update public.feed_movements set quantity = 45.29 where id = $1", [bought])));
+    const bought = await addFeedMovement(server, userA, farmId, hay, { kind: "purchase", quantity: 47.97, recorded_on: dayFrom(today, 1) });
+    assert.equal(await summary(server), null, "17.77 left at 60.4 in 51 days, as the last ones count more, is 15 days");
+    await done(await asUser(server, userA, () => server.query("update public.feed_movements set quantity = 47.96 where id = $1", [bought])));
     assert.equal((await summary(server)).feed, 1, "a hundredth less is a day less");
     await server.close();
   });

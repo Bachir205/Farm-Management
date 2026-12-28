@@ -12,6 +12,7 @@ import {
   formatMonthTitle,
   formatNearDay,
   formatNumber,
+  formatPrice,
   formatSigned,
   formatSignedMoney,
   formatStretch,
@@ -234,6 +235,13 @@ describe("an amount of money", () => {
 
   test("an amount with cents is written without them", () => {
     assert.equal(plainSpaces(formatMoney(85000.4, "en")), "85,000 FCFA");
+  });
+
+  test("of one unit keeps its decimals when it is small", () => {
+    assert.equal(formatPrice(300, "en"), "300\u00a0FCFA");
+    assert.equal(formatPrice(333.33, "fr"), "333\u00a0FCFA");
+    assert.equal(formatPrice(0.55, "fr"), "0,55\u00a0FCFA");
+    assert.equal(formatPrice(15000, "en"), "15,000\u00a0FCFA");
   });
 
   test("what is left of it has its sign", () => {

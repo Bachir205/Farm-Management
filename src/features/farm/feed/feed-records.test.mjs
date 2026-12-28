@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { userA, userB } from "../../../../supabase/tests/server-database.mjs";
+import { dayAfter } from "../../../lib/calendar-date.ts";
 import { claimFor } from "../../../lib/db/account.ts";
 import { countWaiting } from "../../../lib/sync/local-changes.ts";
 import { syncAccount } from "../../../lib/sync/sync.ts";
@@ -23,6 +24,7 @@ import {
   serverRows,
   setFeedCost,
 } from "../../../lib/sync/testing/phone-and-server.mjs";
+import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType, toHundredths } from "./feed-quantities.ts";
 import {
   correctFeedItem,
   correctMovement,
@@ -32,17 +34,15 @@ import {
   fedTodayOf,
   hasFeedItems,
   inSpecies,
-  largestQuantity,
   monthlyCostOf,
   movementsFor,
-  quantityAsTyped,
-  quantityFrom,
-  quantityToType,
   readFeedItem,
   readFeedItems,
   readFeedMovement,
   readFeedMovements,
   readFeedOverview,
+  readLastGiven,
+  readLastPrices,
   recordMovement,
   removeFeedItem,
   removeMovement,
@@ -51,10 +51,8 @@ import {
   stockStateOf,
   stopFeedItem,
   stocksFor,
-  toHundredths,
   undoFeedItemChange,
   undoMovementChange,
-  usageWindowDays,
 } from "./feed-records.ts";
 
 const awa = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -211,6 +209,16 @@ describe("where a stock stands", () => {
     }
   });
 
+  test("lasts as long as the heavier of two usages says", () => {
+    const usages = [
+      { used: 48, days: 51 },
+      { used: 48, days: 48 },
+    ];
+    assert.equal(stockStateOf(20, usages, 14, today).daysLeft, 20);
+    assert.equal(stockStateOf(20, usages.toReversed(), 14, today).daysLeft, 20);
+    assert.equal(stockStateOf(20, [], 14, today).status, "noUsage");
+  });
+
   test("fills the bar up to four times the warning", () => {
     assert.equal(stockStateOf(56, 1, 14, today).fill, 1);
     assert.equal(stockStateOf(200, 1, 14, today).fill, 1);
@@ -255,6 +263,7 @@ describe("the feed as the Feed screen shows it", () => {
       name: "Hay",
       unit: "kg",
       species: null,
+      pack: null,
       lowStockDays: 14,
       notes: null,
       stoppedOn: null,
@@ -267,7 +276,7 @@ describe("the feed as the Feed screen shows it", () => {
     assert.equal(overview.livingSheep, 0);
   });
 
-  test("counts the daily usage over the last thirty days, or since the first feeding when it is later", async () => {
+  test("counts the daily usage over the last thirty days, the last ones more than the others, or since the first feeding", async () => {
     const database = await phoneWithFarm();
     const hay = await itemFromServer(database, { name: "Hay" });
     await movementFromServer(database, hay, { kind: "purchase", quantity: 1000, recorded_on: "2026-01-01" });
@@ -277,29 +286,111 @@ describe("the feed as the Feed screen shows it", () => {
     await movementFromServer(database, hay, { quantity: 30, recorded_on: "2026-12-15" });
     assert.equal((await readFeedOverview(database, baobab, today)).stocks[0].perDay, 20);
 
-    // A feeding from before the window: the usage is then counted over the whole window.
+    // A feeding from before the window: the usage is then counted over the whole window. Each day of
+    // the last seven counts three times: 180 in 30 + 14 + 7 days.
     await movementFromServer(database, hay, { quantity: 300, recorded_on: "2026-10-01" });
-    assert.equal((await readFeedOverview(database, baobab, today)).stocks[0].perDay, 2, `60 over ${usageWindowDays} days`);
+    assert.equal((await readFeedOverview(database, baobab, today)).stocks[0].perDay, 3.53);
 
     // The first day of the window counts, the day before it does not.
     await movementFromServer(database, hay, { quantity: 30, recorded_on: "2026-11-16" });
-    assert.equal((await readFeedOverview(database, baobab, today)).stocks[0].perDay, 3);
+    assert.equal((await readFeedOverview(database, baobab, today)).stocks[0].perDay, 4.12, "210 in 51 days");
     await movementFromServer(database, hay, { quantity: 300, recorded_on: "2026-11-15" });
-    assert.equal((await readFeedOverview(database, baobab, today)).stocks[0].perDay, 3);
+    assert.equal((await readFeedOverview(database, baobab, today)).stocks[0].perDay, 4.12);
 
     // A feeding noted for after today (a phone whose clock is ahead) is not counted yet.
     await movementFromServer(database, hay, { quantity: 300, recorded_on: "2026-12-16" });
-    assert.equal((await readFeedOverview(database, baobab, today)).stocks[0].perDay, 3);
+    assert.equal((await readFeedOverview(database, baobab, today)).stocks[0].perDay, 4.12);
+  });
+
+  // By the feedings: [from how many days ago, to how many, how much a day]. The server has the same (migrations.test.mjs).
+  for (const [what, stock, feedings, perDay, daysLeft] of [
+    ["the same every day, once today's is given", 200, [[40, 0, 10]], 10, 20],
+    ["and before it is given: the day is not over", 200, [[40, 1, 10]], 10, 20],
+    [
+      "a part of today's feed changes nothing yet",
+      200,
+      [
+        [40, 1, 10],
+        [0, 0, 5],
+      ],
+      10,
+      20,
+    ],
+    [
+      "twice as much for a week counts three times",
+      240,
+      [
+        [40, 7, 10],
+        [6, 0, 20],
+      ],
+      14.12,
+      17,
+    ],
+    [
+      "half as much for a week, after some sheep were sold",
+      240,
+      [
+        [40, 7, 20],
+        [6, 0, 10],
+      ],
+      16.25,
+      14,
+    ],
+    ["on the first day, what was given on it", 100, [[0, 0, 10]], 10, 10],
+    ["on the second morning, what was given on the first", 90, [[1, 1, 10]], 10, 9],
+    [
+      "a block now and then",
+      5,
+      [
+        [20, 20, 1],
+        [0, 0, 1],
+      ],
+      0.1,
+      52,
+    ],
+    ["nothing for a month says nothing", 5, [[31, 31, 1]], null, null],
+  ]) {
+    test(`a stock lasts by what is given: ${what}`, async () => {
+      const database = await phoneWithFarm();
+      const hay = await itemFromServer(database, { name: "Hay" });
+      let given = 0;
+      for (const [from, to, quantity] of feedings) {
+        for (let ago = from; ago >= to; ago -= 1) {
+          await movementFromServer(database, hay, { quantity, recorded_on: dayAfter(today, -ago) });
+          given += quantity;
+        }
+      }
+      await movementFromServer(database, hay, { kind: "purchase", quantity: stock + given, recorded_on: "2026-10-01" });
+      const [found] = (await readFeedOverview(database, baobab, today)).stocks;
+      assert.deepEqual([found.stock, found.perDay, found.state.daysLeft], [stock, perDay, daysLeft]);
+    });
+  }
+
+  test("what is left never lasts longer in the course of a day", async () => {
+    const database = await phoneWithFarm();
+    const hay = await itemFromServer(database, { name: "Hay" });
+    await movementFromServer(database, hay, { kind: "purchase", quantity: 700, recorded_on: "2026-11-01" });
+    for (let ago = 35; ago >= 1; ago -= 1) await movementFromServer(database, hay, { quantity: 10, recorded_on: dayAfter(today, -ago) });
+    const left = async () => (await readFeedOverview(database, baobab, today)).stocks[0].state.daysLeft;
+    const seen = [await left()];
+    for (const quantity of [2, 3, 5, 4]) {
+      await movementFromServer(database, hay, { quantity, recorded_on: today });
+      seen.push(await left());
+    }
+    assert.deepEqual(seen, [35, 34, 34, 34, 32], "ten are given, then four more than usual");
   });
 
   test("a stock that lasts exactly one day more than its warning is not said to be low", async () => {
     const database = await phoneWithFarm();
     const hay = await itemFromServer(database, { name: "Hay" });
-    await movementFromServer(database, hay, { kind: "purchase", quantity: 45.3, recorded_on: "2026-11-01" });
+    // Of the last thirty days 60.4 count for 51: 1.184... a day, which rounded to 1.18 or to 1.19 would give another day.
+    await movementFromServer(database, hay, { kind: "purchase", quantity: 47.97, recorded_on: "2026-11-01" });
     await movementFromServer(database, hay, { quantity: 15.1, recorded_on: "2026-11-16" });
     await movementFromServer(database, hay, { quantity: 15.1, recorded_on: today });
-    const [stock] = (await readFeedOverview(database, baobab, today)).stocks;
-    assert.equal(inWords(stock), "Hay 15.1 kg, 1.01 per day, ok, 15 days left, out on 2026-12-30");
+    const stockNow = async () => inWords((await readFeedOverview(database, baobab, today)).stocks[0]);
+    assert.equal(await stockNow(), "Hay 17.77 kg, 1.18 per day, ok, 15 days left, out on 2026-12-30");
+    await movementFromServer(database, hay, { quantity: 0.01, recorded_on: "2026-10-01" });
+    assert.equal(await stockNow(), "Hay 17.76 kg, 1.18 per day, low, 14 days left, out on 2026-12-29", "a hundredth less is a day less");
   });
 
   test("what the server refused of a purchase or a feeding changes nothing of what is left: the farm's version counts", async () => {
@@ -318,7 +409,7 @@ describe("the feed as the Feed screen shows it", () => {
       ...refused,
       local_changes: '{"quantity":4,"recorded_on":"2026-12-14"}',
     });
-    assert.deepEqual(await stocks(), ["Hay 96 kg, 2 per day, ok, 48 days left, out on 2027-02-01"]);
+    assert.deepEqual(await stocks(), ["Hay 96 kg, 4 per day, ok, 24 days left, out on 2027-01-08"]);
     // Removed here: the farm keeps it.
     await movementFromServer(database, hay, { quantity: 6, recorded_on: today, deleted_at: noon, ...refused, local_changes: '{"deleted_at":null}' });
     assert.deepEqual(await stocks(), ["Hay 90 kg, 5 per day, ok, 18 days left, out on 2027-01-02"]);
@@ -392,6 +483,35 @@ describe("the feed as the Feed screen shows it", () => {
     assert.deepEqual(monthlyCostOf(overview, "poultry"), { total: 96000, perSheep: null }, "the feed of the whole farm counts, and nobody is a sheep");
   });
 
+  test("knows how much of each feed was given the last time, and what it cost the last time it was bought", async () => {
+    const database = await phoneWithFarm();
+    const hay = await itemFromServer(database, { name: "Hay" });
+    const grain = await itemFromServer(database, { name: "Grain" });
+    const straw = await itemFromServer(database, { name: "Straw" });
+    await movementFromServer(database, hay, { quantity: 20, recorded_on: "2026-12-14", created_at: "2026-12-14T18:00:00.000Z" });
+    await movementFromServer(database, hay, { quantity: 23, recorded_on: "2026-12-14", created_at: "2026-12-14T19:00:00.000Z" });
+    await movementFromServer(database, hay, { quantity: 99, recorded_on: today, deleted_at: noon });
+    await movementFromServer(database, hay, { quantity: 21, recorded_on: "2026-12-10", created_at: "2026-12-15T08:00:00.000Z" });
+    await movementFromServer(database, straw, { quantity: 5, recorded_on: "2026-08-01" });
+    assert.deepEqual(await readLastGiven(database, baobab, today), { [hay]: 23 }, "a feeding of last summer is no usage of today");
+    // As the farm has it, where a correction of this phone was refused.
+    const asked = { local_state: "refused", local_error: "{}", local_revision: 1 };
+    await movementFromServer(database, grain, { quantity: 60, recorded_on: today, ...asked, local_changes: '{"quantity":6}' });
+    assert.deepEqual(await readLastGiven(database, baobab, today), { [hay]: 23, [grain]: 6 });
+
+    const bought = async (itemId, quantity, day, cost, values = {}) =>
+      costFromServer(database, await movementFromServer(database, itemId, { kind: "purchase", quantity, recorded_on: day }), cost, values);
+    await bought(hay, 500, "2026-12-01", 150000);
+    await bought(hay, 400, "2026-11-01", 100000);
+    await bought(hay, 100, "2026-12-02", 0);
+    await bought(hay, 100, "2026-12-03", 50000, { deleted_at: noon });
+    await bought(grain, 3, "2026-12-03", 1000);
+    const prices = await readLastPrices(database, baobab);
+    assert.deepEqual(Object.keys(prices).sort(), [hay, grain].sort());
+    assert.equal(prices[hay], 300, "neither a gift nor a cost that was taken away");
+    assert.equal(Math.round(prices[grain]), 333);
+  });
+
   test("gives no cost per sheep without a flock, and none at all on a phone without costs", async () => {
     const database = await phoneWithFarm();
     const hay = await itemFromServer(database, { name: "Hay" });
@@ -443,7 +563,7 @@ describe("the feed as the Feed screen shows it", () => {
     // Hay: 55 left at 22.5 a day, 2 days. Grain: 58 left at 1 a day, 58 days, past its warning of 30. Concentrate: 294 at 6, 49 days.
     assert.deepEqual(overview.stocks.map(inWords), [
       "Concentrate 294 kg, 6 per day, ok, 49 days left, out on 2027-02-02",
-      "Grain 58 kg, 1 per day, ok, 58 days left, out on 2027-02-11",
+      "Grain 58 kg, 2 per day, low, 29 days left, out on 2027-01-13",
       "Hay 55 kg, 22.5 per day, low, 2 days left, out on 2026-12-17",
     ]);
     assert.equal(soonestOut(overview)?.item.name, "Hay");

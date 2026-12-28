@@ -144,6 +144,9 @@ export function formatMoney(amount: number, language: string) {
   return `${formatNumber(amount, language, 0)}\u00a0FCFA`;
 }
 
+// What one unit of something costs: a small price keeps its decimals, as it would be nothing without them.
+export const formatPrice = (price: number, language: string) => `${formatNumber(price, language, price < 10 ? 2 : 0)}\u00a0FCFA`;
+
 // The same with its sign before it, for what is left once everything is
 // counted, or for an amount that came in or went out: "+235,000 FCFA", "−12,500 FCFA".
 export function formatSignedMoney(amount: number, language: string) {

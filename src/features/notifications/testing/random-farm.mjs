@@ -120,16 +120,19 @@ export async function farmAtRandom(server, today, random) {
     const item = await addFeedItem(server, userA, farmId, { name: `Feed ${index}`, low_stock_days: one([7, 14]) });
     if (chance(5)) continue;
     const since = one([1, 3, 7, 30, 40]);
-    const amounts = [];
+    let [used, usedToday] = [0, 0];
     for (let step = 0; step < 1 + below(4); step += 1) {
       const quantity = (1 + below(400)) / 100;
       const recorded = step === 0 ? dayFrom(today, 1 - since) : dayFrom(today, -below(since));
-      amounts.push(recorded >= dayFrom(today, -29) ? quantity : 0);
+      // The days that count more (see usagesOf in feed-records.ts).
+      used += quantity * [-29, -13, -6].filter((day) => recorded >= dayFrom(today, day)).length;
+      usedToday += recorded === today ? quantity : 0;
       await addFeedMovement(server, userB, farmId, item, { quantity, recorded_on: recorded });
     }
     // What is left lasts exactly so many days, or a hundredth less or more.
     const total = (await server.query("select sum(quantity)::float8 as used from public.feed_movements where feed_item_id = $1", [item])).rows[0].used;
-    const lasts = (amounts.reduce((sum, amount) => sum + amount, 0) * one([7, 8, 14, 15])) / Math.min(30, since);
+    const days = [30, 14, 7].reduce((sum, length) => sum + Math.min(length, since), 0);
+    const lasts = Math.max(used / days, days > 3 ? (used - 3 * usedToday) / (days - 3) : 0) * one([7, 8, 14, 15]);
     const bought = Math.max(0.01, Math.round((total + lasts + one([0, 0, 0.01, -0.01, -5])) * 100) / 100);
     // Bought by a phone that is a day ahead, too.
     await addFeedMovement(server, userA, farmId, item, { kind: "purchase", quantity: bought, recorded_on: dayFrom(today, one([-50, 0, 1])) });

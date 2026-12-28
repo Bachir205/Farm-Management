@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
-import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "@/features/farm/feed/feed-records";
+import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "@/features/farm/feed/feed-quantities";
 import { amountFrom, amountToType, CostField } from "@/features/farm/finance/cost-field";
 import type { Cost } from "@/features/farm/finance/cost-records";
 import { useCost } from "@/features/farm/finance/use-finance";

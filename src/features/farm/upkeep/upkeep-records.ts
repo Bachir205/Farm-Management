@@ -19,7 +19,8 @@ import { addRow, changeRowIn, dropChanges, dropChangesIn, ownAnswers, tryAgainIn
 import { isMadeHere, readChanges } from "../../../lib/sync/rows.ts";
 import { momentInOrderSql } from "../../../lib/sync/server-time.ts";
 import { syncedTables } from "../../../lib/sync/tables.ts";
-import { inSpecies, largestQuantity, longestUnit, toHundredths, usageWindowDays, type FeedFilter, type FeedSpecies } from "../feed/feed-records.ts";
+import { largestQuantity, toHundredths } from "../feed/feed-quantities.ts";
+import { inSpecies, longestUnit, usageWindowDays, type FeedFilter, type FeedSpecies } from "../feed/feed-records.ts";
 import { checkedCost, ownCost, writeCost, type Cost, type CostCategory } from "../finance/cost-records.ts";
 
 // The tables the upkeep depends on: read it again when one of them changes.

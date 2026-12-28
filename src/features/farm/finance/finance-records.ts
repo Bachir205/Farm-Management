@@ -18,7 +18,8 @@ import { addRow, changeRowIn, dropChanges, ownAnswers, tryAgainIn } from "../../
 import { countingRows } from "../../sheep/health-records.ts";
 import type { SheepSex, SheepStatus } from "../../sheep/sheep-records";
 import { standingPrice, standingTerms, termsIn, termsOf } from "../../sheep/sale-terms.ts";
-import { highestCost, toHundredths, type FeedFilter, type FeedSpecies } from "../feed/feed-records.ts";
+import { toHundredths } from "../feed/feed-quantities.ts";
+import { highestCost, type FeedFilter, type FeedSpecies } from "../feed/feed-records.ts";
 
 // The tables the money depends on: read it again when one of them changes.
 export const financeTables = [
