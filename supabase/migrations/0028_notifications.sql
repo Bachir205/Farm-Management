@@ -369,11 +369,19 @@ language sql immutable set search_path = '' as $$
     when 'payment' then 'money' when 'month' then 'money' when 'summary' then 'summary' else 'tasks' end
 $$;
 
+-- What a farm has to see to on a day, as one value: it is the same for all its people, and
+-- the longest part of the work on a big farm. Whoever tells several of them asks for it once.
+create function private.items_of(for_farm uuid, on_day date) returns jsonb
+language sql stable set search_path = '' as $$
+  select coalesce(jsonb_agg(to_jsonb(i) - 'animals'), '[]') from private.reminder_items(for_farm, on_day, 14) i
+$$;
+
 -- What a person is to be told of on a day, as they have chosen: what is urgent whatever it
 -- is about, and the rest by what it is about and how many days before. To someone who
 -- wants nothing at once, what is urgent is one of the others. Without `ahead` only what is
--- for that day or before it. A list of objects, the most pressing first.
-create function private.things_to_tell(for_farm uuid, for_user uuid, on_day date, ahead boolean default true) returns jsonb
+-- for that day or before it. `items` is what the farm has to see to on that day, when it is
+-- known already. A list of objects, the most pressing first.
+create function private.things_to_tell(for_farm uuid, for_user uuid, on_day date, ahead boolean default true, items jsonb default null) returns jsonb
 language sql stable set search_path = '' as $$
   select coalesce(jsonb_agg(jsonb_build_object('kind', t.kind, 'category', private.notice_category(t.kind), 'key', t.item_key, 'stage', t.stage,
       'priority', t.priority, 'day', t.day, 'details', t.details)
@@ -381,7 +389,8 @@ language sql stable set search_path = '' as $$
       array_position(array['open', 'urgent', 'empty', 'overdue', 'late', 'today', 'broken', 'low', 'soon'], t.stage), t.day, t.item_key collate "C"), '[]')
   from private.people_to_tell(for_farm, for_user) w
     cross join lateral (
-      select i.kind, i.item_key, i.day, i.state, i.pressing, i.person, i.details from private.reminder_items(for_farm, on_day, 14) i
+      select i.* from jsonb_to_recordset(coalesce(items, private.items_of(for_farm, on_day)))
+        as i(kind text, item_key text, day date, state text, pressing boolean, person uuid, details jsonb)
       union all
       select 'payment', m.item_key, m.day, 'due', false, null, m.details from private.money_owed(for_farm) m where w.money and m.day <= on_day + 14
     ) i
@@ -492,7 +501,7 @@ $$;
 -- evening it is for the day after. Nothing to see to, nothing is sent. Someone who wants
 -- no summary in the morning is still told of what is urgent: once, and again after a day
 -- as long as they have not read it and it is not settled, three times in all.
-create function private.tell(for_farm uuid, for_user uuid, this_slot text, this_day date, at timestamptz) returns void
+create function private.tell(for_farm uuid, for_user uuid, this_slot text, this_day date, at timestamptz, items jsonb default null) returns void
 language plpgsql set search_path = '' as $$
 declare
   who record;
@@ -506,7 +515,7 @@ begin
   if not found or not who.enabled then
     return;
   end if;
-  things := private.things_to_tell(for_farm, for_user, this_day);
+  things := private.things_to_tell(for_farm, for_user, this_day, true, items);
   perform private.write_down(for_farm, for_user, things, true, at);
 
   if this_slot = 'morning' and not who.morning then
@@ -561,6 +570,9 @@ language plpgsql set search_path = '' as $$
 declare
   who record;
   given uuid;
+  here date;
+  -- By day: it can be another one where somebody else is.
+  items jsonb := '{}';
 begin
   -- The word on a task that is done, gone, given to someone else or put on another day is over.
   update public.notifications n set resolved_at = at
@@ -571,8 +583,12 @@ begin
 
   for who in select * from private.people_to_tell(for_farm) loop
     continue when not who.enabled;
+    here := (at at time zone who.zone)::date;
+    if not items ? here::text then
+      items := items || jsonb_build_object(here::text, private.items_of(for_farm, here));
+    end if;
     perform private.alert(for_farm, who.user_id, private.write_down(for_farm, who.user_id,
-      private.things_to_tell(for_farm, who.user_id, (at at time zone who.zone)::date), false, at), at);
+      private.things_to_tell(for_farm, who.user_id, here, true, items -> here::text), false, at), at);
 
     if who.tasks then
       for given in
@@ -598,6 +614,7 @@ end $$;
 -- The reminders of tasks, each at its moment: so long before the hour of the task, or
 -- before the hour of the person's morning when it has none. The moment is worked out from
 -- the task as it stands: one that is done, removed or put off reminds of nothing by itself.
+-- The people of a farm are asked for once, however many of its tasks are near.
 create function private.remind_of_tasks(at timestamptz) returns void
 language plpgsql set search_path = '' as $$
 declare
@@ -605,22 +622,27 @@ declare
   written uuid;
 begin
   for found_one in
-    select t.farm_id, m.user_id, private.reminder_key(t) as item_key, t.important, t.due_on,
-      jsonb_strip_nulls(jsonb_build_object('id', t.id, 'title', t.title, 'at', t.due_at)) as details
-    from public.farm_tasks t
-      join public.farm_members m on m.farm_id = t.farm_id and m.deleted_at is null and private.is_task_of(t, m.user_id)
-      cross join lateral private.people_to_tell(t.farm_id, m.user_id) w
-      cross join lateral (select (t.due_on + coalesce(t.due_at, w.morning_at, '07:00')::time)
-        at time zone (case when t.due_at is null and w.morning_at is null then 'UTC' else w.zone end) - make_interval(mins => t.remind_before) as moment) r
-    where t.remind_before is not null and t.completed_at is null and t.deleted_at is null and w.enabled and w.tasks
+    with near as materialized (
       -- Only what is near in any time zone is looked at more closely.
-      and t.due_on between ((at at time zone 'UTC') - interval '2 days')::date and ((at at time zone 'UTC') + interval '9 days')::date
-      and t.due_on + coalesce(t.due_at, '07:00')::time - make_interval(mins => t.remind_before)
-        between (at at time zone 'UTC') - interval '35 hours' and (at at time zone 'UTC') + interval '35 hours'
-      and r.moment <= at and r.moment > at - interval '3 hours'
+      select t as task, t.farm_id from public.farm_tasks t
+      where t.remind_before is not null and t.completed_at is null and t.deleted_at is null
+        and t.due_on between ((at at time zone 'UTC') - interval '2 days')::date and ((at at time zone 'UTC') + interval '9 days')::date
+        and t.due_on + coalesce(t.due_at, '07:00')::time - make_interval(mins => t.remind_before)
+          between (at at time zone 'UTC') - interval '35 hours' and (at at time zone 'UTC') + interval '35 hours'
+    ), people as materialized (
+      select f.farm_id, w.user_id, w.morning_at, w.zone
+      from (select distinct n.farm_id from near n) f cross join lateral private.people_to_tell(f.farm_id) w where w.enabled and w.tasks
+    )
+    select n.farm_id, p.user_id, private.reminder_key(n.task) as item_key, (n.task).important, (n.task).due_on,
+      jsonb_strip_nulls(jsonb_build_object('id', (n.task).id, 'title', (n.task).title, 'at', (n.task).due_at)) as details
+    from near n join people p on p.farm_id = n.farm_id
+      cross join lateral (select ((n.task).due_on + coalesce((n.task).due_at, p.morning_at, '07:00')::time)
+        at time zone (case when (n.task).due_at is null and p.morning_at is null then 'UTC' else p.zone end) - make_interval(mins => (n.task).remind_before) as moment) r
+    where r.moment <= at and r.moment > at - interval '3 hours'
       -- A task that was entered after the moment had passed: whoever entered it knows.
-      and r.moment >= t.created_at - interval '5 minutes'
-      and not exists (select 1 from public.notifications n where n.farm_id = t.farm_id and n.user_id = m.user_id and n.item_key = private.reminder_key(t))
+      and r.moment >= (n.task).created_at - interval '5 minutes'
+      and private.is_task_of(n.task, p.user_id)
+      and not exists (select 1 from public.notifications x where x.farm_id = n.farm_id and x.user_id = p.user_id and x.item_key = private.reminder_key(n.task))
   loop
     written := null;
     insert into public.notifications (farm_id, user_id, kind, category, priority, item_key, stage, day, details, created_at)
@@ -689,6 +711,10 @@ declare
   changed record;
   person record;
   planned record;
+  -- What the farm of the last person has to see to on that day: often the next one is of the same.
+  known_farm uuid;
+  known_day date;
+  items jsonb;
 begin
   if not pg_try_advisory_xact_lock(20261227) then
     return;
@@ -722,7 +748,12 @@ begin
         perform private.write_down(person.farm_id, person.user_id, private.things_to_tell(person.farm_id, person.user_id, (at at time zone w.zone)::date), false, at)
         from private.people_to_tell(person.farm_id, person.user_id) w where w.enabled;
       elsif at - person.next_at <= interval '3 hours' then
-        perform private.tell(person.farm_id, person.user_id, person.slot, person.on_day, at);
+        if items is null or known_farm <> person.farm_id or known_day <> person.on_day then
+          items := private.items_of(person.farm_id, person.on_day);
+          known_farm := person.farm_id;
+          known_day := person.on_day;
+        end if;
+        perform private.tell(person.farm_id, person.user_id, person.slot, person.on_day, at, items);
       end if;
     exception when others then
       perform private.note_failure('summary', person.farm_id, sqlerrm);
@@ -939,9 +970,10 @@ grant execute on function public.release_phone(text) to authenticated;
 revoke all on function
   private.known_zone(text), private.after_quiet(timestamptz, text, text, text), private.people_to_tell(uuid, uuid), private.money_owed(uuid),
   private.is_task_of(public.farm_tasks, uuid), private.reminder_key(public.farm_tasks), private.notice_stage(text, text, date, date, boolean),
-  private.notice_priority(text, text, date, date, boolean), private.notice_category(text), private.things_to_tell(uuid, uuid, date, boolean),
+  private.notice_priority(text, text, date, date, boolean), private.notice_category(text), private.items_of(uuid, date),
+  private.things_to_tell(uuid, uuid, date, boolean, jsonb),
   private.send_out(uuid, timestamptz, integer), private.note_told(uuid[], timestamptz), private.alert(uuid, uuid, uuid[], timestamptz),
-  private.write_down(uuid, uuid, jsonb, boolean, timestamptz), private.tell(uuid, uuid, text, date, timestamptz),
+  private.write_down(uuid, uuid, jsonb, boolean, timestamptz), private.tell(uuid, uuid, text, date, timestamptz, jsonb),
   private.look_again(uuid, jsonb, timestamptz), private.remind_of_tasks(timestamptz), private.note_failure(text, uuid, text),
   private.next_summary(uuid, uuid, timestamptz), private.call_sender(), private.notifications_tick(timestamptz, interval),
   private.notifications_clean(timestamptz), private.settle_failed_deliveries(jsonb, text, timestamptz), private.note_change(), private.plan_again(),
