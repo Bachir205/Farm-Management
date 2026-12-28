@@ -652,13 +652,13 @@ describe("the terms of a sale, on the page of the animal", () => {
     const row = await priceRow(database, ram);
     const terms = JSON.parse(row.sale_terms);
     assert.match(terms.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
-    assert.deepEqual(terms, { id: terms.id, sale: await saleIdOf(database, ram), received: 50000, buyer: "Ousmane" });
+    assert.deepEqual(terms, { id: terms.id, sale: await saleIdOf(database, ram), received: 50000, buyer: "Ousmane", due: null });
     assert.equal(row.sale_id, terms.sale);
 
     await payment(database, ram, terms.id, 10000, "2026-12-12");
     await ok(sell(database, ram, { day: "2026-12-11", salePrice: 85000, terms: { received: 45000, buyer: null } }));
     const later = JSON.parse((await priceRow(database, ram)).sale_terms);
-    assert.deepEqual(later, { id: terms.id, sale: await saleIdOf(database, ram), received: 45000, buyer: null });
+    assert.deepEqual(later, { id: terms.id, sale: await saleIdOf(database, ram), received: 45000, buyer: null, due: null });
     assert.notEqual(later.sale, terms.sale, "another day is another sale");
     assert.equal((await readSales(database, baobab)).sales[0].owed, 30000);
 
@@ -683,10 +683,10 @@ describe("the terms of a sale, on the page of the animal", () => {
     assert.deepEqual(await dueOf(), ["2027-01-15", "2027-01-15"]);
     await ok(sell(database, ram, { day: "2026-12-11", terms: { ...terms, due: "2026-12-11" } }));
     assert.deepEqual(await dueOf(), ["2026-12-11", "2026-12-11"], "the day of the sale itself");
-    // Said no more, nothing is left of it.
+    // Taken away, it is said that there is none: the server keeps the day when nothing is said of it (0027).
     await ok(sell(database, ram, { day: "2026-12-11", terms: { ...terms, due: null } }));
     assert.deepEqual(await dueOf(), [undefined, undefined]);
-    assert.equal("due" in (await stored()), false);
+    assert.equal((await stored()).due, null);
     for (const due of ["2026-12-09", "2027-02-30", "soon"]) await assert.rejects(sell(database, ram, { terms: { ...terms, due } }), /to be paid by/, due);
     // What another version of the app wrote there and is no day says nothing.
     const { due: _due, ...without } = terms;
@@ -694,6 +694,24 @@ describe("the terms of a sale, on the page of the animal", () => {
       JSON.stringify({ ...first, sale: await saleIdOf(database, ram), ...without, due: "one day" }),
     ]);
     assert.deepEqual(await dueOf(), [undefined, undefined]);
+  });
+
+  test("a correction that says the same as an earlier version of the app did leaves its words, and sends nothing", async () => {
+    const database = await phoneWithFarm();
+    const ram = await sheep(database, "R-1");
+    const terms = { received: 50000, buyer: "Ousmane" };
+    await ok(sell(database, ram, { terms }));
+    // Version 0.5.0 says nothing of a day.
+    const { due: _due, ...known } = JSON.parse((await priceRow(database, ram)).sale_terms);
+    const text = JSON.stringify(known);
+    await database.run("update sheep_prices set sale_terms = ?, updated_at = ?, local_state = 'synced'", [text, noon]);
+    const row = () => database.first("select sale_terms, local_state, local_changes from sheep_prices where sheep_id = ?", [ram]);
+    await ok(sell(database, ram, { terms }));
+    assert.deepEqual(await row(), { sale_terms: text, local_state: "synced", local_changes: null });
+    await ok(sell(database, ram, { salePrice: 85000 }));
+    assert.deepEqual([(await row()).sale_terms, Object.keys(JSON.parse((await row()).local_changes))], [text, ["sale_price"]]);
+    await ok(sell(database, ram, { salePrice: 85000, terms: { ...terms, received: 45000 } }));
+    assert.deepEqual(JSON.parse((await row()).sale_terms), { ...known, received: 45000, due: null });
   });
 
   test("a sale is not said to be paid whole over a payment that the person has not seen", async () => {

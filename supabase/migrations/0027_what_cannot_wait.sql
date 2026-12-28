@@ -97,10 +97,37 @@ alter table public.upkeep_records add column urgent boolean not null default fal
 -- A supply that the farm cannot do without.
 alter table public.upkeep_items add column essential boolean not null default false;
 -- The terms of a sale can say by which day the rest is to be paid: "due": "2027-01-15" (0025).
--- An app of before leaves it out, and a sale without it is as it was.
+-- An app that knows this always says it, also when there is none: "due": null.
 alter table public.sheep_prices add constraint sheep_prices_sale_due_check check (
   sale_terms is null or sale_terms::jsonb ->> 'due' is null
   or (sale_terms::jsonb ->> 'due' ~ '^\d{4}-\d{2}-\d{2}$' and (sale_terms::jsonb ->> 'due')::date is not null));
+
+-- An app of before does not know that day, and leaves it out of the terms that it corrects.
+-- It stays: from the terms as they were, or from those of the sale that this one took the
+-- place of, when it is the day of the sale that was corrected (0015). Not when the animal
+-- was sold after it: the rest cannot have been due before.
+create function private.keep_due() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  debt text := new.sale_terms::jsonb ->> 'id';
+  due text;
+begin
+  if old.sale_terms::jsonb ->> 'id' = debt then
+    due := old.sale_terms::jsonb ->> 'due';
+  else
+    select w.sale_terms::jsonb ->> 'due' into due from private.withdrawn_sales w
+    where w.farm_id = new.farm_id and w.sheep_id = new.sheep_id and w.sale_terms::jsonb ->> 'id' = debt
+    order by w.withdrawn_at desc limit 1;
+  end if;
+  if due >= (select s.sale_date::text from public.sheep s where s.id = new.sheep_id and s.farm_id = new.farm_id) then
+    -- As the app writes it.
+    new.sale_terms := regexp_replace(new.sale_terms, '}\s*$', ',"due":"' || due || '"}');
+  end if;
+  return new;
+end $$;
+revoke all on function private.keep_due() from public, anon, authenticated, service_role;
+create trigger keep_due before update of sale_terms on public.sheep_prices for each row
+  when (new.sale_terms is not null and not new.sale_terms::jsonb ? 'due') execute function private.keep_due();
 
 -- What a farm has to see to, as in 0026, with what is said of it above:
 --   pressing  what cannot wait: an emergency, an urgent breakdown, a supply the farm

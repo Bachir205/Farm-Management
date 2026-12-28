@@ -35,6 +35,7 @@ import {
   pagesFor,
   phoneRows,
   serverRows,
+  setPrices,
 } from "./testing/phone-and-server.mjs";
 
 const folder = mkdtempSync(path.resolve(".scratch-upgrade-"));
@@ -570,6 +571,99 @@ test("0.5.0 on a server that tells people of things goes on working, and its upd
   assert.equal((await database.first("select completed_at from farm_tasks where id = ?", [gate])).completed_at, null);
   assert.ok((await database.all("select 1 from notifications where user_id = ?", [userA])).length > 0, "what its owner was told in the meantime");
   assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+});
+
+test("0.5.0 corrects a sale and leaves the day by which the rest is to be paid, which it does not know", async (t) => {
+  const server = await createDatabase(files, projectDefaults.current);
+  t.after(() => server.close());
+  const farm = await createFarm(server, userA, "Baobab");
+  const rams = [
+    await addSheep(server, userA, farm, { tag_number: "bought", sex: "male" }),
+    await addSheep(server, userA, farm, { tag_number: "born here", sex: "male" }),
+  ];
+  await setPrices(server, userA, farm, rams[0], { purchase_price: 35000 });
+  const api = { sendChange: changesFor(server, userA), fetchPage: pagesFor(server, userA) };
+  // The owner's two phones: only one of them was updated.
+  const opened = [openNodeDatabase(), openNodeDatabase()];
+  t.after(() => opened.forEach(({ connection }) => connection.close()));
+  const old = beforeNotices.createLocalDatabase(opened[0].driver);
+  await beforeNotices.migrate(old, beforeNotices.localSchema);
+  const database = createLocalDatabase(opened[1].driver);
+  await migrate(database, localSchema);
+  const oldSync = async () => assert.deepEqual(await beforeNotices.syncAccount(old, api, userA), { ok: true });
+  const newSync = async () => assert.deepEqual(await syncAccount(database, api, userA), { ok: true });
+  const { recordLeaving: oldExit, readSheepProfile: oldProfile } = await oldApp(["src/features/sheep/sheep-records.ts"], "311adb5");
+  const sale = (values) => ({ kind: "sold", day, salePrice: 80000, terms: { received: 50000, buyer: "Ousmane" }, ...values });
+
+  for (const ram of rams) {
+    const { tag_number: name } = (await serverRows(server, "sheep", `id = '${ram}'`))[0];
+    const onOldPhone = async (values) => {
+      await oldSync();
+      assert.deepEqual(await oldExit(old, farm, ram, sale(values)), { ok: true }, name);
+      await oldSync();
+      assert.deepEqual(await beforeNotices.countWaiting(old, userA), { waiting: 0, refused: 0 }, name);
+      await newSync();
+    };
+    const onNewPhone = async (values) => {
+      await newSync();
+      assert.deepEqual(await recordExit(database, farm, ram, sale(values)), { ok: true }, name);
+      await newSync();
+      assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 }, name);
+    };
+    // What the server has of the sale, what the phone with the new app shows, and whether both phones hold the server's row.
+    const stands = async (label, [received, due]) => {
+      const [{ sale_terms: terms }] = await serverRows(server, "sheep_prices", `sheep_id = '${ram}'`);
+      const has = JSON.parse(terms);
+      assert.deepEqual([has.received, has.due ?? null], [received, due], `${name}: ${label}, on the server`);
+      const shown = (await readSales(database, farm)).sales.find((one) => one.termsId === has.id);
+      assert.deepEqual([shown.received, shown.due ?? null], [received, due], `${name}: ${label}, on the new phone`);
+      await oldSync();
+      for (const phone of [old, database]) {
+        assert.equal((await phone.first("select sale_terms from sheep_prices where sheep_id = ?", [ram])).sale_terms, terms, `${name}: ${label}`);
+      }
+      assert.equal((await oldProfile(old, farm, ram)).saleTerms.received, received, `${name}: ${label}, on the old phone`);
+    };
+
+    await onNewPhone({ terms: { received: 50000, buyer: "Ousmane", due: "2027-01-15" } });
+    await stands("said on the new phone", [50000, "2027-01-15"]);
+    await onOldPhone({ terms: { received: 60000, buyer: "Ousmane" } });
+    await stands("what was received is corrected", [60000, "2027-01-15"]);
+    await onOldPhone({ day: "2026-12-16", salePrice: 85000, terms: { received: 60000, buyer: null } });
+    await stands("the day of the sale, its price and the buyer too", [60000, "2027-01-15"]);
+
+    // The answer to a correction is lost. Nothing is, although this version then asks which of the two counts.
+    await oldSync();
+    assert.deepEqual(await oldExit(old, farm, ram, sale({ day: "2026-12-16", salePrice: 85000, terms: { received: 65000, buyer: null } })), { ok: true });
+    let lost = 0;
+    const losing = async (request) => {
+      const answer = await api.sendChange(request);
+      if (request.table === "sheep_prices" && lost === 0) {
+        lost += 1;
+        return { ok: false, error: "offline" };
+      }
+      return answer;
+    };
+    await beforeNotices.syncAccount(old, { ...api, sendChange: losing }, userA);
+    assert.equal(lost, 1);
+    await oldSync();
+    if ((await beforeNotices.countWaiting(old, userA)).refused > 0) await beforeNotices.dropChanges(old, "sheep_prices", { sheep_id: ram });
+    assert.deepEqual(await beforeNotices.countWaiting(old, userA), { waiting: 0, refused: 0 });
+    await newSync();
+    await stands("after an answer that was lost", [65000, "2027-01-15"]);
+
+    // The owner takes the day away: a phone that never knew it does not bring it back.
+    await onNewPhone({ day: "2026-12-16", salePrice: 85000, terms: { received: 65000, buyer: null, due: null } });
+    await stands("the day is taken away", [65000, null]);
+    await onOldPhone({ day: "2026-12-16", salePrice: 85000, terms: { received: 70000, buyer: null } });
+    await stands("and what was received corrected after that", [70000, null]);
+    await onOldPhone({ day: "2026-12-17", salePrice: 85000, terms: { received: 70000, buyer: null } });
+    await stands("and the day of the sale", [70000, null]);
+
+    // Sold later than the rest was to be paid: that day says nothing any more.
+    await onNewPhone({ day: "2026-12-17", salePrice: 85000, terms: { received: 70000, buyer: null, due: "2026-12-20" } });
+    await onOldPhone({ day: "2026-12-21", salePrice: 85000, terms: { received: 70000, buyer: null } });
+    await stands("sold after the day it was to be paid", [70000, null]);
+  }
 });
 
 test("0.3.0 updated with a refused entry: what the farm has of it is whole again once it is settled", async (t) => {

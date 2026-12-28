@@ -22,7 +22,9 @@ export type SaleTerms = {
 // As many characters as the server takes for a name.
 export const longestBuyer = 60;
 
-export const termsText = ({ id, sale, received, buyer, due }: SaleTerms): string => JSON.stringify({ id, sale, received, buyer, ...(due ? { due } : {}) });
+// The day is always said, also when there is none: version 0.5.0 does not know it and leaves
+// it out, and the server then keeps the one it has (keep_due in 0027_what_cannot_wait.sql).
+export const termsText = ({ id, sale, received, buyer, due }: SaleTerms): string => JSON.stringify({ id, sale, received, buyer, due: due ?? null });
 
 // A day as the server writes one.
 const isDay = (text: unknown): text is string => typeof text === "string" && dayFromParts(partsOfDay(text)) === text;

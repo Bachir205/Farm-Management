@@ -11,7 +11,7 @@ import { addRow, changeRow, changeRowIn, dropChangesIn, ownAnswers } from "../..
 import { saleFirst } from "../../lib/sync/merge.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
-import { longestBuyer, standingPrice, standingTerms, termsOf, termsText } from "./sale-terms.ts";
+import { longestBuyer, standingPrice, standingTerms, termsOf, termsText, type SaleTerms } from "./sale-terms.ts";
 
 export type SheepSex = "female" | "male";
 
@@ -1063,15 +1063,17 @@ async function termsToWrite(tx: DatabaseCalls, sheepId: string, sale: { before: 
     [sheepId],
   );
   const known = row && sale.before !== null && row.sale_id === sale.before ? termsOf(row) : null;
+  // What says the same stays as it was written, also by another version of the app: nothing is to be sent.
+  const written = (said: SaleTerms) => (row && known && termsText(said) === termsText(known) ? row.sale_terms : termsText(said));
   if (terms === undefined) {
-    return known && termsText({ ...known, sale: sale.now });
+    return known && written({ ...known, sale: sale.now });
   }
   if (terms === null) {
     const payment = known && (await tx.first("select 1 as found from finance_entries where sale_terms_id = ? and deleted_at is null", [known.id]));
     return payment ? ("paid" as const) : null;
   }
   const { received, buyer, due } = terms;
-  return termsText({ id: known?.id ?? (await newSaleId(tx)), sale: sale.now, received, buyer, ...(due ? { due } : {}) });
+  return written({ id: known?.id ?? (await newSaleId(tx)), sale: sale.now, received, buyer, ...(due ? { due } : {}) });
 }
 
 // Neither an ordinary correction nor a return to the flock is permission to

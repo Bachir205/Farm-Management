@@ -128,6 +128,7 @@ const expectedFunctionCallers = {
   "public.sheep_ancestors(uuid, integer)": ["authenticated"],
   "public.check_sheep_mating()": [],
   "private.sign_work()": [],
+  "private.keep_due()": [],
   "private.following_id(uuid)": [],
   "private.following_day(date, integer, date)": [],
   "private.follow_on()": [],
@@ -2490,6 +2491,56 @@ const openedAt = async (database) => (await database.query("select now()::text a
       ]),
     );
     check("nothing else is asked of the terms", JSON.parse((await row(alone.id)).sale_terms).sale === later);
+
+    // The day by which the rest is to be paid. Whoever knows it always says it, also when
+    // there is none. Version 0.5.0 does not, and leaves it out of all that it corrects.
+    for (const [name, purchase] of [
+      ["a ram that was bought", 35000],
+      ["a ram that was born here", null],
+    ]) {
+      const ram = expectOk(`${name}, to be paid by a day`, await insert(`Due-${purchase}`, { status: "sold", sale_date: "2026-01-02" }));
+      const saleOf = async () => (await safety.query("select sale_id from public.sheep where id=$1", [ram.id])).rows[0].sale_id;
+      const correct = async (other) =>
+        runAsOwner("update public.sheep_prices set deleted_at=null,sale_price=80000,sale_id=$2,sale_terms=$3 where sheep_id=$1", [
+          ram.id,
+          await saleOf(),
+          JSON.stringify(termsOf(await saleOf(), other)),
+        ]);
+      const sellOn = (day) => runAsOwner("update public.sheep set sale_date=$2 where id=$1", [ram.id, day]);
+      const text = async () => (await row(ram.id)).sale_terms;
+      const said = async (other) => JSON.stringify(termsOf(await saleOf(), other));
+      const first = await said({ due: "2026-02-28" });
+      await runAsOwner(termed, [ram.id, herd, purchase, 80000, await saleOf(), first]);
+
+      expectOk(`${name}: 0.5.0 corrects what was received`, await correct({ received: 60000 }));
+      check(`${name}: the day stays, as the new app writes it`, (await text()) === (await said({ received: 60000, due: "2026-02-28" })), await text());
+      expectOk(`${name}: and again`, await correct({ received: 55000, buyer: null }));
+      check(`${name}: each time`, (await text()) === (await said({ received: 55000, buyer: null, due: "2026-02-28" })), await text());
+
+      await sellOn("2026-01-05");
+      expectOk(`${name}: 0.5.0 corrects the day of the sale, which makes another one of it`, await correct({}));
+      check(`${name}: the day stays then too`, (await text()) === (await said({ due: "2026-02-28" })), await text());
+      await sellOn("2026-03-01");
+      expectOk(`${name}: sold later than that day`, await correct({}));
+      check(`${name}: which is no day for it any more`, (await text()) === (await said({})), await text());
+
+      await sellOn("2026-01-06");
+      expectOk(`${name}: the owner says another day`, await correct({ due: "2026-02-10" }));
+      expectOk(`${name}: and takes it away`, await correct({ due: null }));
+      check(`${name}: nothing brings it back`, (await text()) === (await said({ due: null })), await text());
+      expectOk(`${name}: 0.5.0 corrects what was received after that`, await correct({ received: 0 }));
+      check(`${name}: there is still none`, (await text()) === (await said({ received: 0 })), await text());
+      await sellOn("2026-01-07");
+      expectOk(`${name}: and the day of the sale`, await correct({ received: 0 }));
+      check(`${name}: nor after that`, (await text()) === (await said({ received: 0 })), await text());
+
+      expectOk(`${name}: a day once more`, await correct({ due: "2026-02-20" }));
+      const otherDebt = { id: "5a1e0000-0000-4000-8000-000000000002" };
+      expectOk(`${name}: another debt of the same sale`, await correct(otherDebt));
+      check(`${name}: has no day of the first one`, (await text()) === (await said(otherDebt)), await text());
+      expectOk(`${name}: paid whole`, await runAsOwner(change, [ram.id, null]));
+      check(`${name}: nothing is left of the terms`, (await text()) === null);
+    }
   }
 
   const plan = (
