@@ -1020,6 +1020,62 @@ describe("a sale and its price", () => {
     },
   });
 
+  // The app of before (0.5.0) knows nothing of the day by which the rest is to be paid: it
+  // writes the terms without it, and the server keeps the day that stands when that write
+  // comes, never one that the other phone has just taken away.
+  const owedBy = (due) => ({ received: 50000, buyer: "Ousmane", due });
+  const correctsWithTheAppOfBefore = (received) => async (phone, farm) => {
+    const [row] = await asked(farm.owner, (api) => api.from("sheep_prices").select("sale_price, sale_id, sale_terms").eq("sheep_id", farm.ewe));
+    const { due: _due, ...known } = JSON.parse(row.sale_terms);
+    const values = { sale_price: row.sale_price, sale_id: row.sale_id, sale_terms: JSON.stringify({ ...known, received }) };
+    return async () => {
+      for (;;) {
+        const { error } = await server.as(farm.owner, (api) => api.from("sheep_prices").update(values).eq("sheep_id", farm.ewe).select("sheep_id"));
+        if (error?.code === "40P01") continue;
+        assert.equal(error, null, error?.message);
+        return fine;
+      }
+    };
+  };
+  const termsOf = ({ sheep_prices }) => {
+    const { received, due } = JSON.parse(alive(sheep_prices)[0].sale_terms);
+    return { received, due: due ?? null };
+  };
+
+  situation("the day the rest is to be paid by is taken away while the app of before corrects what was received", {
+    farm,
+    prepare: async (farm) => {
+      await farm.a.leaves(farm.ewe, "sold", saleDay, 80000, owedBy("2027-01-15"));
+      await farm.share();
+    },
+    a: (phone, farm) => phone.leaves(farm.ewe, "sold", saleDay, 80000, owedBy(null)),
+    b: correctsWithTheAppOfBefore(60000),
+    held: (farm) => `select 1 from public.sheep_prices where sheep_id = '${farm.ewe}' for update`,
+    anyOrder: true,
+    // When the app of before comes first, the day stays with what it received, and the other phone, which
+    // took that day away from what it had in view, is asked which of the two counts.
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, first === "a" ? nothingRefused : { a: ["sheep_prices conflict"], b: [] });
+      assert.deepEqual(termsOf(records), { received: 60000, due: first === "a" ? null : "2027-01-15" });
+    },
+  });
+
+  situation("what was received is corrected by the app of before while the day is changed on the other phone", {
+    farm,
+    prepare: async (farm) => {
+      await farm.a.leaves(farm.ewe, "sold", saleDay, 80000, owedBy("2027-01-15"));
+      await farm.share();
+    },
+    a: (phone, farm) => phone.leaves(farm.ewe, "sold", saleDay, 80000, owedBy("2027-02-01")),
+    b: correctsWithTheAppOfBefore(60000),
+    held: (farm) => `select 1 from public.sheep_prices where sheep_id = '${farm.ewe}' for update`,
+    anyOrder: true,
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, first === "a" ? nothingRefused : { a: ["sheep_prices conflict"], b: [] });
+      assert.deepEqual(termsOf(records), { received: 60000, due: first === "a" ? "2027-02-01" : "2027-01-15" });
+    },
+  });
+
   situation("what it was bought for on one phone, what it was sold for on the other", {
     farm,
     a: (phone, farm) => phone.edit(farm.ewe, { purchasePrice: 35000 }),
