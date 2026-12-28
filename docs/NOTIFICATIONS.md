@@ -84,6 +84,13 @@ Nothing below was done on a physical phone yet. The scheduler of the database, i
 
 Before: the steps of the next part, then a build installed on the phones. Two phones, a test farm, an owner and a worker.
 
+An Android phone installs the app from the link of the build, as it did the versions before. Google's key for the pushes was given to Expo when the project was set up. For an iPhone no version was ever made, and the first one needs more:
+
+1. An Apple Developer account, which is paid by the year (99 dollars). Without one there is neither an app on an iPhone nor a push.
+2. `eas device:create` gives a link, to be opened on the iPhone. Only the phones that are known when the app is made can install it: one that is added later needs another build. With a new account Apple can take one to three days to let a phone in.
+3. `eas build --platform ios --profile preview`, with a yes to its two questions about pushes ("Setup Push Notifications for your project" and "Generating a new Apple Push Notifications service key").
+4. From iOS 16 on the phone asks for its Developer Mode when the app is opened for the first time: Settings, Privacy & Security, Developer Mode, then a restart.
+
 Android, then the same on an iPhone:
 
 1. Settings, Notifications, turn it on. The phone asks for permission. "Send a test": the page says that it is on its way, then that it has arrived.
