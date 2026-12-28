@@ -603,6 +603,10 @@ export const localSchema: readonly string[] = [
   // back, whether it matters and who does it; an animal in danger ('open', then
   // 'over'), a breakdown that is urgent, a supply the farm cannot do without.
   //
+  // The tasks without a moment of the server are few: those that were entered here and not
+  // sent yet, and the next one of a task that was just done (see following.ts). Each sync
+  // looks for them, by an index of their own.
+  //
   // As before, a phone can have read rows that had some of it with an app that did not
   // know it. No server had it before 27 December 2026: what changed since is read again.
   `
@@ -612,6 +616,7 @@ export const localSchema: readonly string[] = [
   alter table farm_tasks add column important integer not null default 0;
   alter table farm_tasks add column assigned_to text;
   alter table farm_tasks add column assigned_by text;
+  create index farm_tasks_here_idx on farm_tasks (id) where updated_at is null;
   alter table sheep_health_records add column emergency text;
   alter table upkeep_records add column urgent integer not null default 0;
   alter table upkeep_items add column essential integer not null default 0;

@@ -14,8 +14,8 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 import { dayAfter, dayFromParts, dayOf, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
 import { farmsRows } from "../../lib/sync/farms-rows.ts";
-import { followingDay, followingId } from "../../lib/sync/following.ts";
-import { addExpectedRow, addRow, changeRow, changeRowIn, dropChanges, tryAgainIn } from "../../lib/sync/local-changes.ts";
+import { dropExpectedAfter, followingDay, followingId } from "../../lib/sync/following.ts";
+import { addExpectedRow, addRow, changeRow, changeRowIn, dropChangesIn, tryAgainIn } from "../../lib/sync/local-changes.ts";
 import { isMadeHere, readChanges } from "../../lib/sync/rows.ts";
 import { momentInOrderSql } from "../../lib/sync/server-time.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
@@ -248,8 +248,9 @@ async function taskRows(database: LocalDatabase, farmId: string, also = "", valu
   if (!rows.some(isExpected)) {
     return rows;
   }
+  // As the farm goes by them: one whose word that it is done was refused has none after it.
   const before = await database.all<{ id: string }>(
-    "select id from farm_tasks where farm_id = ? and completed_at is not null and repeat_days is not null and deleted_at is null",
+    `select id from ${farmsRows("farm_tasks")} where farm_id = ? and completed_at is not null and repeat_days is not null and deleted_at is null`,
     [farmId],
   );
   const following = new Set(before.map(({ id }) => followingId(id)));
@@ -911,8 +912,8 @@ const followingColumns =
 // task for several animals comes with the connection.
 async function expectNext(transaction: DatabaseCalls, task: Following, doneAt: string | null): Promise<void> {
   const next = { id: followingId(task.id) };
-  // One that was expected before, and that nobody has written on.
-  if ((await transaction.run("delete from farm_tasks where id = ? and updated_at is null and local_state = 'synced'", [next.id])) > 0) {
+  // One that was expected before.
+  if ((await dropExpectedAfter(transaction, task.id)) > 0) {
     transaction.changed(["farm_tasks"]);
   }
   if (doneAt === null || task.repeat_days === null || task.health_kind !== null) {
@@ -934,8 +935,14 @@ async function expectNext(transaction: DatabaseCalls, task: Following, doneAt: s
   });
 }
 
-// Gives up what the server has not accepted about a task.
-export const undoTaskChange = (database: LocalDatabase, taskId: string) => dropChanges(database, "farm_tasks", { id: taskId });
+// Gives up what the server has not accepted about a task. When that was that it is done,
+// there is none to expect after it.
+export const undoTaskChange = (database: LocalDatabase, taskId: string): Promise<boolean> =>
+  database.inOneTransaction(async (transaction) => {
+    const isHere = await dropChangesIn(transaction, "farm_tasks", { id: taskId });
+    await dropExpectedAfter(transaction, taskId);
+    return isHere;
+  });
 
 export type Tick = {
   farmId: string;

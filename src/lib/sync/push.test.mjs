@@ -1634,6 +1634,10 @@ describe("an animal entered on this phone", () => {
         assert.match(how, new RegExp(`USING (COVERING )?INDEX ${table}_waiting_idx`), `${table}: ${sql.replace(/\s+/g, " ").slice(0, 90)}`);
       }
     }
+    // The tasks that no server has written, which each run looks for, have one too (see dropUnexpected).
+    const [madeHere] = asked.filter((sql) => /from farm_tasks where updated_at is null/.test(sql));
+    const [step] = await database.all(`explain query plan ${madeHere}`);
+    assert.match(step.detail, /USING (COVERING )?INDEX farm_tasks_here_idx/);
     await server.close();
   });
 });

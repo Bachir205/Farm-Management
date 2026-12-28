@@ -10,6 +10,7 @@
 import type { LocalDatabase } from "../db/local-database";
 
 import { belongsTo, claimFor } from "../db/account.ts";
+import { dropUnexpected } from "./following.ts";
 import { allSent } from "./local-changes.ts";
 import { pullClaimed, type FetchPage, type PullOptions, type PullResult } from "./pull.ts";
 import { pushChanges, type PushResult, type SendChange } from "./push.ts";
@@ -56,6 +57,7 @@ export async function syncAccount(
     if (!(await belongsTo(transaction, userId))) {
       return false;
     }
+    await dropUnexpected(transaction);
     await transaction.run("insert into local_meta (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", [lastSyncKey, moment]);
     transaction.changed(lastSyncTables);
     return true;

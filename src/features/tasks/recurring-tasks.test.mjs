@@ -11,7 +11,19 @@ import { countWaiting } from "../../lib/sync/local-changes.ts";
 import { syncAccount } from "../../lib/sync/sync.ts";
 import { addSheep, addTask, addTaskAnimal, changesFor, done, openPhone, pagesFor } from "../../lib/sync/testing/phone-and-server.mjs";
 import { notifiedFarm, owner, worker } from "../notifications/testing/notified-farm.mjs";
-import { completeTask, correctTask, noPlan, readBoard, readTaskEntry, readTasks, removeTask, tickAnimals, untickAnimal } from "./task-records.ts";
+import {
+  completeTask,
+  correctTask,
+  noPlan,
+  readBoard,
+  readTaskEntry,
+  readTasks,
+  readTasksToRemindOf,
+  removeTask,
+  tickAnimals,
+  undoTaskChange,
+  untickAnimal,
+} from "./task-records.ts";
 
 const day = "2026-12-15";
 const noon = (on) => new Date(`${on}T12:00:00Z`).toISOString();
@@ -276,6 +288,56 @@ describe("what ends it", () => {
     assert.equal((await theirs.tasks()).length, 2);
     await theirs.settle();
     assert.deepEqual(await theirs.tasks(), []);
+    await server.close();
+  });
+
+  test("nothing of one that was only expected is left on the phone, once the farm has said that there is none", async () => {
+    const { server, farm, phones, add, onTheServer } = await farmWithPhones();
+    const [mine, theirs] = phones;
+    const expectedOn = async ({ database }) =>
+      (await database.all("select title, due_on from farm_tasks where updated_at is null order by title")).map((task) => `${task.title} ${task.due_on}`);
+    const removed = await add({ title: "Removed" });
+    const takenBack = await add({ title: "Taken back" });
+    for (const phone of phones) await phone.sync();
+    await mine.complete(takenBack);
+    for (const phone of phones) await phone.settle();
+    await removeTask(mine.database, farm, removed, noon(day));
+    await mine.complete(takenBack, false);
+    await mine.settle();
+    await theirs.complete(removed);
+    await theirs.complete(followingId(takenBack), true, noon("2026-12-16"));
+    assert.deepEqual(await expectedOn(theirs), ["Removed 2026-12-16", "Taken back 2026-12-17"]);
+    for (const phone of [theirs, mine]) await phone.settle();
+    assert.deepEqual(await onTheServer(), ["Taken back 2026-12-15"]);
+    for (const phone of phones) assert.deepEqual([await phone.tasks(), await expectedOn(phone)], [["Taken back 2026-12-15"], []]);
+    await server.close();
+  });
+
+  test("a word that the server refuses brings no next one, on the lists or in the reminders", async () => {
+    const { server, farm, phones, add } = await farmWithPhones([owner]);
+    const [mine] = phones;
+    const id = await add({ due_at: "09:00", remind_before: 30 });
+    await mine.sync();
+    await mine.complete(id);
+    const isNext = ({ id: other }) => other === followingId(id);
+    const seen = async () => [
+      (await readTasks(mine.database, farm)).some(isNext),
+      (await readTasksToRemindOf(mine.database, farm, day)).some(({ task }) => isNext(task)),
+    ];
+    assert.deepEqual(await seen(), [true, true], "it waits to be sent: it counts here");
+    await server.query("alter table public.farm_tasks add constraint nothing_is_done check (completed_at is null)");
+    await mine.sync();
+    assert.deepEqual(await countWaiting(mine.database, owner), { waiting: 0, refused: 1 });
+    assert.deepEqual(await seen(), [false, false]);
+    const rows = async () => (await mine.database.all("select 1 from farm_tasks")).length;
+    assert.equal(await rows(), 1, "nothing is left of the other one");
+    assert.ok(await undoTaskChange(mine.database, id));
+    assert.deepEqual(await mine.tasks(), ["Milk 2026-12-15"]);
+    // Given up before it was ever sent.
+    await mine.complete(id);
+    assert.equal(await rows(), 2);
+    assert.ok(await undoTaskChange(mine.database, id));
+    assert.deepEqual([await mine.tasks(), await rows()], [["Milk 2026-12-15"], 1]);
     await server.close();
   });
 
