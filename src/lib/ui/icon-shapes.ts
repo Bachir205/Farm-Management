@@ -34,6 +34,7 @@ export const iconShapes = {
     { kind: "path", d: "M6 16v-5a6 6 0 0 1 12 0v5l1.5 2.5h-15L6 16z" },
     { kind: "path", d: "M10 20.5a2 2 0 0 0 4 0" },
   ],
+  "chevron-up": [{ kind: "path", d: "M6 15l6-6 6 6" }],
   "chevron-down": [{ kind: "path", d: "M6 9l6 6 6-6" }],
   "chevron-left": [{ kind: "path", d: "M15 5l-7 7 7 7" }],
   "chevron-right": [{ kind: "path", d: "M9 5l7 7-7 7" }],

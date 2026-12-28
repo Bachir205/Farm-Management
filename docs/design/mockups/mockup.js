@@ -17,6 +17,7 @@
       '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/>' +
       '<rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
     bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2.5h-15L6 16z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+    "chevron-up": '<path d="M6 15l6-6 6 6"/>',
     "chevron-down": '<path d="M6 9l6 6 6-6"/>',
     "chevron-left": '<path d="M15 5l-7 7 7 7"/>',
     "chevron-right": '<path d="M9 5l7 7-7 7"/>',

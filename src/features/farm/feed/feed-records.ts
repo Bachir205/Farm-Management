@@ -336,10 +336,6 @@ export function monthlyCostOf(overview: FeedOverview, filter: FeedFilter): { tot
   return { total, perSheep };
 }
 
-// The stocks of the day's feedings, under one choice of species: what the
-// "Fed today" line says.
-export const fedTodayOf = (overview: FeedOverview, filter: FeedFilter) => everyStockFor(overview, filter).filter((stock) => stock.fedToday > 0);
-
 // The stocks the farm goes by, and is warned of, by name: those it uses, each as
 // the farm has it, also where this phone said something else that was refused.
 export const countedStocks = (overview: FeedOverview): FeedStock[] =>
@@ -658,6 +654,8 @@ export type FeedMovement = {
   // Whoever noted it, by their account. Null for what was noted before the app knew.
   doneBy: string | null;
   refused: RefusedFeed | null;
+  // How much the farm has of it, where what this phone said was refused. Null when the farm has no such movement.
+  farmHas?: number | null;
 };
 
 type MovementRow = {
@@ -674,13 +672,19 @@ type MovementRow = {
   updated_at: string | null;
   deleted_at: string | null;
   local_state: string;
+  local_changes: string | null;
   total_cost: number | null;
 };
 
 const movementSelect = `select m.id, m.feed_item_id, i.name as item_name, i.unit, m.kind, m.quantity, m.recorded_on, m.species, m.notes, m.done_by,
-         m.updated_at, m.deleted_at, m.local_state,
+         m.updated_at, m.deleted_at, m.local_state, m.local_changes,
          (select c.total_cost from feed_purchase_costs c where c.movement_id = m.id and c.deleted_at is null) as total_cost
   from feed_movements m join feed_items i on i.id = m.feed_item_id`;
+
+function farmHas(row: MovementRow): number | null {
+  const farms = { ...row, ...readChanges(row.local_changes, syncedTables.feed_movements) };
+  return row.updated_at === null || farms.deleted_at !== null ? null : farms.quantity;
+}
 
 const movementOf = (row: MovementRow): FeedMovement => ({
   id: row.id,
@@ -695,6 +699,7 @@ const movementOf = (row: MovementRow): FeedMovement => ({
   cost: row.kind === "purchase" ? row.total_cost : null,
   doneBy: row.done_by,
   refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.feed_movements, row), removal: row.deleted_at !== null } : null,
+  ...(row.local_state === "refused" ? { farmHas: farmHas(row) } : {}),
 });
 
 // Every purchase and feeding of the farm, the latest day first, and within a

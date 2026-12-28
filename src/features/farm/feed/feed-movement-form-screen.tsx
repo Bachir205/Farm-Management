@@ -8,11 +8,10 @@ import { NothingYet } from "@/features/farm/nothing-yet";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
-import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
+import { decimalSignOf } from "@/lib/i18n/format";
 import { useGoBack } from "@/lib/navigation";
 import {
   AboveKeyboard,
-  AppText,
   BackHeader,
   Banner,
   BroughtIntoView,
@@ -29,9 +28,15 @@ import {
   type TextFieldInput,
 } from "@/lib/ui";
 
-import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "./feed-quantities";
-import { highestCost, longestFeedNotes, type FeedItem, type FeedMovement, type FeedSpecies, type MovementKind } from "./feed-records";
-import { useFeedItems, useFeedMovementEntry, useFeedWriter } from "./use-feed";
+import { AmountField, emptyAmount, measuredOf, type TypedAmount } from "./amount-field";
+import { amountOf, type AmountProblem, type Measure } from "./feed-amounts";
+import type { FeedPack } from "./feed-packs";
+import { quantityToType, toHundredths } from "./feed-quantities";
+import type { GroupCounts } from "./feed-rations";
+import { highestCost, longestFeedNotes, type FeedItem, type FeedMovement, type FeedOverview, type FeedSpecies, type MovementKind } from "./feed-records";
+import { useFeedWords } from "./feed-words";
+import { TooMuchQuestion } from "./too-much";
+import { useFeedItems, useFeedMovementEntry, useFeedOverview, useFeedWriter, useGroupCounts, useLastGiven } from "./use-feed";
 
 // Which animals a feeding is for, as the choice names it: the whole farm, or one species.
 type SpeciesChoice = "farm" | FeedSpecies;
@@ -39,8 +44,7 @@ type SpeciesChoice = "farm" | FeedSpecies;
 // What the form holds while someone types.
 type Typed = {
   itemId: string | null;
-  // As typed, with the comma or the point of the keyboard.
-  quantity: string;
+  quantity: TypedAmount;
   day: DateParts;
   species: SpeciesChoice;
   // Digits.
@@ -50,7 +54,7 @@ type Typed = {
 
 type Problems = {
   item?: "itemRequired";
-  quantity?: "quantityRequired" | "quantityInvalid" | "quantityTooLarge";
+  quantity?: AmountProblem;
   day?: "dayRequired" | "dayInvalid" | "dayInFuture";
   form?: "changed" | "unknown";
 };
@@ -84,11 +88,17 @@ export function FeedMovementFormScreen() {
   const onDone = then === "feed" ? () => router.replace("/farm/feed") : goBack;
   const items = useFeedItems();
   const entry = useFeedMovementEntry(movementId);
+  // The day the form was opened on: what is left and who is in the flock are of today.
+  const [today] = useState(() => dayOf(new Date()));
+  const overview = useFeedOverview(today);
+  const lastGiven = useLastGiven(today);
+  const flock = useGroupCounts(today);
   // The movement is being removed from this screen: it leaves the phone a
   // moment before the screen is left, and is then not "not found".
   const [removing, setRemoving] = useState(false);
 
-  const reading = items === undefined || (movementId !== null && entry === undefined);
+  // The form comes with all it says: a line that came a moment later would move the rest under the finger.
+  const reading = !items || !overview || !lastGiven || !flock || (movementId !== null && entry === undefined);
   const noSuchMovement = movementId !== null && entry == null;
   const movementKind = entry?.kind ?? askedKind;
   const title = movementId
@@ -114,6 +124,10 @@ export function FeedMovementFormScreen() {
           key={movementId ?? "new"}
           kind={movementKind}
           items={items}
+          today={today}
+          overview={overview}
+          lastGiven={lastGiven}
+          flock={flock}
           editing={entry ?? undefined}
           presetItemId={presetItemId}
           onRemoving={setRemoving}
@@ -128,6 +142,11 @@ type MovementFormProps = {
   kind: MovementKind;
   // The kinds of feed to choose from, by name.
   items: FeedItem[];
+  today: string;
+  // What is left of each feed, how much of it was given the last time, and the flock, group by group.
+  overview: FeedOverview;
+  lastGiven: Record<string, number>;
+  flock: GroupCounts;
   // The movement that is corrected. Without one the form records a new one.
   editing?: FeedMovement;
   presetItemId: string | null;
@@ -135,31 +154,41 @@ type MovementFormProps = {
   onDone: () => void;
 };
 
-function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }: MovementFormProps) {
+// A feed as the form needs it: one that is gone from the choice is known by its movement alone.
+type Choice = Pick<FeedItem, "id" | "name" | "unit"> & { pack: FeedPack | null; species: FeedSpecies | null };
+
+function MovementForm({ kind, items, today, overview, lastGiven, flock, editing, presetItemId, onRemoving, onDone }: MovementFormProps) {
   const { t, i18n } = useTranslation("feed");
   const { t: tSpecies } = useTranslation("species");
   const { t: tCommon } = useTranslation("common");
+  const words = useFeedWords();
   const { farm } = useFarm();
   // What a purchase cost is the owner's: a worker neither sees nor types it.
   const isOwner = farm?.role === "owner";
   const { record, correctMovement, removeMovement } = useFeedWriter();
-  const language = i18n.language;
   // The sign a person of this language types between the units and their hundredths.
-  const decimalSign = decimalSignOf(language);
+  const decimalSign = decimalSignOf(i18n.language);
   // A movement that is corrected keeps its feed, even one that is gone from the choice.
-  const choices =
-    editing && !items.some((item) => item.id === editing.itemId) ? [...items, { id: editing.itemId, name: editing.itemName, unit: editing.unit }] : items;
+  const choices: Choice[] =
+    editing && !items.some((item) => item.id === editing.itemId)
+      ? [...items, { id: editing.itemId, name: editing.itemName, unit: editing.unit, pack: null, species: editing.species }]
+      : items;
+  // A purchase is most often said in bags, and a feeding as it was weighed.
+  const measureFor = (item: Choice | undefined, before: Measure): Measure =>
+    before === "head" ? "head" : item?.pack ? (kind === "purchase" ? "pack" : before) : "unit";
 
   // As this form was opened with it: only what the person changed from here is theirs to write.
   const [opened] = useState(editing);
   const [typed, setTyped] = useState<Typed>(() => {
     const firstItem = editing?.itemId ?? presetItemId ?? (items.length === 1 ? items[0].id : null);
-    const chosen = items.find((item) => item.id === firstItem);
+    const chosen = choices.find((item) => item.id === firstItem);
     return {
       itemId: firstItem,
-      quantity: editing ? quantityToType(editing.quantity, decimalSign) : "",
+      quantity: editing
+        ? { ...emptyAmount, amount: quantityToType(editing.quantity, decimalSign) }
+        : { ...emptyAmount, measure: measureFor(chosen, emptyAmount.measure) },
       // Most often a feeding is noted the day it is given: today is there, to be changed.
-      day: partsOfDay(editing ? editing.day : dayOf(new Date())),
+      day: partsOfDay(editing ? editing.day : today),
       species: editing ? (editing.species ?? "farm") : (chosen?.species ?? "farm"),
       cost: editing?.cost == null ? "" : String(editing.cost),
       notes: editing?.notes ?? "",
@@ -168,6 +197,8 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
   const [problems, setProblems] = useState<Problems>({});
   // Which button is at work. The other one waits.
   const [saving, setSaving] = useState<"one" | "another" | null>(null);
+  // The button that was pressed for more than what is left: a question stands in the place of both.
+  const [asked, setAsked] = useState<"one" | "another" | null>(null);
   // What "Save and add another" has just saved, said under the header.
   const [saved, setSaved] = useState<{ words: string; times: number } | null>(null);
   // A second press that comes before the screen has drawn the first one must not save twice.
@@ -184,17 +215,25 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
   }, [savedTimes]);
 
   const chosenItem = choices.find((item) => item.id === typed.itemId) ?? null;
+  const pack = chosenItem?.pack ?? null;
   const unitWords = chosenItem?.unit ?? "?";
+  const forSheep = kind === "usage" && chosenItem?.species !== "poultry" && typed.species !== "poultry";
+  const measured = measuredOf(typed.quantity, pack, flock);
+  const amount = amountOf(typed.quantity.amount, measured);
+  // What is left without this entry, which already counts when it is corrected.
+  const stocked = [...overview.stocks, ...overview.stopped].find((stock) => stock.item.id === typed.itemId);
+  const counted = !editing ? 0 : editing.refused ? (editing.farmHas ?? 0) : editing.quantity;
+  const left = stocked ? toHundredths(stocked.stock + (kind === "usage" ? counted : -counted)) : null;
   const speciesSegments: Segment<SpeciesChoice>[] = [
     { value: "farm", label: t("movement.forFarm") },
     { value: "sheep", label: tSpecies("sheep"), icon: "sheep" },
     { value: "poultry", label: tSpecies("poultry"), icon: "egg", caption: tCommon("soon"), disabled: true },
   ];
-  const quantityWords = (quantity: number, unit: string) => t("quantity", { quantity: formatNumber(quantity, language, 2), unit });
 
-  // A message goes away as soon as the person changes what it was about.
+  // A message goes away as soon as the person changes what it was about, and so does a question about the quantity.
   const type = (change: Partial<Typed>, solved: (keyof Problems)[]) => {
     setTyped((current) => ({ ...current, ...change }));
+    setAsked(null);
     setProblems((current) => {
       const left = { ...current };
       for (const problem of [...solved, "form" as const]) {
@@ -205,12 +244,21 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
   };
 
   const chooseItem = (itemId: string) => {
-    const item = items.find((candidate) => candidate.id === itemId);
-    // The animals of a feeding follow the feed that was chosen, until they are chosen themselves.
-    type({ itemId, species: editing ? typed.species : (item?.species ?? "farm") }, ["item"]);
+    const item = choices.find((candidate) => candidate.id === itemId);
+    const measure = measureFor(item, typed.quantity.measure);
+    // The animals of a feeding follow the feed that was chosen, until they are chosen themselves. A number that was
+    // typed for the packs of another feed says nothing of this one.
+    type(
+      {
+        itemId,
+        species: editing ? typed.species : (item?.species ?? "farm"),
+        quantity: { ...typed.quantity, measure, packSize: null, amount: measure === typed.quantity.measure ? typed.quantity.amount : "" },
+      },
+      ["item", "quantity"],
+    );
   };
 
-  const save = async (andAnother: boolean) => {
+  const save = async (andAnother: boolean, confirmed = false) => {
     if (inFlight.current) {
       return;
     }
@@ -218,13 +266,8 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
     if (typed.itemId === null) {
       found.item = "itemRequired";
     }
-    const quantity = quantityFrom(typed.quantity);
-    if (typed.quantity.trim() === "") {
-      found.quantity = "quantityRequired";
-    } else if (quantity === null) {
-      found.quantity = "quantityInvalid";
-    } else if (quantity > largestQuantity) {
-      found.quantity = "quantityTooLarge";
+    if ("problem" in amount) {
+      found.quantity = amount.problem;
     }
     const day = isEmptyDate(typed.day) ? null : dayFromParts(typed.day);
     if (isEmptyDate(typed.day)) {
@@ -235,41 +278,52 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
       // Days written this way compare as texts.
       found.day = "dayInFuture";
     }
-    if (typed.itemId === null || quantity === null || day === null || Object.keys(found).length > 0) {
+    if (typed.itemId === null || "problem" in amount || day === null || Object.keys(found).length > 0) {
       // The messages are at the start of the form: the keyboard would keep the screen on the field that has the cursor.
       Keyboard.dismiss();
       setProblems(found);
       return;
     }
     setProblems({});
+    const { quantity } = amount;
+    // More than what is left is asked about, but not when a correction makes it less.
+    if (kind === "usage" && !confirmed && left !== null && quantity > Math.max(left, 0) && quantity > (opened?.quantity ?? 0)) {
+      Keyboard.dismiss();
+      setAsked(andAnother ? "another" : "one");
+      return;
+    }
 
     inFlight.current = true;
     setSaving(andAnother ? "another" : "one");
     const values = {
       quantity,
       day,
-      species: typed.species === "farm" ? null : typed.species,
+      // So much for each ewe is for the sheep, whatever the feed is for.
+      species: typed.quantity.measure === "head" ? ("sheep" as const) : typed.species === "farm" ? null : typed.species,
       notes: typed.notes,
       cost: kind === "purchase" && isOwner ? (typed.cost === "" ? null : Number(typed.cost)) : undefined,
     };
     const result = opened ? await correctMovement(opened.id, { ...values, opened }) : await record(typed.itemId, kind, values);
     inFlight.current = false;
     setSaving(null);
+    setAsked(null);
 
     if (!result.ok) {
       setProblems({ form: result.error === "changed" ? "changed" : "unknown" });
       return;
     }
     if (andAnother) {
-      // The feed, the day and the animals stay: the next entry is often the same but for its quantity.
-      setTyped((current) => ({ ...current, quantity: "", cost: "", notes: "" }));
-      setSaved((before) => ({ words: `${chosenItem?.name ?? ""} ${quantityWords(quantity, unitWords)}`, times: (before?.times ?? 0) + 1 }));
+      // The feed, the day, the animals and the way to count stay: the next entry is often the same but for its quantity.
+      setTyped((current) => ({ ...current, quantity: { ...current.quantity, amount: "", packSize: null }, cost: "", notes: "" }));
+      setSaved((before) => ({ words: `${chosenItem?.name ?? ""} ${words.quantity(quantity, unitWords)}`, times: (before?.times ?? 0) + 1 }));
       return;
     }
     onDone();
   };
 
-  const whatItIs = editing ? `${editing.itemName} ${quantityWords(editing.quantity, editing.unit)}` : "";
+  const whatItIs = editing ? `${editing.itemName} ${words.quantity(editing.quantity, editing.unit)}` : "";
+  // What one kilogram and one bag come to, while the cost of a purchase is typed.
+  const price = "quantity" in amount && Number(typed.cost) > 0 ? Number(typed.cost) / amount.quantity : null;
 
   return (
     <>
@@ -282,7 +336,7 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
       <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
         <AboveKeyboard className="gap-3">
           {/* The fields that can be wrong: a message that appears under one of them is scrolled into view with them. */}
-          <BroughtIntoView className="gap-3">
+          <BroughtIntoView className="gap-3" when={Object.keys(problems).length > 0}>
             <FieldGroup label={t("movement.item")} error={problems.item ? t(`movement.errors.${problems.item}`) : undefined}>
               <FilterChips
                 accessibilityLabel={t("movement.chooseItem")}
@@ -291,27 +345,18 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
                 onChange={chooseItem}
               />
             </FieldGroup>
-            <TextField
-              ref={quantityInput}
-              label={t("movement.quantity")}
-              variant="number"
-              value={typed.quantity}
-              onChangeText={(quantity) => type({ quantity: quantityAsTyped(quantity) }, ["quantity"])}
-              placeholder="0"
-              keyboardType="decimal-pad"
-              inputMode="decimal"
+            <AmountField
+              kind={kind}
+              feed={chosenItem}
+              typed={typed.quantity}
+              onType={(change) => type({ quantity: { ...typed.quantity, ...change } }, ["quantity"])}
+              counts={forSheep ? flock : null}
+              stock={left}
+              lastGiven={editing || typed.itemId === null ? undefined : lastGiven[typed.itemId]}
+              problem={problems.quantity}
               // The one number this screen asks: the number keys are there when it opens, once the feed is known.
               autoFocus={!editing && typed.itemId !== null}
-              autoCorrect={false}
-              autoComplete="off"
-              returnKeyType="done"
-              maxLength={9}
-              trailing={
-                <AppText variant="heading" color="muted" className="pr-2">
-                  {unitWords}
-                </AppText>
-              }
-              error={problems.quantity ? t(`movement.errors.${problems.quantity}`, { max: formatNumber(largestQuantity, language, 2) }) : undefined}
+              inputRef={quantityInput}
             />
             <DateField
               label={t("movement.day")}
@@ -320,7 +365,7 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
               error={problems.day ? t(`movement.errors.${problems.day}`) : undefined}
             />
           </BroughtIntoView>
-          {kind === "usage" ? (
+          {kind === "usage" && typed.quantity.measure !== "head" ? (
             <FieldGroup label={t("movement.species")}>
               <SegmentedControl
                 accessibilityLabel={t("movement.species")}
@@ -338,7 +383,11 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
               // Digits only: a cost is a whole number of the farm's money.
               onChangeText={(cost) => type({ cost: cost.replace(/\D/g, "").slice(0, costDigits) }, [])}
               placeholder={t("movement.costPlaceholder")}
-              hint={t("movement.costHint")}
+              hint={
+                price === null
+                  ? t("movement.costHint")
+                  : t("movement.priceOfIt", { prices: words.prices(price, unitWords, pack && { ...pack, size: measured.packSize ?? pack.size }) })
+              }
               keyboardType="number-pad"
               inputMode="numeric"
               autoCorrect={false}
@@ -358,18 +407,30 @@ function MovementForm({ kind, items, editing, presetItemId, onRemoving, onDone }
             autoCapitalize="sentences"
           />
           {problems.form ? <Banner tone="danger" icon="alert" text={t(`movement.errors.${problems.form}`)} /> : null}
-          <View className="gap-1 pt-1">
-            <Button label={t("movement.save")} loading={saving === "one"} disabled={saving === "another"} onPress={() => void save(false)} />
-            {editing ? null : (
-              <Button
-                variant="ghost"
-                label={t("movement.saveAndAdd")}
-                loading={saving === "another"}
-                disabled={saving === "one"}
-                onPress={() => void save(true)}
-              />
-            )}
-          </View>
+          {asked && chosenItem && "quantity" in amount ? (
+            <TooMuchQuestion
+              feeds={[{ name: chosenItem.name, unit: chosenItem.unit, left: Math.max(left ?? 0, 0), quantity: amount.quantity }]}
+              saving={saving !== null}
+              onChange={() => {
+                setAsked(null);
+                quantityInput.current?.focus();
+              }}
+              onConfirm={() => void save(asked === "another", true)}
+            />
+          ) : (
+            <View className="gap-1 pt-1">
+              <Button label={t("movement.save")} loading={saving === "one"} disabled={saving === "another"} onPress={() => void save(false)} />
+              {editing ? null : (
+                <Button
+                  variant="ghost"
+                  label={t("movement.saveAndAdd")}
+                  loading={saving === "another"}
+                  disabled={saving === "one"}
+                  onPress={() => void save(true)}
+                />
+              )}
+            </View>
+          )}
         </AboveKeyboard>
         {editing ? (
           <QuestionAtEnd

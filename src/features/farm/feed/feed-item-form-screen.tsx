@@ -7,7 +7,7 @@ import { useFarm } from "@/features/farm/farm-context";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayOf } from "@/lib/calendar-date";
-import { formatNearDay, formatNumber } from "@/lib/i18n/format";
+import { decimalSignOf, formatNearDay, formatNumber } from "@/lib/i18n/format";
 import { useGoBack } from "@/lib/navigation";
 import {
   AboveKeyboard,
@@ -28,7 +28,8 @@ import {
   type Segment,
 } from "@/lib/ui";
 
-import { largestQuantity, quantityAsTyped, quantityFrom } from "./feed-quantities";
+import { packsIn, packWordOf, type FeedPack } from "./feed-packs";
+import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "./feed-quantities";
 import {
   highestCost,
   longestFeedName,
@@ -39,6 +40,7 @@ import {
   type FeedItemEntry,
   type FeedSpecies,
 } from "./feed-records";
+import { useFeedWords } from "./feed-words";
 import { useFeedItemEntry, useFeedWriter } from "./use-feed";
 
 // Which animals a kind of feed is for, as the choice names it: the whole farm, or one species.
@@ -48,6 +50,9 @@ type SpeciesChoice = "farm" | FeedSpecies;
 type Typed = {
   name: string;
   unit: string;
+  // What it comes in, in the person's own language, and what one of them holds, as typed. Both, or neither.
+  packWord: string;
+  packSize: string;
   species: SpeciesChoice;
   // As typed: digits.
   lowStockDays: string;
@@ -60,6 +65,8 @@ type Typed = {
 type Problems = {
   name?: "nameRequired";
   unit?: "unitRequired";
+  packWord?: "packWordRequired";
+  packSize?: "packSizeRequired" | "quantityInvalid" | "quantityTooLarge";
   lowStockDays?: "lowStockRequired" | "lowStockInvalid";
   openingQuantity?: "quantityInvalid" | "quantityTooLarge";
   form?: "changed" | "unknown";
@@ -67,14 +74,16 @@ type Problems = {
 
 // The units most farms count in, offered under the field: a press fills it in.
 const usualUnits = ["kg", "bags", "blocks"] as const;
+// And what most feeds come in, the same way.
+const usualPacks = ["bag", "bale", "box", "can"] as const;
 
 // As many digits as the highest cost has.
 const costDigits = String(highestCost).length;
 
 // A kind of feed: a new one, or one that is corrected, with its id in the
-// address. Its name, how it is counted, which animals it is for, the days of
-// stock under which the app warns, and notes. A new one can start with the
-// stock there is, which is written as a purchase of today. The form that
+// address. Its name, how it is counted and what it comes in, which animals it is
+// for, the days of stock under which the app warns, and notes. A new one can start with
+// the stock there is, which is written as a purchase of today. The form that
 // corrects one is also where the farm stops using it, or uses it again, and
 // where one entered by mistake is deleted.
 export function FeedItemFormScreen() {
@@ -129,13 +138,17 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
   const { farm } = useFarm();
   // What the stock cost is the owner's: a worker neither sees nor types it.
   const isOwner = farm?.role === "owner";
+  const words = useFeedWords();
   const { createItem, correctItem, stopItem, removeItem } = useFeedWriter();
 
   // As this form was opened with it: only what the person changed from here is theirs to write.
   const [opened] = useState(editing);
+  const [openedPackWord] = useState(() => (editing?.pack ? words.onePack(editing.pack) : ""));
   const [typed, setTyped] = useState<Typed>(() => ({
     name: editing?.name ?? "",
     unit: editing?.unit ?? "",
+    packWord: openedPackWord,
+    packSize: editing?.pack ? quantityToType(editing.pack.size, decimalSignOf(i18n.language)) : "",
     species: editing?.species ?? "farm",
     lowStockDays: String(editing?.lowStockDays ?? usualLowStockDays),
     notes: editing?.notes ?? "",
@@ -144,12 +157,21 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
   }));
   const [problems, setProblems] = useState<Problems>({});
   const [saving, setSaving] = useState(false);
-  // The stock there is stays closed: most kinds of feed are entered before anything is bought.
+  // The packs stay closed until a feed has some: many are counted as they are.
+  const [packsShown, setPacksShown] = useState(openedPackWord !== "");
+  // So does the stock there is: most kinds of feed are entered before anything is bought.
   const [openingShown, setOpeningShown] = useState(false);
   // A second press that comes before the screen has drawn the first one must not save twice.
   const inFlight = useRef(false);
 
   const unitWords = typed.unit.trim() || "?";
+  const packSize = quantityFrom(typed.packSize);
+  // The pack as it is typed. A word that was left as it was is kept as it was: two words of the app can be one in a language.
+  const pack: FeedPack | null =
+    typed.packWord.trim() === "" || packSize === null || packSize > largestQuantity
+      ? null
+      : { unit: opened?.pack && typed.packWord === openedPackWord ? opened.pack.unit : packWordOf(typed.packWord), size: packSize };
+  const openingQuantity = quantityFrom(typed.openingQuantity);
   const speciesSegments: Segment<SpeciesChoice>[] = [
     { value: "farm", label: t("item.forFarm") },
     { value: "sheep", label: tSpecies("sheep"), icon: "sheep" },
@@ -185,7 +207,17 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
     } else if (!Number.isInteger(lowStockDays) || lowStockDays < 1 || lowStockDays > mostLowStockDays) {
       found.lowStockDays = "lowStockInvalid";
     }
-    const openingQuantity = typed.openingQuantity.trim() === "" ? null : quantityFrom(typed.openingQuantity);
+    // A word without what one holds says nothing, nor does a number without its word.
+    if (typed.packWord.trim() === "" && typed.packSize.trim() !== "") {
+      found.packWord = "packWordRequired";
+    }
+    if (typed.packWord.trim() !== "" && typed.packSize.trim() === "") {
+      found.packSize = "packSizeRequired";
+    } else if (typed.packSize.trim() !== "" && packSize === null) {
+      found.packSize = "quantityInvalid";
+    } else if (packSize !== null && packSize > largestQuantity) {
+      found.packSize = "quantityTooLarge";
+    }
     if (typed.openingQuantity.trim() !== "" && openingQuantity === null) {
       found.openingQuantity = "quantityInvalid";
     } else if (openingQuantity !== null && openingQuantity > largestQuantity) {
@@ -195,6 +227,9 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
       // The messages can be at the start of the form: the keyboard would keep the screen on the field that has the cursor.
       Keyboard.dismiss();
       setProblems(found);
+      if (found.packWord || found.packSize) {
+        setPacksShown(true);
+      }
       if (found.openingQuantity) {
         setOpeningShown(true);
       }
@@ -207,6 +242,7 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
     const values = {
       name: typed.name,
       unit: typed.unit,
+      pack,
       species: typed.species === "farm" ? null : typed.species,
       lowStockDays,
       notes: typed.notes,
@@ -234,7 +270,7 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
       <AboveKeyboard className="gap-3">
         {editing?.stoppedOn ? <NoLongerUsed itemId={editing.id} since={editing.stoppedOn} onResumed={onDone} /> : null}
         {/* The fields that can be wrong: a message that appears under one of them is scrolled into view with them. */}
-        <BroughtIntoView className="gap-3">
+        <BroughtIntoView className="gap-3" when={Object.keys(problems).length > 0}>
           <TextField
             label={t("item.name")}
             value={typed.name}
@@ -275,6 +311,59 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
               ))}
             </View>
           </View>
+          <Disclosure
+            icon="sack"
+            title={t("item.packs")}
+            description={pack ? t("movement.comesTo", { amount: words.packs(1, pack), quantity: words.quantity(pack.size, unitWords) }) : t("item.packsText")}
+            open={packsShown}
+            onToggle={() => setPacksShown((shown) => !shown)}>
+            <BroughtIntoView className="gap-3">
+              <View className="gap-2">
+                <TextField
+                  label={t("item.packWord")}
+                  value={typed.packWord}
+                  onChangeText={(packWord) => type({ packWord }, ["packWord", "packSize"])}
+                  placeholder={t("item.packWordPlaceholder")}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="off"
+                  maxLength={longestUnit}
+                  returnKeyType="next"
+                  error={problems.packWord ? t(`item.errors.${problems.packWord}`) : undefined}
+                />
+                <View className="flex-row flex-wrap gap-2">
+                  {usualPacks.map((unit) => (
+                    <Button
+                      key={unit}
+                      variant="soft"
+                      size="small"
+                      label={words.onePack({ unit })}
+                      onPress={() => type({ packWord: words.onePack({ unit }) }, ["packWord", "packSize"])}
+                    />
+                  ))}
+                </View>
+              </View>
+              <TextField
+                label={t("item.packSize")}
+                value={typed.packSize}
+                onChangeText={(size) => type({ packSize: quantityAsTyped(size) }, ["packWord", "packSize"])}
+                placeholder="0"
+                keyboardType="decimal-pad"
+                inputMode="decimal"
+                autoCorrect={false}
+                autoComplete="off"
+                returnKeyType="done"
+                maxLength={9}
+                trailing={
+                  <AppText variant="field" color="muted" className="shrink pr-2">
+                    {unitWords}
+                  </AppText>
+                }
+                hint={t("item.packHint", { unit: unitWords })}
+                error={problems.packSize ? t(`item.errors.${problems.packSize}`, { max: formatNumber(largestQuantity, i18n.language, 2) }) : undefined}
+              />
+            </BroughtIntoView>
+          </Disclosure>
           <FieldGroup label={t("item.species")}>
             <SegmentedControl
               accessibilityLabel={t("item.species")}
@@ -335,9 +424,17 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
                 returnKeyType="done"
                 maxLength={9}
                 trailing={
-                  <AppText variant="heading" color="muted" className="pr-2">
+                  <AppText variant="heading" color="muted" className="shrink pr-2">
                     {unitWords}
                   </AppText>
+                }
+                hint={
+                  pack && openingQuantity !== null
+                    ? t("movement.comesTo", {
+                        amount: words.quantity(openingQuantity, unitWords),
+                        quantity: words.packs(packsIn(openingQuantity, pack), pack),
+                      })
+                    : undefined
                 }
                 error={
                   problems.openingQuantity ? t(`item.errors.${problems.openingQuantity}`, { max: formatNumber(largestQuantity, i18n.language, 2) }) : undefined

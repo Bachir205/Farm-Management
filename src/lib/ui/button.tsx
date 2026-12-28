@@ -27,6 +27,8 @@ const iconRoom = 28;
 
 export type ButtonProps = {
   label: string;
+  // What a screen reader says instead, where several buttons of a screen have the same label: "Feed: Hay".
+  accessibilityLabel?: string;
   onPress?: () => void;
   variant?: keyof typeof variantStyles;
   size?: keyof typeof sizeStyles;
@@ -46,6 +48,7 @@ export type ButtonProps = {
 
 export function Button({
   label,
+  accessibilityLabel = label,
   onPress,
   variant = "primary",
   size = "large",
@@ -68,7 +71,7 @@ export function Button({
       accessibilityRole="button"
       // Read out together with the state of the button. Without it, Android
       // reads a button that is loading as "busy" and leaves its words out.
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       aria-disabled={disabled || loading}
       aria-busy={loading}
       disabled={disabled || loading}

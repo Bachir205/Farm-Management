@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { FlatList, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { usePeopleWords } from "@/features/farm/members/use-people";
 import { NothingYet } from "@/features/farm/nothing-yet";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
@@ -33,6 +34,7 @@ export function FeedHistoryScreen() {
   const { farm, species } = useFarm();
   const movements = useFeedMovements();
   const { giveUpMovement } = useFeedWriter();
+  const { nameOf, byWords } = usePeopleWords();
   const [kind, setKind] = useState<KindFilter>("all");
 
   const shown = movements ? movementsFor(movements, kind, species) : [];
@@ -69,12 +71,13 @@ export function FeedHistoryScreen() {
               {movement.refused ? (
                 <RefusedMovementCard
                   movement={movement}
+                  by={movement.doneBy === null ? null : byWords([movement.doneBy])}
                   refused={movement.refused}
                   onCorrect={() => edit(movement.id)}
                   onGiveUp={() => void giveUpMovement(movement.id)}
                 />
               ) : (
-                <Movement movement={movement} isOwner={farm?.role === "owner"} onOpen={() => edit(movement.id)} />
+                <Movement movement={movement} who={nameOf(movement.doneBy)} isOwner={farm?.role === "owner"} onOpen={() => edit(movement.id)} />
               )}
             </View>
           )}
@@ -94,21 +97,23 @@ function useMovementWords() {
     movement.kind === "purchase" ? t("purchase") : movement.species ? t("historyScreen.feedingFor", { species: tSpecies(movement.species) }) : t("feeding");
 }
 
-// One entry: the feed and the quantity, then what it is, the day, and on the
-// owner's phone what a purchase cost.
-function Movement({ movement, isOwner, onOpen }: { movement: FeedMovement; isOwner: boolean; onOpen: () => void }) {
+// One entry: the feed and the quantity, then what it is, the day, whoever noted it,
+// and on the owner's phone what a purchase cost.
+function Movement({ movement, who, isOwner, onOpen }: { movement: FeedMovement; who: string | null; isOwner: boolean; onOpen: () => void }) {
   const { t, i18n } = useTranslation("feed");
   const words = useMovementWords();
-  const parts = [words(movement), formatCalendarDay(movement.day, i18n.language)];
-  if (isOwner && movement.cost !== null) {
-    parts.push(formatMoney(movement.cost, i18n.language));
-  }
+  const parts = [
+    words(movement),
+    formatCalendarDay(movement.day, i18n.language),
+    who,
+    isOwner && movement.cost !== null ? formatMoney(movement.cost, i18n.language) : null,
+  ];
 
   return (
     <Row
       leading={<Badge tone={movement.kind === "purchase" ? "neutral" : "ok"} icon={movement.kind === "purchase" ? "sack" : "check"} />}
       title={`${movement.itemName} · ${t("quantity", { quantity: formatNumber(movement.quantity, i18n.language, 2), unit: movement.unit })}`}
-      description={parts.join(" · ")}
+      description={parts.filter(Boolean).join(" · ")}
       trailing={<Icon name="edit" size={20} color={colors["ink-2"]} />}
       onPress={onOpen}
     />
@@ -116,32 +121,39 @@ function Movement({ movement, isOwner, onOpen }: { movement: FeedMovement; isOwn
 }
 
 // An entry the server would not take as this phone has it: the card says so,
-// in red, and offers to correct it or to give it up.
+// in red, and offers to correct it or to give it up. When somebody else noted the
+// same feeding with another quantity, theirs stands beside it.
 function RefusedMovementCard({
   movement,
+  by,
   refused,
   onCorrect,
   onGiveUp,
 }: {
   movement: FeedMovement;
+  // Whoever noted what the farm has: "by Moussa".
+  by: string | null;
   refused: RefusedFeed;
   onCorrect: () => void;
   onGiveUp: () => void;
 }) {
   const { t, i18n } = useTranslation("feed");
   const words = useMovementWords();
+  const inUnit = (quantity: number) => t("quantity", { quantity: formatNumber(quantity, i18n.language, 2), unit: movement.unit });
+  const theirs = refused.removal || movement.farmHas == null || movement.farmHas === movement.quantity ? null : inUnit(movement.farmHas);
 
   return (
     <Card className="gap-3">
       <View className="flex-row items-center gap-3">
         <Badge tone="danger" icon="alert" />
         <View className="flex-1">
-          <AppText variant="strong">
-            {`${movement.itemName} · ${t("quantity", { quantity: formatNumber(movement.quantity, i18n.language, 2), unit: movement.unit })} · ${words(movement)}`}
-          </AppText>
+          <AppText variant="strong">{`${movement.itemName} · ${inUnit(movement.quantity)} · ${words(movement)}`}</AppText>
           <AppText variant="description" color="danger">
             {t(refused.removal ? "refused.movementRemoval" : "refused.movement")}
           </AppText>
+          {theirs === null ? null : (
+            <AppText variant="description">{by ? t("refused.farmHasBy", { quantity: theirs, by }) : t("refused.farmHas", { quantity: theirs })}</AppText>
+          )}
         </View>
       </View>
       <View className="flex-row flex-wrap gap-2.5">

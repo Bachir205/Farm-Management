@@ -124,6 +124,15 @@ export const addFeedItem = (server, userId, farmId, values) => addRowElsewhere(s
 export const addFeedMovement = (server, userId, farmId, feedItemId, values) =>
   addRowElsewhere(server, userId, "feed_movements", { kind: "usage", ...values, farm_id: farmId, feed_item_id: feedItemId });
 
+// A round of the farm, with its lines as [feed, quantity], in the order in which they are given.
+export async function addFeedRound(server, userId, farmId, values, lines) {
+  const round = await addRowElsewhere(server, userId, "feed_rounds", { name: "Morning round", ...values, farm_id: farmId });
+  for (const [place, [feed, quantity]] of lines.entries()) {
+    await addRowElsewhere(server, userId, "feed_round_items", { farm_id: farmId, round_id: round, feed_item_id: feed, quantity, place });
+  }
+  return round;
+}
+
 // A health event of an animal: a vaccination unless said otherwise, entered by one of the farm's people.
 export const addHealthRecord = (server, userId, farmId, sheepId, values) =>
   addRowElsewhere(server, userId, "sheep_health_records", { kind: "vaccination", title: "PPR", ...values, farm_id: farmId, sheep_id: sheepId });

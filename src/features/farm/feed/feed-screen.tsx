@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useRef, useState, type ComponentRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
+import { ScrollView, View, type LayoutChangeEvent } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
 import { NothingYet } from "@/features/farm/nothing-yet";
@@ -9,18 +9,22 @@ import { RefusedChanges } from "@/features/farm/refused-changes";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayOf } from "@/lib/calendar-date";
-import { formatMoney, formatNearDay, formatNumber } from "@/lib/i18n/format";
+import { formatMoney, formatNearDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { ActionBar, AppText, BackHeader, Badge, Button, Card, Chip, Icon, ProgressBar, Row, Screen, SectionTitle, type ChipProps } from "@/lib/ui";
+import { ActionBar, AppText, BackHeader, Badge, Button, Card, Icon, Row, Screen, SectionTitle } from "@/lib/ui";
 
-import { fedTodayOf, monthlyCostOf, stocksFor, stoppedFor, type FeedOverview, type FeedStock, type RefusedFeed } from "./feed-records";
-import { useFeedOverview, useFeedWriter } from "./use-feed";
+import { FedToday } from "./fed-today";
+import { inSpecies, monthlyCostOf, stocksFor, stoppedFor, type FeedOverview, type FeedStock, type RefusedFeed } from "./feed-records";
+import { RoundsPart } from "./rounds-part";
+import { StockCard } from "./stock-card";
+import { useFedOn, useFeedOverview, useFeedRounds, useFeedWriter, useLastPrices, useYesterday } from "./use-feed";
 
-// The feed of the farm: each kind with what is left, what is used a day and
-// how long it lasts, what was given today, and on the owner's phone what the
-// purchases of this month cost. From here a feeding or a purchase is
-// recorded, a kind of feed is added or corrected, and the history is opened.
+// The feed of the farm: what was given today and by whom, the rounds that are given
+// each day, then each kind with what is left, what is used a day and how long it
+// lasts, and on the owner's phone what the purchases of this month cost. From here a
+// round, a feeding or a purchase is recorded, a kind of feed is added or corrected,
+// and the history is opened.
 // The feed the farm no longer uses is under the rest, to be found again.
 // A notification leads to one of them (`item` in the address), which is brought up.
 export function FeedScreen() {
@@ -34,25 +38,47 @@ export function FeedScreen() {
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
   const overview = useFeedOverview(today);
-  const { giveUpItem } = useFeedWriter();
+  const { giveUpItem, giveUpRound } = useFeedWriter();
+  const prices = useLastPrices();
+  const rounds = useFeedRounds();
+  const fed = useFedOn(today);
+  const yesterday = useYesterday(today);
   const { item: asked } = useLocalSearchParams<{ item?: string | string[] }>();
   const { scroll, onList, onCard } = useCardBroughtUp(typeof asked === "string" ? asked : null);
 
   const stocks = overview ? stocksFor(overview, species) : [];
   const stopped = overview ? stoppedFor(overview, species) : [];
-  const fedToday = overview ? fedTodayOf(overview, species) : [];
   const openItem = (itemId?: string) => router.push(itemId ? { pathname: "/farm/feed/item", params: { id: itemId } } : "/farm/feed/item");
-  const record = (kind: "usage" | "purchase") => router.push({ pathname: "/farm/feed/movement", params: { kind } });
+  const record = (kind: "usage" | "purchase", item?: string) => router.push({ pathname: "/farm/feed/movement", params: { kind, ...(item ? { item } : {}) } });
+  // A feeding for the whole farm is for every species too.
+  const forThem = <Entry extends { species: FeedStock["item"]["species"] }>(entries: readonly Entry[]) =>
+    entries.filter((entry) => inSpecies(entry.species, species));
 
   return (
     <Screen>
       <BackHeader title={t("title")} subtitle={farm?.name ?? t("subtitle")} backLabel={tCommon("back")} onBack={goBack} />
       <SyncBanner />
-      {overview == null ? null : (
+      {overview == null || !rounds || !fed || !yesterday ? null : (
         <>
           <ScrollView ref={scroll} contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
             <RefusedChanges inFeed />
             <SpeciesSwitcher includeAll />
+            {overview.stocks.length > 0 ? (
+              <>
+                <FedToday feedings={forThem(fed)} onOpen={(id) => router.push({ pathname: "/farm/feed/movement", params: { id } })} />
+                <RoundsPart
+                  rounds={forThem(rounds)}
+                  yesterday={forThem(yesterday)}
+                  fed={fed}
+                  today={today}
+                  onAdd={() => router.push("/farm/feed/round")}
+                  onGive={(round) => router.push({ pathname: "/farm/feed/give", params: { round } })}
+                  onRepeat={() => router.push("/farm/feed/give")}
+                  onEdit={(id) => router.push({ pathname: "/farm/feed/round", params: { id } })}
+                  onGiveUp={(id) => void giveUpRound(id)}
+                />
+              </>
+            ) : null}
             {/* Money is the owner's: a worker's phone holds no cost, and shows no card. What is no longer used was paid for all the same. */}
             {isOwner && overview.stocks.length + overview.stopped.length > 0 ? <CostCard overview={overview} /> : null}
             <SectionTitle title={t("inStock")}>
@@ -75,13 +101,18 @@ export function FeedScreen() {
                         onGiveUp={() => void giveUpItem(stock.item.id)}
                       />
                     ) : (
-                      <StockCard stock={stock} today={today} onOpen={() => openItem(stock.item.id)} />
+                      <StockCard
+                        stock={stock}
+                        today={today}
+                        price={prices?.[stock.item.id]}
+                        onOpen={() => openItem(stock.item.id)}
+                        onFeed={() => record("usage", stock.item.id)}
+                      />
                     )}
                   </View>
                 ))}
               </View>
             )}
-            {fedToday.length > 0 ? <FedToday stocks={fedToday} /> : null}
             {stopped.length > 0 ? <NoLongerUsed stocks={stopped} today={today} onOpen={openItem} /> : null}
           </ScrollView>
           {overview.stocks.length > 0 ? (
@@ -145,80 +176,6 @@ function CostCard({ overview }: { overview: FeedOverview }) {
         </View>
       )}
     </Card>
-  );
-}
-
-// How the state of a stock shows: an icon and words in its tone, never the colour alone.
-function useStateWords() {
-  const { t, i18n } = useTranslation("feed");
-
-  return (stock: FeedStock, today: string): { chip: ChipProps; line: string; barTone: "ok" | "warn" | "danger" } => {
-    const { state } = stock;
-    switch (state.status) {
-      case "empty":
-        return { chip: { tone: "danger", icon: "alert", label: t("outOfStock") }, line: t("nothingLeft"), barTone: "danger" };
-      case "noUsage":
-        return { chip: { tone: "neutral", icon: "sack", label: t("inStockChip") }, line: t("noUsage"), barTone: "ok" };
-      case "low":
-        return {
-          chip: { tone: "warn", icon: "clock", label: t("daysLeft", { count: state.daysLeft ?? 0 }) },
-          line: t("orderBefore", { date: formatNearDay(state.runsOutOn ?? today, i18n.language, today) }),
-          barTone: "warn",
-        };
-      case "ok":
-        return {
-          chip: { tone: "ok", icon: "check-circle", label: t("daysLeft", { count: state.daysLeft ?? 0 }) },
-          line: t("enoughUntil", { date: formatNearDay(state.runsOutOn ?? today, i18n.language, today) }),
-          barTone: "ok",
-        };
-    }
-  };
-}
-
-// One kind of feed: what is left and what is used a day, where that leaves
-// it, and the day to order before. A press opens it to be corrected.
-function StockCard({ stock, today, onOpen }: { stock: FeedStock; today: string; onOpen: () => void }) {
-  const { t, i18n } = useTranslation("feed");
-  const stateWords = useStateWords();
-  const { chip, line, barTone } = stateWords(stock, today);
-  const quantity = (value: number) => t("quantity", { quantity: formatNumber(value, i18n.language, 2), unit: stock.item.unit });
-  const numbers = stock.perDay === null ? quantity(stock.stock) : `${quantity(stock.stock)} · ${t("perDay", { quantity: quantity(stock.perDay) })}`;
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onOpen}
-      testID="feed-stock"
-      className="gap-2.5 rounded-2xl border border-line bg-card px-4 py-3.5 active:opacity-80">
-      <View className="flex-row flex-wrap items-start gap-x-3 gap-y-1.5">
-        <View className="min-w-[45%] flex-1">
-          <AppText variant="strong">{stock.item.name}</AppText>
-          <AppText variant="description" color="muted">
-            {numbers}
-          </AppText>
-        </View>
-        <Chip {...chip} />
-      </View>
-      {stock.state.fill === null ? null : <ProgressBar value={stock.state.fill} tone={barTone} accessibilityLabel={line} />}
-      <AppText variant="description" color="muted">
-        {line}
-      </AppText>
-    </Pressable>
-  );
-}
-
-// What was given today, kind by kind: "Hay 23 kg · Concentrate 6 kg".
-function FedToday({ stocks }: { stocks: FeedStock[] }) {
-  const { t, i18n } = useTranslation("feed");
-
-  return (
-    <Row
-      leading={<Badge tone="ok" icon="check" />}
-      title={t("fedToday")}
-      description={stocks
-        .map((stock) => `${stock.item.name} ${t("quantity", { quantity: formatNumber(stock.fedToday, i18n.language, 2), unit: stock.item.unit })}`)
-        .join(" · ")}
-    />
   );
 }
 

@@ -31,7 +31,6 @@ import {
   countedStocks,
   countRefusedFeed,
   createFeedItem,
-  fedTodayOf,
   hasFeedItems,
   inSpecies,
   monthlyCostOf,
@@ -51,6 +50,7 @@ import {
   stockStateOf,
   stopFeedItem,
   stocksFor,
+  stoppedFor,
   undoFeedItemChange,
   undoMovementChange,
 } from "./feed-records.ts";
@@ -63,6 +63,9 @@ const today = "2026-12-15";
 
 let made = 0;
 const nextId = () => `feed0000-0000-4000-8000-${String((made += 1)).padStart(12, "0")}`;
+
+// The feeds that were given today, under one choice of species.
+const fedTodayOf = (overview, filter) => [...stocksFor(overview, filter), ...stoppedFor(overview, filter)].filter((stock) => stock.fedToday > 0);
 
 // A phone that is Awa's, with her two farms.
 async function phoneWithFarm() {

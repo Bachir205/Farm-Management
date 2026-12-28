@@ -6,6 +6,7 @@ import { useDatabase } from "@/lib/db/database-context";
 import { newId } from "@/lib/db/new-id";
 import { useLocalQuery } from "@/lib/db/use-local-query";
 
+import { nobody, rationTables, readGroupCounts } from "./feed-rations";
 import {
   correctFeedItem,
   correctMovement,
@@ -18,6 +19,8 @@ import {
   readFeedMovement,
   readFeedMovements,
   readFeedOverview,
+  readLastGiven,
+  readLastPrices,
   recordMovement,
   removeFeedItem,
   removeMovement,
@@ -31,6 +34,21 @@ import {
   type MovementValues,
   type NewFeedItem,
 } from "./feed-records";
+import {
+  correctRound,
+  createRound,
+  givePortions,
+  readFedOn,
+  readFeedRound,
+  readFeedRounds,
+  readYesterday,
+  removeFeedings,
+  removeRound,
+  roundTables,
+  undoRoundChange,
+  type Portion,
+  type RoundValues,
+} from "./feed-rounds";
 
 // The feed of the current farm as the Feed screen shows it on that day (see
 // readFeedOverview), read from the phone's own database and kept up to date:
@@ -52,12 +70,79 @@ export function useHasFeedItems(): boolean | undefined {
   return useLocalQuery(feedTables, (local) => (farmId ? hasFeedItems(local, farmId) : Promise.resolve(false)), farmId ?? "no farm").data;
 }
 
-// How many items and movements of the current farm the server refused and that wait for someone.
+// What the server can refuse of the feed.
+const refusableTables = [...feedTables, "feed_rounds", "feed_round_items"] as const;
+
+// How many items, movements and rounds of the current farm the server refused and that wait for someone.
 export function useRefusedFeedCount(): number {
   const { farm } = useFarm();
   const farmId = farm?.id ?? null;
 
-  return useLocalQuery(feedTables, (local) => (farmId ? countRefusedFeed(local, farmId) : Promise.resolve(0)), farmId ?? "no farm").data ?? 0;
+  return useLocalQuery(refusableTables, (local) => (farmId ? countRefusedFeed(local, farmId) : Promise.resolve(0)), farmId ?? "no farm").data ?? 0;
+}
+
+// How much of each feed was given the last time, and on the owner's phone what one unit of it cost the last time.
+export function useLastGiven(today: string) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(
+    feedTables,
+    (local) => (farmId ? readLastGiven(local, farmId, today) : Promise.resolve<Record<string, number>>({})),
+    `${farmId ?? "no farm"} ${today}`,
+  ).data;
+}
+export function useLastPrices() {
+  const { farm } = useFarm();
+  const farmId = farm?.role === "owner" ? farm.id : null;
+
+  return useLocalQuery(feedTables, (local) => (farmId ? readLastPrices(local, farmId) : Promise.resolve<Record<string, number>>({})), farmId ?? "not the owner")
+    .data;
+}
+
+// The animals of the flock on a day, in the groups that a feeding can be counted for.
+export function useGroupCounts(today: string) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(rationTables, (local) => (farmId ? readGroupCounts(local, farmId, today) : Promise.resolve(nobody)), `${farmId ?? "no farm"} ${today}`)
+    .data;
+}
+
+// What was given on a day, the last first, each with whoever gave it.
+export function useFedOn(day: string) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(feedTables, (local) => (farmId ? readFedOn(local, farmId, day) : Promise.resolve([])), `${farmId ?? "no farm"} ${day}`).data;
+}
+
+// What yesterday had, to be given again today.
+export function useYesterday(today: string) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(roundTables, (local) => (farmId ? readYesterday(local, farmId, today) : Promise.resolve([])), `${farmId ?? "no farm"} ${today}`).data;
+}
+
+// The rounds of the farm by name.
+export function useFeedRounds() {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(roundTables, (local) => (farmId ? readFeedRounds(local, farmId) : Promise.resolve([])), farmId ?? "no farm").data;
+}
+
+// One round, to correct it or to give it. Undefined for the moment the reading takes, null when the farm has no such round (any more).
+export function useFeedRound(roundId: string | null) {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(
+    roundTables,
+    (local) => (farmId && roundId ? readFeedRound(local, farmId, roundId) : Promise.resolve(null)),
+    `${farmId ?? "no farm"} ${roundId ?? "no round"}`,
+  ).data;
 }
 
 // The kinds of feed a new movement can be of, by name: those the farm uses.
@@ -115,11 +200,12 @@ export function useFeedWriter() {
   const { syncAfterChange } = useSync();
   const isOwner = farm?.role === "owner";
 
-  const written = async (write: (farmId: string, userId: string) => Promise<FeedResult>): Promise<FeedResult> => {
+  type Failed = Extract<FeedResult, { ok: false }>;
+  const written = async <Written extends { ok: true }>(write: (farmId: string, userId: string) => Promise<Written | Failed>): Promise<Written | Failed> => {
     if (!farm || !user) {
       return { ok: false, error: "notHere" };
     }
-    let result: FeedResult;
+    let result: Written | Failed;
     try {
       result = await write(farm.id, user.id);
     } catch {
@@ -153,12 +239,24 @@ export function useFeedWriter() {
     removeItem: (itemId: string) => written((farmId) => removeFeedItem(database, farmId, itemId)),
     // Gives up what the server refused of an item: a change is taken back, and an item the server never had leaves the phone.
     giveUpItem: (itemId: string) => undoFeedItemChange(database, itemId),
-    // Records a purchase, or what was given on a day, under an id made here.
+    // Records a purchase, or what was given on a day, under an id made here, which is given back to take it away again.
     record: (itemId: string, kind: MovementKind, values: MovementValues) =>
-      written((farmId, userId) => recordMovement(database, { ...values, cost: costOf(values.cost), id: newId(), farmId, itemId, kind, userId })),
+      written(async (farmId, userId) => {
+        const id = newId();
+        const result = await recordMovement(database, { ...values, cost: costOf(values.cost), id, farmId, itemId, kind, userId });
+        return result.ok ? { ok: true, ids: [id] } : result;
+      }),
+    // Records all that is given together: every feeding, or none. Their ids are given back too.
+    give: (portions: readonly Portion[], day: string) => written((farmId, userId) => givePortions(database, { farmId, userId, day, portions })),
+    takeBack: (ids: readonly string[]) => written((farmId) => removeFeedings(database, farmId, ids)),
     correctMovement: (movementId: string, values: MovementValues & { opened: MovementValues }) =>
       written((farmId) => correctMovement(database, farmId, movementId, { ...values, cost: costOf(values.cost) })),
     removeMovement: (movementId: string) => written((farmId) => removeMovement(database, farmId, movementId)),
     giveUpMovement: (movementId: string) => undoMovementChange(database, movementId),
+    // The rounds: kept, corrected from what the form was opened with, deleted.
+    keepRound: (values: RoundValues) => written((farmId, userId) => createRound(database, { ...values, id: newId(), farmId, userId })),
+    correctRound: (roundId: string, values: RoundValues & { opened: RoundValues }) => written((farmId) => correctRound(database, farmId, roundId, values)),
+    removeRound: (roundId: string) => written((farmId) => removeRound(database, farmId, roundId)),
+    giveUpRound: (roundId: string) => undoRoundChange(database, roundId),
   };
 }
