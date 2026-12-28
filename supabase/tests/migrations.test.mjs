@@ -252,7 +252,8 @@ async function checkAccess(db, projectKind) {
               select r.role_name from unnest($1::text[]) as r(role_name)
               where has_function_privilege(r.role_name, p.oid, 'execute')
               order by r.role_name
-            ) as callers
+            ) as callers,
+            p.prosrc as source
      from pg_proc p
      join pg_namespace n on n.oid = p.pronamespace
      where n.nspname = any($2::text[])
@@ -272,6 +273,20 @@ async function checkAccess(db, projectKind) {
   const signatures = functions.rows.map((row) => row.signature);
   const missingFunctions = Object.keys(expectedFunctionCallers).filter((signature) => !signatures.includes(signature));
   check(`${projectKind} project: every expected function exists`, missingFunctions.length === 0, missingFunctions.join(", "));
+
+  // Supabase refuses a change or a removal without a WHERE to whoever comes through its API
+  // (safeupdate), also inside a function. The Postgres in memory does not.
+  const changesEveryRow = functions.rows.flatMap(({ signature, source }) =>
+    source
+      .replace(/--.*$/gm, "")
+      .split(";")
+      .flatMap((statement) =>
+        [...statement.matchAll(/(?<!\b(?:for|do)\s)\b(?:update\s+(?!set\b)|delete\s+from\s+)[\w."]+/gi)]
+          .filter(({ index }) => !/\bwhere\b/i.test(statement.slice(index)))
+          .map(([what]) => `${signature}: ${what}`),
+      ),
+  );
+  check(`${projectKind} project: no function changes or removes every row of a table`, changesEveryRow.length === 0, changesEveryRow.join(" ; "));
 
   // The two rules the Supabase Security Advisor checks on functions.
   const withoutSearchPath = functions.rows.filter((row) => !row.sets_search_path).map((row) => row.signature);

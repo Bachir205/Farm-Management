@@ -693,7 +693,7 @@ begin
   if not pg_try_advisory_xact_lock(20261227) then
     return;
   end if;
-  update private.notification_state set last_run_at = at;
+  update private.notification_state set last_run_at = at where only_one;
 
   for changed in
     select c.farm_id, array_agg(c.id) as ids, jsonb_agg(distinct jsonb_build_object('subject', c.subject, 'actor', c.actor)) as changes
@@ -826,7 +826,7 @@ begin
     set status = 'accepted', ticket = r.ticket, error = null, accepted_at = at, next_at = at + interval '15 minutes'
   from jsonb_to_recordset(results) as r(delivery bigint, ticket text) where r.ticket is not null and d.id = r.delivery and d.status = 'sending';
   perform private.settle_failed_deliveries(results, 'sending', at);
-  update private.notification_state set last_sent_at = at;
+  update private.notification_state set last_sent_at = at where only_one;
 end $$;
 
 create function private.settle_failed_deliveries(results jsonb, from_status text, at timestamptz) returns void
