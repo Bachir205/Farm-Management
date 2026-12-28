@@ -1225,6 +1225,8 @@ export const fr: Translations = {
       sound: "Son",
       vibration: "Vibration",
       urgentRings: "Une alerte urgente sonne toujours.",
+      inexact: "Sur ce téléphone, le rappel d'une tâche peut venir en retard, jusqu'à une heure.",
+      allowExact: "Autoriser l'heure exacte",
       test: "Envoyer un test",
       sent: "Le test est parti. S'il n'arrive pas d'ici une minute, regardez les réglages de notification du téléphone.",
       arrived: "Le test est bien arrivé sur ce téléphone.",

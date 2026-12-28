@@ -12,6 +12,7 @@ import { dayAfter, dayOf } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
 import { changeRowIn } from "../../lib/sync/local-changes.ts";
 import { tasksToDo, type Board } from "../tasks/task-records.ts";
+import { tagOf } from "./notification-names.ts";
 import { itemKinds, reminderItems, type ItemDetails } from "./reminder-items.ts";
 
 // The table the list depends on: read it again when it changes. Whether something is
@@ -122,6 +123,26 @@ export async function readNotices(database: Pick<LocalDatabase, "all">, farmId: 
     isRead: row.read_at !== null || row.opened_at !== null,
     isOver: row.resolved_at !== null || (standing !== null && isSettledHere(row, standing)),
   }));
+}
+
+// One that the phone still shows in its own list, by its name there (see tagOf).
+export type Shown = { tag: string; data: Record<string, unknown> | undefined };
+
+// Which of them have nothing more to say: they were read, here or on another phone, or what
+// they speak of is settled. One that this phone knows nothing of has just come, and stays.
+export function settledAmong(shown: readonly Shown[], farm: string, notices: readonly Notice[], standing: Standing): string[] {
+  const waiting = new Set(notices.filter(isUnread).map(({ key }) => tagOf(farm, key)));
+  const over = new Set(notices.map(({ key }) => tagOf(farm, key)).filter((tag) => !waiting.has(tag)));
+  return shown
+    .filter(({ tag, data }) => {
+      if (data?.farm !== farm) {
+        return false;
+      }
+      // The phone gave it by itself: the task is one of its own.
+      const { id } = detailsIn(JSON.stringify(data.details ?? {}));
+      return over.has(tag) || (data.kind === "reminder" && typeof data.mark === "string" && id !== undefined && !standing.tasks.has(id));
+    })
+    .map(({ tag }) => tag);
 }
 
 // What the bell counts: what nobody has read and is still to see to.

@@ -8,6 +8,8 @@ import { Platform } from "react-native";
 
 import type { Channel, Ring } from "./notification-names";
 import { channelOf } from "./notification-names";
+import { settledAmong, type Notice, type Standing } from "./notification-records";
+import { differences, markOf, type Held, type OwnKind, type Planned } from "./own-notifications";
 
 export type Push = typeof import("expo-notifications");
 
@@ -33,6 +35,41 @@ const toPermission = (push: Push, answer: Answer): Permission =>
   answer.granted || answer.ios?.status === push.IosAuthorizationStatus.PROVISIONAL ? "granted" : answer.canAskAgain ? "undetermined" : "denied";
 export const readPermission = async (push: Push) => toPermission(push, await push.getPermissionsAsync());
 export const askPermission = async (push: Push) => toPermission(push, await push.requestPermissionsAsync());
+
+// Whether what this phone gives by itself comes on the minute. Since its version 12 Android
+// lets a sleeping phone put it off, by up to an hour, unless the person allows the app to be
+// exact in the settings of the phone; the later versions no longer allow it by themselves.
+export async function readExact(push: Push): Promise<{ isExact: boolean; canAsk: boolean }> {
+  if (Platform.OS !== "android") {
+    return { isExact: true, canAsk: false };
+  }
+  const { granted, canAskAgain } = await push.getExactAlarmPermissionsAsync();
+  return { isExact: granted, canAsk: canAskAgain };
+}
+// Opens the page of the phone's settings where it is allowed, and ends when the person is back.
+export const askExact = async (push: Push): Promise<boolean> => (await push.requestExactAlarmPermissionsAsync()).granted;
+
+// Gives the phone what it is to show by itself of one kind, and takes back what is no longer
+// to come. The phone keeps it when the app is closed, when it is started again and when the
+// app is updated. `afresh` gives it everything again, in case something made it forget.
+export async function keepOwn(push: Push, kind: OwnKind, wanted: readonly Planned[], ring: Ring, { isExact = true, afresh = false } = {}): Promise<void> {
+  const channelId = channelOf(ring, false);
+  const how = `${channelId} ${ring.sound} ${isExact}`;
+  const held: Held[] = (await push.getAllScheduledNotificationsAsync())
+    .filter(({ content }) => content.data?.kind === kind)
+    .map(({ identifier, content }) => ({ tag: identifier, mark: typeof content.data?.mark === "string" ? content.data.mark : null }));
+  const { away, anew } = differences(held, wanted, how, { afresh });
+  for (const tag of away) {
+    await push.cancelScheduledNotificationAsync(tag);
+  }
+  for (const one of anew) {
+    await push.scheduleNotificationAsync({
+      identifier: one.tag,
+      content: { title: one.title, body: one.body, sound: ring.sound ? "default" : false, data: { ...one.data, mark: markOf(one, how) } },
+      trigger: { type: push.SchedulableTriggerInputTypes.DATE, date: one.at, channelId },
+    });
+  }
+}
 
 const shortBuzz = [0, 250, 150, 250];
 const longBuzz = [0, 400, 200, 400, 200, 400];
@@ -108,6 +145,14 @@ export async function clearShown(push: Push, farmId: string): Promise<void> {
     if (request.content.data?.farm === farmId) {
       await push.dismissNotificationAsync(request.identifier);
     }
+  }
+}
+
+// Takes out of the phone's list what has nothing more to say (see settledAmong).
+export async function tidyShown(push: Push, farmId: string, notices: readonly Notice[], standing: Standing): Promise<void> {
+  const shown = (await push.getPresentedNotificationsAsync()).map(({ request }) => ({ tag: request.identifier, data: request.content.data }));
+  for (const tag of settledAmong(shown, farmId, notices, standing)) {
+    await push.dismissNotificationAsync(tag);
   }
 }
 

@@ -14,6 +14,9 @@
     "android": {
       "package": "com.bachir205.farm",
       "versionCode": 6,
+      "permissions": [
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#23452C",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -52,6 +55,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/images/notification-icon.png",
           "color": "#2F5D3A"
         }
       ],

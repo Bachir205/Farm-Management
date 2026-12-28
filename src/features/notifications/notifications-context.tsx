@@ -10,6 +10,7 @@ import { supabase } from "@/lib/supabase/client";
 
 import type { Channel, Ring } from "./notification-names";
 import {
+  askExact,
   askPermission,
   canBeWrittenTo,
   forgetTokenOfPhone,
@@ -17,6 +18,7 @@ import {
   loadPush,
   makeChannels,
   onAnotherToken,
+  readExact,
   readPermission,
   tokenOfPhone,
   zoneOfPhone,
@@ -25,6 +27,7 @@ import {
 import { followZone } from "./preference-records";
 import { deviceId, keepRing, readRing, registrations } from "./registration";
 import { bringInStep, forgetToken, registerPhone, turnOff } from "./registration-flow";
+import { useOwnNotifications } from "./use-own-notifications";
 
 // What this app understands of what it is sent (see `app_level` in 0028_notifications.sql).
 const appLevel = 2;
@@ -43,15 +46,20 @@ type State = {
   busy: boolean;
   // The server has not heard yet what this phone wants. It is asked again by itself.
   late: boolean;
+  // Whether the server knows how to write to this phone, or null as long as it was not tried.
+  isKnown: boolean | null;
+  // What the phone gives by itself comes on the minute, or can be made to (see readExact).
+  exact: { isExact: boolean; canAsk: boolean };
   test: Test;
 };
 
-type Notifications = Omit<State, "forUser"> & {
+type Notifications = Omit<State, "forUser" | "isKnown"> & {
   ring: Ring;
   setOn: (on: boolean) => Promise<void>;
   setRing: (ring: Ring) => void;
   sendTest: () => Promise<void>;
   openPhoneSettings: () => void;
+  allowExact: () => Promise<void>;
 };
 
 const NotificationsContext = createContext<Notifications | null>(null);
@@ -62,6 +70,8 @@ const nothingYet = (forUser: string | null): State => ({
   on: false,
   busy: false,
   late: false,
+  isKnown: null,
+  exact: { isExact: true, canAsk: false },
   test: "none",
 });
 
@@ -74,9 +84,10 @@ const channelNames = {
 } as const satisfies Record<Channel, string>;
 
 // Keeps this phone in step with whoever is signed in on it: whether the phone lets the app
-// show anything, and what the server knows of the phone. It is looked at again when the app
-// comes in front, after a sync, and when the farms, the language or the sound change; the
-// server is only asked when there is something new to tell it (see registration-flow.ts).
+// show anything, what it shows by itself, and what the server knows of the phone. It is
+// looked at again when the app comes in front, after a sync, and when the farms, the
+// language or the sound change; the server is only asked when there is something new to
+// tell it (see registration-flow.ts).
 export function NotificationsProvider({ children }: { children: ReactNode }) {
   const database = useDatabase();
   const { user, status: account, signedInNow } = useAuth();
@@ -99,6 +110,19 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   // Goes up each time the phone has to be looked at again.
   const [looks, setLooks] = useState(0);
   const performing = useRef(false);
+
+  // Without a connection, or on a phone that the server cannot write to, the phone does more by itself.
+  const here = state.forUser === userId ? state : nothingYet(userId);
+  const own = useOwnNotifications({
+    person: account === "loading" ? undefined : userId,
+    on: here.on,
+    farms,
+    ring,
+    isExact: here.exact.isExact,
+    isReached: lastResult === null ? null : lastResult.ok && here.isKnown,
+    looks,
+  });
+  const ownReminders = own === null ? null : JSON.stringify(own);
 
   const show = (next: Partial<State>) => setState((known) => (known.forUser === userId ? { ...known, ...next } : known));
   const isStillIn = useEffectEvent((id: string | null) => signedInNow() === id);
@@ -143,9 +167,21 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       const allowed = permission === "granted";
       const decision = registrations.decision(userId);
       const on = allowed && (decision === "on" || decision === "blocked");
-      tell({ permission, on });
+      const exact = await readExact(push);
+      if (!isCurrent()) {
+        return;
+      }
+      setState((known) => {
+        const isSame = known.exact.isExact === exact.isExact && known.exact.canAsk === exact.canAsk;
+        return known.forUser === userId ? { ...known, permission, on, exact: isSame ? known.exact : exact } : known;
+      });
       await bringInStep(registrations, userId, deviceId(), allowed, isCurrent);
+      // The server is told once the phone has taken its own reminders upon itself: before that it would send them too.
+      if (on && ownReminders === null) {
+        return;
+      }
       if (on && farmList !== "" && canBeWrittenTo) {
+        const keys = JSON.parse(ownReminders ?? "{}") as Record<string, string[]>;
         const token = await tokenOfPhone(push);
         const rows = farmList.split(" ").map((id) => ({
           user_id: userId,
@@ -157,17 +193,17 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
           app_level: appLevel,
           time_zone: zoneOfPhone(),
           ...ring,
-          own_reminders: [],
+          own_reminders: keys[id] ?? [],
         }));
         await registerPhone(registrations, rows, isCurrent);
       }
-      tell({ late: false });
+      tell({ late: false, isKnown: canBeWrittenTo });
     };
-    keepInStep().catch(() => tell({ late: true }));
+    keepInStep().catch(() => tell({ late: true, isKnown: false }));
     return () => {
       current = false;
     };
-  }, [account, userId, farmList, language, online, ring, looks, t]);
+  }, [account, userId, farmList, language, online, ring, looks, ownReminders, t]);
 
   // Whoever has chosen an hour keeps it on the clock of where they are.
   const followClock = useEffectEvent(async (id: string) => {
@@ -259,6 +295,16 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       { late: true },
     );
 
+  // The person comes back from the settings of the phone: what it holds is given to it again, to the minute.
+  const allowExact = async () => {
+    try {
+      const isExact = await askExact(await loadPush());
+      setState((known) => ({ ...known, exact: { ...known.exact, isExact } }));
+    } catch {
+      // This phone has no such page: it stays as it is.
+    }
+  };
+
   const setRing = (next: Ring) => {
     keepRing(next);
     setRingState(next);
@@ -282,7 +328,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     );
 
   return (
-    <NotificationsContext.Provider value={{ ...state, ring, setOn, setRing, sendTest, openPhoneSettings: () => void Linking.openSettings() }}>
+    <NotificationsContext.Provider value={{ ...state, ring, setOn, setRing, sendTest, allowExact, openPhoneSettings: () => void Linking.openSettings() }}>
       {children}
     </NotificationsContext.Provider>
   );

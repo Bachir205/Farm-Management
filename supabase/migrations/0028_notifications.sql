@@ -323,7 +323,7 @@ language sql stable set search_path = '' as $$
 $$;
 
 -- The one reminder that a task as it stands has. Put on another day or hour it has another
--- one. The phone makes the same key (src/features/notifications/task-reminders.ts).
+-- one. The phone makes the same key (src/features/notifications/own-notifications.ts).
 create function private.reminder_key(t public.farm_tasks) returns text
 language sql stable set search_path = '' as $$
   select 'reminder:' || t.id || ':' || to_char(t.due_on, 'YYYY-MM-DD') || ':' || coalesce(t.due_at, 'day') || ':' || t.remind_before

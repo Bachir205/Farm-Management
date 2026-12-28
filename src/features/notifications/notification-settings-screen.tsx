@@ -94,7 +94,7 @@ function Section({ title, text, children }: { title: string; text?: string; chil
 
 function ThisPhone() {
   const { t } = useTranslation("notifications", { keyPrefix: "phone" });
-  const { permission, on, busy, late, test, ring, setOn, setRing, sendTest, openPhoneSettings } = useNotifications();
+  const { permission, on, busy, late, exact, test, ring, setOn, setRing, sendTest, allowExact, openPhoneSettings } = useNotifications();
 
   if (permission === "unsupported") {
     return (
@@ -124,6 +124,12 @@ function ThisPhone() {
             onChange={(sound) => setRing({ ...ring, sound })}
           />
           {vibrates ? <SwitchRow title={t("vibration")} value={ring.vibration} onChange={(vibration) => setRing({ ...ring, vibration })} /> : null}
+          {exact.canAsk && !exact.isExact ? (
+            <>
+              <Banner tone="neutral" icon="clock" text={t("inexact")} />
+              <Button variant="soft" label={t("allowExact")} onPress={() => void allowExact()} />
+            </>
+          ) : null}
           <Button variant="soft" label={t("test")} loading={test === "sending"} disabled={busy && test !== "sending"} onPress={() => void sendTest()} />
           {test === "sent" ? <Banner tone="neutral" icon="clock" text={t("sent")} /> : null}
           {test === "arrived" ? <Banner tone="neutral" icon="check-circle" text={t("arrived")} /> : null}

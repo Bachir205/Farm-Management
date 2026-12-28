@@ -8,6 +8,7 @@ import { useDatabase } from "@/lib/db/database-context";
 import { useCalendarRefresh } from "@/lib/navigation";
 
 import { isUnread, noticeTables, readNotices, standingOf, type Notice, type Standing } from "./notification-records";
+import { isPhone, loadPush, tidyShown } from "./phone-side";
 import type { Word } from "./tapped";
 
 type Known = {
@@ -16,6 +17,8 @@ type Known = {
   // What is late or for today, for the badge of the Tasks tab.
   toDo: number;
   notices: Notice[];
+  // What is to see to, once the board was read.
+  standing: Standing | null;
 };
 
 type Notices = {
@@ -63,7 +66,7 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
     const show = async () => {
       const notices = await readNotices(database, farmId, userId, standing);
       if (current) {
-        setKnown({ about, toDo, notices });
+        setKnown({ about, toDo, notices, standing });
       }
     };
     const look = async () => {
@@ -93,6 +96,17 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
   }, [database, about, userId, farmId, today]);
 
   const mine = known !== null && known.about === about ? known : null;
+
+  // What was read or settled, here or elsewhere, no longer waits in the list of the phone itself.
+  useEffect(() => {
+    const standing = mine?.standing;
+    if (isPhone && farmId && standing) {
+      loadPush()
+        .then((push) => tidyShown(push, farmId, mine.notices, standing))
+        .catch(() => undefined);
+    }
+  }, [farmId, mine]);
+
   const value = useMemo(() => {
     const notices = mine?.notices;
     const waiting = notices?.filter(isUnread) ?? [];

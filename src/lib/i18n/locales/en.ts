@@ -1288,6 +1288,9 @@ export const en = {
       sound: "Sound",
       vibration: "Vibration",
       urgentRings: "An urgent alert always rings.",
+      // A phone that sleeps may put it off, unless the person lets the app be exact.
+      inexact: "On this phone the reminder of a task can come late, by up to an hour.",
+      allowExact: "Let it come on time",
       test: "Send a test",
       // It is on its way, which is all that is known at that point; then it has come.
       sent: "The test is on its way. If it does not arrive within a minute, look at the notification settings of the phone.",

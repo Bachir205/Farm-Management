@@ -27,6 +27,7 @@ import {
 } from "../../lib/sync/testing/phone-and-server.mjs";
 import { markUpkeepDone } from "../farm/upkeep/upkeep-records.ts";
 import { completeTask, readBoard } from "../tasks/task-records.ts";
+import { tagOf } from "./notification-names.ts";
 import {
   categories,
   dismiss,
@@ -37,6 +38,7 @@ import {
   markRead,
   noticesFor,
   readNotices,
+  settledAmong,
   standingOf,
   unreadIn,
 } from "./notification-records.ts";
@@ -107,6 +109,41 @@ describe("the words of a notification", () => {
     const told = { kind: "care", stage: "late", day: "2026-12-14", details: { care: "vaccination", title: "PPR", count: 12 } };
     assert.deepEqual(noticeWordsIn(texts, "en").say(told, "2026-12-15"), { title: "Vaccination: PPR", text: "12 animals · Was due Dec 14" });
     assert.deepEqual(noticeWordsIn(texts, "fr").say(told, "2026-12-14"), { title: "Vaccination : PPR", text: "12 animaux · À faire aujourd'hui" });
+  });
+});
+
+describe("what the phone still shows in its own list", () => {
+  const farm = "11111111-0000-4000-8000-00000000000a";
+  const notice = (key, isRead, isOver) => ({ key, isRead, isOver });
+  const push = (kind, key, id, more = {}) => ({ tag: tagOf(farm, key), data: { farm, kind, details: { id }, ...more } });
+  const standing = { items: new Set(["repair:1"]), tasks: new Set(["still to do"]) };
+  const goes = (shown, notices) => settledAmong(shown, farm, notices, standing).map((tag) => shown.findIndex((one) => one.tag === tag));
+
+  test("goes once it was read or settled, here or elsewhere", () => {
+    const shown = [push("repair", "repair:1"), push("feed", "feed:1"), push("care", "care:1")];
+    assert.deepEqual(goes(shown, [notice("repair:1", false, false), notice("feed:1", false, true), notice("care:1", true, false)]), [1, 2]);
+    // It has come further since it was first told: the later word still waits.
+    assert.deepEqual(goes(shown, [notice("feed:1", false, true), notice("feed:1", false, false)]), []);
+  });
+
+  test("stays while the phone knows nothing of it, and when it is of another farm or a test", () => {
+    const shown = [
+      push("emergency", "emergency:1"),
+      { ...push("feed", "feed:1"), data: { farm: "another", kind: "feed" } },
+      { tag: "test", data: { kind: "test" } },
+    ];
+    assert.deepEqual(goes(shown, [notice("feed:1", true, true)]), []);
+    assert.deepEqual(goes([{ tag: "older", data: undefined }], []), []);
+  });
+
+  test("a reminder that the phone gave by itself goes with its task, without the server", () => {
+    const own = { mark: "[1000]" };
+    const shown = [
+      push("reminder", "reminder:1", "done", own),
+      push("reminder", "reminder:2", "still to do", own),
+      push("reminder", "reminder:3", "not here yet"),
+    ];
+    assert.deepEqual(goes(shown, []), [0], "the last one is a push of the server");
   });
 });
 

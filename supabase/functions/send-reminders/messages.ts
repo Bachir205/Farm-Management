@@ -43,7 +43,7 @@ export type Message = {
 // The name of a notification on the phone. Another one of the same name takes its place
 // instead of standing beside it: one that is sent twice as an answer was lost, one that is
 // told again, and the reminder that the phone gives by itself, which has the same name
-// (src/features/notifications/notification-tag.ts). Apple takes 64 letters at most.
+// (src/features/notifications/notification-names.ts). Apple takes 64 letters at most.
 export function tagOf(farm: string, key: string): string {
   // Two numbers of 32 bits, mixed until each letter weighs on all of them.
   let first = 0xdeadbeef;

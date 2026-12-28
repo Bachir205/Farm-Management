@@ -19,10 +19,18 @@ export type NoticeWords = {
   language: string;
   // One thing in a few words, as of `today`: what it is, and what there is to know of it.
   say: (told: Told, today: string) => Said;
+  // The same as the phone shows it over everything else, with the farm it is of.
+  sayOf: (farm: string, told: Told, today: string) => Said;
+  // Several things together: how many there are, and the first of them.
+  sum: (farm: string, summary: { slot: "morning" | "evening"; count: number; lines: readonly Told[] }, today: string) => Said;
 };
+
+// How many lines of a summary fit in what a locked phone shows.
+export const linesShown = 4;
 
 export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string): NoticeWords {
   const t = texts.getFixedT(language, "notifications", "lines");
+  const tSummary = texts.getFixedT(language, "notifications", "summary");
   const tSheep = texts.getFixedT(language, "sheep");
   const tUpkeep = texts.getFixedT(language, "upkeep");
   const named = (before: string, name: string) => t("named", { before, name });
@@ -102,5 +110,20 @@ export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string):
         return { title: name, text: due ?? "" };
     }
   };
-  return { language, say };
+  const sayOf: NoticeWords["sayOf"] = (farm, told, today) => {
+    const { title, text } = say(told, today);
+    return { title, text: joined(text, farm) };
+  };
+  const sum: NoticeWords["sum"] = (farm, { slot, count, lines }, today) => {
+    const shown = lines.slice(0, linesShown).map((line) => {
+      const { title, text } = say(line, today);
+      return joined(title, text);
+    });
+    const more = count - shown.length;
+    return {
+      title: tSummary(slot === "evening" ? "forTomorrow" : "toSeeTo", { farm, count }),
+      text: [...shown, ...(more > 0 ? [tSummary("more", { count: more })] : [])].join("\n"),
+    };
+  };
+  return { language, say, sayOf, sum };
 }
