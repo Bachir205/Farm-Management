@@ -2,7 +2,7 @@
 
 What people are told of, when, and how it reaches them. The database part is in migrations 0026 to 0030, the part that sends in [`supabase/functions/send-reminders`](../supabase/functions/send-reminders), the part of the app in [`src/features/notifications`](../src/features/notifications).
 
-**The server part is on the hosted project since 2026-12-28. The app that goes with it, version 0.6.0, is not out.** Until then the phones have version 0.5.0: it gets the summary, and what is urgent at once, in the words it knows, and has neither the bell nor the choices. [How it was put there](#putting-it-on-the-hosted-project) and the [way back](#the-way-back) are at the end.
+**The server part is on the hosted project since 2026-12-28, and the app that goes with it, version 0.6.0, was sent to the owner the same day.** A phone with version 0.5.0 gets the summary, and what is urgent at once, in the words it knows, and has neither the bell nor the choices. [How it was put there](#putting-it-on-the-hosted-project) and the [way back](#the-way-back) are at the end.
 
 ## What a person is told
 
@@ -83,7 +83,7 @@ Two or three calls to the function a day are the usual load of a small farm: it 
 
 Nothing below was done on a physical phone yet. The scheduler of the database, its call over the network, the function and the API ran together on a whole Supabase on this computer, with something that answers in the place of Expo. The Android emulator showed the reminders that the phone gives by itself. No push of this has been seen on a real phone yet.
 
-Before: a build of version 0.6.0, installed on the phones. Two phones, a test farm, an owner and a worker.
+Before: version 0.6.0 on the phones, from the link of Firebase. Two phones, a test farm, an owner and a worker.
 
 An Android phone installs the app from the link of the build, as it did the versions before. Google's key for the pushes was given to Expo when the project was set up. For an iPhone no version was ever made, and the first one needs more:
 
@@ -108,7 +108,7 @@ Android, then the same on an iPhone:
 
 ## Putting it on the hosted project
 
-Steps 1 to 5 were done on 2026-12-28, with the owner's word: how it went is in the [review](STABILIZATION.md#deployment-of-2026-12-28-what-people-are-told). The app, step 6, needs his word too. Nothing is lost if it stops between two steps: what is there goes on as before.
+Done on 2026-12-28, each step with the owner's word: how it went is in the [review](STABILIZATION.md#deployment-of-2026-12-28-what-people-are-told). The app went to him alone.
 
 1. **A copy of the data**, as before each migration.
 2. **The function** `send-reminders`. It still answers the daily call and the test of today's app, in the same words: nothing changes yet.
