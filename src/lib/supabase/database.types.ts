@@ -169,10 +169,13 @@ export type Database = {
       }
       farm_tasks: {
         Row: {
+          assigned_by: string | null
+          assigned_to: string | null
           completed_at: string | null
           completed_by: string | null
           created_at: string
           deleted_at: string | null
+          due_at: string | null
           due_on: string
           farm_id: string
           health_kind: string | null
@@ -180,18 +183,24 @@ export type Database = {
           health_title: string | null
           health_withdrawal_until: string | null
           id: string
+          important: boolean
           kind: string
           notes: string | null
+          remind_before: number | null
+          repeat_days: number | null
           species: string | null
           title: string
           updated_at: string
         }
         ComputedFields: never
         Insert: {
+          assigned_by?: string | null
+          assigned_to?: string | null
           completed_at?: string | null
           completed_by?: string | null
           created_at?: string
           deleted_at?: string | null
+          due_at?: string | null
           due_on: string
           farm_id: string
           health_kind?: string | null
@@ -199,17 +208,23 @@ export type Database = {
           health_title?: string | null
           health_withdrawal_until?: string | null
           id?: string
+          important?: boolean
           kind: string
           notes?: string | null
+          remind_before?: number | null
+          repeat_days?: number | null
           species?: string | null
           title: string
           updated_at?: string
         }
         Update: {
+          assigned_by?: string | null
+          assigned_to?: string | null
           completed_at?: string | null
           completed_by?: string | null
           created_at?: string
           deleted_at?: string | null
+          due_at?: string | null
           due_on?: string
           farm_id?: string
           health_kind?: string | null
@@ -217,13 +232,23 @@ export type Database = {
           health_title?: string | null
           health_withdrawal_until?: string | null
           id?: string
+          important?: boolean
           kind?: string
           notes?: string | null
+          remind_before?: number | null
+          repeat_days?: number | null
           species?: string | null
           title?: string
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "farm_tasks_assigned_fkey"
+            columns: ["farm_id", "assigned_to"]
+            isOneToOne: false
+            referencedRelation: "farm_members"
+            referencedColumns: ["farm_id", "user_id"]
+          },
           {
             foreignKeyName: "farm_tasks_farm_id_fkey"
             columns: ["farm_id"]
@@ -507,6 +532,177 @@ export type Database = {
           },
         ]
       }
+      notification_preferences: {
+        Row: {
+          breeding: boolean | null
+          breeding_days: number | null
+          cleaning: boolean | null
+          cleaning_days: number | null
+          created_at: string
+          enabled: boolean | null
+          equipment: boolean | null
+          equipment_days: number | null
+          evening_at: string | null
+          farm_id: string
+          health: boolean | null
+          health_days: number | null
+          keep_days: number | null
+          money: boolean | null
+          money_days: number | null
+          money_details: boolean | null
+          money_monthly: boolean | null
+          morning: boolean | null
+          morning_at: string | null
+          quiet_from: string | null
+          quiet_until: string | null
+          stocks: boolean | null
+          task_days: number | null
+          tasks: boolean | null
+          time_zone: string | null
+          updated_at: string
+          urgent: boolean | null
+          urgent_anytime: boolean | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          breeding?: boolean | null
+          breeding_days?: number | null
+          cleaning?: boolean | null
+          cleaning_days?: number | null
+          created_at?: string
+          enabled?: boolean | null
+          equipment?: boolean | null
+          equipment_days?: number | null
+          evening_at?: string | null
+          farm_id: string
+          health?: boolean | null
+          health_days?: number | null
+          keep_days?: number | null
+          money?: boolean | null
+          money_days?: number | null
+          money_details?: boolean | null
+          money_monthly?: boolean | null
+          morning?: boolean | null
+          morning_at?: string | null
+          quiet_from?: string | null
+          quiet_until?: string | null
+          stocks?: boolean | null
+          task_days?: number | null
+          tasks?: boolean | null
+          time_zone?: string | null
+          updated_at?: string
+          urgent?: boolean | null
+          urgent_anytime?: boolean | null
+          user_id: string
+        }
+        Update: {
+          breeding?: boolean | null
+          breeding_days?: number | null
+          cleaning?: boolean | null
+          cleaning_days?: number | null
+          created_at?: string
+          enabled?: boolean | null
+          equipment?: boolean | null
+          equipment_days?: number | null
+          evening_at?: string | null
+          farm_id?: string
+          health?: boolean | null
+          health_days?: number | null
+          keep_days?: number | null
+          money?: boolean | null
+          money_days?: number | null
+          money_details?: boolean | null
+          money_monthly?: boolean | null
+          morning?: boolean | null
+          morning_at?: string | null
+          quiet_from?: string | null
+          quiet_until?: string | null
+          stocks?: boolean | null
+          task_days?: number | null
+          tasks?: boolean | null
+          time_zone?: string | null
+          updated_at?: string
+          urgent?: boolean | null
+          urgent_anytime?: boolean | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notification_preferences_member_fkey"
+            columns: ["farm_id", "user_id"]
+            isOneToOne: true
+            referencedRelation: "farm_members"
+            referencedColumns: ["farm_id", "user_id"]
+          },
+        ]
+      }
+      notifications: {
+        Row: {
+          category: string
+          created_at: string
+          day: string | null
+          details: string
+          dismissed_at: string | null
+          farm_id: string
+          id: string
+          item_key: string
+          kind: string
+          opened_at: string | null
+          priority: string
+          read_at: string | null
+          resolved_at: string | null
+          stage: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          category: string
+          created_at?: string
+          day?: string | null
+          details: string
+          dismissed_at?: string | null
+          farm_id: string
+          id?: string
+          item_key: string
+          kind: string
+          opened_at?: string | null
+          priority: string
+          read_at?: string | null
+          resolved_at?: string | null
+          stage: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          day?: string | null
+          details?: string
+          dismissed_at?: string | null
+          farm_id?: string
+          id?: string
+          item_key?: string
+          kind?: string
+          opened_at?: string | null
+          priority?: string
+          read_at?: string | null
+          resolved_at?: string | null
+          stage?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notifications_member_fkey"
+            columns: ["farm_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "farm_members"
+            referencedColumns: ["farm_id", "user_id"]
+          },
+        ]
+      }
       push_tokens: {
         Row: {
           app_level: number
@@ -675,6 +871,7 @@ export type Database = {
         Row: {
           created_at: string
           deleted_at: string | null
+          emergency: string | null
           farm_id: string
           id: string
           kind: string
@@ -691,6 +888,7 @@ export type Database = {
         Insert: {
           created_at?: string
           deleted_at?: string | null
+          emergency?: string | null
           farm_id: string
           id?: string
           kind: string
@@ -706,6 +904,7 @@ export type Database = {
         Update: {
           created_at?: string
           deleted_at?: string | null
+          emergency?: string | null
           farm_id?: string
           id?: string
           kind?: string
@@ -1029,6 +1228,7 @@ export type Database = {
         Row: {
           created_at: string
           deleted_at: string | null
+          essential: boolean
           every_days: number | null
           farm_id: string
           first_due_on: string
@@ -1047,6 +1247,7 @@ export type Database = {
         Insert: {
           created_at?: string
           deleted_at?: string | null
+          essential?: boolean
           every_days?: number | null
           farm_id: string
           first_due_on?: string
@@ -1064,6 +1265,7 @@ export type Database = {
         Update: {
           created_at?: string
           deleted_at?: string | null
+          essential?: boolean
           every_days?: number | null
           farm_id?: string
           first_due_on?: string
@@ -1101,6 +1303,7 @@ export type Database = {
           notes: string | null
           quantity: number | null
           updated_at: string
+          urgent: boolean
         }
         ComputedFields: never
         Insert: {
@@ -1115,6 +1318,7 @@ export type Database = {
           notes?: string | null
           quantity?: number | null
           updated_at?: string
+          urgent?: boolean
         }
         Update: {
           created_at?: string
@@ -1128,6 +1332,7 @@ export type Database = {
           notes?: string | null
           quantity?: number | null
           updated_at?: string
+          urgent?: boolean
         }
         Relationships: [
           {
@@ -1153,6 +1358,39 @@ export type Database = {
     Functions: {
       accept_farm_invite: { Args: { p_code: string }; Returns: string }
       apply_task_check: { Args: { p_check: Json }; Returns: Json }
+      claim_notification_deliveries: {
+        Args: { at?: string; most?: number }
+        Returns: {
+          app_level: number
+          day: string
+          delivery: number
+          details: string
+          expires_at: string
+          farm: string
+          farm_name: string
+          item_key: string
+          kind: string
+          language: string
+          money_details: boolean
+          notification: string
+          owed: number
+          person: string
+          platform: string
+          priority: string
+          sound: boolean
+          stage: string
+          today: string
+          token: string
+          vibration: boolean
+        }[]
+      }
+      claim_notification_receipts: {
+        Args: { at?: string; most?: number }
+        Returns: {
+          delivery: number
+          ticket: string
+        }[]
+      }
       daily_reminders: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -1167,9 +1405,18 @@ export type Database = {
           token: string
         }[]
       }
+      notification_health: { Args: { at?: string }; Returns: Json }
       release_phone: { Args: { phone: string }; Returns: undefined }
       retire_push_token: {
         Args: { invalid_token: string; registration: string }
+        Returns: undefined
+      }
+      settle_notification_deliveries: {
+        Args: { at?: string; results: Json }
+        Returns: undefined
+      }
+      settle_notification_receipts: {
+        Args: { at?: string; results: Json }
         Returns: undefined
       }
       sheep_ancestors: {
