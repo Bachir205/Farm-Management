@@ -75,6 +75,8 @@ const expectedTableAccess = {
   "public.feed_items": { authenticated: ["insert", "select", "update"] },
   "public.feed_movements": { authenticated: ["insert", "select", "update"] },
   "public.feed_purchase_costs": { authenticated: ["insert", "select", "update"] },
+  "public.feed_rounds": { authenticated: ["insert", "select", "update"] },
+  "public.feed_round_items": { authenticated: ["insert", "select", "update"] },
   "public.sheep_health_records": { authenticated: ["insert", "select", "update"] },
   "public.sheep_matings": { authenticated: ["insert", "select", "update"] },
   "public.farm_tasks": { authenticated: ["insert", "select", "update"] },
@@ -128,6 +130,7 @@ const expectedFunctionCallers = {
   "public.sheep_ancestors(uuid, integer)": ["authenticated"],
   "public.check_sheep_mating()": [],
   "private.sign_work()": [],
+  "private.sign_feeding()": [],
   "private.keep_due()": [],
   "private.following_id(uuid)": [],
   "private.following_day(date, integer, date)": [],
@@ -4427,6 +4430,9 @@ const openedAt = async (database) => (await database.query("select now()::text a
     "sound",
     "vibration",
     "own_reminders",
+    "pack_unit",
+    "pack_size",
+    "done_by",
   ];
   const everything = async () => {
     const rows = [];
@@ -4592,6 +4598,236 @@ const openedAt = async (database) => (await database.query("select now()::text a
       "and nothing of what that person was told is left",
       (await old.query("select 1 from public.notifications where user_id=$1", [userB])).rows.length === 0,
     );
+  }
+  await old.close();
+}
+// A project on 0030 with feed that it buys and gives. From 0031 on a feed can come in
+// packs, whoever gave it is named, and what is given each day can be kept as a round.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0031_"));
+  const old = await createDatabase(step < 0 ? migrationFiles : migrationFiles.slice(0, step), projectDefaults.current);
+  const ask = (user, sql, values = []) => asUser(old, user, async () => (await old.query(sql, values)).rows);
+  const as = async (user, sql, values = []) => {
+    const outcome = await ask(user, sql, values);
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.result;
+  };
+  const [{ id: farmId }] = await as(userA, "insert into public.farms(name) values ('North') returning id");
+  const [{ id: otherFarm }] = await as(userC, "insert into public.farms(name) values ('Elsewhere') returning id");
+  const [{ code }] = await as(userA, "insert into public.farm_invites(farm_id,member_name) values ($1,'Moussa') returning code", [farmId]);
+  await as(userB, "select public.accept_farm_invite($1)", [code]);
+  // What the app of before says of a feed and of a movement.
+  const newFeed = (user, farm, name) => as(user, "insert into public.feed_items(farm_id,name,unit) values ($1,$2,'kg') returning id", [farm, name]);
+  const newMovement = (user, feed, kind, quantity) =>
+    as(user, "insert into public.feed_movements(farm_id,feed_item_id,kind,quantity) values ($1,$2,$3,$4) returning *", [farmId, feed, kind, quantity]);
+  const [{ id: hay }] = await newFeed(userA, farmId, "Hay");
+  const [{ id: grain }] = await newFeed(userB, farmId, "Grain");
+  const [{ id: elsewhere }] = await newFeed(userC, otherFarm, "Straw");
+  const [bought] = await newMovement(userA, hay, "purchase", 500);
+  const [given] = await newMovement(userB, hay, "usage", 23.5);
+  await as(userA, "insert into public.feed_purchase_costs(movement_id,farm_id,total_cost) values ($1,$2,150000)", [bought.id, farmId]);
+  const everything = async () => {
+    const rows = [];
+    for (const table of ["farms", "farm_members", "feed_items", "feed_movements", "feed_purchase_costs"]) {
+      const added = ["pack_unit", "pack_size", "done_by"];
+      rows.push((await old.query(`select (to_jsonb(t) - $1::text[])::text as row from public.${table} t order by 1`, [added])).rows);
+    }
+    return JSON.stringify(rows);
+  };
+  const before = await everything();
+
+  check("the upgrade to 0031 is there", step >= 0);
+  if (step >= 0) {
+    for (const file of migrationFiles.slice(step)) await applyMigration(old, file);
+    check("the upgrade from 0030 rewrites no row of the feed", (await everything()) === before);
+    const [first] = (await old.query("select done_by from public.feed_movements where id = $1", [given.id])).rows;
+    check("nobody is named for what was given before it", first.done_by === null);
+
+    // An app of before goes on as it did, and has its person named too ------------------
+    const [later] = await newMovement(userB, hay, "usage", 20);
+    check("whoever gives a feed is named, also by an app of before", later.done_by === userB);
+    const [corrected] = await as(userA, "update public.feed_movements set quantity = 21 where id = $1 returning *", [later.id]);
+    check("a correction by someone else leaves the name", corrected.done_by === userB && Number(corrected.quantity) === 21);
+    const [signed] = await as(
+      userB,
+      "insert into public.feed_movements(farm_id,feed_item_id,kind,quantity,done_by) values ($1,$2,'usage',1,$3) returning id, done_by",
+      [farmId, hay, userA],
+    );
+    check("nobody signs for someone else", signed.done_by === userB);
+    const [again] = await as(userA, "update public.feed_movements set done_by = $2, notes = 'Mine' where id = $1 returning done_by", [signed.id, userA]);
+    check("nor afterwards", again.done_by === userB);
+    await as(userB, "update public.feed_movements set deleted_at = now() where id = $1", [signed.id]);
+    const [back] = await as(userA, "update public.feed_movements set deleted_at = null where id = $1 returning done_by", [signed.id]);
+    check("one that was taken back is of whoever notes it again", back.done_by === userA);
+
+    // The packs ------------------------------------------------------------------------
+    const pack = (user, unit, size, feed = hay) =>
+      ask(user, "update public.feed_items set pack_unit = $2, pack_size = $3 where id = $1 returning pack_unit, pack_size::float8 as pack_size", [
+        feed,
+        unit,
+        size,
+      ]);
+    const inBags = expectOk("a worker says that hay comes in bags of 50 kg", await pack(userB, "bag", 50));
+    check("the pack is kept", inBags?.[0]?.pack_unit === "bag" && inBags[0].pack_size === 50);
+    const half = expectOk("a pack keeps its hundredths", await pack(userA, "bag", "12.345"));
+    check("and no more than that", half?.[0]?.pack_size === 12.35, JSON.stringify(half));
+    for (const [what, unit, size] of [
+      ["a pack without a size", "bag", null],
+      ["a size without a pack", null, 50],
+      ["a pack without a name", "  ", 50],
+      ["a pack with a name of 21 letters", "b".repeat(21), 50],
+      ["a pack of nothing", "bag", 0],
+      ["a pack of less than nothing", "bag", -1],
+      ["a pack of what is no number", "bag", "NaN"],
+      ["a pack larger than any quantity", "bag", 1000000],
+    ]) {
+      expectError(`${what} is refused`, await pack(userA, unit, size), "feed_items_pack");
+    }
+    const loose = expectOk("a feed is no longer bought in packs", await pack(userA, null, null));
+    check("both go together", loose?.[0]?.pack_unit === null && loose[0].pack_size === null);
+    check("nobody else's feed has a pack from here", (await pack(userC, "bag", 50)).result?.length === 0);
+    await pack(userA, "bag", 50);
+    const [unit] = await as(userB, "update public.feed_items set low_stock_days = 7 where id = $1 returning *", [hay]);
+    check("an app of before corrects the feed and leaves its pack", unit.pack_unit === "bag" && Number(unit.pack_size) === 50);
+    const [{ stock }] = (
+      await old.query(
+        "select sum(case when kind = 'purchase' then quantity else -quantity end)::float8 as stock from public.feed_movements where feed_item_id = $1 and deleted_at is null",
+        [hay],
+      )
+    ).rows;
+    check("what is left is counted in kilograms, whatever a bag holds", stock === 500 - 23.5 - 21 - 1, String(stock));
+
+    // The rounds -----------------------------------------------------------------------
+    const newRound = (user, farm, name, species = null, notes = null) =>
+      ask(user, "insert into public.feed_rounds(farm_id,name,species,notes) values ($1,$2,$3,$4) returning *", [farm, name, species, notes]);
+    const newLine = (user, farm, round, feed, quantity, place = 0) =>
+      ask(user, "insert into public.feed_round_items(farm_id,round_id,feed_item_id,quantity,place) values ($1,$2,$3,$4,$5) returning *", [
+        farm,
+        round,
+        feed,
+        quantity,
+        place,
+      ]);
+    const morning = expectOk("a worker keeps a round", await newRound(userB, farmId, "Morning sheep round", "sheep", "Water first"))?.[0];
+    const evening = expectOk("so does the owner, for the whole farm", await newRound(userA, farmId, "Evening round"))?.[0];
+    check("it is dated by the server", morning?.deleted_at === null && new Date(morning?.updated_at).getFullYear() > 2020 && evening?.species === null);
+    expectError("a round has a name", await newRound(userA, farmId, "   "), "feed_rounds_name_check");
+    expectError("of 60 letters at most", await newRound(userA, farmId, "r".repeat(61)), "feed_rounds_name_check");
+    expectError("it is for animals that the app knows", await newRound(userA, farmId, "Goats", "goats"), "feed_rounds_species_check");
+    expectError("its notes have an end", await newRound(userA, farmId, "Long", null, "n".repeat(1001)), "feed_rounds_notes_check");
+    expectError("nobody adds a round to a farm they are not in", await newRound(userC, farmId, "Mine"), "row-level security");
+    const inMorning = expectOk("a feed is put in the round", await newLine(userB, farmId, morning?.id, hay, 23.5, 0))?.[0];
+    expectOk("and another one after it", await newLine(userA, farmId, morning?.id, grain, 6, 1));
+    expectOk("the same feed is in another round too", await newLine(userA, farmId, evening?.id, hay, 20, 0));
+    expectError("one round has a feed once", await newLine(userA, farmId, morning?.id, hay, 5, 2), "feed_round_items_once_idx");
+    expectError("a line gives something", await newLine(userA, farmId, evening?.id, grain, 0), "feed_round_items_quantity_check");
+    expectError("a line has its place", await newLine(userA, farmId, evening?.id, grain, 1, -1), "feed_round_items_place_check");
+    expectError("not with a feed of another farm", await newLine(userA, farmId, evening?.id, elsewhere, 1), "feed_round_items_item_fkey");
+    expectError("nor in a round of another farm", await newLine(userC, otherFarm, morning?.id, elsewhere, 1), "feed_round_items_round_fkey");
+    expectError("nobody adds to a round of a farm they are not in", await newLine(userC, farmId, evening?.id, grain, 1), "row-level security");
+    const change = expectOk(
+      "a line is corrected and moved",
+      await ask(userA, "update public.feed_round_items set quantity = 25, place = 3 where id = $1 returning quantity::float8 as quantity, place", [
+        inMorning?.id,
+      ]),
+    );
+    check("as it was said", change?.[0]?.quantity === 25 && change[0].place === 3);
+    expectOk("a line is taken out", await ask(userB, "update public.feed_round_items set deleted_at = now() where id = $1", [inMorning?.id]));
+    expectOk("and the feed can be put in again", await newLine(userB, farmId, morning?.id, hay, 30, 0));
+    for (const table of ["feed_rounds", "feed_round_items"]) {
+      expectError(`a row of ${table} is never hard-deleted`, await ask(userA, `delete from public.${table}`), "permission denied");
+      check(`somebody of another farm sees nothing of ${table}`, (await as(userC, `select 1 from public.${table} where farm_id = $1`, [farmId])).length === 0);
+      check(`and changes nothing there`, (await as(userC, `update public.${table} set deleted_at = now() returning id`)).length === 0);
+      expectError(`a visitor cannot ask for ${table}`, await asRole(old, "anon", null, () => old.query(`select 1 from public.${table}`)), "permission denied");
+    }
+    const seen = await as(
+      userB,
+      "select r.name, i.quantity::float8 as quantity from public.feed_rounds r join public.feed_round_items i on i.round_id = r.id where i.deleted_at is null",
+    );
+    check("a worker reads the rounds of the farm", seen.length === 3, JSON.stringify(seen));
+    check(
+      "and nothing of what the feed cost",
+      (await as(userB, "select 1 from public.feed_purchase_costs")).length === 0 &&
+        !(await old.query("select 1 from information_schema.columns where table_name like 'feed_round%' and column_name ~ 'cost|price|amount'")).rows.length,
+    );
+
+    // How long a stock lasts ------------------------------------------------------------
+    // By its feedings: [how many days ago, from ... to ..., how much a day].
+    const lasts = async (stock, feedings, warning = 365) => {
+      const [{ id }] = await as(userA, "insert into public.feed_items(farm_id,name,unit,low_stock_days) values ($1,'Counted','kg',$2) returning id", [
+        farmId,
+        warning,
+      ]);
+      let used = 0;
+      for (const [from, to, quantity] of feedings) {
+        for (let ago = from; ago >= to; ago -= 1) {
+          await old.query(
+            "insert into public.feed_movements(farm_id,feed_item_id,kind,quantity,recorded_on) values ($1,$2,'usage',$3,'2026-12-28'::date - $4::int)",
+            [farmId, id, quantity, ago],
+          );
+          used += quantity;
+        }
+      }
+      await old.query("insert into public.feed_movements(farm_id,feed_item_id,kind,quantity,recorded_on) values ($1,$2,'purchase',$3,'2026-10-01')", [
+        farmId,
+        id,
+        stock + used,
+      ]);
+      const found = await old.query(
+        "select state, details -> 'days' as days from private.reminder_items($1, '2026-12-28', 14) where item_key = 'feed:' || $2",
+        [farmId, id],
+      );
+      await old.query("update public.feed_items set deleted_at = now() where id = $1", [id]);
+      return found.rows[0]?.days ?? null;
+    };
+    for (const [what, stock, feedings, days, warning] of [
+      ["the same every day, once today's is given", 200, [[40, 0, 10]], 20],
+      ["and before it is given: the day is not over", 200, [[40, 1, 10]], 20],
+      [
+        "a part of today's feed changes nothing yet",
+        200,
+        [
+          [40, 1, 10],
+          [0, 0, 5],
+        ],
+        20,
+      ],
+      [
+        "twice as much for a week counts three times",
+        240,
+        [
+          [40, 7, 10],
+          [6, 0, 20],
+        ],
+        17,
+      ],
+      [
+        "half as much for a week, after some sheep were sold",
+        240,
+        [
+          [40, 7, 20],
+          [6, 0, 10],
+        ],
+        14,
+      ],
+      ["on the first day, what was given on it", 100, [[0, 0, 10]], 10],
+      ["on the second morning, what was given on the first", 90, [[1, 1, 10]], 9],
+      [
+        "a block now and then",
+        5,
+        [
+          [20, 20, 1],
+          [0, 0, 1],
+        ],
+        52,
+      ],
+      ["nothing for a month says nothing", 5, [[31, 31, 1]], null],
+      ["a warning at that very day", 200, [[40, 0, 10]], 20, 20],
+      ["and none a day before", 200, [[40, 0, 10]], null, 19],
+    ]) {
+      const found = await lasts(stock, feedings, warning);
+      check(`a stock lasts by what is given: ${what}`, found === days, `${found} days`);
+    }
   }
   await old.close();
 }
