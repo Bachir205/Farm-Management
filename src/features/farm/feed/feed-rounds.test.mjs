@@ -318,6 +318,30 @@ describe("what is given in a round", () => {
     );
   });
 
+  test("yesterday that had a round is that round again, and each of its times by itself", async () => {
+    const { database, Hay, Grain } = await phoneWithFeed();
+    const id = await keeps(database, [
+      { itemId: Hay, quantity: 20 },
+      { itemId: Grain, quantity: 5 },
+    ]);
+    const round = portionsOf(await readFeedRound(database, baobab, id));
+    await gives(database, round, { day: yesterday, at: "2026-12-14T07:00:00.000Z" });
+    const evening = await gives(database, [round[0]], { day: yesterday, at: "2026-12-14T18:00:00.000Z" });
+    const portions = await readYesterday(database, baobab, today);
+    assert.deepEqual(
+      portions.map((portion) => [portion.itemName, portion.base]).sort(),
+      [
+        ["Hay", round[0].base],
+        ["Grain", round[1].base],
+        ["Hay", evening.ids[0]],
+      ].sort(),
+    );
+    const bases = portions.map((portion) => portion.base);
+    assert.equal(timesGiven(bases, await readFedOn(database, baobab, today), today).times, 0);
+    await gives(database, round);
+    assert.equal(timesGiven(bases, await readFedOn(database, baobab, today), today).times, 1, "the round of this morning is what yesterday had");
+  });
+
   test("is shown as the farm has it, where a correction of this phone was refused", async () => {
     const { database, Hay } = await phoneWithFeed();
     const id = randomUUID();
@@ -461,6 +485,28 @@ describe("a round on two phones", () => {
       // A second time that day, said by one of them, is a second time.
       await giveRound(b, id);
       assert.equal((await converge(a, b)).length, 4);
+    });
+
+    test(`one gives the round and the other the same as yesterday: it was given once (${ownerFirst ? "owner" : "worker"} first)`, async () => {
+      const [a, b] = [await phoneOf(owner), await phoneOf(worker)];
+      const id = await newRound(a);
+      const portions = portionsOf(await a.round(id));
+      assert.equal((await givePortions(a.db, { farmId: farm, userId: owner, day: yesterday, portions })).ok, true);
+      await a.connect();
+      await b.connect();
+      await giveRound(a, id);
+      assert.equal((await givePortions(b.db, { farmId: farm, userId: worker, day: today, portions: await readYesterday(b.db, farm, today) })).ok, true);
+      const [first, last] = ownerFirst ? [a, b] : [b, a];
+      await first.connect();
+      await last.connect();
+      for (const phone of [a, b]) await phone.connect();
+      for (const phone of [a, b]) {
+        assert.deepEqual(await phone.waiting(), clear);
+        assert.deepEqual((await phone.fed()).map((one) => [one.itemName, one.quantity, one.doneBy]).sort(), [
+          ["Grain", 6, first.user],
+          ["Hay", 23, first.user],
+        ]);
+      }
     });
 
     test(`another quantity for the same round is for a person to settle (${ownerFirst ? "owner" : "worker"} first)`, async () => {

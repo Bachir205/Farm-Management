@@ -16,8 +16,8 @@ describe("an id that is worked out", () => {
     assert.equal(idOnDay(hay, "2026-12-29", 1), idOnDay(hay, "2026-12-29", 1));
     // Written down, so that a later version of the app goes on making the same ones.
     const known = ["c0ffee00-1111-4222-9333-444455556666", "0badcafe-aaaa-4bbb-8ccc-ddddeeeeffff"];
-    assert.equal(idOfBoth(...known), "cb5224fe-bbbb-8999-9fff-9999bbbb9999");
-    assert.equal(idOnDay(known[0], "2026-12-29", 1), "c0ffee00-1111-8222-9333-6462477c6667");
+    assert.equal(idOfBoth(...known), "ab129680-cbbc-875e-8cd7-61f45ddb0a1d");
+    assert.equal(idOnDay(known[0], "2026-12-29", 1), "bae5c344-087b-8b9b-bb8a-4f26a12f0001");
   });
 
   test("says that it was not drawn, and looks like any other to the server", () => {
@@ -47,6 +47,37 @@ describe("an id that is worked out", () => {
       }
     }
     assert.equal(made.size, 12 * 12 * (1 + 3 * 4));
+  });
+
+  test("is never one of the same thing on a later day, however often what the day before had is given again", () => {
+    const line = randomUUID();
+    const given = [idOnDay(line, "2026-12-28", 1)];
+    for (const day of ["2026-12-29", "2026-12-30"]) given.push(idOnDay(given.at(-1), day, 1));
+    assert.notEqual(given.at(-1), idOnDay(line, "2026-12-31", 1), "the 28th, the 29th and the 30th do not add up to the 31st");
+
+    // Six weeks, in which the same is given in a round, and again as the day before had it, up to three times a day.
+    const days = Array.from({ length: 42 }, (_, place) => new Date(Date.UTC(2026, 11, 1 + place)).toISOString().slice(0, 10));
+    const made = new Set();
+    let asked = 0;
+    let before = [line];
+    for (const day of days) {
+      const today = [line, ...before].flatMap((base) => [1, 2, 3].map((time) => idOnDay(base, day, time)));
+      asked += new Set([line, ...before]).size * 3;
+      for (const id of today) made.add(id);
+      before = today.slice(0, 40);
+    }
+    assert.equal(made.size, asked);
+  });
+
+  test("is another one for things whose own ids are alike", () => {
+    const made = new Set();
+    for (let number = 1; number <= 400; number += 1) {
+      const base = `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+      for (const day of ["2026-12-28", "2026-12-29"]) {
+        for (const time of [1, 2, 3]) made.add(idOnDay(base, day, time));
+      }
+    }
+    assert.equal(made.size, 400 * 2 * 3);
   });
 
   test("gives back which time of the day it was, and nothing for an id of something else", () => {

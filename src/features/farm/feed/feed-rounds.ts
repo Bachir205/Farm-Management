@@ -177,7 +177,8 @@ export async function readFedOn(database: LocalDatabase, farmId: string, day: st
 // `base` is the id that those of the feedings follow from.
 export type Portion = { base: string; itemId: string; quantity: number; species: FeedSpecies | null };
 
-// What was given yesterday of the feeds the farm still uses, to be given again.
+// What was given yesterday of the feeds the farm still uses, to be given again. What a round
+// gave is that round again: whoever gives the round itself today has given it too.
 export async function readYesterday(
   database: LocalDatabase,
   farmId: string,
@@ -191,12 +192,15 @@ export async function readYesterday(
       )
     ).map((item) => [item.id, item]),
   );
-  return (await readFedOn(database, farmId, dayAfter(today, -1) ?? today)).toReversed().flatMap((movement) => {
+  const yesterday = dayAfter(today, -1) ?? today;
+  const lines = await database.all<{ id: string }>("select id from feed_round_items where farm_id = ?", [farmId]);
+  const lineOf = new Map(lines.map(({ id }) => [idOnDay(id, yesterday, 1), id]));
+  return (await readFedOn(database, farmId, yesterday)).toReversed().flatMap((movement) => {
     const item = inUse.get(movement.itemId);
     return item
       ? [
           {
-            base: movement.id,
+            base: lineOf.get(movement.id) ?? movement.id,
             itemId: item.id,
             itemName: item.name,
             unit: item.unit,
