@@ -1,6 +1,47 @@
 # Farm Management — offline data integrity review
 
-**Migrations 0012–0025 are on the hosted project, and version 0.5.0 of the app was sent to the owner on 2026-12-26. He had put 0.4.0 on his own phone the same day and said that it seems fine; nothing else was tried on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`; the first reading of a farm through `a19d6ad`; the room of words on a small phone in `628ccfb`; what the checks of the washing showed (issues 42 to 44) through `16b752e`, and those of the money (issue 45) through `cb41fe0`, all of them in version 0.4.0. Version 0.3.0 needs migrations 0012–0023 and SQLite v16; version 0.4.0, with the washing and the money, also needs 0024, 0025 and SQLite v18, and version 0.5.0, with the reports, needs nothing more. The hosted project has 0012–0021 since 2026-12-22, 0022 and 0023 since 2026-12-24, and 0024 and 0025 since 2026-12-26. There are no new packages or native modules.
+**Migrations 0012–0025 are on the hosted project, and version 0.5.0 of the app was sent to the owner on 2026-12-26. He had put 0.4.0 on his own phone the same day and said that it seems fine; nothing else was tried on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`; the first reading of a farm through `a19d6ad`; the room of words on a small phone in `628ccfb`; what the checks of the washing showed (issues 42 to 44) through `16b752e`, and those of the money (issue 45) through `cb41fe0`, all of them in version 0.4.0. Version 0.3.0 needs migrations 0012–0023 and SQLite v16; version 0.4.0, with the washing and the money, also needs 0024, 0025 and SQLite v18, and version 0.5.0, with the reports, needs nothing more. The next one, 0.6.0, with what people are told, will need 0026 to 0030 and SQLite v19: it is not out, and nothing of it is on the hosted project. The hosted project has 0012–0021 since 2026-12-22, 0022 and 0023 since 2026-12-24, and 0024 and 0025 since 2026-12-26. There are no new packages or native modules.
+
+## What people are told, for version 0.6.0 (not out)
+
+The notifications were gone through from end to end on 2026-12-27 and 28, on the owner's order. Everything is on this computer: migrations 0026 to 0030 are applied nowhere, the new `send-reminders` is not deployed, and no app was built. What it does, its limits, how to try it on a phone, how to put it online and the way back are in [Notifications](NOTIFICATIONS.md).
+
+- **What it adds to the sync.** Two tables that are a person's own, not the farm's: what they were told, which the server writes, and what they chose. A phone only says that a line was read, opened or put away. These marks are never counted among the work that waits, and nobody is asked to settle them. Tasks, care, repairs and supplies have new columns, all of them optional. The phone goes to SQLite v19.
+- **Earlier versions of the app.** Version 0.5.0 works with the new server: its summary comes at 07:00 as before, and what is urgent reaches it in the words it knows. It neither shows nor changes the new columns, but for the day a sale is to be paid by, which it drops when it corrects that sale.
+- **What was changed on purpose.** What is left of a stock, and the day something is due, go by what the farm has as long as a correction is refused, on the phone that made it too. Before, that phone alone counted with what the farm had not taken. Three tests that expected the old way say the new one now: 24.25 instead of 31.25, 10.75 instead of 3.75 and 25 instead of 30 in the supplies, 35 instead of 32 in the stock of fuel. Two tests of the registration of a phone, whose functions were replaced, were written anew in `registration.test.mjs` with what they checked.
+
+| Check                                               | At `709868a` |          Now |
+| --------------------------------------------------- | -----------: | -----------: |
+| Database (`npm.cmd run test:db`)                    | 1,042 passed | 1,228 passed |
+| Application (`npm.cmd run test:local`)              | 1,348 passed | 1,539 passed |
+| Two people at once (`npm.cmd run test:concurrency`) |   490 passed |   561 passed |
+| Many phones (`npm.cmd run test:many-phones`)        |       Passed |       Passed |
+| TypeScript, `npm.cmd run lint`, Prettier            |       Passed |       Passed |
+
+The local server is a whole Supabase in Docker: PostgreSQL 17 with its scheduler, its network calls and its vault, and the API in front of it. There the five migrations went over the twenty-five that were applied before; the run of the minute was started by the scheduler itself, called the function over the network, and the function read and wrote through the API, with something that answers in the place of Expo: a push within a minute, receipts, a phone that is gone, Expo down and back, a test message, the way back to the daily summary and forward again. The function also started and answered in the runtime that Supabase uses, with nothing to send. Many phones ran five times, with 16 to 26 phones on three to five farms, the database ended halfway and the run of the minute once a second: up to 20,400 things that people had said last were looked up on the server after each run. On a made-up farm of 3,000 sheep and ten people a minute with nothing to do takes about 15 milliseconds, and one in which something changed 0.4 seconds. On the Android emulator the real app, the package of 0.5.0 with the JavaScript of today, showed its own reminders at their minute with the app in front, behind and closed, kept them through an update and a restart, and took them back at the sign-out. **No push has ever left, and nothing was tried on a physical phone or on an iPhone.**
+
+### 46. The app and the morning summary did not always speak of the same
+
+**LOCALLY FIXED — MIGRATION NOT DEPLOYED** (0026), in `3660515`. Version 0.5.0 and the summary of today have the fault.
+
+- **Reproduction.** A feed that lasts exactly one day more than its warning was said to be low, because the usage a day was rounded before the stock was divided by it. A purchase dated by a phone a few hours ahead was not counted by the server. Of two events of one day the one noted last did not always come first. A correction of a day that was refused could hide a care that is due. A service done today was asked for again when the next one was near.
+- **Change and evidence.** One list of what a farm has to see to, on the server and on the phone, under the same keys. A test makes farms at random, refuses some of what the phone said, and compares the two lists line by line. Every situation with two people, and the many phones at the end, compare them again on a real PostgreSQL.
+
+### 47. After a restart of the phone the tabs could stand under the phone's own bar
+
+**FIXED AND VERIFIED** on the Android emulator, in `bd8acde`. It needs no migration. Version 0.5.0 has the fault.
+
+- **Reproduction.** Opened while the phone is still starting, the app is told that the phone has no bar of its own yet. It kept the smallest height it had ever seen, so its tabs stayed under that bar until the next start: three times out of three.
+- **Change and evidence.** The height is followed as the phone gives it, unless it is as tall as a keyboard. Two restarts on the emulator, and a form with the keyboard open: the tabs do not move.
+
+### Found before any release
+
+The server part ran on a whole Supabase on this computer, with its own scheduler, and with several people at the same moment. It showed what the database in memory cannot.
+
+- **The sender could not note what it had sent.** Supabase refuses a change of a whole table to whoever comes through its API, also inside a function. The note of the last sending was one: the same push would have gone out again every three minutes, eight times. The tests of the migrations now look for it in every function.
+- **Whoever wrote an emergency could be alerted of it.** Written in the very second that the run of the minute began, it was seen by that run before the word on who wrote it. Who wrote something is now looked up as the row is written.
+- **A next task that the farm does not have.** Someone who finished a task that comes back, while another person had just removed it or taken it back, kept a hidden row of the next one on the phone; and when the server refused the word that it was done, the next one showed. It leaves the phone at the end of a sync that went through.
+- **One failure could cost a whole minute.** A sender that cannot be called undid what was written down in that minute; the notes of the scheduler could stop the cleaning of the night; and a minute with too many changes left no time for the summaries.
 
 ## Version 0.5.0, sent on 2026-12-26
 

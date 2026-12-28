@@ -88,5 +88,6 @@ These follow issues 26, 27 and 30 of the report, on a new checklist: nothing els
 ## What this session does not cover
 
 - Two writers contending for the same row at the same instant. `npm run test:concurrency` does that on this PC, without a phone.
-- iOS, real delivery of a notification, and the phones of a real farm.
+- iOS, and the phones of a real farm.
+- A notification that really arrives: its own steps are in [Notifications](NOTIFICATIONS.md#trying-it-on-a-phone), and none of them was done on a phone yet.
 - The remaining device checks of the task list: keyboard and large text, sign-out with unsent work, photos and permissions.
