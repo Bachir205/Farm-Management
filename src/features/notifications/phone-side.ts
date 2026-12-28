@@ -37,8 +37,9 @@ export const readPermission = async (push: Push) => toPermission(push, await pus
 export const askPermission = async (push: Push) => toPermission(push, await push.requestPermissionsAsync());
 
 // Whether what this phone gives by itself comes on the minute. Since its version 12 Android
-// lets a sleeping phone put it off, by up to an hour, unless the person allows the app to be
-// exact in the settings of the phone; the later versions no longer allow it by themselves.
+// lets a sleeping phone put it off, by up to an hour, when the app may not be exact. It may,
+// without anybody being asked (see plugins/missed-reminders); on version 12 the person can
+// take that away in the settings of the phone, and give it back there.
 export async function readExact(push: Push): Promise<{ isExact: boolean; canAsk: boolean }> {
   if (Platform.OS !== "android") {
     return { isExact: true, canAsk: false };
@@ -63,9 +64,11 @@ export async function keepOwn(push: Push, kind: OwnKind, wanted: readonly Planne
     await push.cancelScheduledNotificationAsync(tag);
   }
   for (const one of anew) {
+    // Android alone runs a part of the app when it starts: what that one goes by is on the reminder itself.
+    const late = Platform.OS === "android" ? { late: one.late } : {};
     await push.scheduleNotificationAsync({
       identifier: one.tag,
-      content: { title: one.title, body: one.body, sound: ring.sound ? "default" : false, data: { ...one.data, mark: markOf(one, how) } },
+      content: { title: one.title, body: one.body, sound: ring.sound ? "default" : false, data: { ...one.data, ...late, mark: markOf(one, how) } },
       trigger: { type: push.SchedulableTriggerInputTypes.DATE, date: one.at, channelId },
     });
   }

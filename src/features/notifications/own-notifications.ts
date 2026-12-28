@@ -27,8 +27,11 @@ export type Planned = {
   at: number;
   title: string;
   body: string;
+  // When it may still be shown by a phone that was off at its moment, and what it says by then.
+  late: readonly Late[];
   data: Record<string, unknown>;
 };
+export type Late = { from: number; to: number; body: string };
 
 export type ForWhom = {
   person: string;
@@ -45,6 +48,9 @@ export const mostOwn: Record<OwnKind, number> = { reminder: 48, summary: 14 };
 export const daysPlanned = 7;
 
 const minute = 60 * 1000;
+// A phone that was off at the moment of one shows it once it is on again (Android alone lets
+// an app do that, see plugins/missed-reminders): for half a day, then it is old news.
+export const longestLate = 12 * 60 * minute;
 
 // An hour of a day on the clock of this phone. One that a change of the clock skips is an hour later.
 function momentHere(day: string, hour: string): number {
@@ -67,6 +73,24 @@ export function afterQuiet(moment: number, quiet: Preferences["quiet"]): number 
   const isEvening = from > until && hour >= from;
   const isQuiet = from < until ? hour >= from && hour < until : isEvening || hour < until;
   return isQuiet ? momentHere(isEvening ? (dayAfter(day, 1) ?? day) : day, until) : moment;
+}
+
+// The stretches of time from the moment of one until then in which it may be shown: without
+// the quiet hours, and each in the words of its day, as what is for today was for yesterday
+// once it is past midnight.
+function lateFrom(at: number, until: number, quiet: Preferences["quiet"], bodyOn: (day: string) => string): Late[] {
+  const stretches: Late[] = [];
+  let from = at;
+  while (from < until) {
+    const day = dayOf(new Date(from));
+    const next = dayAfter(day, 1) ?? day;
+    const ends = [until, momentHere(next, "00:00"), ...(quiet ? [momentHere(day, quiet.from), momentHere(next, quiet.from)] : [])];
+    const start = from;
+    const to = Math.min(...ends.filter((end) => end > start));
+    stretches.push({ from, to, body: bodyOn(day) });
+    from = afterQuiet(to, quiet);
+  }
+  return stretches;
 }
 
 // The one reminder that a task as it stands has. Put on another day or hour it has another
@@ -105,7 +129,8 @@ export async function plannedReminders(database: LocalDatabase, { person, farms,
       }
       const { id, title, dueOn, dueAt } = task;
       const details = { id, title, ...(dueAt === null ? {} : { at: dueAt }) };
-      const said = words.sayOf(farm.name, { kind: "reminder", stage: "sent", day: dueOn, details }, dayOf(new Date(at)));
+      const saidOn = (day: string) => words.sayOf(farm.name, { kind: "reminder", stage: "sent", day: dueOn, details }, day);
+      const said = saidOn(dayOf(new Date(at)));
       planned.push({
         kind: "reminder",
         tag: tagOf(farm.id, reminder.key),
@@ -114,6 +139,7 @@ export async function plannedReminders(database: LocalDatabase, { person, farms,
         at,
         title: said.title,
         body: said.text,
+        late: lateFrom(at, at + longestLate, quiet, (day) => saidOn(day).text),
         data: { farm: farm.id, person, key: reminder.key, kind: "reminder", stage: "sent", day: dueOn, details: { id, title } },
       });
     }
@@ -138,6 +164,7 @@ export async function plannedSummaries(
     if (!enabled) {
       continue;
     }
+    const ofFarm: Planned[] = [];
     // The evening of a day speaks of the morning after it: each day is read once.
     const read = new Map<string, ReminderItem[]>();
     const itemsOn = async (day: string) => {
@@ -167,7 +194,7 @@ export async function plannedSummaries(
         }
         const key = `summary:${slot}:${day}:${hour ?? "usual"}`;
         const said = words.sum(farm.name, { slot, count: things.length, lines: things }, dayOf(new Date(at)));
-        planned.push({
+        ofFarm.push({
           kind: "summary",
           tag: tagOf(farm.id, key),
           farm: farm.id,
@@ -175,9 +202,18 @@ export async function plannedSummaries(
           at,
           title: said.title,
           body: said.text,
+          late: [],
           data: { farm: farm.id, person, key, kind: "summary", stage: "sent", day },
         });
       }
+    }
+    // One that was missed is worth something on its day, and until the next one is there.
+    ofFarm.sort((one, other) => one.at - other.at);
+    for (const [index, summary] of ofFarm.entries()) {
+      const { at, body } = summary;
+      const day = dayOf(new Date(at));
+      const until = Math.min(at + longestLate, momentHere(dayAfter(day, 1) ?? day, "00:00"), ofFarm[index + 1]?.at ?? Infinity);
+      planned.push({ ...summary, late: lateFrom(at, until, quiet, () => body) });
     }
   }
   return soonest(planned, "summary");
@@ -186,7 +222,7 @@ export async function plannedSummaries(
 // What the phone holds of one kind, by the mark that was put on it: everything that it shows
 // and how. What has not changed is left alone, unless the phone may have forgotten it.
 export type Held = { tag: string; mark: string | null };
-export const markOf = ({ at, title, body }: Planned, how: string) => JSON.stringify([at, title, body, how]);
+export const markOf = ({ at, title, body, late }: Planned, how: string) => JSON.stringify([at, title, body, how, late.map(({ from, to }) => [from, to])]);
 
 export function differences(
   held: readonly Held[],

@@ -97,6 +97,7 @@ On the web the database runs as WebAssembly. The server that hosts the web build
 | `src/app/` | Routes and layouts (Expo Router). The screens themselves live in `src/features/` |
 | `src/features/` | Screens and logic by module: `auth` (who is signed in), `sync` (keeps the phone up to date), `farm` (shared by every species), `shell` (bottom navigation, quick add), then `sheep` |
 | `src/lib/` | Shared code: theme, French and English texts, UI kit, Supabase client, the phone's database (`db/`) and the sync (`sync/`) |
+| `plugins/` | What the Android app has of its own beside the Expo packages, put in by the build: `missed-reminders` shows the reminders that a phone missed while it was off. Expo Go does without it, and a change there needs a new build |
 | `docs/SPEC.md` | What the app does |
 | `docs/TASKS.md` | Roadmap and progress |
 | `docs/design/` | Screen mockups, design tokens and components |

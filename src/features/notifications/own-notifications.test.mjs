@@ -18,7 +18,7 @@ import { changeRow } from "../../lib/sync/local-changes.ts";
 import { addTask, addUpkeep, createFarm, done, newServer, openPhone, removeMember } from "../../lib/sync/testing/phone-and-server.mjs";
 import { completeTask, correctTask, createTask, noPlan, readBoard, removeTask } from "../tasks/task-records.ts";
 import { noticeWordsIn } from "./notification-words.ts";
-import { afterQuiet, daysPlanned, differences, markOf, mostOwn, plannedReminders, plannedSummaries } from "./own-notifications.ts";
+import { afterQuiet, daysPlanned, differences, longestLate, markOf, mostOwn, plannedReminders, plannedSummaries } from "./own-notifications.ts";
 import { choose, readPreferences, toPreferences, usual } from "./preference-records.ts";
 import { reminderItems } from "./reminder-items.ts";
 import { tappedIn } from "./tapped.ts";
@@ -484,8 +484,133 @@ describe("the quiet hours on this phone", () => {
   });
 });
 
+describe("a phone that was off at the moment of one", () => {
+  // Until when Android may still show it, and what it says then (plugins/missed-reminders/ReminderReceiver.kt).
+  const stretches = (planned) => planned.late.map(({ from, to, body }) => `${written(from)} ${written(to)} ${body}`);
+  const farmWith = async (tasks, chosen = {}) => {
+    const { server, farm, prefer } = await notifiedFarm();
+    for (const task of tasks) await addTask(server, owner, farm, { kind: "general", created_at: before, ...task });
+    await prefer(worker, { time_zone: "Africa/Dakar", ...chosen });
+    const phone = await phoneOf(server, worker, "2026-12-15");
+    await phone.sync();
+    await server.close();
+    return { person: worker, farms: [{ id: farm, name: "Keur Samba" }], now: at("2026-12-15T00:00:00Z"), words, database: phone.database };
+  };
+  const lateOf = async (task, chosen) => {
+    const { database, ...whom } = await farmWith([{ title: "Fetch water", due_on: "2026-12-15", remind_before: 0, ...task }], chosen);
+    const [planned] = await plannedReminders(database, whom);
+    return stretches(planned);
+  };
+
+  test("shows a reminder for half a day, in the words of that time", async () => {
+    onTheClockOf("Africa/Dakar");
+    assert.deepEqual(await lateOf({ due_at: "08:00" }), ["2026-12-15T08:00 2026-12-15T20:00 Due today at 8:00 AM · Keur Samba"]);
+    assert.deepEqual(await lateOf({ due_at: "17:30", remind_before: 60 }), [
+      "2026-12-15T16:30 2026-12-16T00:00 Due today at 5:30 PM · Keur Samba",
+      "2026-12-16T00:00 2026-12-16T04:30 Was due Dec 15 at 5:30 PM · Keur Samba",
+    ]);
+    assert.deepEqual(await lateOf({ due_on: "2026-12-16", due_at: "01:00", remind_before: 120 }), [
+      "2026-12-15T23:00 2026-12-16T00:00 Due tomorrow at 1:00 AM · Keur Samba",
+      "2026-12-16T00:00 2026-12-16T11:00 Due today at 1:00 AM · Keur Samba",
+    ]);
+  });
+
+  test("shows nothing in the quiet hours", async () => {
+    onTheClockOf("Africa/Dakar");
+    const night = { quiet_from: "21:00", quiet_until: "06:00" };
+    assert.deepEqual(await lateOf({ due_at: "20:00" }, night), [
+      "2026-12-15T20:00 2026-12-15T21:00 Due today at 8:00 PM · Keur Samba",
+      "2026-12-16T06:00 2026-12-16T08:00 Was due Dec 15 at 8:00 PM · Keur Samba",
+    ]);
+    assert.deepEqual(await lateOf({ due_at: "16:30" }, night), ["2026-12-15T16:30 2026-12-15T21:00 Due today at 4:30 PM · Keur Samba"]);
+    // One that waited for the end of the night has half a day from there.
+    assert.deepEqual(await lateOf({ due_at: "05:00" }, night), ["2026-12-15T06:00 2026-12-15T18:00 Due today at 5:00 AM · Keur Samba"]);
+    assert.deepEqual(await lateOf({ due_at: "11:00" }, { quiet_from: "12:00", quiet_until: "14:00" }), [
+      "2026-12-15T11:00 2026-12-15T12:00 Due today at 11:00 AM · Keur Samba",
+      "2026-12-15T14:00 2026-12-15T23:00 Due today at 11:00 AM · Keur Samba",
+    ]);
+  });
+
+  for (const [index, zone] of zones.entries()) {
+    test(`leaves out no other minute, on the clock of ${zone}, also when that clock changes`, async () => {
+      onTheClockOf(zone);
+      const { server, farm, prefer } = await notifiedFarm();
+      const { below, one } = numbers(5000 + index);
+      const first = ["2026-03-06", "2026-03-27", "2026-10-30", "2026-04-03", "2026-12-20", "2026-10-23"][index];
+      for (let count = 0; count < 12; count += 1) {
+        await addTask(server, owner, farm, {
+          title: `Task ${count}`,
+          kind: "general",
+          due_on: dayFrom(first, 1 + below(4)),
+          due_at: one([null, "00:15", "02:30", "05:59", "12:00", "17:45", "20:59", "23:59"]),
+          remind_before: one([0, 30, 120, 1440]),
+          created_at: before,
+        });
+      }
+      const phone = await phoneOf(server, worker, first);
+      const whom = { person: worker, farms: [{ id: farm, name: "Keur Samba" }], now: at(`${first}T00:00:00Z`), words };
+      for (const [quiet_from, quiet_until] of [
+        [null, null],
+        ["21:00", "06:00"],
+        ["01:30", "04:00"],
+        ["12:00", "14:15"],
+      ]) {
+        await prefer(worker, { quiet_from, quiet_until, time_zone: zone });
+        await phone.sync();
+        const quiet = quiet_from && { from: quiet_from, until: quiet_until };
+        const planned = await plannedReminders(phone.database, whom);
+        assert.ok(planned.length > 5, `${planned.length}`);
+        for (const reminder of planned) {
+          assert.equal(reminder.late[0].from, reminder.at);
+          assert.equal(reminder.late[0].body, reminder.body);
+          for (let moment = reminder.at; moment < reminder.at + longestLate; moment += 5 * 60000) {
+            const now = reminder.late.filter((late) => moment >= late.from && moment < late.to);
+            const isQuiet = afterQuiet(moment, quiet) !== moment;
+            assert.equal(now.length, isQuiet ? 0 : 1, `${reminder.key} at ${written(moment)}`);
+            if (isQuiet) continue;
+            const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone, dateStyle: "short" }).format(moment);
+            const [{ due_at: hour }] = await phone.database.all("select due_at from farm_tasks where id = ?", [reminder.data.details.id]);
+            const details = { title: reminder.title, ...(hour ? { at: hour } : {}) };
+            assert.equal(now[0].body, words.sayOf("Keur Samba", { kind: "reminder", stage: "sent", day: reminder.data.day, details }, day).text);
+          }
+          assert.ok(reminder.late.at(-1).to <= reminder.at + longestLate);
+        }
+      }
+      await server.close();
+    });
+  }
+
+  test("shows a summary on its day alone, until the next one is there", async () => {
+    onTheClockOf("Africa/Dakar");
+    const lateSummaries = async (chosen) => {
+      const { database, ...whom } = await farmWith([{ title: "Fetch water", due_on: "2026-12-16" }], chosen);
+      return (await plannedSummaries(database, whom)).slice(0, 3).map((summary) => {
+        assert.ok(summary.late.every((late) => late.body === summary.body));
+        return summary.late.map(({ from, to }) => `${written(from)} ${written(to)}`);
+      });
+    };
+    assert.deepEqual(await lateSummaries({ morning_at: "06:30" }), [
+      ["2026-12-16T06:30 2026-12-16T18:30"],
+      ["2026-12-17T06:30 2026-12-17T18:30"],
+      ["2026-12-18T06:30 2026-12-18T18:30"],
+    ]);
+    assert.deepEqual(await lateSummaries({ morning_at: "06:30", evening_at: "18:00" }), [
+      ["2026-12-15T18:00 2026-12-16T00:00"],
+      ["2026-12-16T06:30 2026-12-16T18:00"],
+      ["2026-12-16T18:00 2026-12-17T00:00"],
+    ]);
+    assert.deepEqual(await lateSummaries({ morning_at: "11:00", evening_at: "20:00", quiet_from: "21:00", quiet_until: "06:00" }), [
+      ["2026-12-15T20:00 2026-12-15T21:00"],
+      ["2026-12-16T11:00 2026-12-16T20:00"],
+      ["2026-12-16T20:00 2026-12-16T21:00"],
+    ]);
+  });
+});
+
 describe("what the phone is asked to change", () => {
-  const one = (tag, title = "Fetch water", moment = 1000) => ({ kind: "reminder", tag, farm: "f", key: tag, at: moment, title, body: "Due today", data: {} });
+  const one = (tag, title = "Fetch water", moment = 1000, late = []) => ({
+    ...{ kind: "reminder", tag, farm: "f", key: tag, at: moment, title, body: "Due today", late, data: {} },
+  });
   const holding = (list, how = "loud") => list.map((planned) => ({ tag: planned.tag, mark: markOf(planned, how) }));
 
   test("is only what is not there yet, what is no longer to come, and what is said otherwise", () => {
@@ -495,6 +620,8 @@ describe("what the phone is asked to change", () => {
     const later = one("a", "Fetch water", 2000);
     assert.deepEqual(differences(holding([first]), [later], "loud"), { away: [], anew: [later] });
     assert.deepEqual(differences(holding([first]), [one("a", "Water")], "loud").anew.length, 1);
+    const shorter = one("a", "Fetch water", 1000, [{ from: 1000, to: 1500, body: "Due today" }]);
+    assert.deepEqual(differences(holding([first]), [shorter], "loud").anew, [shorter], "other quiet hours");
     assert.deepEqual(differences(holding([first]), [first], "silent"), { away: [], anew: [first] }, "it is to ring otherwise");
     assert.deepEqual(differences([{ tag: "a", mark: null }], [first], "loud").anew, [first], "one of an app of before");
     assert.deepEqual(differences(holding([first, second]), [first, second], "loud", { afresh: true }), { away: [], anew: [first, second] });
