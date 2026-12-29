@@ -30,6 +30,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import * as feed from "../../src/features/farm/feed/feed-records.ts";
+import * as feeding from "../../src/features/farm/feed/feed-rounds.ts";
 import { readCost } from "../../src/features/farm/finance/cost-records.ts";
 import * as finance from "../../src/features/farm/finance/finance-records.ts";
 import * as members from "../../src/features/farm/members/members-records.ts";
@@ -277,7 +278,7 @@ function told(column, value) {
 const said = new Set();
 // The accounts that entered a row, or said that it was done: one of them must be the name it has on the server.
 const doers = new Map();
-const signedMoments = { farm_tasks: "completed_at", farm_task_animals: "done_at", upkeep_records: "id", sheep_washes: "id" };
+const signedMoments = { farm_tasks: "completed_at", farm_task_animals: "done_at", upkeep_records: "id", sheep_washes: "id", feed_movements: "id" };
 // The same in the order it was said, to tell the story of a row that went wrong.
 const diary = [];
 // The line of a checklist that a care was written for.
@@ -514,6 +515,46 @@ async function correctsMovement(phone, farm) {
   );
 }
 
+// What is given together: a list of feeds, each with how much. What is given in one has an id that
+// follows from it and from the day, so several phones can write the same rows.
+const aRound = async (phone, farm) =>
+  oneOf(
+    phone,
+    (await feeding.readFeedRounds(phone.hand, farm.id)).filter((round) => round.refused === null && round.lines.length > 0),
+  );
+async function someFeeds(phone, farm, most) {
+  const items = (await feed.readFeedItems(phone.hand, farm.id)).filter((item) => item.refused === null);
+  return items.sort(() => phone.chance() - 0.5).slice(0, upTo(phone, most));
+}
+async function keepsARound(phone, farm) {
+  const items = await someFeeds(phone, farm, 3);
+  if (items.length === 0) return undefined;
+  const lines = items.map((item) => ({ itemId: item.id, quantity: aQuantity(phone) }));
+  return feeding.createRound(phone.hand, { ...mine(phone, farm), name: aText(phone), species: null, notes: maybe(phone, aText(phone)), lines });
+}
+async function correctsARound(phone, farm) {
+  const round = await aRound(phone, farm);
+  if (!round) return undefined;
+  const lines = round.lines.map(({ itemId, quantity }) => ({ itemId, quantity }));
+  const [more] = (await someFeeds(phone, farm, 3)).filter((item) => !lines.some((line) => line.itemId === item.id));
+  const changes = [
+    { name: aText(phone) },
+    { notes: aText(phone) },
+    { lines: lines.map((line, place) => (place === 0 ? { ...line, quantity: aQuantity(phone) } : line)) },
+    { lines: lines.toReversed() },
+  ];
+  if (more) changes.push({ lines: [...lines, { itemId: more.id, quantity: aQuantity(phone) }] });
+  if (lines.length > 1) changes.push({ lines: lines.slice(1) });
+  const opened = { name: round.name, species: round.species, notes: round.notes, lines };
+  return inAForm(phone, opened, oneOf(phone, changes), (entry) => feeding.correctRound(phone.hand, farm.id, round.id, entry));
+}
+// Of a round, or of what the day before had; most often as much as it says.
+async function gives(phone, farm, portions, day) {
+  if (portions.length === 0) return undefined;
+  const given = portions.map(({ base, itemId, quantity }) => ({ base, itemId, quantity: phone.chance() < 0.2 ? aQuantity(phone) : quantity, species: null }));
+  return feeding.givePortions(phone.hand, { farmId: farm.id, userId: phone.user, day, portions: given });
+}
+
 // The day the lists are looked at in the end.
 const theDay = "2026-12-20";
 const upkeepKinds = ["equipment", "cleaning", "supply"];
@@ -653,6 +694,9 @@ const takesTheFarms = {
   farm_tasks: (db, row) => tasks.undoTaskChange(db, row.id),
   feed_items: (db, row) => feed.undoFeedItemChange(db, row.id),
   feed_movements: (db, row) => feed.undoMovementChange(db, row.id),
+  // The lines of a round are part of it.
+  feed_rounds: (db, row) => feeding.undoRoundChange(db, row.id),
+  feed_round_items: (db, row) => feeding.undoRoundChange(db, row.round_id),
   upkeep_items: (db, row) => upkeep.undoUpkeepItemChange(db, row.id),
   upkeep_records: (db, row) => upkeep.undoUpkeepRecordChange(db, row.id),
   // The sheep that are picked are part of their washing.
@@ -805,7 +849,13 @@ habit(1, "enters a feed", (phone, farm) => {
 habit(2, "corrects a feed", async (phone, farm) => {
   const item = await aFeed(phone, farm);
   const opened = item && (await feed.readFeedItem(phone.hand, farm.id, item.id));
-  const change = oneOf(phone, [{ name: aText(phone) }, { unit: aText(phone) }, { lowStockDays: upTo(phone, 60) }, { notes: aText(phone) }]);
+  const change = oneOf(phone, [
+    { name: aText(phone) },
+    { unit: aText(phone) },
+    { lowStockDays: upTo(phone, 60) },
+    { notes: aText(phone) },
+    { pack: maybe(phone, { unit: aText(phone), size: aQuantity(phone) }) },
+  ]);
   return inAForm(phone, opened, change, (entry) => feed.correctFeedItem(phone.hand, farm.id, item.id, entry));
 });
 habit(1, "stops a feed, or takes it up again", async (phone, farm) => {
@@ -823,6 +873,39 @@ habit(4, "corrects a movement of feed", correctsMovement);
 habit(1, "removes a movement of feed", async (phone, farm) => {
   const movement = await aMovement(phone, farm);
   return movement && feed.removeMovement(phone.hand, farm.id, movement.id);
+});
+habit(1, "keeps a round of feedings", keepsARound);
+habit(3, "corrects a round", correctsARound);
+habit(0.3, "deletes a round", async (phone, farm) => {
+  const round = await aRound(phone, farm);
+  return round && feeding.removeRound(phone.hand, farm.id, round.id);
+});
+habit(6, "gives a round", async (phone, farm) => {
+  const round = await aRound(phone, farm);
+  // Few days, so that several people give the same round of the same day.
+  return (
+    round &&
+    gives(
+      phone,
+      farm,
+      round.lines.map(({ id, itemId, quantity }) => ({ base: id, itemId, quantity })),
+      aDay(phone, 16, 20),
+    )
+  );
+});
+habit(2, "gives what the day before had", async (phone, farm) => {
+  const day = aDay(phone, 17, 20);
+  return gives(phone, farm, await feeding.readYesterday(phone.hand, farm.id, day), day);
+});
+habit(1, "takes back what was given", async (phone, farm) => {
+  const fed = await feeding.readFedOn(phone.hand, farm.id, aDay(phone, 16, 20));
+  return fed.length > 0
+    ? feeding.removeFeedings(
+        phone.hand,
+        farm.id,
+        fed.slice(0, 2).map(({ id }) => id),
+      )
+    : undefined;
 });
 
 habit(2, "enters a tool, a cleaning or a supply", newUpkeep);
@@ -1078,6 +1161,7 @@ async function furnish(phone, farm) {
   for (const [name, times] of [
     ["enters an animal", 12],
     ["enters a feed", 3],
+    ["keeps a round of feedings", 2],
     ["enters a tool, a cleaning or a supply", 8],
     ["enters a washing", 5],
     ["plans a task", 4],
@@ -1185,6 +1269,8 @@ async function tellWhatIsExpected(t, phone) {
 // What the server says of a row by itself, whatever the phones said. The price
 // of a sale that is over is put away.
 const ofTheServer = {
+  // The feeds of a round are in some order: nobody is asked about theirs.
+  feed_round_items: ["place"],
   sheep_prices: ["deleted_at"],
   sheep_health_records: ["plan_review"],
   farm_tasks: ["completed_at"],
@@ -1430,7 +1516,12 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
         const reminders = reminderItems(await tasks.readBoard(phone.db, farm.id, theDay))
           .filter((item) => item.day === null || item.day <= dayAfter(theDay, mostDaysAhead))
           .sort(byKey);
-        views.push({ kinds, board, flags, animals, washings, washes, matings: await breeding.readMatings(phone.db, farm.id), reminders });
+        const rounds = await feeding.readFeedRounds(phone.db, farm.id);
+        const fed = [];
+        for (const day of ["2026-12-16", "2026-12-18", theDay]) fed.push(await feeding.readFedOn(phone.db, farm.id, day));
+        // By the clock of each phone they come in another order.
+        for (const list of fed) list.sort((one, other) => (one.id < other.id ? -1 : 1));
+        views.push({ kinds, board, flags, animals, washings, washes, rounds, fed, matings: await breeding.readMatings(phone.db, farm.id), reminders });
       }
       for (const view of views) assert.deepEqual(view, views[0]);
       // The server reminds of the same things.

@@ -29,6 +29,16 @@ import {
   removeFeedItem,
   stopFeedItem,
 } from "../../src/features/farm/feed/feed-records.ts";
+import {
+  correctRound,
+  createRound,
+  givePortions,
+  readFedOn,
+  readFeedRound,
+  readYesterday,
+  removeFeedings,
+  removeRound,
+} from "../../src/features/farm/feed/feed-rounds.ts";
 import { readCost } from "../../src/features/farm/finance/cost-records.ts";
 import {
   allDays,
@@ -272,6 +282,43 @@ async function openTheirPhone(farm, letter, user) {
       const opened = await readFeedMovement(db, farmId, movementId);
       await did(correctMovement(db, farmId, movementId, { ...opened, ...change, opened }));
     },
+    // A round, with its lines as [feed, quantity], in their order.
+    keepsRound: (name, lines) =>
+      did(
+        createRound(db, {
+          farmId,
+          userId,
+          id: farm.newId(name),
+          name: "Morning round",
+          species: null,
+          notes: null,
+          lines: lines.map(([itemId, quantity]) => ({ itemId, quantity })),
+        }),
+      ),
+    async editRound(roundId, change) {
+      const { name, species, notes, lines } = await readFeedRound(db, farmId, roundId);
+      const opened = { name, species, notes, lines: lines.map(({ itemId, quantity }) => ({ itemId, quantity })) };
+      await did(correctRound(db, farmId, roundId, { ...opened, ...change(opened), opened }));
+    },
+    removeRound: (roundId) => did(removeRound(db, farmId, roundId)),
+    // What a round gives, or what yesterday had, on that day; `change` is another quantity of a feed.
+    async givesRound(roundId, change = {}, on = day) {
+      const round = await readFeedRound(db, farmId, roundId);
+      const portions = round.lines.map(({ id, itemId, quantity }) => ({ base: id, itemId, quantity: change[itemId] ?? quantity, species: round.species }));
+      await did(givePortions(db, { farmId, userId, day: on, portions }));
+    },
+    givesYesterday: () => readYesterday(db, farmId, day).then((portions) => did(givePortions(db, { farmId, userId, day, portions }))),
+    fed: () => readFedOn(db, farmId, day),
+    takesBackWhatWasGiven: () =>
+      readFedOn(db, farmId, day).then((fed) =>
+        did(
+          removeFeedings(
+            db,
+            farmId,
+            fed.map(({ id }) => id),
+          ),
+        ),
+      ),
 
     // The money, on a phone of the owner.
     types: (name, values) =>
@@ -1173,6 +1220,158 @@ describe("feed", () => {
       assert.deepEqual(refused, nothingRefused);
       assert.deepEqual(alive(records.feed_items), []);
       bothPurchasesAreKept(records);
+    },
+  });
+});
+
+// --- The rounds and the packs of the feed --------------------------------------------------------------------------
+// What a round gives on a day has ids that follow from it, so two people who give the
+// same round of a morning have given it once (see feed-rounds.ts).
+describe("a round of feedings", () => {
+  const withRound =
+    (...given) =>
+    async (farm) => {
+      for (const name of ["the hay", "the grain", "the bran"]) {
+        await farm.a.stocks(name);
+        farm[name.slice(4)] = farm.idOf(name);
+      }
+      await farm.a.buys("the purchase", farm.hay, 1000);
+      await farm.a.keepsRound("the round", [[farm.hay, 23]]);
+      farm.round = farm.idOf("the round");
+      await farm.share();
+      for (const on of given) await farm.a.givesRound(farm.round, {}, on);
+      await farm.share();
+    };
+  const theHay = (farm) => theRow("feed_items", farm.hay);
+  const theRound = (farm) => theRow("feed_rounds", farm.round);
+  const feedings = (rows) => alive(rows).filter(({ kind, recorded_on: on }) => kind === "usage" && on === day);
+  const whoCame = (first) => (first === "a" ? "the owner" : "the worker");
+  const linesOf = (rows) =>
+    alive(rows)
+      .map(({ feed_item_id: item, quantity }) => `${item} ${quantity}`)
+      .sort();
+
+  situation("two people give the same round of a morning", {
+    prepare: withRound(),
+    a: (phone, farm) => phone.givesRound(farm.round),
+    b: (phone, farm) => phone.givesRound(farm.round),
+    held: theHay,
+    async expected({ first, farm, refused, feed_movements }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(
+        feedings(feed_movements).map(({ quantity, done_by: by }) => [quantity, by]),
+        [[23, whoCame(first)]],
+      );
+      for (const phone of farm.phones) assert.equal((await phone.fed()).length, 1);
+    },
+  });
+
+  situation("one gives the round, the other the same as yesterday", {
+    prepare: withRound(dayAfter(day, -1)),
+    a: (phone, farm) => phone.givesRound(farm.round),
+    b: (phone) => phone.givesYesterday(),
+    held: theHay,
+    expected({ first, refused, feed_movements }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(
+        feedings(feed_movements).map(({ quantity, done_by: by }) => [quantity, by]),
+        [[23, whoCame(first)]],
+      );
+    },
+  });
+
+  situation("two people give the same round, each with another quantity", {
+    prepare: withRound(),
+    a: (phone, farm) => phone.givesRound(farm.round),
+    b: (phone, farm) => phone.givesRound(farm.round, { [farm.hay]: 20 }),
+    held: theHay,
+    async expected({ first, farm, refused, feed_movements }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "feed_movements conflict"));
+      const quantity = first === "a" ? 23 : 20;
+      assert.deepEqual(
+        feedings(feed_movements).map((row) => [row.quantity, row.done_by]),
+        [[quantity, whoCame(first)]],
+      );
+      // Until it is settled, both phones count what the farm has.
+      for (const phone of farm.phones) {
+        assert.deepEqual(
+          (await phone.fed()).map((one) => one.quantity),
+          [quantity],
+        );
+      }
+    },
+  });
+
+  situation("a round that was given is taken back by both", {
+    prepare: withRound(day),
+    a: (phone) => phone.takesBackWhatWasGiven(),
+    b: (phone) => phone.takesBackWhatWasGiven(),
+    expected({ refused, feed_movements }) {
+      assert.deepEqual([refused, feedings(feed_movements)], [nothingRefused, []]);
+    },
+  });
+
+  situation("each adds another feed to a round", {
+    prepare: withRound(),
+    a: (phone, farm) => phone.editRound(farm.round, ({ lines }) => ({ lines: [...lines, { itemId: farm.grain, quantity: 6 }] })),
+    b: (phone, farm) => phone.editRound(farm.round, ({ lines }) => ({ lines: [...lines, { itemId: farm.bran, quantity: 2 }] })),
+    held: theRound,
+    expected({ refused, feed_round_items }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(linesOf(feed_round_items), ["the bran 2", "the grain 6", "the hay 23"]);
+    },
+  });
+
+  situation("both add the same feed to a round, each with another quantity", {
+    prepare: withRound(),
+    a: (phone, farm) => phone.editRound(farm.round, ({ lines }) => ({ lines: [...lines, { itemId: farm.grain, quantity: 6 }] })),
+    b: (phone, farm) => phone.editRound(farm.round, ({ lines }) => ({ lines: [...lines, { itemId: farm.grain, quantity: 8 }] })),
+    held: theRound,
+    expected({ first, refused, feed_round_items }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "feed_round_items conflict"));
+      assert.deepEqual(linesOf(feed_round_items), [`the grain ${first === "a" ? 6 : 8}`, "the hay 23"]);
+    },
+  });
+
+  situation("a round is deleted while a quantity in it is corrected", {
+    prepare: withRound(),
+    a: (phone, farm) => phone.removeRound(farm.round),
+    b: (phone, farm) => phone.editRound(farm.round, () => ({ lines: [{ itemId: farm.hay, quantity: 25 }] })),
+    expected({ refused, feed_rounds }) {
+      assert.deepEqual([refused, alive(feed_rounds)], [nothingRefused, []]);
+    },
+  });
+
+  situation("a round is deleted while it is given", {
+    prepare: withRound(),
+    a: (phone, farm) => phone.removeRound(farm.round),
+    b: (phone, farm) => phone.givesRound(farm.round),
+    expected({ refused, feed_rounds, feed_movements }) {
+      assert.deepEqual([refused, alive(feed_rounds), feedings(feed_movements).map(({ quantity }) => quantity)], [nothingRefused, [], [23]]);
+    },
+  });
+
+  situation("a feed is said to come in bags, and in bales", {
+    prepare: withRound(),
+    a: (phone, farm) => phone.editStock(farm.hay, { pack: { unit: "bag", size: 50 } }),
+    b: (phone, farm) => phone.editStock(farm.hay, { pack: { unit: "bale", size: 12.5 } }),
+    held: theHay,
+    expected({ first, refused, feed_items }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "feed_items conflict"));
+      const { pack_unit: unit, pack_size: size } = named(feed_items, "the hay");
+      assert.deepEqual([unit, size], first === "a" ? ["bag", 50] : ["bale", 12.5], "a word never stands beside the weight of the other");
+    },
+  });
+
+  situation("a feed is said to come in bags, while its warning is corrected", {
+    prepare: withRound(),
+    a: (phone, farm) => phone.editStock(farm.hay, { pack: { unit: "bag", size: 50 } }),
+    b: (phone, farm) => phone.editStock(farm.hay, { lowStockDays: 21 }),
+    held: theHay,
+    expected({ refused, feed_items }) {
+      assert.deepEqual(refused, nothingRefused);
+      const { pack_unit: unit, pack_size: size, low_stock_days: days } = named(feed_items, "the hay");
+      assert.deepEqual([unit, size, days], ["bag", 50, 21]);
     },
   });
 });
