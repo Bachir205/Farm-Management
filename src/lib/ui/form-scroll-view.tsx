@@ -14,6 +14,8 @@ type FormScroll = {
   show: (element: ViewElement | null) => void;
   // The same for a field that has just been told what is wrong with it.
   messageAppeared: (field: ViewElement | null) => void;
+  // A part of the form opens or closes in steps, or is done with it.
+  partMoves: (moves: boolean) => void;
 };
 
 const FormScrollContext = createContext<FormScroll | null>(null);
@@ -21,6 +23,9 @@ const FormScrollContext = createContext<FormScroll | null>(null);
 const FormBlockContext = createContext<RefObject<ViewElement | null> | null>(null);
 // Whether the form around is on the screen already, with all it opened with.
 const FormIsOpenContext = createContext<RefObject<boolean> | null>(null);
+// Whether the part around opens at this moment (see unfolding.tsx). What is in it has its own
+// height from the start, and can only be scrolled to once the part has it too.
+export const IsUnfoldingContext = createContext(false);
 
 // For a field: how to tell the scrolling form it sits in, if any, where the cursor is.
 export function useFormScroll() {
@@ -49,12 +54,27 @@ export function useMessageInView(field: RefObject<ViewElement | null>, hasMessag
   }, [hasMessage]);
 }
 
+// For a part that opens or closes in steps: the form does not run after its fields at each
+// of them, and shows at the end what has something wrong in it.
+export function usePartMoves(isMoving: boolean) {
+  const form = useContext(FormScrollContext);
+  const tellForm = useEffectEvent((moves: boolean) => form?.partMoves(moves));
+  useEffect(() => {
+    if (isMoving) {
+      tellForm(true);
+      return () => tellForm(false);
+    }
+  }, [isMoving]);
+}
+
 // Space kept between the keyboard, or the end of the screen, and what sits just above it.
 const gapAboveKeyboard = 12;
 // Space kept above a field that had to be scrolled back into view.
 const gapAboveField = 8;
 // How long a message is the news of the form, in milliseconds: what it moves around it is laid out by then.
 const newsLasts = 600;
+// How long the last step of a part that opened can still be on its way, in milliseconds.
+const lastStep = 150;
 
 export type FormScrollViewProps = ScrollViewProps & {
   // A tab bar sits under this form. It already keeps the content clear of the
@@ -166,6 +186,9 @@ export function FormScrollView({ aboveTabBar = false, children, onLayout, onScro
   // show its own start: for that moment the field goes before it.
   const told = useRef<{ field: ViewElement; at: number } | null>(null);
   const isNews = () => told.current !== null && performance.now() - told.current.at < newsLasts;
+  // How many parts open or close at this moment, and until when the last one counts as moving.
+  const moving = useRef({ parts: 0, until: 0 });
+  const isStill = () => moving.current.parts === 0 && performance.now() >= moving.current.until;
 
   const form: FormScroll = {
     fieldFocused: (field, block) => {
@@ -187,6 +210,16 @@ export function FormScrollView({ aboveTabBar = false, children, onLayout, onScro
       told.current = { field, at: performance.now() };
       requestAnimationFrame(() => show(field));
     },
+    partMoves: (moves) => {
+      moving.current.parts += moves ? 1 : -1;
+      if (!moves) {
+        moving.current.until = performance.now() + lastStep;
+        if (isNews()) {
+          // It was told in a part that had no height yet.
+          show(told.current?.field ?? null);
+        }
+      }
+    },
   };
 
   return (
@@ -205,7 +238,9 @@ export function FormScrollView({ aboveTabBar = false, children, onLayout, onScro
         }}
         onContentSizeChange={(width, height) => {
           // A message appeared under a field, for example, and pushed the button down.
-          keepFieldInView();
+          if (isStill()) {
+            keepFieldInView();
+          }
           onContentSizeChange?.(width, height);
         }}
         onScroll={(event) => {
@@ -252,6 +287,7 @@ export type BroughtIntoViewProps = ViewProps & {
 export function BroughtIntoView({ onLayout, when = true, ...viewProps }: BroughtIntoViewProps) {
   const form = useContext(FormScrollContext);
   const isFormOpen = useContext(FormIsOpenContext);
+  const isUnfolding = useContext(IsUnfoldingContext);
   const element = useRef<ViewElement>(null);
   const heightShown = useRef(0);
   // True until it is laid out with the form it opened with, null until that is known.
@@ -259,6 +295,15 @@ export function BroughtIntoView({ onLayout, when = true, ...viewProps }: Brought
   useLayoutEffect(() => {
     openedWithForm.current ??= isFormOpen?.current === false;
   }, [isFormOpen]);
+  // It appeared in a part that was opening: it is shown once that part is open.
+  const waits = useRef(false);
+  const show = useEffectEvent(() => form?.show(element.current));
+  useEffect(() => {
+    if (!isUnfolding && waits.current) {
+      waits.current = false;
+      show();
+    }
+  }, [isUnfolding]);
 
   return (
     <View
@@ -269,7 +314,11 @@ export function BroughtIntoView({ onLayout, when = true, ...viewProps }: Brought
         if (openedWithForm.current) {
           openedWithForm.current = false;
         } else if (when && height > heightShown.current + 1) {
-          form?.show(element.current);
+          if (isUnfolding) {
+            waits.current = true;
+          } else {
+            form?.show(element.current);
+          }
         }
         heightShown.current = height;
         onLayout?.(event);

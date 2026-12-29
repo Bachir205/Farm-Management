@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Pressable, View } from "react-native";
 
-import { AppText, Badge, Button, Card, Chip, IconButton, SectionTitle } from "@/lib/ui";
+import { AppText, Badge, Button, Card, Chip, GivingWay, IconButton, SectionTitle, usePressScale } from "@/lib/ui";
 
 import type { RefusedFeed } from "./feed-records";
 import { timesGiven, type Fed, type FeedRound, type Portion, type RoundLine } from "./feed-rounds";
@@ -90,6 +90,7 @@ type RoundCardProps = {
 
 function RoundCard({ name, what, times, onGive, onEdit }: RoundCardProps) {
   const { t } = useTranslation("feed");
+  const press = usePressScale();
   const title = (
     <View className="flex-row flex-wrap items-start gap-x-3 gap-y-1.5">
       <View className="min-w-[45%] flex-1">
@@ -103,29 +104,31 @@ function RoundCard({ name, what, times, onGive, onEdit }: RoundCardProps) {
   );
 
   return (
-    <View className="rounded-2xl border border-line bg-card" testID="feed-round">
-      {onGive ? (
-        <Pressable accessibilityRole="button" onPress={onGive} className="rounded-t-2xl px-4 pb-1.5 pt-3.5 active:opacity-80">
-          {title}
-        </Pressable>
-      ) : (
-        <View className="px-4 pb-1.5 pt-3.5">{title}</View>
-      )}
-      <View className="flex-row items-center justify-end gap-1 px-2 pb-2">
-        {onEdit ? <IconButton icon="edit" accessibilityLabel={t("rounds.edit", { name })} onPress={onEdit} /> : null}
+    <GivingWay style={press.style}>
+      <View className="rounded-2xl border border-line bg-card" testID="feed-round">
         {onGive ? (
-          <Button
-            // Given already: it can be given again, and is no longer the thing to do.
-            variant={times > 0 ? "ghost" : "soft"}
-            size="small"
-            icon="check"
-            label={t("rounds.open")}
-            accessibilityLabel={t("rounds.openOf", { name })}
-            onPress={onGive}
-          />
-        ) : null}
+          <Pressable accessibilityRole="button" onPress={onGive} {...press.handlers} className="rounded-t-2xl px-4 pb-1.5 pt-3.5 active:opacity-80">
+            {title}
+          </Pressable>
+        ) : (
+          <View className="px-4 pb-1.5 pt-3.5">{title}</View>
+        )}
+        <View className="flex-row items-center justify-end gap-1 px-2 pb-2">
+          {onEdit ? <IconButton icon="edit" accessibilityLabel={t("rounds.edit", { name })} onPress={onEdit} /> : null}
+          {onGive ? (
+            <Button
+              // Given already: it can be given again, and is no longer the thing to do.
+              variant={times > 0 ? "ghost" : "soft"}
+              size="small"
+              icon="check"
+              label={t("rounds.open")}
+              accessibilityLabel={t("rounds.openOf", { name })}
+              onPress={onGive}
+            />
+          ) : null}
+        </View>
       </View>
-    </View>
+    </GivingWay>
   );
 }
 

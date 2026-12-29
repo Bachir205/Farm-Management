@@ -1,8 +1,8 @@
 import { useTranslation } from "react-i18next";
-import { Pressable, useWindowDimensions, View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 
 import { formatMoney, formatSignedMoney } from "@/lib/i18n/format";
-import { AppText, Chip } from "@/lib/ui";
+import { AppText, Chip, PressableCard } from "@/lib/ui";
 
 import type { Totals } from "./finance-records";
 import { useResultChip } from "./finance-words";
@@ -58,9 +58,9 @@ export function MoneyCard({ totals, title, onPress }: MoneyCardProps) {
   );
   const classes = "gap-1.5 rounded-2xl border border-line bg-card px-4 py-3.5";
   return onPress ? (
-    <Pressable accessibilityRole="button" onPress={onPress} testID="money-card" className={`${classes} active:opacity-80`}>
+    <PressableCard onPress={onPress} testID="money-card" look={classes}>
       {content}
-    </Pressable>
+    </PressableCard>
   ) : (
     <View testID="money-card" className={classes}>
       {content}
