@@ -295,6 +295,8 @@ export type Database = {
           low_stock_days: number
           name: string
           notes: string | null
+          pack_size: number | null
+          pack_unit: string | null
           species: string | null
           stopped_on: string | null
           unit: string
@@ -309,6 +311,8 @@ export type Database = {
           low_stock_days?: number
           name: string
           notes?: string | null
+          pack_size?: number | null
+          pack_unit?: string | null
           species?: string | null
           stopped_on?: string | null
           unit: string
@@ -322,6 +326,8 @@ export type Database = {
           low_stock_days?: number
           name?: string
           notes?: string | null
+          pack_size?: number | null
+          pack_unit?: string | null
           species?: string | null
           stopped_on?: string | null
           unit?: string
@@ -341,6 +347,7 @@ export type Database = {
         Row: {
           created_at: string
           deleted_at: string | null
+          done_by: string | null
           farm_id: string
           feed_item_id: string
           id: string
@@ -355,6 +362,7 @@ export type Database = {
         Insert: {
           created_at?: string
           deleted_at?: string | null
+          done_by?: string | null
           farm_id: string
           feed_item_id: string
           id?: string
@@ -368,6 +376,7 @@ export type Database = {
         Update: {
           created_at?: string
           deleted_at?: string | null
+          done_by?: string | null
           farm_id?: string
           feed_item_id?: string
           id?: string
@@ -435,6 +444,107 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "feed_movements"
             referencedColumns: ["id", "farm_id"]
+          },
+        ]
+      }
+      feed_round_items: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          farm_id: string
+          feed_item_id: string
+          id: string
+          place: number
+          quantity: number
+          round_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id: string
+          feed_item_id: string
+          id?: string
+          place?: number
+          quantity: number
+          round_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id?: string
+          feed_item_id?: string
+          id?: string
+          place?: number
+          quantity?: number
+          round_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "feed_round_items_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "feed_round_items_item_fkey"
+            columns: ["feed_item_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "feed_items"
+            referencedColumns: ["id", "farm_id"]
+          },
+          {
+            foreignKeyName: "feed_round_items_round_fkey"
+            columns: ["round_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "feed_rounds"
+            referencedColumns: ["id", "farm_id"]
+          },
+        ]
+      }
+      feed_rounds: {
+        Row: {
+          created_at: string
+          deleted_at: string | null
+          farm_id: string
+          id: string
+          name: string
+          notes: string | null
+          species: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id: string
+          id?: string
+          name: string
+          notes?: string | null
+          species?: string | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          deleted_at?: string | null
+          farm_id?: string
+          id?: string
+          name?: string
+          notes?: string | null
+          species?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "feed_rounds_farm_id_fkey"
+            columns: ["farm_id"]
+            isOneToOne: false
+            referencedRelation: "farms"
+            referencedColumns: ["id"]
           },
         ]
       }
