@@ -1,7 +1,7 @@
 import { useRouter, type Href } from "expo-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshControl, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
 import { usePeopleWords } from "@/features/farm/members/use-people";
@@ -17,6 +17,7 @@ import { useCareWords } from "@/features/sheep/sheep-health";
 import { useHealthWriter } from "@/features/sheep/use-health";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
+import { usePullToSync } from "@/features/sync/use-pull-to-sync";
 import { dayOf } from "@/lib/calendar-date";
 import { formatCalendarDay, formatNearDay, formatNumber } from "@/lib/i18n/format";
 import { useOnScreenFocus, useCloseAboveWhenChanged } from "@/lib/navigation";
@@ -38,23 +39,17 @@ export function TasksScreen() {
   const { species, farm } = useFarm();
   useCloseAboveWhenChanged(farm ? `${farm.id}:${farm.role}` : null);
   const { syncNow } = useSync();
+  const { refreshControl } = usePullToSync();
   const [today, setToday] = useState(() => dayOf(new Date()));
   const { board, giveUp } = useBoard(today);
   const { complete } = useTaskWriter();
   const [list, setList] = useState<List>("toDo");
-  const [pulled, setPulled] = useState(false);
 
   useOnScreenFocus(() => {
     setToday(dayOf(new Date()));
     // Someone else may have entered or done a task since.
     void syncNow();
   });
-
-  const readAgain = async () => {
-    setPulled(true);
-    await syncNow();
-    setPulled(false);
-  };
 
   const shown = board ? boardFor(board, species) : undefined;
   const toDoCount = shown ? countToDo(shown) + shown.week.length : 0;
@@ -100,9 +95,7 @@ export function TasksScreen() {
         }
       />
       <SyncBanner />
-      <ScrollView
-        contentContainerClassName="gap-3 px-5 pb-6 pt-1.5"
-        refreshControl={<RefreshControl refreshing={pulled} onRefresh={readAgain} colors={[colors.primary]} tintColor={colors.primary} />}>
+      <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5" refreshControl={refreshControl}>
         <SpeciesSwitcher includeAll />
         <Tabs<List>
           accessibilityLabel={t("tabs.label")}

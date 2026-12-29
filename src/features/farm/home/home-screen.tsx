@@ -1,14 +1,14 @@
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshControl, ScrollView } from "react-native";
+import { ScrollView } from "react-native";
 
 import { Bell } from "@/features/notifications/bell";
 import { SyncBanner, UpToDateNote } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
+import { usePullToSync } from "@/features/sync/use-pull-to-sync";
 import { dayOf } from "@/lib/calendar-date";
 import { useOnScreenFocus } from "@/lib/navigation";
-import colors from "@/lib/theme/colors.json";
 import { Button, Screen, ScreenHeader } from "@/lib/ui";
 
 import { useAuth } from "@/features/auth/auth-context";
@@ -29,6 +29,7 @@ export function HomeScreen() {
   const router = useRouter();
   const { farm, farmIsWhole } = useFarm();
   const { syncNow } = useSync();
+  const { refreshControl } = usePullToSync();
   const { ready, allDone } = useSetupProgress();
   const { user } = useAuth();
   const preference = `farm.setup.${user?.id}.${farm?.id}`;
@@ -43,7 +44,6 @@ export function HomeScreen() {
   // Read the clock when the screen opens or regains focus, not on every render.
   const [greeting, setGreeting] = useState(() => greetingKey(new Date()));
   const [today, setToday] = useState(() => dayOf(new Date()));
-  const [pulled, setPulled] = useState(false);
 
   useOnScreenFocus(() => {
     const now = new Date();
@@ -51,12 +51,6 @@ export function HomeScreen() {
     setToday(dayOf(now));
     void syncNow();
   });
-
-  const readAgain = async () => {
-    setPulled(true);
-    await syncNow();
-    setPulled(false);
-  };
 
   return (
     <Screen>
@@ -71,9 +65,7 @@ export function HomeScreen() {
         trailing={<Bell />}
       />
       <SyncBanner />
-      <ScrollView
-        contentContainerClassName="gap-3 px-5 pb-6 pt-1.5"
-        refreshControl={<RefreshControl refreshing={pulled} onRefresh={readAgain} colors={[colors.primary]} tintColor={colors.primary} />}>
+      <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5" refreshControl={refreshControl}>
         <RefusedChanges />
         <SpeciesSwitcher includeAll />
         {hidden || dashboard.data ? <HomeDashboard key={preference} today={today} /> : null}

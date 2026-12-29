@@ -8,6 +8,7 @@ import { useFarm } from "@/features/farm/farm-context";
 import { NothingYet } from "@/features/farm/nothing-yet";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
+import { usePullToSync } from "@/features/sync/use-pull-to-sync";
 import { dayOf } from "@/lib/calendar-date";
 import { useDatabase } from "@/lib/db/database-context";
 import { formatNearDay, formatTime } from "@/lib/i18n/format";
@@ -82,6 +83,7 @@ export function NoticesScreen() {
   const { user } = useAuth();
   const { farm } = useFarm();
   const { syncNow, syncAfterChange } = useSync();
+  const { refreshControl } = usePullToSync();
   const { today, notices, unread, word, setWord } = useNotices();
   const { permission, on } = useNotifications();
   const { preferences } = usePreferences();
@@ -153,6 +155,7 @@ export function NoticesScreen() {
           sections={sections}
           keyExtractor={(notice) => notice.id}
           stickySectionHeadersEnabled={false}
+          refreshControl={refreshControl}
           contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 6, paddingBottom: 24 + bottom }}
           ItemSeparatorComponent={BetweenRows}
           ListHeaderComponent={

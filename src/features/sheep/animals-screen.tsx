@@ -2,7 +2,7 @@ import { useSheepPhotoUri } from "./use-sheep-photo-uri";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FlatList, KeyboardAvoidingView, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, ScrollView, useWindowDimensions, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
 import { NothingYet } from "@/features/farm/nothing-yet";
@@ -11,6 +11,7 @@ import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { Bell } from "@/features/notifications/bell";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
+import { usePullToSync } from "@/features/sync/use-pull-to-sync";
 import { dayOf } from "@/lib/calendar-date";
 import { formatNumber } from "@/lib/i18n/format";
 import { useCloseAboveWhenChanged, useOnScreenFocus } from "@/lib/navigation";
@@ -66,12 +67,12 @@ export function AnimalsScreen() {
   const { t: tTabs } = useTranslation("tabs");
   const router = useRouter();
   const { syncNow } = useSync();
+  const { refreshControl } = usePullToSync();
   const { animals, giveUp } = useFlock();
 
   const [section, setSection] = useState<Section>("list");
   const [filter, setFilter] = useState<FlockFilter>("all");
   const [typed, setTyped] = useState("");
-  const [pulled, setPulled] = useState(false);
   // The animal the person is about to remove from the phone: one question at a time.
   const [asking, setAsking] = useState<string | null>(null);
   // Ages count from today. The clock is read when the screen comes into view, not each time it is drawn.
@@ -113,12 +114,6 @@ export function AnimalsScreen() {
     // Someone else may have entered an animal since.
     void syncNow();
   });
-
-  const readAgain = async () => {
-    setPulled(true);
-    await syncNow();
-    setPulled(false);
-  };
 
   const flock = animals ?? [];
   // What the server refused waits for someone: it stays in view whatever is searched.
@@ -182,7 +177,7 @@ export function AnimalsScreen() {
       <Screen>
         <ScreenHeader eyebrow={eyebrow} title={tTabs("animals")} trailing={<Bell />} />
         <SyncBanner />
-        <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+        <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5" refreshControl={refreshControl}>
           <RefusedChanges inAnimals />
           <SpeciesSwitcher includeAll={false} />
           {sections}
@@ -222,7 +217,7 @@ export function AnimalsScreen() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           contentContainerClassName="px-5 pb-6 pt-1.5"
-          refreshControl={<RefreshControl refreshing={pulled} onRefresh={readAgain} colors={[colors.primary]} tintColor={colors.primary} />}
+          refreshControl={refreshControl}
           ItemSeparatorComponent={BetweenRows}
           ListHeaderComponent={
             <View className="gap-3 pb-3">

@@ -8,6 +8,7 @@ import { NothingYet } from "@/features/farm/nothing-yet";
 import { RefusedChanges } from "@/features/farm/refused-changes";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
+import { usePullToSync } from "@/features/sync/use-pull-to-sync";
 import { dayOf } from "@/lib/calendar-date";
 import { formatMonthTitle, formatMoney, formatSignedMoney } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
@@ -66,6 +67,7 @@ function Finance() {
   // A month that is still to come has nothing to show.
   const month = typeof askedMonth === "string" && /^\d{4}-\d{2}$/.test(askedMonth) && askedMonth < thisMonth ? askedMonth : thisMonth;
   const lines = useAllMoney();
+  const { refreshControl } = usePullToSync();
   const shown = lines ? linesFor(lines, species) : [];
   const first = lines ? firstMonthOf(lines, today) : thisMonth;
 
@@ -88,7 +90,7 @@ function Finance() {
         }
       />
       <SyncBanner />
-      <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+      <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5" refreshControl={refreshControl}>
         <RefusedChanges />
         <SpeciesSwitcher includeAll />
         <Tabs<View_>

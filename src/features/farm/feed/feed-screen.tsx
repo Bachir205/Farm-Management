@@ -8,6 +8,7 @@ import { NothingYet } from "@/features/farm/nothing-yet";
 import { RefusedChanges } from "@/features/farm/refused-changes";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
+import { usePullToSync } from "@/features/sync/use-pull-to-sync";
 import { dayOf } from "@/lib/calendar-date";
 import { formatMoney, formatNearDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
@@ -38,6 +39,7 @@ export function FeedScreen() {
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
   const overview = useFeedOverview(today);
+  const { refreshControl } = usePullToSync();
   const { giveUpItem, giveUpRound } = useFeedWriter();
   const prices = useLastPrices();
   const rounds = useFeedRounds();
@@ -60,7 +62,7 @@ export function FeedScreen() {
       <SyncBanner />
       {overview == null || !rounds || !fed || !yesterday ? null : (
         <>
-          <ScrollView ref={scroll} contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+          <ScrollView ref={scroll} contentContainerClassName="gap-3 px-5 pb-6 pt-1.5" refreshControl={refreshControl}>
             <RefusedChanges inFeed />
             <SpeciesSwitcher includeAll />
             {overview.stocks.length > 0 ? (

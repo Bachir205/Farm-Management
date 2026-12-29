@@ -9,6 +9,7 @@ import { NothingYet } from "@/features/farm/nothing-yet";
 import { RefusedChanges } from "@/features/farm/refused-changes";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
+import { usePullToSync } from "@/features/sync/use-pull-to-sync";
 import { isChecklist, standsOn } from "@/features/tasks/task-records";
 import { useDoneWords } from "@/features/tasks/task-words";
 import { TaskRow } from "@/features/tasks/tasks-screen";
@@ -37,6 +38,7 @@ export function CleaningScreen() {
   const { t } = useTranslation("upkeep");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();
+  const { refreshControl } = usePullToSync();
   const goBack = useGoBack("/farm");
   const { farm, species } = useFarm();
   // What is due is counted on the day the screen is looked at: today, read when it comes into view.
@@ -65,7 +67,7 @@ export function CleaningScreen() {
     <Screen>
       <BackHeader title={t("cleaning.title")} subtitle={farm?.name} backLabel={tCommon("back")} onBack={goBack} />
       <SyncBanner />
-      <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+      <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5" refreshControl={refreshControl}>
         <RefusedChanges inUpkeep="cleaning" />
         <SpeciesSwitcher includeAll />
         {shown === null ? null : (

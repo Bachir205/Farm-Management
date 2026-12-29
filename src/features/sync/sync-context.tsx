@@ -45,8 +45,9 @@ type SyncContextValue = {
   // for a screen that wants to be up to date.
   syncNow: () => Promise<SyncResult>;
   // The same, for right after the caller has changed something, on the phone
-  // or on the server. A run under way may have passed that point already, so
-  // this one starts after it. Everyone who asks in the meantime shares it.
+  // or on the server, and for a list that is pulled down. A run under way may
+  // have passed that point already, so this one starts after it. Everyone who
+  // asks in the meantime shares it.
   syncAfterChange: () => Promise<SyncResult>;
 };
 

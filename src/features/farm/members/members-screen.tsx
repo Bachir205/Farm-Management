@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { ActivityIndicator, Platform, RefreshControl, Share, View } from "react-native";
+import { ActivityIndicator, Platform, Share, View, type RefreshControlProps } from "react-native";
 
 import { useAuth } from "@/features/auth/auth-context";
 import { SyncBanner } from "@/features/sync/sync-banner";
+import { usePullToSync } from "@/features/sync/use-pull-to-sync";
 import { formatDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import type { RequestErrorCode } from "@/lib/supabase/request-tools";
@@ -40,13 +41,7 @@ export function MembersScreen() {
   const { farm } = useFarm();
   const { status, outOfDate, refresh } = useMembers();
   const goBack = useGoBack("/farm");
-  const [pulled, setPulled] = useState(false);
-
-  const readAgain = async () => {
-    setPulled(true);
-    await refresh();
-    setPulled(false);
-  };
+  const { readAgain, refreshControl } = usePullToSync(refresh);
 
   // Someone may have joined since the server was last asked.
   useOnScreenFocus(() => {
@@ -56,8 +51,8 @@ export function MembersScreen() {
   return (
     <Screen>
       <BackHeader title={t("title")} subtitle={farm?.name} backLabel={tCommon("back")} onBack={goBack} />
-      <SyncBanner onRetry={readAgain} offlineText={t("outOfDate")} stale={outOfDate} />
-      {status === "loading" ? <Loading /> : <Lists pulled={pulled} readAgain={readAgain} />}
+      <SyncBanner onRetry={() => void readAgain()} offlineText={t("outOfDate")} stale={outOfDate} />
+      {status === "loading" ? <Loading /> : <Lists refreshControl={refreshControl} />}
     </Screen>
   );
 }
@@ -76,7 +71,7 @@ function Loading() {
   );
 }
 
-function Lists({ pulled, readAgain }: { pulled: boolean; readAgain: () => void }) {
+function Lists({ refreshControl }: { refreshControl: ReactElement<RefreshControlProps> }) {
   const { t } = useTranslation("members");
   const { farm } = useFarm();
   const { user } = useAuth();
@@ -91,10 +86,7 @@ function Lists({ pulled, readAgain }: { pulled: boolean; readAgain: () => void }
   const close = () => setOpened(null);
 
   return (
-    <FormScrollView
-      aboveTabBar
-      contentContainerClassName="gap-3 px-5 pb-6 pt-1.5"
-      refreshControl={<RefreshControl refreshing={pulled} onRefresh={readAgain} colors={[colors.primary]} tintColor={colors.primary} />}>
+    <FormScrollView aboveTabBar contentContainerClassName="gap-3 px-5 pb-6 pt-1.5" refreshControl={refreshControl}>
       <RefusedChanges inMembers />
 
       {isOwner ? (

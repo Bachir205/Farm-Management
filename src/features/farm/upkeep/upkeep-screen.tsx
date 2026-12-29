@@ -8,6 +8,7 @@ import { NothingYet } from "@/features/farm/nothing-yet";
 import { RefusedChanges } from "@/features/farm/refused-changes";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
+import { usePullToSync } from "@/features/sync/use-pull-to-sync";
 import { dayOf } from "@/lib/calendar-date";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import { BackHeader, Button, Screen, SectionTitle, Tabs } from "@/lib/ui";
@@ -29,6 +30,7 @@ export function UpkeepScreen() {
   const { t } = useTranslation("upkeep");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();
+  const { refreshControl } = usePullToSync();
   const goBack = useGoBack("/farm");
   const { farm, species } = useFarm();
   const { tab } = useLocalSearchParams<{ tab?: string | string[] }>();
@@ -46,7 +48,7 @@ export function UpkeepScreen() {
     <Screen>
       <BackHeader title={t("equipment.title")} subtitle={farm?.name} backLabel={tCommon("back")} onBack={goBack} />
       <SyncBanner />
-      <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+      <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5" refreshControl={refreshControl}>
         <RefusedChanges inUpkeep={kind} />
         <SpeciesSwitcher includeAll />
         <Tabs<Section>
