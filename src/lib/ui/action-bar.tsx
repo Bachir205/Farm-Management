@@ -1,7 +1,8 @@
-import { createContext, type ReactNode } from "react";
+import { createContext, useState, type ReactNode } from "react";
 import { useWindowDimensions, View } from "react-native";
 
 import { useNavigationBarInset } from "./navigation-bar-inset";
+import { useRoomForToast } from "./toast";
 
 export type ActionBarProps = {
   children: ReactNode;
@@ -25,10 +26,14 @@ export const RoomInBarContext = createContext({ forIcons: true, ofOne: Infinity 
 export function ActionBar({ children, atScreenBottom = false }: ActionBarProps) {
   const navigationBar = useNavigationBarInset();
   const { width, fontScale } = useWindowDimensions();
+  // What is said for a moment over the bottom of the screen leaves the buttons free.
+  const [height, setHeight] = useState(0);
+  useRoomForToast(height);
 
   return (
     <RoomInBarContext.Provider value={{ forIcons: width / fontScale >= narrowest, ofOne: (width - spaces) / 2 }}>
       <View
+        onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
         className="flex-row flex-wrap items-center gap-2.5 border-t border-line bg-background px-5 pb-3 pt-2.5"
         style={atScreenBottom ? { paddingBottom: navigationBar + 12 } : undefined}>
         {children}

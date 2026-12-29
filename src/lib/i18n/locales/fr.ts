@@ -23,6 +23,7 @@ export const fr: Translations = {
       today: "Aujourd'hui",
     },
     hour: { choose: "Choisir une heure", minutes_one: "{{count}} minute", minutes_other: "{{count}} minutes", ok: "OK" },
+    undo: { action: "Annuler", done: "Annulé", failed: "Impossible d'annuler. Ouvrez-le pour le corriger." },
   },
   tabs: {
     home: "Accueil",
@@ -314,6 +315,9 @@ export const fr: Translations = {
     fedNothing: "Rien de noté aujourd'hui.",
     fedAll: "Tout voir ({{count}})",
     fedFewer: "Voir moins",
+    noted: "{{name}} : {{quantity}}, noté",
+    roundNoted_one: "{{name}} : {{count}} distribution notée",
+    roundNoted_other: "{{name}} : {{count}} distributions notées",
     rounds: {
       title: "Tournées du jour",
       add: "Nouvelle tournée",
@@ -788,6 +792,8 @@ export const fr: Translations = {
     reported: "Signalé le {{date}}",
     done: "Fait",
     doneToday: "Fait aujourd'hui",
+    saidDone: "Fait : {{name}}",
+    saidRepaired: "Réparé : {{name}}",
     quantity: "{{quantity}} {{unit}}",
     left: "Il reste {{quantity}}",
     inStock: "En stock",
@@ -1713,6 +1719,7 @@ export const fr: Translations = {
       previous: "Pesée précédente : {{weight}} le {{date}}",
       next: "Pesée suivante : {{weight}} le {{date}}",
       sameDay: "Ce jour a déjà une pesée : {{weight}}. L'enregistrement la remplace.",
+      noted: "{{animal}} : {{weight}}, noté",
       save: "Enregistrer",
       errors: {
         required: "Saisissez le poids.",
@@ -2142,6 +2149,7 @@ export const fr: Translations = {
     doneOnBy: "Fait le {{date}} {{by}}",
     done: "Fait",
     toDoAgain: "À refaire",
+    saidDone: "Fait : {{title}}",
     reminders: {
       emergency: "Urgence : #{{tag}}",
       since: "Depuis le {{date}}",

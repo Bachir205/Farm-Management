@@ -187,6 +187,9 @@ export function useFeedMovementEntry(movementId: string | null) {
   ).data;
 }
 
+// What was noted, by the ids it can be taken back with.
+type Noted = { ok: true; ids: string[] };
+
 export type OpeningStock = { quantity: number; day: string; cost?: number | null };
 
 // What the screens write about the feed. All of it is written on this phone,
@@ -241,13 +244,13 @@ export function useFeedWriter() {
     giveUpItem: (itemId: string) => undoFeedItemChange(database, itemId),
     // Records a purchase, or what was given on a day, under an id made here, which is given back to take it away again.
     record: (itemId: string, kind: MovementKind, values: MovementValues) =>
-      written(async (farmId, userId) => {
+      written<Noted>(async (farmId, userId) => {
         const id = newId();
         const result = await recordMovement(database, { ...values, cost: costOf(values.cost), id, farmId, itemId, kind, userId });
         return result.ok ? { ok: true, ids: [id] } : result;
       }),
     // Records all that is given together: every feeding, or none. Their ids are given back too.
-    give: (portions: readonly Portion[], day: string) => written((farmId, userId) => givePortions(database, { farmId, userId, day, portions })),
+    give: (portions: readonly Portion[], day: string) => written<Noted>((farmId, userId) => givePortions(database, { farmId, userId, day, portions })),
     takeBack: (ids: readonly string[]) => written((farmId) => removeFeedings(database, farmId, ids)),
     correctMovement: (movementId: string, values: MovementValues & { opened: MovementValues }) =>
       written((farmId) => correctMovement(database, farmId, movementId, { ...values, cost: costOf(values.cost) })),

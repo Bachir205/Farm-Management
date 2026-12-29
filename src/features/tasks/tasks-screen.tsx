@@ -9,7 +9,7 @@ import { NothingYet } from "@/features/farm/nothing-yet";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { oncePaths, upkeepIcons, upkeepPaths, washingPaths } from "@/features/farm/upkeep/upkeep-paths";
 import type { UpkeepDone, UpkeepDue } from "@/features/farm/upkeep/upkeep-records";
-import { useUpkeepWriter } from "@/features/farm/upkeep/use-upkeep";
+import { useFinishUpkeep, useUpkeepWriter } from "@/features/farm/upkeep/use-upkeep";
 import type { WashingDone, WashingDue } from "@/features/farm/upkeep/washing-records";
 import { useWashingWords } from "@/features/farm/upkeep/washing-words";
 import { Bell } from "@/features/notifications/bell";
@@ -26,7 +26,7 @@ import { AppText, Badge, Button, Card, Chip, Icon, IconButton, Row, Screen, Scre
 
 import { boardFor, countToDo, doneOf, isChecklist, samePlan, type Board, type BoardItem, type Bucket, type Standing, type Task } from "./task-records";
 import { kindIcons, useDayChip, useDoneWords, usePlanWords } from "./task-words";
-import { useBoard, useTaskWriter } from "./use-tasks";
+import { useBoard, useFinishTask, useTaskWriter } from "./use-tasks";
 
 type List = "toDo" | "upcoming" | "done";
 
@@ -43,6 +43,7 @@ export function TasksScreen() {
   const [today, setToday] = useState(() => dayOf(new Date()));
   const { board, giveUp } = useBoard(today);
   const { complete } = useTaskWriter();
+  const finish = useFinishTask();
   const [list, setList] = useState<List>("toDo");
 
   useOnScreenFocus(() => {
@@ -108,14 +109,7 @@ export function TasksScreen() {
           ]}
         />
         {shown === undefined ? null : list === "toDo" ? (
-          <ToDo
-            board={shown}
-            today={today}
-            onOpenTask={openTask}
-            onOpenReminder={openReminder}
-            onDone={(task) => void complete(task.id, true)}
-            onGiveUp={giveUp}
-          />
+          <ToDo board={shown} today={today} onOpenTask={openTask} onOpenReminder={openReminder} onDone={(task) => void finish(task)} onGiveUp={giveUp} />
         ) : list === "upcoming" ? (
           shown.upcoming.length === 0 ? (
             <NothingYet icon="calendar" title={t("empty.upcoming.title")} text={t("empty.upcoming.text")}>
@@ -128,7 +122,7 @@ export function TasksScreen() {
               today={today}
               onOpenTask={openTask}
               onOpenReminder={openReminder}
-              onDone={(task) => void complete(task.id, true)}
+              onDone={(task) => void finish(task)}
             />
           )
         ) : (
@@ -428,7 +422,7 @@ type UpkeepToDo = Extract<BoardItem, { source: "upkeep"; need: "done" | "repair"
 function UpkeepReminderRow({ item, today, onOpen }: { item: UpkeepToDo; today: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation("tasks");
   const dayChip = useDayChip();
-  const { markDone } = useUpkeepWriter();
+  const finish = useFinishUpkeep();
   const chip = dayChip(item, today);
   const isRepair = item.need === "repair";
   // Nothing is done twice on one day.
@@ -448,7 +442,7 @@ function UpkeepReminderRow({ item, today, onOpen }: { item: UpkeepToDo; today: s
         title={t(upkeepTitle(item), { name: item.name })}
         description={parts.filter((part) => part !== null).join(" · ")}
         beside={
-          isOver ? undefined : <Button className="ml-auto" variant="soft" size="small" icon="check" label={t("done")} onPress={() => void markDone(item)} />
+          isOver ? undefined : <Button className="ml-auto" variant="soft" size="small" icon="check" label={t("done")} onPress={() => void finish(item)} />
         }
         trailing={isOver ? <Icon name="chevron-right" size={20} color={colors["ink-2"]} /> : undefined}
         onPress={onOpen}

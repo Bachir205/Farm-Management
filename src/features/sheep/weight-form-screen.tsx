@@ -28,7 +28,7 @@ import { QuestionAtEnd } from "./question-at-end";
 import type { SheepProfile } from "./sheep-records";
 import { titleOf } from "./sheep-words";
 import { useSheepProfile } from "./use-flock";
-import { useSheepWeights, useWeightEntry, useWeightWriter } from "./use-weights";
+import { useNoteWeight, useSheepWeights, useWeightEntry, useWeightWriter } from "./use-weights";
 import { changeBetween, heaviestKg, isFarFrom, kilogramsFrom, weightAsTyped, weightToType, type WeightRecord } from "./weight-records";
 
 // What the form holds while someone types.
@@ -113,7 +113,8 @@ type WeightFormProps = {
 
 function WeightForm({ profile, weights, editing, onRemoving, onDone }: WeightFormProps) {
   const { t, i18n } = useTranslation("sheep");
-  const { note, correct, remove } = useWeightWriter();
+  const { correct, remove } = useWeightWriter();
+  const note = useNoteWeight();
   const language = i18n.language;
   // The sign a person of this language types between the kilograms and their tenths.
   const decimalSign = decimalSignOf(language);
@@ -202,7 +203,7 @@ function WeightForm({ profile, weights, editing, onRemoving, onDone }: WeightFor
 
     inFlight.current = true;
     setSaving(true);
-    const result = opened ? await correct(opened.id, { day, kilograms, opened }) : await note(profile.id, { day, kilograms });
+    const result = opened ? await correct(opened.id, { day, kilograms, opened }) : await note(profile, { day, kilograms }, sameDay?.kilograms ?? null);
     inFlight.current = false;
     setSaving(false);
 

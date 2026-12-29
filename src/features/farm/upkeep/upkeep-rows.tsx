@@ -9,7 +9,7 @@ import { isWashing, type Regular } from "./cleaning-records";
 import { RefusedUpkeepCard } from "./refused-upkeep";
 import { upkeepIcons } from "./upkeep-paths";
 import { useRefusedVersions, useUpkeepState } from "./upkeep-words";
-import { useUpkeepWriter } from "./use-upkeep";
+import { useFinishUpkeep, useUpkeepWriter } from "./use-upkeep";
 import { useWashingWords } from "./washing-words";
 
 // The name of a tool, of a supply or of a place; and what a washing is called.
@@ -37,7 +37,8 @@ export function EntryRow({ entry, today, onOpen, onCorrect }: EntryRowProps) {
   const { stateOf: stateOfWashing } = useWashingWords();
   const titleOf = useEntryTitle();
   const { versionsOfItem } = useRefusedVersions();
-  const { markDone, giveUpItem } = useUpkeepWriter();
+  const { giveUpItem } = useUpkeepWriter();
+  const finish = useFinishUpkeep();
 
   if (entry.refused) {
     return (
@@ -71,7 +72,7 @@ export function EntryRow({ entry, today, onOpen, onCorrect }: EntryRowProps) {
               size="small"
               icon="check"
               label={t("done")}
-              onPress={() => void markDone({ itemId: entry.id, need: "done" })}
+              onPress={() => void finish({ itemId: entry.id, need: "done", name: titleOf(entry) })}
             />
           ) : toCheck ? undefined : (
             <Chip {...chip} />

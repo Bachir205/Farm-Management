@@ -1,5 +1,8 @@
+import { useTranslation } from "react-i18next";
+
 import { useAuth } from "@/features/auth/auth-context";
 import { useFarm } from "@/features/farm/farm-context";
+import { useSayDone } from "@/features/shell/use-say-done";
 import { useSync } from "@/features/sync/sync-context";
 import { useDatabase } from "@/lib/db/database-context";
 import { newId } from "@/lib/db/new-id";
@@ -104,5 +107,20 @@ export function useTaskWriter() {
       written((farmId, userId) => tickAnimals(database, { farmId, taskId, rowIds, userId, today, newId })),
     // Unticks an animal of a task, which takes its health event back.
     untick: (rowId: string) => written((farmId) => untickAnimal(database, farmId, rowId)),
+  };
+}
+
+// Marks one thing to do done from a list, in one press, and offers to take that back.
+export function useFinishTask() {
+  const { t } = useTranslation("tasks");
+  const { complete } = useTaskWriter();
+  const sayDone = useSayDone();
+
+  return async ({ id, title }: Pick<Task, "id" | "title">): Promise<TaskResult> => {
+    const result = await complete(id, true);
+    if (result.ok) {
+      sayDone(t("saidDone", { title }), () => complete(id, false));
+    }
+    return result;
   };
 }

@@ -96,7 +96,7 @@ function TabButton({ icon, label, badge, onPlace, drawsShape, isFocused = false,
 
 // Bottom navigation: Home, Animals, the + button, Tasks, Farm. The filled shape behind the
 // icon of the chosen tab slides there from the one before, under the + button.
-export function TabBar({ onQuickAdd }: { onQuickAdd: () => void }) {
+export function TabBar({ onQuickAdd, onHeight }: { onQuickAdd: () => void; onHeight: (height: number) => void }) {
   const { t } = useTranslation("tabs");
   const { getTrigger } = useTabTrigger({ name: tabNames[0] });
   const chosen = tabNames.find((name) => getTrigger(name)?.isFocused);
@@ -109,7 +109,7 @@ export function TabBar({ onQuickAdd }: { onQuickAdd: () => void }) {
   return (
     // The 12 px above the white bar are see-through. They belong to the bar so
     // that the raised + button can be pressed over its whole surface.
-    <View className="pt-3">
+    <View className="pt-3" onLayout={({ nativeEvent }) => onHeight(nativeEvent.layout.height)}>
       <View className="absolute bottom-0 left-0 right-0 top-3 border-t border-line bg-card" />
       <View className="h-[60px] flex-row items-center px-2" style={{ marginBottom: navigationBar }}>
         {place ? (

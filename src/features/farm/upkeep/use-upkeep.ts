@@ -1,5 +1,8 @@
+import { useTranslation } from "react-i18next";
+
 import { useAuth } from "@/features/auth/auth-context";
 import { useFarm } from "@/features/farm/farm-context";
+import { useSayDone } from "@/features/shell/use-say-done";
 import { useSync } from "@/features/sync/sync-context";
 import { dayOf } from "@/lib/calendar-date";
 import { useDatabase } from "@/lib/db/database-context";
@@ -132,9 +135,9 @@ export function useUpkeepWriter() {
     // Notes a service, a cleaning, a problem, a repair, a purchase or a usage, under an id made here.
     record: (itemId: string, act: UpkeepAct, values: UpkeepRecordValues & { cost?: Cost }) =>
       written((farmId, userId) => recordUpkeep(database, { ...values, id: newId(), farmId, itemId, act, userId })),
-    // The same in one press, for today: done, or repaired.
-    markDone: ({ itemId, need }: { itemId: string; need: "done" | "repair" }) =>
-      written((farmId, userId) => markUpkeepDone(database, { id: newId(), farmId, itemId, userId, need, day: dayOf(new Date()) })),
+    // The same in one press, for today: done, or repaired. The record it makes has the `id` that is given.
+    markDone: ({ id, itemId, need }: { id: string; itemId: string; need: "done" | "repair" }) =>
+      written((farmId, userId) => markUpkeepDone(database, { id, farmId, itemId, userId, need, day: dayOf(new Date()) })),
     // Takes that back, from the list of what was done.
     toDoAgain: ({ itemId, act, day }: Pick<UpkeepDone, "itemId" | "act" | "day">) =>
       written((farmId) => undoUpkeepDone(database, { farmId, itemId, act, day })),
@@ -142,5 +145,22 @@ export function useUpkeepWriter() {
       written((farmId) => correctUpkeepRecord(database, farmId, recordId, values)),
     removeRecord: (recordId: string) => written((farmId) => removeUpkeepRecord(database, farmId, recordId)),
     giveUpRecord: (recordId: string) => undoUpkeepRecordChange(database, recordId),
+  };
+}
+
+// Marks a place cleaned, a tool looked after or repaired, in one press, and offers to take that
+// back: the record of this press alone, not what somebody else noted that day.
+export function useFinishUpkeep() {
+  const { t } = useTranslation("upkeep");
+  const { markDone, removeRecord } = useUpkeepWriter();
+  const sayDone = useSayDone();
+
+  return async ({ itemId, need, name }: { itemId: string; need: "done" | "repair"; name: string }): Promise<UpkeepResult> => {
+    const id = newId();
+    const result = await markDone({ id, itemId, need });
+    if (result.ok) {
+      sayDone(t(need === "repair" ? "saidRepaired" : "saidDone", { name }), () => removeRecord(id));
+    }
+    return result;
   };
 }

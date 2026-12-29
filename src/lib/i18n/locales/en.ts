@@ -22,6 +22,8 @@ export const en = {
       today: "Today",
     },
     hour: { choose: "Choose an hour", minutes_one: "{{count}} minute", minutes_other: "{{count}} minutes", ok: "OK" },
+    // Beside what was just noted, for a moment.
+    undo: { action: "Undo", done: "Undone", failed: "It could not be undone. Open it to correct it." },
   },
   tabs: {
     home: "Home",
@@ -331,6 +333,10 @@ export const en = {
     fedNothing: "Nothing noted yet today.",
     fedAll: "Show all {{count}}",
     fedFewer: "Show fewer",
+    // Said for a moment once something is noted: "Hay: 23 kg noted", "Morning round: 3 feedings noted".
+    noted: "{{name}}: {{quantity}} noted",
+    roundNoted_one: "{{name}}: {{count}} feeding noted",
+    roundNoted_other: "{{name}}: {{count}} feedings noted",
     // What is given together each day.
     rounds: {
       title: "Daily rounds",
@@ -831,6 +837,9 @@ export const en = {
     reported: "Reported {{date}}",
     done: "Done",
     doneToday: "Done today",
+    // Said for a moment once it is done in one press.
+    saidDone: "Done: {{name}}",
+    saidRepaired: "Repaired: {{name}}",
     // A supply: "4 L", what is left of it, and where that leaves the farm.
     quantity: "{{quantity}} {{unit}}",
     left: "{{quantity}} left",
@@ -1821,6 +1830,8 @@ export const en = {
       previous: "Previous weight: {{weight}} on {{date}}",
       next: "Next weight: {{weight}} on {{date}}",
       sameDay: "This day already has a weight: {{weight}}. Saving replaces it.",
+      // Said for a moment once a weight is noted: "#0231 · Awa: 54 kg noted".
+      noted: "{{animal}}: {{weight}} noted",
       save: "Save",
       errors: {
         required: "Enter the weight.",
@@ -2297,6 +2308,8 @@ export const en = {
     doneOnBy: "Done {{date}} {{by}}",
     done: "Done",
     toDoAgain: "To do again",
+    // Said for a moment once a task is done in one press.
+    saidDone: "Done: {{title}}",
     // The reminders the app reads from what it knows.
     reminders: {
       emergency: "Emergency: #{{tag}}",

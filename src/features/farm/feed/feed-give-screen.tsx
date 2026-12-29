@@ -5,6 +5,7 @@ import { Keyboard, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
 import { usePeopleWords } from "@/features/farm/members/use-people";
+import { useSayDone } from "@/features/shell/use-say-done";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
@@ -59,6 +60,7 @@ export function FeedGiveScreen() {
       ) : (
         <GiveForm
           key={roundId ?? "yesterday"}
+          name={roundId ? (round?.name ?? "") : t("giving.yesterday")}
           lines={lines}
           notes={round?.notes ?? null}
           today={today}
@@ -75,6 +77,8 @@ export function FeedGiveScreen() {
 }
 
 type GiveFormProps = {
+  // The round, or that it is what yesterday had.
+  name: string;
   lines: readonly Line[];
   // What the round says of itself: water first, slowly.
   notes: string | null;
@@ -87,11 +91,12 @@ type GiveFormProps = {
 
 type DayProblem = "dayRequired" | "dayInvalid" | "dayInFuture";
 
-function GiveForm({ lines: read, notes, today, overview, fedToday, onDone }: GiveFormProps) {
+function GiveForm({ name, lines: read, notes, today, overview, fedToday, onDone }: GiveFormProps) {
   const { t, i18n } = useTranslation("feed");
   const words = useFeedWords();
   const { byWords } = usePeopleWords();
-  const { give } = useFeedWriter();
+  const { give, takeBack } = useFeedWriter();
+  const sayDone = useSayDone();
   const decimalSign = decimalSignOf(i18n.language);
   // The lines as the page was opened with them: someone who corrects the round meanwhile moves nothing under the finger.
   const [lines] = useState(read);
@@ -173,6 +178,8 @@ function GiveForm({ lines: read, notes, today, overview, fedToday, onDone }: Giv
       setFormProblem("unknown");
       return;
     }
+    const { ids } = result;
+    sayDone(t("roundNoted", { name, count: ids.length }), () => takeBack(ids));
     onDone();
   };
 

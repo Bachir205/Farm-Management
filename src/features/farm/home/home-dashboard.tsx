@@ -7,7 +7,7 @@ import { usePregnantEwes } from "@/features/sheep/use-breeding";
 import { useFlock } from "@/features/sheep/use-flock";
 import { boardFor, isChecklist, type BoardItem, type Task } from "@/features/tasks/task-records";
 import { reminderKey, ReminderRow, TaskRow } from "@/features/tasks/tasks-screen";
-import { useBoard, useTaskWriter } from "@/features/tasks/use-tasks";
+import { useBoard, useFinishTask } from "@/features/tasks/use-tasks";
 import { formatNumber } from "@/lib/i18n/format";
 import { AppText, Button, StatCards } from "@/lib/ui";
 
@@ -32,7 +32,7 @@ export function HomeDashboard({ today }: { today: string }) {
   const { animals } = useFlock();
   const pregnant = usePregnantEwes();
   const { board } = useBoard(today);
-  const { complete } = useTaskWriter();
+  const finish = useFinishTask();
   // Nothing for a worker: their phone holds no money.
   const money = useMoneyOf(monthOf(today));
 
@@ -96,14 +96,7 @@ export function HomeDashboard({ today }: { today: string }) {
         ) : (
           preview.map((item) =>
             item.source === "task" ? (
-              <TaskRow
-                key={item.task.id}
-                item={item}
-                task={item.task}
-                today={today}
-                onOpen={() => openTask(item.task)}
-                onDone={() => void complete(item.task.id, true)}
-              />
+              <TaskRow key={item.task.id} item={item} task={item.task} today={today} onOpen={() => openTask(item.task)} onDone={() => void finish(item.task)} />
             ) : (
               <ReminderRow key={reminderKey(item)} item={item} today={today} onOpen={() => openReminder(item)} />
             ),

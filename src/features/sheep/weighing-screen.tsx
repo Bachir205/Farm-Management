@@ -27,7 +27,7 @@ import {
 import { SheepPicker } from "./sheep-picker";
 import { titleOf, useStageWords } from "./sheep-words";
 import { useFlock } from "./use-flock";
-import { useWeighing, useWeightWriter } from "./use-weights";
+import { useNoteWeight, useWeighing } from "./use-weights";
 import { changeBetween, heaviestKg, inSessionOrder, isFarFrom, kilogramsFrom, weightAsTyped, type WeighingAnimal } from "./weight-records";
 
 // A weighing session: the flock goes over the scale one animal after the
@@ -138,7 +138,7 @@ function WeighOne({ animal, today, onDone }: { animal: WeighingAnimal; today: st
   const { t: tCommon } = useTranslation("common");
   const language = i18n.language;
   const stageWords = useStageWords();
-  const { note } = useWeightWriter();
+  const note = useNoteWeight();
 
   const [typed, setTyped] = useState("");
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -181,7 +181,7 @@ function WeighOne({ animal, today, onDone }: { animal: WeighingAnimal; today: st
 
     inFlight.current = true;
     setSaving(true);
-    const result = await note(animal.id, { day: today, kilograms });
+    const result = await note(animal, { day: today, kilograms }, animal.weighed?.kilograms ?? null);
     inFlight.current = false;
     setSaving(false);
 

@@ -6,6 +6,7 @@ import { Keyboard, View } from "react-native";
 import { useFarm } from "@/features/farm/farm-context";
 import { NothingYet } from "@/features/farm/nothing-yet";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
+import { useSayDone } from "@/features/shell/use-say-done";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { decimalSignOf } from "@/lib/i18n/format";
@@ -165,7 +166,8 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, editing,
   const { farm } = useFarm();
   // What a purchase cost is the owner's: a worker neither sees nor types it.
   const isOwner = farm?.role === "owner";
-  const { record, correctMovement, removeMovement } = useFeedWriter();
+  const { record, takeBack, correctMovement, removeMovement } = useFeedWriter();
+  const sayDone = useSayDone();
   // The sign a person of this language types between the units and their hundredths.
   const decimalSign = decimalSignOf(i18n.language);
   // A movement that is corrected keeps its feed, even one that is gone from the choice.
@@ -303,13 +305,14 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, editing,
       notes: typed.notes,
       cost: kind === "purchase" && isOwner ? (typed.cost === "" ? null : Number(typed.cost)) : undefined,
     };
-    const result = opened ? await correctMovement(opened.id, { ...values, opened }) : await record(typed.itemId, kind, values);
+    const noted = opened ? null : await record(typed.itemId, kind, values);
+    const result = opened ? await correctMovement(opened.id, { ...values, opened }) : noted;
     inFlight.current = false;
     setSaving(null);
     setAsked(null);
 
-    if (!result.ok) {
-      setProblems({ form: result.error === "changed" ? "changed" : "unknown" });
+    if (!result?.ok) {
+      setProblems({ form: result?.error === "changed" ? "changed" : "unknown" });
       return;
     }
     if (andAnother) {
@@ -317,6 +320,9 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, editing,
       setTyped((current) => ({ ...current, quantity: { ...current.quantity, amount: "", packSize: null }, cost: "", notes: "" }));
       setSaved((before) => ({ words: `${chosenItem?.name ?? ""} ${words.quantity(quantity, unitWords)}`, times: (before?.times ?? 0) + 1 }));
       return;
+    }
+    if (noted?.ok) {
+      sayDone(t("noted", { name: chosenItem?.name ?? "", quantity: words.quantity(quantity, unitWords) }), () => takeBack(noted.ids));
     }
     onDone();
   };

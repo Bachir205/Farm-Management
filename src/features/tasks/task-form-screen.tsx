@@ -48,7 +48,7 @@ import {
   type TaskSpecies,
   type TaskValues,
 } from "./task-records";
-import { useBoard, useTaskEntry, useTaskWriter } from "./use-tasks";
+import { useBoard, useFinishTask, useTaskEntry, useTaskWriter } from "./use-tasks";
 
 type Typed = {
   title: string;
@@ -198,7 +198,8 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
   const { t: tSheep } = useTranslation("sheep");
   const { t: tSpecies } = useTranslation("species");
   const { t: tUpkeep } = useTranslation("upkeep");
-  const { create, correct, remove, complete } = useTaskWriter();
+  const { create, correct, remove } = useTaskWriter();
+  const finish = useFinishTask();
   const { makeRegular } = useWashingWriter();
   // The task as this form was opened with it: what the person has in view.
   const [opened] = useState(editing);
@@ -423,7 +424,7 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
                 icon="check"
                 label={t("form.markDone")}
                 onPress={async () => {
-                  if ((await complete(opened.id, true)).ok) {
+                  if ((await finish(opened)).ok) {
                     onDone();
                   }
                 }}

@@ -13,7 +13,7 @@ import { usePullToSync } from "@/features/sync/use-pull-to-sync";
 import { isChecklist, standsOn } from "@/features/tasks/task-records";
 import { useDoneWords } from "@/features/tasks/task-words";
 import { TaskRow } from "@/features/tasks/tasks-screen";
-import { useTaskWriter } from "@/features/tasks/use-tasks";
+import { useFinishTask } from "@/features/tasks/use-tasks";
 import { dayOf } from "@/lib/calendar-date";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
@@ -45,7 +45,7 @@ export function CleaningScreen() {
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
   const cleaning = useCleaning(today);
-  const { complete } = useTaskWriter();
+  const finish = useFinishTask();
 
   const add = () => router.push(upkeepPaths.cleaning.form);
   const openEntry = ({ kind, id }: Regular) => router.push({ pathname: upkeepPaths[kind].item, params: { id } });
@@ -92,7 +92,7 @@ export function CleaningScreen() {
                           item={standsOn(one.day, today)}
                           today={today}
                           onOpen={() => openOnce(one)}
-                          onDone={() => void complete(one.task.id, true)}
+                          onDone={() => void finish(one.task)}
                         />
                       ),
                     )}

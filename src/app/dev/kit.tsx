@@ -38,6 +38,7 @@ import {
   TextField,
   Thumb,
   Tile,
+  ToastBar,
 } from "@/lib/ui";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -467,6 +468,11 @@ export default function KitScreen() {
             <Button sharesLine variant="soft" label="Keep" />
             <Button sharesLine variant="danger" label="Remove" />
           </View>
+        </Section>
+
+        <Section title="Said for a moment over the bottom navigation, with the way to take it back">
+          <ToastBar text="Hay: 23 kg noted" action={{ label: "Undo", onPress: () => {} }} />
+          <ToastBar text="Tournée du matin : 3 distributions notées" />
         </Section>
 
         <Section title="Card">

@@ -34,7 +34,7 @@ import { StoppedCard } from "./stopped-card";
 import { upkeepIcons, upkeepPaths } from "./upkeep-paths";
 import { supplyStateOf, usedLately, type UpkeepAct, type UpkeepEntry, type UpkeepRecord } from "./upkeep-records";
 import { actName, useQuantityWords, useRefusedVersions, useUpkeepState, type PageKind } from "./upkeep-words";
-import { useUpkeepEntry, useUpkeepWriter } from "./use-upkeep";
+import { useFinishUpkeep, useUpkeepEntry, useUpkeepWriter } from "./use-upkeep";
 
 // The space between two lines of the history.
 function BetweenRows() {
@@ -301,7 +301,7 @@ function HistoryRow({
 // of a supply with its quantity.
 function Actions({ entry, today, onNote }: { entry: UpkeepEntry; today: string; onNote: (act: UpkeepAct) => void }) {
   const { t } = useTranslation("upkeep");
-  const { markDone } = useUpkeepWriter();
+  const finish = useFinishUpkeep();
   const [failed, setFailed] = useState(false);
 
   if (entry.kind === "equipment") {
@@ -330,7 +330,7 @@ function Actions({ entry, today, onNote }: { entry: UpkeepEntry; today: string; 
     );
     return <ActionBar>{isEmpty ? [bought, used] : [used, bought]}</ActionBar>;
   }
-  const clean = async () => setFailed(!(await markDone({ itemId: entry.id, need: "done" })).ok);
+  const clean = async () => setFailed(!(await finish({ itemId: entry.id, need: "done", name: entry.name })).ok);
   return (
     <>
       {failed ? (
