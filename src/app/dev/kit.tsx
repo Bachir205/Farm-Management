@@ -494,7 +494,7 @@ export default function KitScreen() {
           </Card>
         </Section>
 
-        <Section title="Quick add sheet (content)">
+        <Section title="Quick add sheet (content, under its title)">
           <Card padding="none" className="px-5 pb-4 pt-2">
             <QuickAddPanel onClose={() => {}} />
           </Card>

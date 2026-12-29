@@ -26,6 +26,7 @@ export { Row, type RowProps } from "./row";
 export { BackHeader, Screen, ScreenHeader, ScreenPage, type BackHeaderProps, type ScreenHeaderProps } from "./screen";
 export { SectionTitle, type SectionTitleProps } from "./section-title";
 export { SegmentedControl, type Segment, type SegmentedControlProps } from "./segmented-control";
+export { Sheet, type SheetProps } from "./sheet";
 export { StatCards, type StatCardsProps } from "./stat-cards";
 export { Stepper, type StepperProps } from "./stepper";
 export { SwitchRow, type SwitchRowProps } from "./switch-row";

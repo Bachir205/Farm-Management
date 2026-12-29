@@ -1,11 +1,11 @@
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { Modal, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 
 import { useFarm, type Species } from "@/features/farm/farm-context";
 import { useFeedItems } from "@/features/farm/feed/use-feed";
 import colors from "@/lib/theme/colors.json";
-import { AppText, Badge, Button, Icon, IconButton, useNavigationBarInset, type IconName } from "@/lib/ui";
+import { AppText, Badge, Button, Icon, PressableCard, Sheet, type IconName } from "@/lib/ui";
 
 import { emergencyAction, farmActions, feedingWithoutFeed, speciesActions, type QuickAction } from "./quick-add-actions";
 
@@ -38,9 +38,8 @@ function ActionGrid({ actions, onDone }: { actions: QuickAction[]; onDone: () =>
           {row.map((action) => {
             const href = action.href;
             return (
-              <Pressable
+              <PressableCard
                 key={action.key}
-                accessibilityRole="button"
                 aria-disabled={!href}
                 disabled={!href}
                 onPress={() => {
@@ -50,15 +49,14 @@ function ActionGrid({ actions, onDone }: { actions: QuickAction[]; onDone: () =>
                     router.push(href, { withAnchor: true });
                   }
                 }}
-                className={`min-h-[92px] flex-1 items-center justify-center gap-2 rounded-2xl border border-line bg-card py-2.5 active:opacity-80 ${
-                  isNarrow ? "px-0.5" : "px-1.5"
-                } ${href ? "" : "opacity-50"}`}>
+                className={`flex-1 ${href ? "" : "opacity-50"}`}
+                look={`min-h-[92px] items-center justify-center gap-2 rounded-2xl border border-line bg-card py-2.5 ${isNarrow ? "px-0.5" : "px-1.5"}`}>
                 <Badge tone="ok" icon={action.icon} />
                 {/* Three tiles have to fit on the line: their names grow with the letters of the phone, but not without end. */}
                 <AppText variant="label" className="text-center" numberOfLines={3} maxFontSizeMultiplier={1.3}>
                   {t(`actions.${action.key}`)}
                 </AppText>
-              </Pressable>
+              </PressableCard>
             );
           })}
           {/* Empty cells keep the last row's tiles the same width as the others. */}
@@ -86,7 +84,6 @@ function GroupLabel({ icon, label }: { icon: IconName; label: string }) {
 export function QuickAddPanel({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation("quickAdd");
   const router = useRouter();
-  const { t: tCommon } = useTranslation("common");
   const { t: tSpecies } = useTranslation("species");
   const { farm, species } = useFarm();
   // With "All" selected the sheet offers the first species: sheep.
@@ -100,14 +97,6 @@ export function QuickAddPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <View className="gap-2.5">
-      <View className="h-1 w-10 self-center rounded-full bg-line-strong" />
-      <View className="-mr-3 flex-row items-center justify-between">
-        <AppText variant="subtitle" accessibilityRole="header">
-          {t("title")}
-        </AppText>
-        <IconButton icon="x" accessibilityLabel={tCommon("close")} onPress={onClose} />
-      </View>
-
       <GroupLabel icon={speciesIcons[currentSpecies]} label={tSpecies(currentSpecies)} />
       <ActionGrid actions={speciesActions[currentSpecies]} onDone={onClose} />
 
@@ -137,20 +126,12 @@ export type QuickAddSheetProps = {
 
 // Opened by the + button of the bottom navigation, from any tab.
 export function QuickAddSheet({ visible, onClose }: QuickAddSheetProps) {
-  const { t } = useTranslation("common");
-  const navigationBar = useNavigationBarInset();
+  const { t } = useTranslation("quickAdd");
+  const { t: tCommon } = useTranslation("common");
 
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
-      <View className="flex-1 justify-end">
-        <Pressable accessibilityRole="button" accessibilityLabel={t("close")} onPress={onClose} className="absolute inset-0 bg-ink/50" />
-        {/* On a small phone, or with large letters, the sheet is as tall as the screen lets it and scrolls. */}
-        <View className="max-h-[92%] rounded-t-3xl bg-background">
-          <ScrollView className="grow-0" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: navigationBar + 16 }}>
-            <QuickAddPanel onClose={onClose} />
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+    <Sheet visible={visible} onClose={onClose} title={t("title")} closeLabel={tCommon("close")}>
+      <QuickAddPanel onClose={onClose} />
+    </Sheet>
   );
 }
