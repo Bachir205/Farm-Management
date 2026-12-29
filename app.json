@@ -3,7 +3,7 @@
     "name": "Farm Management",
     "slug": "farm-management",
     "owner": "bachir205",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "farmmanagement",
@@ -16,7 +16,7 @@
     },
     "android": {
       "package": "com.bachir205.farm",
-      "versionCode": 7,
+      "versionCode": 8,
       "adaptiveIcon": {
         "backgroundColor": "#23452C",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
