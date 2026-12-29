@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { chartOf, scaleOf } from "./chart-geometry.ts";
+import { chartOf, nearestPlace, placesOf, scaleOf, wordsPlace } from "./chart-geometry.ts";
 
 describe("the scale of a curve", () => {
   test("is drawn around the values, not from zero, with a line at each round step", () => {
@@ -209,5 +209,91 @@ describe("a curve in its drawing", () => {
     );
     // From 40 to 55: one kilogram is a fifteenth of the height.
     assert.equal(steady.line, "M10 16.7L310 10");
+  });
+});
+
+describe("the point that a finger is on", () => {
+  const frame = { width: 320, height: 120, top: 10, side: 10, bottom: 10 };
+  const growth = [
+    { day: "2026-03-02", value: 40 },
+    { day: "2026-01-01", value: 20 },
+    { day: "2026-05-01", value: 60 },
+    { day: "2026-01-31", value: 30 },
+  ];
+
+  test("is among the points where the curve has them, in the order of their days, as they were measured", () => {
+    const places = placesOf(growth, frame);
+    assert.deepEqual(places, [
+      { day: "2026-01-01", value: 20, x: 10, y: 110 },
+      { day: "2026-01-31", value: 30, x: 85, y: 85 },
+      { day: "2026-03-02", value: 40, x: 160, y: 60 },
+      { day: "2026-05-01", value: 60, x: 310, y: 10 },
+    ]);
+    const { line, last } = chartOf(growth, frame);
+    assert.equal(places.map(({ x, y }, place) => `${place === 0 ? "M" : "L"}${x} ${y}`).join(""), line);
+    assert.deepEqual({ x: places.at(-1).x, y: places.at(-1).y }, last);
+  });
+
+  test("is the nearest one along the days, wherever the finger is, also beside the curve", () => {
+    const places = placesOf(growth, frame);
+    const at = (x) => nearestPlace(places, x);
+    assert.deepEqual([at(-40), at(10), at(47), at(48), at(120), at(160), at(234), at(236), at(310), at(500)], [0, 0, 0, 1, 1, 2, 2, 3, 3, 3]);
+    assert.equal(at(47.5), 1, "in the middle, the later one");
+  });
+
+  test("is the last weighing of a day that has two", () => {
+    const places = placesOf([...growth, { day: "2026-03-02", value: 41 }], frame);
+    assert.equal(places[nearestPlace(places, 160)].value, 41);
+    assert.equal(places[nearestPlace(places, 150)].value, 41);
+  });
+
+  test("is none for a curve that is not drawn, and for a finger that is nowhere", () => {
+    assert.deepEqual(placesOf(growth, { ...frame, width: 0 }), []);
+    assert.deepEqual(placesOf([growth[0]], frame), []);
+    assert.equal(nearestPlace([], 100), null);
+    assert.equal(nearestPlace(placesOf(growth, frame), Number.NaN), null);
+    assert.equal(nearestPlace(placesOf(growth, frame), undefined), null);
+  });
+});
+
+describe("the words of the point that is marked", () => {
+  const frame = { width: 300, height: 128, top: 10, side: 8, bottom: 8 };
+  const words = { width: 120, height: 26 };
+  // What the ring takes around a point, and a little air.
+  const around = 12;
+  const at = (x, y, size = words) => wordsPlace({ x, y }, size, frame, around);
+
+  test("go along the top of the drawing, over the finger, and in the middle of the point", () => {
+    assert.deepEqual(at(150, 70), { left: 90, top: 0 });
+    assert.deepEqual(at(100, 38), { left: 40, top: 0 }, "a point whose ring just stays clear of them");
+  });
+
+  test("stay between the two ends of the drawing", () => {
+    assert.deepEqual(at(8, 100), { left: 0, top: 0 });
+    assert.deepEqual(at(292, 100), { left: 180, top: 0 });
+    assert.deepEqual(at(150, 100, { width: 340, height: 26 }), { left: 0, top: 0 }, "words that are wider than the drawing start with it");
+  });
+
+  test("go beside a point that is up there itself: before it, or after it when there is no room before", () => {
+    assert.deepEqual(at(292, 10), { left: 160, top: 0 }, "the last weight of an animal that grows");
+    assert.deepEqual(at(8, 10), { left: 20, top: 0 }, "the first weight of one that loses");
+    assert.deepEqual(at(150, 37), { left: 18, top: 0 });
+  });
+
+  test("go to the foot of the drawing when they fit on neither side of it", () => {
+    assert.deepEqual(at(150, 10, { width: 160, height: 34 }), { left: 70, top: 86 });
+  });
+
+  test("never cover the point, nor leave the drawing, wherever it is and however large the letters are", () => {
+    for (const size of [words, { width: 160, height: 34 }, { width: 230, height: 40 }, { width: 298, height: 52 }]) {
+      for (let x = frame.side; x <= frame.width - frame.side; x += 4) {
+        for (let y = frame.top; y <= frame.height - frame.bottom; y += 4) {
+          const { left, top } = at(x, y, size);
+          const said = `${size.width}x${size.height} at ${x},${y}: ${left},${top}`;
+          assert.ok(left >= 0 && left + size.width <= frame.width && top >= 0 && top + size.height <= frame.height, said);
+          assert.ok(x <= left || x >= left + size.width || y <= top || y >= top + size.height, said);
+        }
+      }
+    }
   });
 });

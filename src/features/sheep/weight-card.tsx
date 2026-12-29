@@ -74,6 +74,7 @@ export function WeightCard({ profile, today, onAdd, onOpenAll }: WeightCardProps
           testID="weight-curve"
           points={profile.weights.map((weighed) => ({ day: weighed.day, value: weighed.kilograms }))}
           formatValue={(value) => formatNumber(value, language)}
+          describePoint={({ day, value }) => `${formatCalendarDay(day, language)} · ${kilograms(value)}`}
           startLabel={curve.ends.start}
           endLabel={curve.ends.end}
           accessibilityLabel={t("weights.curve", {

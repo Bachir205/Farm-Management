@@ -110,11 +110,12 @@ export type Chart = {
 // To a tenth of a unit of the screen: finer than a phone shows, and short to write.
 const rounded = (place: number) => Math.round(place * 10) / 10;
 
-// Where everything of a curve goes in its drawing. The days are on a real
-// axis of time: two points three months apart are three months apart on it.
-// The points are put in the order of their days, whatever order they come in.
-// Null when they make no curve: it takes two days.
-export function chartOf(points: readonly ChartPoint[], frame: ChartFrame): Chart | null {
+// A point with its place in the drawing.
+export type ChartPlace = ChartPoint & { x: number; y: number };
+
+// The points that make a curve, the first day first, with the scale of their values and the days
+// from the first to the last. Null when they make none: it takes two days.
+function curveOf(points: readonly ChartPoint[], frame: ChartFrame) {
   const inOrder = points
     .filter((point) => Number.isFinite(point.value) && daysBetween(point.day, point.day) !== null)
     // Days written as the server writes them compare as texts. Two points of one day keep their order.
@@ -131,17 +132,78 @@ export function chartOf(points: readonly ChartPoint[], frame: ChartFrame): Chart
   const scale = scaleOf(inOrder.map((point) => point.value));
   const footY = frame.height - frame.bottom;
   const yOf = (value: number) => rounded(frame.top + ((scale.top - value) / (scale.top - scale.foot)) * (footY - frame.top));
-  const lines = scale.lines.map((value) => ({ value, y: yOf(value) }));
-
   const room = frame.width - 2 * frame.side;
-  if (!(room > 0)) {
+  const places: ChartPlace[] =
+    room > 0
+      ? inOrder.map(({ day, value }) => ({
+          day,
+          value,
+          x: rounded(frame.side + ((daysBetween(firstDay, day) ?? 0) / days) * room),
+          y: yOf(value),
+        }))
+      : [];
+  return { scale, footY, yOf, places };
+}
+
+// Where everything of a curve goes in its drawing. The days are on a real
+// axis of time: two points three months apart are three months apart on it.
+// The points are put in the order of their days, whatever order they come in.
+// Null when they make no curve.
+export function chartOf(points: readonly ChartPoint[], frame: ChartFrame): Chart | null {
+  const curve = curveOf(points, frame);
+  if (!curve) {
+    return null;
+  }
+  const { scale, footY, yOf, places } = curve;
+  const lines = scale.lines.map((value) => ({ value, y: yOf(value) }));
+  if (places.length === 0) {
     return { lines, line: "", area: "", last: null };
   }
-  const places = inOrder.map((point) => ({
-    x: rounded(frame.side + ((daysBetween(firstDay, point.day) ?? 0) / days) * room),
-    y: yOf(point.value),
-  }));
   const line = places.map((place, index) => `${index === 0 ? "M" : "L"}${place.x} ${place.y}`).join("");
-  const last = places[places.length - 1];
-  return { lines, line, area: `${line}L${last.x} ${footY}L${places[0].x} ${footY}Z`, last };
+  const { x, y } = places[places.length - 1];
+  return { lines, line, area: `${line}L${x} ${footY}L${places[0].x} ${footY}Z`, last: { x, y } };
+}
+
+// The points of the curve with their places, in the order of their days. None while it is not drawn.
+export const placesOf = (points: readonly ChartPoint[], frame: ChartFrame): ChartPlace[] => curveOf(points, frame)?.places ?? [];
+
+// Which of them a finger is on, `x` along the drawing: the nearest one, and of two as near the
+// later one. A finger beside the curve is on its first or its last point. Null when there is none.
+export function nearestPlace(places: readonly ChartPlace[], x: number | undefined): number | null {
+  if (x === undefined || !Number.isFinite(x)) {
+    return null;
+  }
+  let nearest: number | null = null;
+  for (const [index, place] of places.entries()) {
+    if (nearest === null || Math.abs(place.x - x) <= Math.abs(places[nearest].x - x)) {
+      nearest = index;
+    }
+  }
+  return nearest;
+}
+
+// Where the words of a marked point go: along the top of the drawing, where the finger does not
+// hide them, in the middle of the point and between the two ends. A point that is up there itself
+// has them beside it, and at the foot of the drawing when they fit on neither side. `around` is
+// what is kept free around the point, for the ring that marks it.
+export function wordsPlace(
+  place: { x: number; y: number },
+  words: { width: number; height: number },
+  frame: ChartFrame,
+  around: number,
+): { left: number; top: number } {
+  const furthest = Math.max(0, frame.width - words.width);
+  const inTheMiddle = Math.min(Math.max(0, place.x - words.width / 2), furthest);
+  if (place.y - around >= words.height) {
+    return { left: inTheMiddle, top: 0 };
+  }
+  const before = place.x - around - words.width;
+  if (before >= 0) {
+    return { left: before, top: 0 };
+  }
+  const after = place.x + around;
+  if (after <= furthest) {
+    return { left: after, top: 0 };
+  }
+  return { left: inTheMiddle, top: frame.height - frame.bottom - words.height };
 }

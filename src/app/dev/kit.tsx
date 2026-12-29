@@ -301,6 +301,7 @@ export default function KitScreen() {
                 { day: "2026-12-09", value: 54 },
               ]}
               formatValue={String}
+              describePoint={({ day, value }) => `${day} · ${value} kg`}
               startLabel="Jun"
               endLabel="Dec"
               accessibilityLabel="From 20 kg on Jun 9 to 54 kg on Dec 9, 7 weighings"
