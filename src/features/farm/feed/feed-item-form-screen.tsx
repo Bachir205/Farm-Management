@@ -164,7 +164,8 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
   // A second press that comes before the screen has drawn the first one must not save twice.
   const inFlight = useRef(false);
 
-  const unitWords = typed.unit.trim() || "?";
+  // Empty as long as the person has not said how it is counted.
+  const unitWords = typed.unit.trim();
   const packSize = quantityFrom(typed.packSize);
   // The pack as it is typed. A word that was left as it was is kept as it was: two words of the app can be one in a language.
   const pack: FeedPack | null =
@@ -314,7 +315,9 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
           <Disclosure
             icon="sack"
             title={t("item.packs")}
-            description={pack ? t("movement.comesTo", { amount: words.packs(1, pack), quantity: words.quantity(pack.size, unitWords) }) : t("item.packsText")}
+            description={
+              pack && unitWords ? t("movement.comesTo", { amount: words.packs(1, pack), quantity: words.quantity(pack.size, unitWords) }) : t("item.packsText")
+            }
             open={packsShown}
             onToggle={() => setPacksShown((shown) => !shown)}>
             <BroughtIntoView className="gap-3">
@@ -359,7 +362,7 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
                     {unitWords}
                   </AppText>
                 }
-                hint={t("item.packHint", { unit: unitWords })}
+                hint={unitWords ? t("item.packHint", { unit: unitWords }) : t("item.packHintNoUnit")}
                 error={problems.packSize ? t(`item.errors.${problems.packSize}`, { max: formatNumber(largestQuantity, i18n.language, 2) }) : undefined}
               />
             </BroughtIntoView>
@@ -429,7 +432,7 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
                   </AppText>
                 }
                 hint={
-                  pack && openingQuantity !== null
+                  pack && unitWords && openingQuantity !== null
                     ? t("movement.comesTo", {
                         amount: words.quantity(openingQuantity, unitWords),
                         quantity: words.packs(packsIn(openingQuantity, pack), pack),

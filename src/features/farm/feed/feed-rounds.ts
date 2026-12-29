@@ -195,7 +195,7 @@ export async function readYesterday(
   const yesterday = dayAfter(today, -1) ?? today;
   const lines = await database.all<{ id: string }>("select id from feed_round_items where farm_id = ?", [farmId]);
   const lineOf = new Map(lines.map(({ id }) => [idOnDay(id, yesterday, 1), id]));
-  return (await readFedOn(database, farmId, yesterday)).toReversed().flatMap((movement) => {
+  return (await readFedOn(database, farmId, yesterday)).reverse().flatMap((movement) => {
     const item = inUse.get(movement.itemId);
     return item
       ? [

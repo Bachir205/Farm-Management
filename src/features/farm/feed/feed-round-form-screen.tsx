@@ -63,11 +63,14 @@ export function FeedRoundFormScreen() {
   const roundId = typeof id === "string" && id !== "" ? id : null;
   const round = useFeedRound(roundId);
   const items = useFeedItems();
+  // What was given of each feed the last time. It is there before the form is: a feed can be pressed at once.
+  const [today] = useState(() => dayOf(new Date()));
+  const lastGiven = useLastGiven(today);
   // The round is being deleted from this screen: it leaves the phone a moment
   // before the screen is left, and is then not "not found".
   const [removing, setRemoving] = useState(false);
 
-  const reading = items === undefined || (roundId !== null && round === undefined);
+  const reading = items === undefined || lastGiven === undefined || (roundId !== null && round === undefined);
   const gone = roundId !== null && round === null;
 
   return (
@@ -83,7 +86,7 @@ export function FeedRoundFormScreen() {
           <Button icon="plus" label={t("movement.noItems.button")} onPress={() => router.replace("/farm/feed/item")} />
         </NothingYet>
       ) : (
-        <RoundForm key={roundId ?? "new"} editing={round ?? undefined} items={items} onRemoving={setRemoving} onDone={goBack} />
+        <RoundForm key={roundId ?? "new"} editing={round ?? undefined} items={items} lastGiven={lastGiven} onRemoving={setRemoving} onDone={goBack} />
       )}
     </Screen>
   );
@@ -93,19 +96,19 @@ type RoundFormProps = {
   editing?: FeedRound;
   // The kinds of feed to choose from, by name.
   items: readonly FeedItem[];
+  // How much of each was given the last time, by the feed: what a line starts with.
+  lastGiven: Readonly<Record<string, number>>;
   onRemoving: (removing: boolean) => void;
   onDone: () => void;
 };
 
-function RoundForm({ editing, items, onRemoving, onDone }: RoundFormProps) {
+function RoundForm({ editing, items, lastGiven, onRemoving, onDone }: RoundFormProps) {
   const { t, i18n } = useTranslation("feed");
   const { t: tSpecies } = useTranslation("species");
   const { t: tCommon } = useTranslation("common");
   const words = useFeedWords();
   const { keepRound, correctRound, removeRound } = useFeedWriter();
   const decimalSign = decimalSignOf(i18n.language);
-  const [today] = useState(() => dayOf(new Date()));
-  const lastGiven = useLastGiven(today);
 
   // As this form was opened with it: only what the person changed from here is theirs to write.
   const [opened] = useState(editing);
@@ -138,7 +141,8 @@ function RoundForm({ editing, items, onRemoving, onDone }: RoundFormProps) {
     );
 
   const add = (item: FeedItem) => {
-    const last = lastGiven?.[item.id];
+    // A feed that was never given has none.
+    const last: number | undefined = lastGiven[item.id];
     setLines((current) => [
       ...current,
       { itemId: item.id, name: item.name, unit: item.unit, quantity: last === undefined ? "" : quantityToType(last, decimalSign) },

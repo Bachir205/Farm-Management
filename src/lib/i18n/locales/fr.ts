@@ -352,6 +352,7 @@ export const fr: Translations = {
       packWordPlaceholder: "Par exemple sac",
       packSize: "Contenu",
       packHint: "Le stock reste compté en {{unit}}. Un achat peut dire un autre poids.",
+      packHintNoUnit: "Le stock reste compté dans l'unité ci-dessus. Un achat peut dire un autre poids.",
       species: "Pour",
       forFarm: "Toute la ferme",
       lowStockDays: "Me prévenir en dessous de",

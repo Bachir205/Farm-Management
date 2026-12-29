@@ -373,6 +373,8 @@ export const en = {
       packWordPlaceholder: "For example bag",
       packSize: "One holds",
       packHint: "What is left stays counted in {{unit}}. A purchase can say another weight.",
+      // The same, before the unit is chosen.
+      packHintNoUnit: "What is left stays counted in the unit above. A purchase can say another weight.",
       species: "For",
       forFarm: "Whole farm",
       lowStockDays: "Warn me when less than",
