@@ -11,6 +11,9 @@ export type Line = {
   stage: string;
   day: string | null;
   details: Details;
+  // Of a payment in a summary: what is still owed, for an owner who wants the amounts of their
+  // money on a locked screen. The server says it to nobody else (0035_told_as_it_is_now.sql).
+  owed?: number | null;
 };
 
 export type Details = {
@@ -234,7 +237,7 @@ export function say(line: Line, farm: string, today: string, asked: string, mone
   }
   const { slot, count = 0, lines = [] } = line.details;
   const shown = lines.slice(0, linesShown).map((one) => {
-    const { title, text } = sayLine(one, today, language, { shown: money.shown });
+    const { title, text } = sayLine(one, today, language, { shown: money.shown, owed: one.owed });
     return joined(title, text);
   });
   const more = count - shown.length;

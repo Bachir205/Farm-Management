@@ -1,0 +1,410 @@
+-- The way back from migrations 0032 to 0035: the database as 0031 left it.
+--
+-- Only as long as no phone has an app after version 0.7.0: that one asks for the columns that
+-- go here, and could not sync any more. Versions 0.5.0 to 0.7.0 work before and after.
+--
+-- No row is removed, and nothing that a person typed changes. What goes is what only the new
+-- app and the new server say of a row: which payment an entry of the money is the answer to,
+-- who else noted the same feeding or the same task, what was noted together, and of which list
+-- a washing was made.
+--
+-- With the owner's word, after a copy of the data, and in one go:
+--   psql "<address of the database>" -v ON_ERROR_STOP=1 -f supabase/tests/way-back-to-0031.sql
+--   npx supabase migration repair --status reverted 0032 0033 0034 0035
+-- To go forward again the four files are applied like any new migration.
+--
+-- The tests of the migrations run this on a farm that has used them, and compare what is left
+-- with a database that never had them.
+begin;
+
+drop trigger born_first on public.sheep;
+drop trigger born_first on public.sheep_weight_records;
+drop trigger born_first on public.sheep_health_records;
+drop trigger born_first on public.sheep_matings;
+drop trigger born_first on public.sheep_washes;
+drop trigger born_first on public.farm_task_animals;
+drop trigger carry_washes on public.farm_task_animals;
+drop trigger carry_washes on public.upkeep_items;
+drop trigger settle_payment on public.finance_entries;
+
+-- The functions as 0031 has them, word for word.
+CREATE OR REPLACE FUNCTION private.alert(for_farm uuid, for_user uuid, ids uuid[], at timestamp with time zone)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare
+  one uuid;
+begin
+  if coalesce(cardinality(ids), 0) = 0 then
+    return;
+  end if;
+  perform private.note_told(ids, at);
+  if cardinality(ids) > 3 then
+    insert into public.notifications (farm_id, user_id, kind, category, priority, item_key, stage, day, details, created_at)
+    select for_farm, for_user, 'summary', 'summary', 'critical', 'summary:urgent:' || extract(epoch from at)::bigint, 'urgent', (at at time zone 'UTC')::date,
+      jsonb_build_object('slot', 'urgent', 'count', cardinality(ids), 'lines', (
+        select jsonb_agg(jsonb_build_object('kind', l.kind, 'stage', l.stage, 'priority', l.priority, 'day', l.day, 'details', l.details::jsonb))
+        from (select * from public.notifications n where n.id = any (ids) order by n.item_key limit 4) l))::text, at
+    on conflict do nothing returning id into one;
+    if one is not null then
+      perform private.send_out(one, at);
+    end if;
+  else
+    for one in select n.id from public.notifications n where n.id = any (ids) order by n.item_key loop
+      perform private.send_out(one, at, (select a.told from private.notification_alerts a where a.notification_id = one));
+    end loop;
+  end if;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.look_again(for_farm uuid, changes jsonb, at timestamp with time zone)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare
+  who record;
+  given uuid;
+  here date;
+  -- By day: it can be another one where somebody else is.
+  items jsonb := '{}';
+begin
+  -- The word on a task that is done, gone, given to someone else or put on another day is over.
+  update public.notifications n set resolved_at = at
+  where n.farm_id = for_farm and n.resolved_at is null and n.kind in ('reminder', 'assigned') and not exists (
+    select 1 from public.farm_tasks t
+    where t.id = (n.details::jsonb ->> 'id')::uuid and t.completed_at is null and t.deleted_at is null
+      and case n.kind when 'assigned' then t.assigned_to = n.user_id else private.is_task_of(t, n.user_id) and n.item_key = private.reminder_key(t) end);
+
+  for who in select * from private.people_to_tell(for_farm) loop
+    continue when not who.enabled;
+    here := (at at time zone who.zone)::date;
+    if not items ? here::text then
+      items := items || jsonb_build_object(here::text, private.items_of(for_farm, here));
+    end if;
+    perform private.alert(for_farm, who.user_id, private.write_down(for_farm, who.user_id,
+      private.things_to_tell(for_farm, who.user_id, here, true, items -> here::text), false, at), at);
+
+    if who.tasks then
+      for given in
+        insert into public.notifications (farm_id, user_id, kind, category, priority, item_key, stage, day, details, created_at)
+        select t.farm_id, t.assigned_to, 'assigned', 'tasks', case when t.important then 'high' else 'normal' end, 'assigned:' || t.id, 'given', t.due_on,
+          jsonb_strip_nulls(jsonb_build_object('id', t.id, 'title', t.title, 'at', t.due_at, 'by', nullif(btrim(m.name), '')))::text, at
+        from public.farm_tasks t left join public.farm_members m on m.farm_id = t.farm_id and m.user_id = t.assigned_by
+        where t.farm_id = for_farm and t.assigned_to = who.user_id and t.assigned_by is distinct from t.assigned_to
+          and t.completed_at is null and t.deleted_at is null
+          and t.id in (select (c ->> 'subject')::uuid from jsonb_array_elements(changes) c)
+          and not exists (select 1 from public.notifications n where n.farm_id = for_farm and n.user_id = t.assigned_to and n.item_key = 'assigned:' || t.id and n.resolved_at is null)
+          -- One that comes back is theirs already: it is in their summary on its day.
+          and not exists (select 1 from public.farm_tasks b
+            where b.farm_id = t.farm_id and b.assigned_to = t.assigned_to and b.repeat_days is not null and private.following_id(b.id) = t.id)
+        on conflict do nothing returning id
+      loop
+        perform private.send_out(given, at);
+      end loop;
+    end if;
+  end loop;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.note_change()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+begin
+  insert into private.farm_changes (farm_id, subject, actor) values (new.farm_id, (to_jsonb(new) ->> tg_argv[0])::uuid, auth.uid());
+  return null;
+exception when others then
+  raise warning 'A change was not noted for the notifications: %', sqlerrm;
+  return null;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.notifications_tick(at timestamp with time zone DEFAULT now(), longest interval DEFAULT '00:00:15'::interval)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare
+  began timestamptz := clock_timestamp();
+  changed record;
+  person record;
+  planned record;
+  -- What the farm of the last person has to see to on that day: often the next one is of the same.
+  known_farm uuid;
+  known_day date;
+  items jsonb;
+begin
+  if not pg_try_advisory_xact_lock(20261227) then
+    return;
+  end if;
+  update private.notification_state set last_run_at = at where only_one;
+
+  for changed in
+    select c.farm_id, array_agg(c.id) as ids, jsonb_agg(distinct jsonb_build_object('subject', c.subject, 'actor', c.actor)) as changes
+    from (select * from private.farm_changes order by id limit 5000) c group by c.farm_id order by min(c.id)
+  loop
+    exit when clock_timestamp() - began > longest * 0.6;
+    begin
+      perform private.look_again(changed.farm_id, changed.changes, at);
+    exception when others then
+      perform private.note_failure('change', changed.farm_id, sqlerrm);
+    end;
+    delete from private.farm_changes c where c.id = any (changed.ids);
+  end loop;
+
+  begin
+    perform private.remind_of_tasks(at);
+  exception when others then
+    perform private.note_failure('reminder', null, sqlerrm);
+  end;
+
+  for person in select * from private.notification_people p where p.next_at <= at order by p.next_at, p.farm_id, p.user_id limit 500 for update skip locked loop
+    exit when clock_timestamp() - began > longest;
+    begin
+      if person.slot is null then
+        -- They have just joined, or chosen something else: what they no longer want to hear of is over.
+        perform private.write_down(person.farm_id, person.user_id, private.things_to_tell(person.farm_id, person.user_id, (at at time zone w.zone)::date), false, at)
+        from private.people_to_tell(person.farm_id, person.user_id) w where w.enabled;
+      elsif at - person.next_at <= interval '3 hours' then
+        if items is null or known_farm <> person.farm_id or known_day <> person.on_day then
+          items := private.items_of(person.farm_id, person.on_day);
+          known_farm := person.farm_id;
+          known_day := person.on_day;
+        end if;
+        perform private.tell(person.farm_id, person.user_id, person.slot, person.on_day, at, items);
+      end if;
+    exception when others then
+      perform private.note_failure('summary', person.farm_id, sqlerrm);
+    end;
+    -- A summary that is hours late is not for now any more: the next one is for its own day.
+    person.looked_at := case when person.slot is null then person.looked_at when at - person.next_at <= interval '3 hours' then person.next_at else at end;
+    select * into planned from private.next_summary(person.farm_id, person.user_id, greatest(person.looked_at, at - interval '3 hours'));
+    update private.notification_people p
+      set looked_at = person.looked_at, next_at = coalesce(planned.moment, at + interval '1 day'), slot = planned.slot, on_day = planned.on_day
+      where p.farm_id = person.farm_id and p.user_id = person.user_id;
+  end loop;
+
+  if exists (select 1 from private.notification_deliveries d where d.status in ('queued', 'sending', 'accepted') and d.next_at <= at) then
+    begin
+      perform private.call_sender();
+    exception when others then
+      -- What was written down stays, for the bell of the app. Each minute would say the same: once an hour is enough.
+      if not exists (select 1 from private.notification_failures f where f.step = 'sender' and f.at > clock_timestamp() - interval '1 hour') then
+        perform private.note_failure('sender', null, sqlerrm);
+      end if;
+    end;
+  end if;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.sign_feeding()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+begin
+  if tg_op = 'INSERT' or (old.deleted_at is not null and new.deleted_at is null) then
+    new.done_by := auth.uid();
+  else
+    new.done_by := old.done_by;
+  end if;
+  return new;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.sign_work()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+begin
+  if tg_table_name = 'farm_tasks' then
+    if new.completed_at is null then
+      new.completed_by := null;
+    elsif tg_op = 'INSERT' or new.completed_at is distinct from old.completed_at then
+      new.completed_by := auth.uid();
+    else
+      new.completed_by := old.completed_by;
+    end if;
+    if new.assigned_to is null then
+      new.assigned_by := null;
+    elsif tg_op = 'UPDATE' and new.assigned_to is not distinct from old.assigned_to then
+      new.assigned_by := old.assigned_by;
+    elsif tg_op = 'UPDATE' or pg_trigger_depth() = 1 then
+      new.assigned_by := auth.uid();
+    end if;
+  elsif tg_table_name = 'farm_task_animals' then
+    if new.done_at is null then
+      new.done_by := null;
+    elsif tg_op = 'INSERT' or new.done_at is distinct from old.done_at then
+      new.done_by := auth.uid();
+    else
+      new.done_by := old.done_by;
+    end if;
+  elsif tg_op = 'INSERT' then
+    new.done_by := auth.uid();
+  else
+    new.done_by := old.done_by;
+  end if;
+  return new;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.tell(for_farm uuid, for_user uuid, this_slot text, this_day date, at timestamp with time zone, items jsonb DEFAULT NULL::jsonb)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare
+  who record;
+  things jsonb;
+  said jsonb;
+  hour text;
+  weight text;
+  summary uuid;
+begin
+  select * into who from private.people_to_tell(for_farm, for_user);
+  if not found or not who.enabled then
+    return;
+  end if;
+  things := private.things_to_tell(for_farm, for_user, this_day, true, items);
+  perform private.write_down(for_farm, for_user, things, true, at);
+
+  if this_slot = 'morning' and not who.morning then
+    perform private.alert(for_farm, for_user, array(
+      select n.id from public.notifications n left join private.notification_alerts a on a.notification_id = n.id
+      where n.farm_id = for_farm and n.user_id = for_user and n.priority = 'critical' and n.kind <> 'summary' and n.resolved_at is null
+        and n.read_at is null and (a.told is null or (a.told < 3 and a.told_at <= at - interval '20 hours'))), at);
+  else
+    said := case this_slot when 'evening' then private.things_to_tell(for_farm, for_user, this_day + 1, false) else things end;
+    hour := coalesce(case this_slot when 'evening' then who.evening_at else who.morning_at end, 'usual');
+    -- Urgent only when it brings something urgent that this person has not heard of.
+    weight := case
+      when exists (select 1 from public.notifications n where n.farm_id = for_farm and n.user_id = for_user and n.priority = 'critical'
+        and n.kind <> 'summary' and n.resolved_at is null and n.read_at is null
+        and not exists (select 1 from private.notification_alerts a where a.notification_id = n.id)) then 'critical'
+      when said -> 0 ->> 'priority' = 'normal' then 'normal' else 'high' end;
+    if jsonb_array_length(said) > 0 then
+      insert into public.notifications (farm_id, user_id, kind, category, priority, item_key, stage, day, created_at, details)
+      select for_farm, for_user, 'summary', 'summary', weight, 'summary:' || this_slot || ':' || this_day || ':' || hour, 'sent', this_day, at,
+        jsonb_build_object('slot', this_slot, 'count', jsonb_array_length(said), 'lines', (
+          select jsonb_agg(jsonb_build_object('kind', l.line -> 'kind', 'stage', l.line -> 'stage', 'priority', l.line -> 'priority', 'day', l.line -> 'day',
+            'details', l.line -> 'details') order by l.place)
+          from jsonb_array_elements(said) with ordinality l(line, place) where l.place <= 4))::text
+      on conflict do nothing returning id into summary;
+      if summary is not null then
+        -- What the summary has said is not said again by itself before a day has passed.
+        perform private.note_told(array(select n.id from public.notifications n
+          where n.farm_id = for_farm and n.user_id = for_user and n.priority = 'critical' and n.kind <> 'summary' and n.resolved_at is null), at);
+        perform private.send_out(summary, at);
+      end if;
+    end if;
+  end if;
+
+  -- On the first day of a month, that its owner can look at the money of the one before.
+  if this_slot = 'morning' and who.money and who.money_monthly and extract(day from this_day) = 1 then
+    summary := null;
+    insert into public.notifications (farm_id, user_id, kind, category, priority, item_key, stage, day, details, created_at)
+    values (for_farm, for_user, 'month', 'money', 'normal', 'month:' || to_char(this_day - 1, 'YYYY-MM'), 'sent', this_day,
+      jsonb_build_object('month', to_char(this_day - 1, 'YYYY-MM'))::text, at)
+    on conflict do nothing returning id into summary;
+    if summary is not null then
+      perform private.send_out(summary, at);
+    end if;
+  end if;
+end $function$;
+
+CREATE OR REPLACE FUNCTION private.write_down(for_farm uuid, for_user uuid, things jsonb, whole boolean, at timestamp with time zone)
+ RETURNS uuid[]
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$
+  with wanted as (
+    select * from jsonb_to_recordset(things) as w(kind text, category text, key text, stage text, priority text, day date, details jsonb)
+  ), over as (
+    update public.notifications n set resolved_at = at
+    where n.farm_id = for_farm and n.user_id = for_user and n.resolved_at is null and n.kind not in ('summary', 'reminder', 'assigned', 'month')
+      and not exists (select 1 from wanted w where w.key = n.item_key
+        -- Between two summaries a day that has passed changes nothing yet: the next one says it.
+        and (w.stage = n.stage or (not whole and w.stage in ('soon', 'today', 'late', 'overdue') and w.priority <> 'critical')))
+    returning n.id
+  ), changed as (
+    update public.notifications n set details = w.details::text from wanted w
+    where n.farm_id = for_farm and n.user_id = for_user and n.resolved_at is null and n.item_key = w.key and n.stage = w.stage and n.details::jsonb <> w.details
+    returning n.id
+  ), new as (
+    insert into public.notifications (farm_id, user_id, kind, category, priority, item_key, stage, day, details, created_at, read_at)
+    select for_farm, for_user, w.kind, w.category, w.priority, w.key, w.stage, w.day, w.details::text, at,
+      case when exists (select 1 from private.farm_changes c where c.farm_id = for_farm and c.actor = for_user and c.subject = (w.details ->> 'id')::uuid) then at end
+    from wanted w where (whole or w.priority = 'critical')
+      and not exists (select 1 from public.notifications n where n.farm_id = for_farm and n.user_id = for_user and n.resolved_at is null and n.item_key = w.key and n.stage = w.stage)
+    on conflict do nothing
+    returning id, priority, read_at
+  )
+  select coalesce(array_agg(n.id), '{}') from new n where n.priority = 'critical' and n.read_at is null
+$function$;
+
+CREATE OR REPLACE FUNCTION public.claim_notification_deliveries(most integer DEFAULT 500, at timestamp with time zone DEFAULT now())
+ RETURNS TABLE(delivery bigint, token text, app_level integer, platform text, language text, sound boolean, vibration boolean, notification uuid, farm uuid, person uuid, farm_name text, kind text, priority text, item_key text, stage text, day date, today date, details text, money_details boolean, owed numeric, expires_at timestamp with time zone)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+#variable_conflict use_column
+begin
+  update private.notification_deliveries d set status = 'expired', settled_at = at
+  where d.status in ('queued', 'sending') and d.next_at <= at and d.expires_at <= at;
+  update private.notification_deliveries d set status = 'cancelled', settled_at = at
+  where d.status in ('queued', 'sending') and d.next_at <= at and not exists (
+    select 1 from public.notifications n
+      join public.push_tokens t on t.id = d.registration and t.farm_id = n.farm_id and t.user_id = n.user_id
+      join private.people_to_tell(n.farm_id, n.user_id) w on w.enabled and (n.category <> 'money' or w.is_owner)
+    where n.id = d.notification_id and n.resolved_at is null and n.read_at is null);
+
+  return query
+  with taken as (
+    update private.notification_deliveries d set status = 'sending', attempts = d.attempts + 1, next_at = at + interval '3 minutes', token = t.token
+    from public.push_tokens t
+    where t.id = d.registration and d.id in (
+      select q.id from private.notification_deliveries q join public.notifications n on n.id = q.notification_id
+      where q.status in ('queued', 'sending') and q.next_at <= at
+      order by array_position(array['critical', 'high', 'normal'], n.priority), q.next_at, q.id limit most for update of q skip locked)
+    returning d.id as delivery, d.notification_id, d.expires_at, t.token, t.app_level, t.platform, t.language, t.sound, t.vibration, t.time_zone
+  )
+  select c.delivery, c.token, c.app_level, c.platform, c.language, c.sound, c.vibration, n.id, n.farm_id, n.user_id, f.name, n.kind, n.priority, n.item_key,
+    n.stage, n.day, (at at time zone coalesce(private.known_zone(c.time_zone), w.zone))::date, n.details, w.money_details,
+    case when n.kind = 'payment' and w.money_details then (select m.owed from private.money_owed(n.farm_id) m where m.item_key = n.item_key) end, c.expires_at
+  from taken c join public.notifications n on n.id = c.notification_id join public.farms f on f.id = n.farm_id
+    cross join lateral private.people_to_tell(n.farm_id, n.user_id) w
+  order by array_position(array['critical', 'high', 'normal'], n.priority), c.delivery;
+end $function$;
+
+-- What only the new ones needed.
+drop function private.are_standing_terms(terms uuid, for_farm uuid, for_sheep uuid);
+drop function private.carry_washes();
+drop function private.check_again(for_farm uuid, for_user uuid, at timestamp with time zone, loudly boolean, known jsonb);
+drop function private.check_birth();
+drop function private.check_noted_day();
+drop function private.follow_tasks(for_farm uuid, at timestamp with time zone, for_user uuid);
+drop function private.made_urgent(for_farm uuid, thing uuid);
+drop function private.notes_of(person uuid, note uuid, others text);
+drop function private.settle_payment();
+drop function private.summary_of(this_slot text, things jsonb);
+drop function private.things_in(ids uuid[]);
+drop function private.turned_urgent(source text, before jsonb, after jsonb);
+drop function private.with_amounts(for_farm uuid, details text);
+drop function private.with_ids(there text, more text);
+drop function private.with_note(person uuid, note uuid, others text, me uuid, said text);
+drop function private.without_note(person uuid, note uuid, others text, me uuid, said text, OUT mine boolean, OUT stays boolean, OUT left_person uuid, OUT left_note uuid, OUT left_others text);
+drop function private.word_in(asked text, OUT word text, OUT said text);
+alter table private.farm_changes drop column urgent;
+alter table public.farm_tasks drop column also_noted;
+alter table public.farm_tasks drop column my_word;
+alter table public.farm_tasks drop column note_id;
+alter table public.feed_movements drop column also_noted;
+alter table public.feed_movements drop column my_word;
+alter table public.feed_movements drop column note_id;
+alter table public.feed_movements drop column noted_with;
+alter table public.finance_entries drop column replaces_id;
+alter table public.upkeep_items drop column from_task_id;
+alter table public.finance_entries drop constraint finance_entries_id_farm_key;
+
+commit;
