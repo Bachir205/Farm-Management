@@ -11,6 +11,8 @@ import { applyMigration, asUser, createDatabase, listMigrationFiles, projectDefa
 import * as feed from "../../features/farm/feed/feed-records.ts";
 import { createRound, givePortions, readFedOn, readFeedRound, removeFeedings } from "../../features/farm/feed/feed-rounds.ts";
 import { allDays, readMoney, readSales, recordPayment, settlePayment, totalsOf } from "../../features/farm/finance/finance-records.ts";
+import { makeRegular } from "../../features/farm/upkeep/cleaning-records.ts";
+import { removeUpkeepItem } from "../../features/farm/upkeep/upkeep-records.ts";
 import { correctHealth, readHealth, readHealthEntry, undoHealthChange } from "../../features/sheep/health-records.ts";
 import { correctSheep, readSheepEntry, readSheepProfile, putBackInFlock, recordLeaving as recordExit } from "../../features/sheep/sheep-records.ts";
 import { restoreConflict, reviewConflict } from "./conflicts.ts";
@@ -84,6 +86,7 @@ const beforeNotes = await oldApp(
     "src/features/farm/feed/feed-records.ts",
     "src/features/farm/feed/feed-rounds.ts",
     "src/features/farm/finance/finance-records.ts",
+    "src/features/farm/upkeep/cleaning-records.ts",
     "src/features/sheep/sheep-records.ts",
   ],
   "b22f980",
@@ -835,6 +838,63 @@ test("0.7.0 gives an animal a birth after what the farm has of it: it is told no
     await sync();
     assert.equal((await serverRows(server, "sheep"))[0].birth_date, "2026-01-02");
     assert.deepEqual(await countWaiting(database, person), { waiting: 0, refused: 0 });
+  }
+});
+
+// 0.7.0 does not say of which task it made something regular (see makeRegular), so nobody can take two for one there.
+test("0.7.0 makes a list regular: alone there is one washing, also when it waits as the app is updated; beside the new app both stay", async (t) => {
+  const review = readFileSync("supabase/tests/contradictions-preflight.sql", "utf8");
+  // Every 30 days, as the form of either app proposes it.
+  const makes = async (app, database, farm, user, list) => {
+    const opened = await app.readTaskEntry(database, farm, list);
+    const hand = { farmId: farm, userId: user, today: day, newId: randomUUID };
+    const picked = opened.list.map((animal) => animal.sheepId);
+    const values = { flockGroup: "picked", name: opened.title, species: opened.species, everyDays: 30, day, picked, notes: opened.notes };
+    assert.deepEqual(await app.makeRegular(database, hand, opened, values), { ok: true });
+  };
+  for (const isUpdated of [false, true]) {
+    for (const other of [null, "comes first", "comes second"]) {
+      const { server, farm, person, old, fresh, oldSync, newSync, update } = await besideTheLastVersion(t);
+      const list = await addTask(server, userA, farm, { title: "Wash two", kind: "cleaning", due_on: day });
+      for (const tag of ["E-1", "E-2"]) await addTaskAnimal(server, userA, farm, list, await addSheep(server, userA, farm, { tag_number: tag }));
+      for (const sync of [oldSync, newSync]) await sync();
+      await makes(beforeNotes, old, farm, person, list);
+      if (other) await makes({ readTaskEntry, makeRegular }, fresh, farm, userA, list);
+      if (other === "comes first") await newSync();
+
+      const { database, sync } = isUpdated ? await update() : { database: old, sync: oldSync };
+      const waits = () => (isUpdated ? countWaiting : beforeNotes.countWaiting)(database, person);
+      assert.ok((await waits()).waiting > 0, "it is still there");
+      for (const each of [sync, newSync, sync]) await each();
+      const made = await serverRows(server, "upkeep_items", "deleted_at is null");
+      const one = ["Wash two", 30];
+      assert.deepEqual(
+        made.map((row) => [row.name, row.every_days]),
+        other ? [one, one] : [one],
+      );
+      assert.equal((await serverRows(server, "upkeep_item_animals", "deleted_at is null")).length, made.length * 2);
+      assert.deepEqual(await serverRows(server, "farm_tasks", "deleted_at is null"), []);
+      assert.deepEqual(
+        [await waits(), await countWaiting(fresh, userA)],
+        [
+          { waiting: 0, refused: 0 },
+          { waiting: 0, refused: 0 },
+        ],
+      );
+      const listed = async () =>
+        (await server.query(review)).rows.filter(({ issue }) => issue.endsWith("regular_twice")).map((row) => `${row.issue} ${row.record_id}`);
+      assert.deepEqual(await listed(), other ? made.map((row) => `possible_regular_twice ${row.id}`).sort() : []);
+
+      // Somebody removes one of the two: that is all there is to do, on both phones.
+      if (!other) continue;
+      assert.deepEqual(await removeUpkeepItem(fresh, farm, made[0].id), { ok: true });
+      for (const each of [newSync, sync]) await each();
+      assert.deepEqual(await listed(), []);
+      for (const phone of [database, fresh]) {
+        const left = await phone.all("select id, local_state from upkeep_items where deleted_at is null");
+        assert.deepEqual(left, [{ id: made[1].id, local_state: "synced" }]);
+      }
+    }
   }
 });
 

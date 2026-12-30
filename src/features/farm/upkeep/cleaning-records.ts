@@ -9,9 +9,10 @@
 // "...-records.ts" file, this one is run by the tests in Node on a real SQLite:
 // it imports types with "import type", and values from files named by their
 // path with the ".ts" at the end.
-import type { LocalDatabase } from "@/lib/db/local-database";
+import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayOf, daysBetween } from "../../../lib/calendar-date.ts";
+import { idOfBoth, regularId } from "../../../lib/db/shared-ids.ts";
 import { changeRowIn } from "../../../lib/sync/local-changes.ts";
 import { written } from "../../../lib/sync/shared-work.ts";
 import { createTask, isAsOpened, isBegun, readTaskEntry, readTasks, taskTables, type Task, type TaskAnimal, type TaskPlan } from "../../tasks/task-records.ts";
@@ -131,6 +132,29 @@ const entryOf = (hand: Hand, values: CleaningValues): NewUpkeep => ({
   at: hand.at,
 });
 
+// What a task becomes, under the id that every phone works out for it, and so are its sheep. Of
+// a task that was made regular before, on purpose, this is the next one. The sheep are those of
+// the list, whichever of them a phone knows to have left the flock: a person who picked others
+// enters another washing.
+async function underItsId(transaction: DatabaseCalls, taskId: string, list: readonly TaskAnimal[], entry: NewUpkeep): Promise<NewUpkeep> {
+  const picked = (entry.picks ?? []).map(({ sheepId }) => sheepId);
+  const listed = list.map((animal) => animal.sheepId);
+  const left = await transaction.all<{ id: string }>(
+    "select id from sheep where (status <> 'alive' or deleted_at is not null) and id in (select value from json_each(?))",
+    [JSON.stringify(listed)],
+  );
+  const isListed = picked.every((id) => listed.includes(id)) && listed.every((id) => picked.includes(id) || left.some((animal) => animal.id === id));
+  const others = isListed || picked.length === 0 ? [] : picked;
+  const isUsed = async (id: string) => (await transaction.first("select 1 as found from upkeep_items where id = ?", [id])) !== null;
+  const kind = entry.kind === "washing" ? "washing" : "cleaning";
+  let time = 1;
+  while (await isUsed(regularId(taskId, kind, time, others))) {
+    time += 1;
+  }
+  const id = regularId(taskId, kind, time, others);
+  return { ...entry, id, ...(entry.picks ? { picks: picked.map((sheepId) => ({ id: idOfBoth(id, sheepId), sheepId })) } : {}) };
+}
+
 // Enters something to clean or the sheep to wash, once or again and again: the
 // same thing from the page of the cleaning and from the tasks. It shows in both
 // at once. It throws for what the forms check first.
@@ -163,6 +187,9 @@ export async function createCleaning(database: LocalDatabase, hand: Hand, values
 // A list of sheep that is half done stays a list: the washing would begin with nobody
 // washed. That is asked of what the phone has now, not of what the form showed, and the
 // farm asks it once more, for what no sync has brought here (0033_work_noted_twice.sql).
+//
+// Two people can both do this, neither knowing of the other. They have made one thing of it
+// then: every phone gives it the same id, and the farm has it once.
 export async function makeRegular(
   database: LocalDatabase,
   hand: Hand,
@@ -191,7 +218,8 @@ export async function makeRegular(
     if (opened.list && sheepOf(opened.list) !== sheepOf(now?.list)) {
       return { ok: false, error: "changed" };
     }
-    const made = await createUpkeepItemIn(transaction, { ...entryOf(hand, values), ...(isToDo ? { fromTaskId: opened.id } : {}) });
+    const entry = await underItsId(transaction, opened.id, now?.list ?? [], entryOf(hand, values));
+    const made = await createUpkeepItemIn(transaction, { ...entry, ...(isToDo ? { fromTaskId: opened.id } : {}) });
     if (!made.ok) {
       return { ok: false, error: "notHere" };
     }

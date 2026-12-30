@@ -1,7 +1,8 @@
 // Ids that two phones work out alike, without a connection. What two people can each write
 // down of one and the same thing is then one row, not two: a feed that both put in a round,
-// what a round gave on a day, and what the owner says of a payment. An id that is drawn
-// (new-id.ts) would make two of it, and the hay of one morning would be given twice.
+// what a round gave on a day, what the owner says of a payment, and the washing that a list of
+// sheep becomes. An id that is drawn (new-id.ts) would make two of it, and the hay of one
+// morning would be given twice.
 //
 // The digit that says how an id was made is 8 for these, where it is 4 for those that are
 // drawn. The task that comes after another one has such an id too (see following.ts).
@@ -35,6 +36,14 @@ function idFrom(words: string): string {
 // The id of the answer to what a payment is whose sale was taken back (see settlePayment):
 // one for each payment, whoever gives it.
 export const answerId = (paymentId: string): string => idFrom(`${paymentId} settled`);
+
+// The id of what a task to do once becomes when somebody makes it regular (see makeRegular):
+// the washing of the sheep of its list, or the cleaning of its place. Two people who both do
+// that, neither knowing of the other, enter one thing. `time` counts those that were made of
+// one task on purpose, one after the other. `sheep` are given only where somebody picked others
+// than those of the list: that is another washing.
+export const regularId = (taskId: string, kind: "cleaning" | "washing", time: number, sheep: readonly string[] = []): string =>
+  idFrom([taskId, "regular", kind, time, ...[...sheep].sort()].join(" "));
 
 // One id for two things together, whichever comes first.
 export const idOfBoth = (one: string, other: string): string => idFrom([one, other].sort().join(" "));

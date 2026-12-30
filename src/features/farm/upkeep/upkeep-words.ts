@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import { weekDays } from "@/features/tasks/task-records";
 import { useCountedDayChip } from "@/features/tasks/task-words";
-import { formatNearDay, formatNumber } from "@/lib/i18n/format";
+import { formatCalendarDay, formatNearDay, formatNumber } from "@/lib/i18n/format";
 import type { ChipProps } from "@/lib/ui";
 
 import type { RefusedVersions } from "./refused-upkeep";
@@ -83,6 +83,7 @@ export function useUpkeepState() {
 // two lines to compare, when someone else changed it too.
 export function useRefusedVersions() {
   const { t, i18n } = useTranslation("upkeep");
+  const { t: tSpecies } = useTranslation("species");
   const quantityWords = useQuantityWords();
   const inOneLine = (parts: (string | null)[]) => parts.filter((part) => part !== null).join(" · ");
 
@@ -98,11 +99,24 @@ export function useRefusedVersions() {
     const reminder = lowStock === null ? t("reminderAtNothing") : t("reminderAt", { quantity: quantityWords(lowStock, unit) });
     return inOneLine(kind === "supply" ? [name, unit, reminder, isEssential ? t("supply.form.essential") : null, notes] : [name, often, notes]);
   };
+  // Where the farm has these otherwise, both lines say them too: nobody is to choose between two that look the same.
+  const otherWords = (upkeep: Upkeep, other: Upkeep) => [
+    upkeep.species === other.species ? null : upkeep.species === null ? t("wholeFarm") : tSpecies(upkeep.species),
+    upkeep.firstDueOn === other.firstDueOn ? null : t("refused.first", { date: formatCalendarDay(upkeep.firstDueOn, i18n.language) }),
+  ];
+  const versionsOfItem = (upkeep: Upkeep) => {
+    const { farms } = upkeep;
+    if (!farms || upkeep.accepted === "removed") {
+      return compared(upkeep, upkeep.accepted, (version) => itemWords(upkeep.kind, version));
+    }
+    const wordsOf = (version: Upkeep, other: Upkeep) => inOneLine([itemWords(version.kind, version), ...otherWords(version, other)]);
+    return compared(upkeep, upkeep.accepted && farms, (version) => wordsOf(version, version === farms ? upkeep : farms));
+  };
   const recordWords = ({ day, quantity, notes, isUrgent }: RecordVersion, unit: string | null, today: string) =>
     inOneLine([isUrgent ? t("toRepairNow") : null, quantity === null ? null : quantityWords(quantity, unit), formatNearDay(day, i18n.language, today), notes]);
 
   return {
-    versionsOfItem: (upkeep: Upkeep) => compared(upkeep, upkeep.accepted, (version) => itemWords(upkeep.kind, version)),
+    versionsOfItem,
     versionsOfRecord: (record: UpkeepRecord, unit: string | null, today: string) =>
       compared(record, record.accepted, (version) => recordWords(version, unit, today)),
     versionsOfWash: (wash: SheepWash, today: string) =>

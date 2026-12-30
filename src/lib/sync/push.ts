@@ -17,6 +17,7 @@ import { answerIn } from "./care-answers.ts";
 import { isFollowing } from "./following.ts";
 import { belongsTo, ownsFarm } from "../db/account.ts";
 import { isWorkedOut } from "../db/shared-ids.ts";
+import { forgetEntryIn, refusedEntries, taskStays } from "./made-regular.ts";
 import { makesRoomFor, waitsForRoom } from "./making-room.ts";
 import { decidedWith, saleFirst, saysNoSale, sentColumns, type Sent } from "./merge.ts";
 import { settledBy } from "./payments.ts";
@@ -127,8 +128,9 @@ export function answerOfFailure(status: number, error: { code?: unknown; message
   if (code === "23514" && careReported.includes(message)) {
     return { ok: false, refused: { code: "careReported", message } };
   }
-  if (code === "23514" && paymentStands[message]) {
-    return { ok: false, refused: { code: paymentStands[message], message } };
+  const named = code === "23514" ? (paymentStands[message] ?? refusedEntries[message]) : undefined;
+  if (named) {
+    return { ok: false, refused: { code: named, message } };
   }
   return { ok: false, refused: { code, message } };
 }
@@ -298,6 +300,8 @@ async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: 
   if (row.movement_id) dependencies.push(["feed_movements", row.movement_id]);
   if (row.task_id) dependencies.push(["farm_tasks", row.task_id]);
   if (row.item_id) dependencies.push(["upkeep_items", row.item_id]);
+  // What a task became goes once the farm has let the task go.
+  if (row.from_task_id) dependencies.push(["farm_tasks", row.from_task_id]);
   for (const [parent, id] of dependencies) {
     const unknown = parent === "sheep" || parent === "farm_tasks" ? "" : "and updated_at is null";
     if (!(await tx.first(`select 1 from ${parent} where id=? ${unknown} and local_state='pending'`, [id]))) continue;
@@ -659,6 +663,9 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           // What was read is no longer on the server, which clears old notifications away:
           // it goes from here too, and nobody is asked about it.
           return (await transaction.run(`delete from ${tableName} where ${whereKey(table)}`, key)) > 0;
+        }
+        if (settled.refusal.code === taskStays && (await forgetEntryIn(transaction, String(row.id)))) {
+          return true;
         }
         const marked = await transaction.run(`update ${tableName} set local_state = 'refused', local_error = ? ${ifUnchanged}`, [
           JSON.stringify(settled.refusal),

@@ -124,6 +124,8 @@ export const sentColumns = (table: string, fields: string[]) =>
 export const saysNoSale = (price: ServerRow, before: LocalChanges) => price.sale_price === null && price.sale_id === null && has(before, "deleted_at");
 
 export const conflict: Refusal = { code: "conflict", message: "Another device changed this value." };
+// Two people made one task regular, and not in the same way (see regularId).
+export const madeTwice: Refusal = { code: "madeTwice", message: "Another device made this task regular otherwise." };
 const otherSale: Refusal = { code: "saleChanged", message: "Sale changed." };
 // The farm has not taken the sale of an animal, or its return: what that says
 // of the price waits with the animal. The phone answers this itself.
@@ -429,6 +431,9 @@ function amountUnderSharedKey(tableName: string, row: ServerRow): string | null 
   return tableName === "finance_entries" && [row.health_record_id, row.upkeep_record_id, row.upkeep_item_id].some((id) => id != null) ? "amount" : null;
 }
 
+// Something that is done regularly and was made of a task: only then does it have an id that was worked out.
+const isMadeRegular = (tableName: string, row: ServerRow) => tableName === "upkeep_items" && isWorkedOut(String(row.id));
+
 // The same for a row this phone made: the server has it from a request whose
 // answer was lost. What the person changed since goes on, unless someone else
 // changed the same.
@@ -446,6 +451,23 @@ function weighNew(reading: Reading, asked: readonly ServerRow[], group: readonly
   const isTheirsAlone = (note: SqlValue) => sharedIn(tableName) !== null && !hasNote(tableName, theirs, { person: reading.me, id: note as string | null });
   if (tableName === "feed_movements" && theirs.deleted_at !== null && mine.deleted_at === null && isTheirsAlone(mine.note_id)) {
     return "mine";
+  }
+  // What a task became when it was made regular: another phone can have done the same (see
+  // regularId). What both say alike is no question. What they say otherwise is one for a
+  // person, also when the farm has removed it since. But where it was stopped since, it is, and
+  // what this phone took back before it was ever sent leaves the other one's alone.
+  if (isMadeRegular(tableName, mine)) {
+    if (asked.some(shows)) {
+      return "mine";
+    }
+    if (asked.length === 0 && mine.deleted_at !== null) {
+      return "theirs";
+    }
+    return !group.includes("stopped_on") ? "conflict" : mine.stopped_on === null ? "theirs" : "mine";
+  }
+  // The sheep of it are those of the list: one that was taken off since is off it.
+  if (tableName === "upkeep_item_animals" && isWorkedOut(String(mine.id))) {
+    return theirs.deleted_at === null ? "mine" : "theirs";
   }
   const amount = amountUnderSharedKey(tableName, mine);
   if (amount) {
@@ -545,7 +567,7 @@ export function afterReading(reading: Reading): Verdict {
     const group = given && madeHere ? [column] : coupledColumns(tableName, [column]).filter((each) => !answering || !careColumns.includes(each));
     const word = wordOn(column, group);
     if (word === "theirs") continue;
-    if (word === "conflict") refusal = conflict;
+    if (word === "conflict") refusal = madeHere && isMadeRegular(tableName, mine) ? madeTwice : conflict;
     for (const each of group) {
       // What goes on to the server is only what the person changed: the rest
       // follows the server. What a person has to settle stays whole.

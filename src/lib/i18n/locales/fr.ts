@@ -942,6 +942,8 @@ export const fr: Translations = {
       itemRemoval: "Le serveur n'a pas accepté la suppression.",
       record: "Le serveur n'a pas accepté cette saisie telle quelle.",
       recordRemoval: "Le serveur n'a pas accepté le retrait de cette saisie.",
+      madeTwice: "Quelqu'un d'autre a aussi rendu cette tâche régulière, mais pas de la même façon.",
+      first: "la première fois le {{date}}",
       unborn: "Dans la ferme, ce mouton est né après ce jour. Corrigez le jour, ou sa date de naissance.",
       removedByFarm: "Retiré sur un autre téléphone.",
       thisPhone: "Ce téléphone",
@@ -2275,8 +2277,8 @@ export const fr: Translations = {
     refused: {
       notSaved: "Le serveur n'a pas accepté cette tâche.",
       removal: "Le serveur n'a pas accepté que cette tâche soit retirée.",
-      begun:
-        "Quelqu'un avait déjà coché un animal de cette liste : elle reste donc comme elle était. Le lavage régulier est là aussi : retirez-le si vous n'en avez pas encore besoin.",
+      begun: "Quelqu'un avait déjà coché un animal de cette liste : elle reste donc comme elle était. Terminez-la, puis rendez-la régulière.",
+      doneMeanwhile: "Quelqu'un avait déjà fait cette tâche : elle reste donc parmi ce qui est fait. Vous pouvez la rendre régulière à partir de là.",
       removedByFarm: "Cette tâche a été retirée sur un autre téléphone.",
       thisPhone: "Ce téléphone",
       farm: "Ferme",

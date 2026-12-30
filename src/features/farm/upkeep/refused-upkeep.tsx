@@ -31,7 +31,9 @@ export function RefusedUpkeepCard({ title, about, refused, versions, onCorrect, 
     : about === "item"
       ? refused.removal
         ? "refused.itemRemoval"
-        : "refused.item"
+        : refused.twice
+          ? "refused.madeTwice"
+          : "refused.item"
       : refused.removal
         ? "refused.recordRemoval"
         : refused.unborn

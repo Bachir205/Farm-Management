@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { describe, test } from "node:test";
 
 import { followingId } from "../sync/following.ts";
-import { idOfBoth, idOnDay, isWorkedOut, timeOnDay } from "./shared-ids.ts";
+import { idOfBoth, idOnDay, isWorkedOut, regularId, timeOnDay } from "./shared-ids.ts";
 
 const anId = /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -18,6 +18,22 @@ describe("an id that is worked out", () => {
     const known = ["c0ffee00-1111-4222-9333-444455556666", "0badcafe-aaaa-4bbb-8ccc-ddddeeeeffff"];
     assert.equal(idOfBoth(...known), "ab129680-cbbc-875e-8cd7-61f45ddb0a1d");
     assert.equal(idOnDay(known[0], "2026-12-29", 1), "bae5c344-087b-8b9b-bb8a-4f26a12f0001");
+  });
+
+  test("of what a task becomes is one for the task: another for a second one, for a place, and for other sheep", () => {
+    const task = "aaaaaaaa-0000-4000-8000-000000000001";
+    const sheep = ["bbbbbbbb-0000-4000-8000-000000000002", "bbbbbbbb-0000-4000-8000-000000000001"];
+    // Written down as well: two phones with two versions of the app make one thing of one task.
+    assert.equal(regularId(task, "washing", 1), "eeea0eaf-655d-8432-9822-d8de71bc4600");
+    assert.equal(regularId(task, "washing", 1, sheep), regularId(task, "washing", 1, [...sheep].reverse()));
+    const made = new Set();
+    for (const one of [task, ...Array.from({ length: 50 }, () => randomUUID())]) {
+      for (const kind of ["washing", "cleaning"]) {
+        for (const time of [1, 2, 3, 11]) for (const picked of [[], sheep, sheep.slice(1)]) made.add(regularId(one, kind, time, picked));
+      }
+    }
+    assert.equal(made.size, 51 * 2 * 4 * 3);
+    for (const id of made) assert.ok(anId.test(id) && isWorkedOut(id), id);
   });
 
   test("says that it was not drawn, and looks like any other to the server", () => {

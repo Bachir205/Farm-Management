@@ -10,12 +10,14 @@
 // "...-records.ts" file, this one is run by the tests in Node on a real SQLite:
 // it imports types with "import type", and values from files named by their
 // path with the ".ts" at the end.
-import type { DatabaseCalls, LocalDatabase, SqlValue } from "@/lib/db/local-database";
+import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayAfter, dayFromParts, daysBetween, partsOfDay } from "../../../lib/calendar-date.ts";
 import { belongsTo } from "../../../lib/db/account.ts";
 import { farmsRows } from "../../../lib/sync/farms-rows.ts";
 import { addRow, changeRowIn, dropChanges, dropChangesIn, ownAnswers, tryAgainIn } from "../../../lib/sync/local-changes.ts";
+import { forgetNotedIn } from "../../../lib/sync/made-regular.ts";
+import { madeTwice } from "../../../lib/sync/merge.ts";
 import { isMadeHere, readChanges } from "../../../lib/sync/rows.ts";
 import { momentInOrderSql } from "../../../lib/sync/server-time.ts";
 import { syncedTables } from "../../../lib/sync/tables.ts";
@@ -70,6 +72,8 @@ export type RefusedUpkeep = {
   removal: boolean;
   // A wash of a sheep that the farm has born after that day.
   unborn?: true;
+  // Somebody else made the same task regular, and not in the same way (see makeRegular).
+  twice?: true;
 };
 
 // What the farm has of an entry, or of a record, whose correction or removal
@@ -142,6 +146,7 @@ type ItemRow = {
   deleted_at: string | null;
   local_state: string;
   local_changes: string | null;
+  local_error: string | null;
   refused_picks: number;
   last_done: string | null;
   stock: number | null;
@@ -172,7 +177,7 @@ const lastFault = `select id from (
   order by (repairs = 0 and urgent) desc, place limit 1`;
 
 const itemSelect = `select i.id, i.kind, i.name, i.species, i.flock_group, i.every_days, i.first_due_on, i.unit, i.low_stock, i.essential, i.notes, i.stopped_on,
-    i.updated_at, i.deleted_at, i.local_state, i.local_changes,
+    i.updated_at, i.deleted_at, i.local_state, i.local_changes, i.local_error,
     (select count(*) from upkeep_item_animals p where p.item_id = i.id and ${refusedPick}) as refused_picks,
     (select max(r.done_on) from ${notedRecords} r where r.item_id = i.id and r.deleted_at is null and r.kind = 'done') as last_done,
     (select sum(case r.kind when 'purchase' then r.quantity else -r.quantity end) from ${notedRecords} r
@@ -208,6 +213,9 @@ function farmsItem(row: ItemRow, today: string): Upkeep | null {
   return isNew || farms.deleted_at !== null ? null : upkeepOf({ ...farms, local_state: "synced", local_changes: null, refused_picks: 0 }, today);
 }
 
+// Whether the server refused it as somebody else had made the same task regular.
+const isTwice = (error: string | null) => error?.includes(`"code":"${madeTwice.code}"`) ?? false;
+
 function upkeepOf(row: ItemRow, today: string): Upkeep {
   const farms = farmsRow("upkeep_items", row);
   const kind = kindOf(row.kind);
@@ -239,7 +247,10 @@ function upkeepOf(row: ItemRow, today: string): Upkeep {
     // The sheep picked for a washing are part of it: one that is refused is settled with the washing.
     refused:
       isRefused || row.refused_picks > 0
-        ? { isNew: isRefused && isMadeHere(syncedTables.upkeep_items, row), removal: isRefused && row.deleted_at !== null }
+        ? {
+            ...{ isNew: isRefused && isMadeHere(syncedTables.upkeep_items, row), removal: isRefused && row.deleted_at !== null },
+            ...(isRefused && isTwice(row.local_error) ? { twice: true as const } : {}),
+          }
         : null,
     ...(farms && {
       accepted:
@@ -1152,20 +1163,7 @@ export async function undoUpkeepItemChange(database: LocalDatabase, itemId: stri
       itemId,
     ]);
     if (item && isMadeHere(syncedTables.upkeep_items, item)) {
-      for (const table of ["upkeep_records", "upkeep_item_animals"] as const) {
-        const unsent = await transaction.all<{ id: string }>(`select id from ${table} where item_id = ? and updated_at is null`, [itemId]);
-        for (const { id } of unsent) {
-          await dropChangesIn(transaction, table, { id });
-        }
-      }
-      const washes = await transaction.all<Record<string, SqlValue> & { id: string }>(
-        `select id, farm_id, sheep_id, washed_on, notes, done_by, created_at, deleted_at from sheep_washes where item_id = ? and updated_at is null`,
-        [itemId],
-      );
-      for (const wash of washes) {
-        await dropChangesIn(transaction, "sheep_washes", { id: wash.id });
-        await addRow(transaction, "sheep_washes", { ...wash, item_id: null });
-      }
+      await forgetNotedIn(transaction, itemId);
     }
     const refusedPicks = await transaction.all<{ id: string }>(
       "select id from upkeep_item_animals where item_id = ? and local_state <> 'synced' and local_state = 'refused'",

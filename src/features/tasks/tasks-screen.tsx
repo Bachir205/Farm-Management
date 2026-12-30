@@ -592,7 +592,17 @@ function RefusedTaskCard({ task, onCorrect, onGiveUp }: { task: Task; onCorrect:
         <View className="flex-1">
           <AppText variant="strong">{task.title}</AppText>
           <AppText variant="description" color="danger">
-            {t(accepted === "removed" ? "refused.removedByFarm" : refused.begun ? "refused.begun" : refused.removal ? "refused.removal" : "refused.notSaved")}
+            {t(
+              accepted === "removed"
+                ? "refused.removedByFarm"
+                : refused.begun
+                  ? farms?.completedAt
+                    ? "refused.doneMeanwhile"
+                    : "refused.begun"
+                  : refused.removal
+                    ? "refused.removal"
+                    : "refused.notSaved",
+            )}
           </AppText>
         </View>
       </View>

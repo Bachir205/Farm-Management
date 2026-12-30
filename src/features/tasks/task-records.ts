@@ -73,7 +73,7 @@ export const mostRemindBefore = 7 * 24 * 60;
 export type RefusedTask = {
   isNew: boolean;
   removal: boolean;
-  // It was to become a washing that comes back, and somebody had ticked an animal of it: the list stays.
+  // It was to be made regular, and somebody had ticked an animal of it, or done it: it stays, and nothing is in its place.
   begun?: true;
 };
 

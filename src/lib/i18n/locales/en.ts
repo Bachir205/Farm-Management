@@ -993,6 +993,10 @@ export const en = {
       itemRemoval: "The server did not accept that this was deleted.",
       record: "The server did not accept this entry as it is.",
       recordRemoval: "The server did not accept that this entry was removed.",
+      // Two people made one task regular, each without knowing of the other.
+      madeTwice: "Someone else made this task regular too, but not in the same way.",
+      // The first day it is due, where the two versions do not have the same.
+      first: "first on {{date}}",
       // A wash of a sheep.
       unborn: "In the farm this sheep was born after this day. Correct the day, or its birth date.",
       // Beside the farm's version, when it has one.
@@ -2447,8 +2451,9 @@ export const en = {
     refused: {
       notSaved: "The server did not accept this task.",
       removal: "The server did not accept that this task was removed.",
-      // It was made regular on this phone while somebody ticked an animal of it.
-      begun: "Someone had already ticked an animal of this list, so it stays as it was. The regular washing is there too: remove it if you do not need it yet.",
+      // It was made regular on this phone while somebody ticked an animal of it, or did it.
+      begun: "Someone had already ticked an animal of this list, so it stays as it was. Finish it, then make it regular.",
+      doneMeanwhile: "Someone had already done this task, so it stays among what was done. You can make it regular from there.",
       // Beside the farm's version, when it has one.
       removedByFarm: "This task was removed on another phone.",
       thisPhone: "This phone",
