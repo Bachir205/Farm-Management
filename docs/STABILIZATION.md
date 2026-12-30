@@ -1,6 +1,266 @@
 # Farm Management — offline data integrity review
 
-**Migrations 0012–0031 are on the hosted project, and version 0.7.0 of the app was sent to the owner on 2026-12-29. He had put 0.4.0 on his own phone on the 26th and said that it seems fine; nothing else was tried on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`; the first reading of a farm through `a19d6ad`; the room of words on a small phone in `628ccfb`; what the checks of the washing showed (issues 42 to 44) through `16b752e`, and those of the money (issue 45) through `cb41fe0`, all of them in version 0.4.0. Version 0.3.0 needs migrations 0012–0023 and SQLite v16; version 0.4.0, with the washing and the money, also needs 0024, 0025 and SQLite v18, and version 0.5.0, with the reports, needs nothing more. Version 0.6.0, with what people are told, needs 0026 to 0030 and SQLite v19, and version 0.7.0, with the feed in bags and rounds, 0031 and SQLite v20. The hosted project has 0012–0021 since 2026-12-22, 0022 and 0023 since 2026-12-24, 0024 and 0025 since 2026-12-26, 0026 to 0030 since 2026-12-28, and 0031 since 2026-12-29. There are no new packages. Version 0.6.0 has the first native part of the project's own: `plugins/missed-reminders`, for Android.
+**Migrations 0012–0031 are on the hosted project, and version 0.7.0 of the app was sent to the owner on 2026-12-29. He had put 0.4.0 on his own phone on the 26th and said that it seems fine; nothing else was tried on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`; the first reading of a farm through `a19d6ad`; the room of words on a small phone in `628ccfb`; what the checks of the washing showed (issues 42 to 44) through `16b752e`, and those of the money (issue 45) through `cb41fe0`, all of them in version 0.4.0. Version 0.3.0 needs migrations 0012–0023 and SQLite v16; version 0.4.0, with the washing and the money, also needs 0024, 0025 and SQLite v18, and version 0.5.0, with the reports, needs nothing more. Version 0.6.0, with what people are told, needs 0026 to 0030 and SQLite v19, and version 0.7.0, with the feed in bags and rounds, 0031 and SQLite v20. The hosted project has 0012–0021 since 2026-12-22, 0022 and 0023 since 2026-12-24, 0024 and 0025 since 2026-12-26, 0026 to 0030 since 2026-12-28, and 0031 since 2026-12-29. **What an independent review found in version 0.7.0 is corrected in the repository alone**: migrations 0032 to 0035 and SQLite v21, [below](#after-a-review-from-outside-on-2026-12-29), wait for the owner's word. There are no new packages. Version 0.6.0 has the first native part of the project's own: `plugins/missed-reminders`, for Android.
+
+## After a review from outside, on 2026-12-29
+
+An independent review of version 0.7.0 found seventeen faults and confirmed two earlier corrections. Each fault was reproduced again first, then corrected, with a test in the suites of the project that fails without the correction. **None of it is on the hosted project or in a version of the app yet.** It needs migrations 0032 to 0035 there first, then the function `send-reminders`, then a new version of the app, each with the owner's word ([how](#putting-it-there)). The phone goes to SQLite v21. There are no new packages.
+
+| Review | Issue | State |
+| --- | --- | --- |
+| FM-01 | [48. One payment could be settled twice](#48-one-payment-could-be-settled-twice) | FIXED AND VERIFIED, needs 0032 |
+| FM-02 | [49. A payment could come before its sale](#49-a-payment-could-come-before-its-sale) | FIXED AND VERIFIED, the server's part needs 0032 |
+| FM-03 | [50. A buyer's name brought an old price back](#50-a-buyers-name-brought-an-old-price-back) | FIXED AND VERIFIED |
+| FM-05 | [51. Reports counted what the farm had refused](#51-reports-counted-what-the-farm-had-refused) | FIXED AND VERIFIED, opening the files on a phone still to be seen |
+| FM-14, FM-17 | [52. Undo took back what somebody else had noted](#52-undo-took-back-what-somebody-else-had-noted) | FIXED AND VERIFIED, needs 0033 |
+| FM-15 | [53. One feeding counted twice after yesterday's was noted anew](#53-one-feeding-counted-twice-after-yesterdays-was-noted-anew) | FIXED AND VERIFIED, the server's part needs 0033 |
+| FM-16 | [54. A part of a round said "Given today"](#54-a-part-of-a-round-said-given-today) | FIXED AND VERIFIED, needs 0033 |
+| FM-11 | [55. A new name for the hay kept the word that it is out](#55-a-new-name-for-the-hay-kept-the-word-that-it-is-out) | FIXED AND VERIFIED, needs 0035, a push on a phone still to be seen |
+| FM-12, FM-13 | [56. What waited for the end of the quiet hours went out as it was](#56-what-waited-for-the-end-of-the-quiet-hours-went-out-as-it-was) | FIXED AND VERIFIED, needs 0035, a push on a phone still to be seen |
+| FM-18 | [57. The bell kept the old day of a payment](#57-the-bell-kept-the-old-day-of-a-payment) | FIXED AND VERIFIED, needs 0035 |
+| FM-19 | [58. "Show names and amounts" showed no amount](#58-show-names-and-amounts-showed-no-amount) | FIXED AND VERIFIED, needs 0035 and the function |
+| FM-06 | [59. A list that was begun could become a washing](#59-a-list-that-was-begun-could-become-a-washing) | FIXED AND VERIFIED, the server's part needs 0033 |
+| FM-07 | [60. An animal could be born after it was weighed](#60-an-animal-could-be-born-after-it-was-weighed) | FIXED AND VERIFIED, the server's part needs 0034 |
+| FM-08 | [61. An old price that is missing could not be reached](#61-an-old-price-that-is-missing-could-not-be-reached) | FIXED AND VERIFIED |
+| FM-09 | [62. Two buyers, and two choices that looked the same](#62-two-buyers-and-two-choices-that-looked-the-same) | FIXED AND VERIFIED |
+| FM-04, FM-10 | Issues 46 and the stock at a whole day | ALREADY FIXED, with tests of their own now |
+
+| What was checked                                |          Version 0.7.0 |                   Now |
+| ----------------------------------------------- | ---------------------: | --------------------: |
+| The scenarios of the review                     | 17 faults, 2 confirmed | 0 faults, 2 confirmed |
+| Rules of the server (`npm run test:db`)         |           1,349 passed |          1,615 passed |
+| The app (`npm run test:local`)                  |           1,629 passed |          1,936 passed |
+| Two people at once (`npm run test:concurrency`) |         120 situations |        132 situations |
+| Many phones (`npm run test:many-phones`)        |                 passed |       passed, 16 runs |
+| TypeScript, lint with no warnings, formatting   |                 passed |                passed |
+
+The browser went through every screen again, as the owner and as a worker, in English and in French: 6,896 checks, 100 of them new. The new cards and messages were looked at on the Android emulator as well (in Expo Go, against the migrations on this computer): on the smallest phone with large letters, and at the usual size, as the owner and as a worker, in both languages.
+
+The script of the review was not changed. Each of its answers was read against what it should be:
+
+| Review | Version 0.7.0                                                       | Now                                                     |
+| ------ | ------------------------------------------------------------------- | ------------------------------------------------------- |
+| FM-01  | One payment of 20,000 is an income of 40,000                        | 20,000, one entry                                       |
+| FM-02  | 30,000 left to receive, once the question was answered              | 18,000, and no question                                 |
+| FM-03  | The price goes from 95,000 back to 80,000                           | 95,000 stays                                            |
+| FM-04  | The reminder of the 15th is there                                   | The same                                                |
+| FM-05  | 3 animals and 12,000 in the reports, where the farm has 2 and 6,000 | 2 and 6,000, with a word on what was refused            |
+| FM-06  | The list is gone with its tick, and nobody was washed               | The list stays, and the form says why                   |
+| FM-07  | Born on 10 February, weighed on 2 January                           | Not taken, with the weight and the visit listed         |
+| FM-08  | The months begin in December 2026                                   | They begin in March 2025, where the price is missing    |
+| FM-09  | 80,000 and 50,000 on both sides, and no name                        | Both names, and what differs is marked                  |
+| FM-10  | 15 days left on the phone, no warning from the server               | The same                                                |
+| FM-11  | No message, and the alert is read already                           | One message to the owner, and the alert is new          |
+| FM-12  | "Vaccination · Due today", after it was given                       | Nothing goes                                            |
+| FM-13  | The task rings after the tasks were turned off                      | Nothing goes                                            |
+| FM-14  | 100 kg in the store, and no feeding                                 | 77 kg, and the owner's feeding                          |
+| FM-15  | 31 kg                                                               | 54 kg                                                   |
+| FM-16  | "Given today" with one feed of two                                  | Partly here, then given                                 |
+| FM-17  | The task is to do again, and the next one is gone                   | Done by the owner, and the next one waits               |
+| FM-18  | The 18th in Finance, the 16th in the bell                           | The 18th in both                                        |
+| FM-19  | "Buyer One still owes you · Due tomorrow"                           | "Buyer One still owes you · 45,000 FCFA · Due tomorrow" |
+
+**Not tried**: anything on a physical phone ([what to look at there](#to-be-seen-on-a-phone)), and iOS.
+
+### 48. One payment could be settled twice
+
+**FIXED AND VERIFIED** (FM-01), in `0032_payments_settled_once.sql` and [`finance-records.ts`](../src/features/farm/finance/finance-records.ts).
+
+- **Reproduction.** A worker took a sale back while its owner noted a payment of 20,000 for it. Two phones of the owner, each without a connection, said that it was another income: both rows stood, and the farm had 40,000. Nothing waited and nothing was refused.
+- **Cause.** The answer was a new row under an id that each phone drew for itself, and nothing said which payment it was the answer to.
+- **Change and evidence.** The answer names its payment (`replaces_id`), every phone works out the same id for it, and the server puts the payment away in the very moment it takes the answer. Two who say the same have said it once. Two who do not are asked, also when one of them says that the money was given back. Every pair of answers was played in both orders, kept and given up, with lost replies, with a payment that was corrected in the meantime, and with an app of before: one payment never has two answers, on the phones and on the server.
+- **An app of before** says neither. The server finds the payment that it means by the animal, the amount, the day and the notes of a payment that was taken back, and refuses a second answer: two phones that both still have 0.7.0 make one income of it, also when the first of them drops half way.
+- **What a farm has already** stays as it is: two rows of before may be two payments. [`contradictions-preflight.sql`](../supabase/tests/contradictions-preflight.sql) lists those that look like one (`possible_payment_twice`), for the owner to look at.
+
+### 49. A payment could come before its sale
+
+**FIXED AND VERIFIED** (FM-02), in [`pull.ts`](../src/lib/sync/pull.ts), [`payments.ts`](../src/lib/sync/payments.ts) and 0032.
+
+- **Reproduction.** A phone read the animals, then the other phone sent a sale of 80,000 with 50,000 received and 12,000 paid later, then the first phone read the payments. The payment looked as if its sale was gone. Whoever said what it was took it off the debt: 30,000 to receive instead of 18,000.
+- **Cause.** Each table is read at a moment of its own, and a sale that is not here yet was taken for one that is gone.
+- **Change and evidence.** The animals, their prices and the payments are read again until there was a moment at which all three said what is in hand, and are put on the phone in one go. A payment whose sale is not here is "being checked" until then, and nobody is asked about it. The server refuses an answer to a payment whose sale stands. The other phone writes between any two readings, the connection drops at every place, and a third phone opens the farm meanwhile: 18,000 every time.
+- **What stays.** Version 0.7.0 reads as it did. Until its next sync it can still ask what such a payment was, and the server cannot tell its answer from a payment that was taken away on purpose: played with its real code, 30,000 was left to receive on both phones. On a phone with 0.7.0, pull the page down once before answering that question. The new app does not ask it.
+
+### 50. A buyer's name brought an old price back
+
+**FIXED AND VERIFIED** (FM-03), in [`sheep-records.ts`](../src/features/sheep/sheep-records.ts) and [`sale-facts.ts`](../src/lib/sync/sale-facts.ts). It needs no migration.
+
+- **Reproduction.** The form of a sale was open at 80,000 when the other phone said 95,000. Correcting the name of the buyer brought 80,000 back, without a word.
+- **Cause.** The form wrote all that it showed, and only checked that it was still the same sale.
+- **Change and evidence.** The form says what it was opened with, and the save compares that with the sale as it is in that moment. What was received belongs to the price; the buyer is a fact, and so is the day. What the person left as it was is not written. Two people who corrected different facts are both right, on one phone and between two. When they corrected the same one, a person chooses between the two words on that one. The rest is as the farm has it by then, so that keeping this phone's name brings no older price back with it.
+
+### 51. Reports counted what the farm had refused
+
+**FIXED AND VERIFIED** (FM-05), in [`report-records.ts`](../src/features/farm/reports/report-records.ts). It needs no migration. Opening and sharing a file was not tried on a phone.
+
+- **Reproduction.** With one animal and one amount refused, a phone made a report of 3 animals and 12,000 where the farm had 2 and 6,000. Neither the page nor the file said so.
+- **Change and evidence.** A report says what the farm has: its version of what was refused as a correction, and nothing of what was refused as new. What waits to be sent is in it, and counted beside it. The page says how much was refused, with the way to settle it, and so do the PDF and the Excel file. A file that was made leaves the page once anything in it is no longer so.
+
+### 52. Undo took back what somebody else had noted
+
+**FIXED AND VERIFIED** (FM-14 and FM-17), in `0033_work_noted_twice.sql`, [`shared-work.ts`](../src/lib/sync/shared-work.ts) and [`take-back.ts`](../src/lib/sync/take-back.ts).
+
+- **Reproduction.** Two people gave one round without a connection. The farm kept it once, as the owner's. The worker pressed Undo: the hay was in the store again, on every phone. Two people did one weekly task: the Undo of the second put it among those to do again, and the next one was gone.
+- **Cause.** Undo named the row, and by then the row was somebody else's.
+- **Change and evidence.** Each press that notes such a thing has an id of its own. The row is credited to one press and remembers the others. Undo takes back that press and nothing else: the feeding, or the end of the task, goes with the last one. Before, during and after the sync, in both orders, with lost replies, with three people, and pressed twice. When it stays because somebody else noted it too, the person is told.
+- **The other quick Undos** were gone through. A weight, a repair, a service, a cleaning and a feeding noted by itself are taken back as long as they say what was noted. When somebody has corrected one of them since, or said what it cost, the correction stays; and when this phone had not heard of it, its person is asked. Removing a row from its own page is what it was: a person looked at it.
+- **An app of before** names no press. What it takes back is first what its own person noted.
+
+### 53. One feeding counted twice after yesterday's was noted anew
+
+**FIXED AND VERIFIED** (FM-15), in [`feed-rounds.ts`](../src/features/farm/feed/feed-rounds.ts), [`shared-ids.ts`](../src/lib/db/shared-ids.ts) and 0033.
+
+- **Reproduction.** Yesterday's round of 23 kg was noted, taken back and noted anew. Today one person gave the round and the other "the same as yesterday", without a connection: 31 kg were left of 100, and not 54.
+- **Cause.** An id that was taken back is not used again, so the second try had another one, and "the same as yesterday" took that for another feeding.
+- **Change and evidence.** The id of a feeding says which turn of its line it is that day, apart from how often it was noted anew. The first turn is one feeding, whichever way each person noted it, and the server keeps one row for it. A second turn is a second feeding. 54 kg are left in both orders, and 31 when the round really was given twice.
+
+### 54. A part of a round said "Given today"
+
+**FIXED AND VERIFIED** (FM-16), in 0033 and [`feed-rounds.ts`](../src/features/farm/feed/feed-rounds.ts).
+
+- **Reproduction.** The connection dropped after the first of two feedings of a round. The other phone said in green that the round was given.
+- **Change and evidence.** Each feeding names the others that were noted with it (`noted_with`). As long as one of them is not there, the round is "partly here" and never green, with the name of whoever gave it, and its form says so before somebody gives it again. A feed that was left out on purpose is not waited for.
+
+### 55. A new name for the hay kept the word that it is out
+
+**FIXED AND VERIFIED** (FM-11), in `0035_told_as_it_is_now.sql`.
+
+- **Reproduction.** The owner gave the hay another name, and in the same minute a worker noted the last of it. The owner was told nothing, and the bell had the alert as read.
+- **Cause.** Whoever had touched the feed in that minute was taken for the one who knows.
+- **Change and evidence.** Each change notes whether it made its thing urgent. Only the person who did is taken to know of it. The same for a supply, a breakdown and an emergency. The other one is told once, whether the two came in one minute or in two.
+
+### 56. What waited for the end of the quiet hours went out as it was
+
+**FIXED AND VERIFIED** (FM-12 and FM-13), in 0035.
+
+- **Reproduction.** A summary waited from 07:00 to 08:00 with a vaccination that was given at 07:16, and still asked for it. A task that was given to somebody at 05:30 still rang at 08:00, although they had turned the tasks off at 06:00.
+- **Cause.** A summary was a copy, and only the notification was looked at before it went, not what it speaks of.
+- **Change and evidence.** Whoever something waits for is looked at once more before it goes. A summary is written anew from what the farm has to see to now, and goes nowhere when that is nothing. What was turned off is over, and stays so when it is turned on again. New quiet hours count for what waits already. Played for the care, the stocks, the tools, the cleaning, the lambings, the tasks and the payments, in the morning, in the evening and for several urgent things at once, also with a sending that is tried again.
+- **The evening** speaks of the day after. When that day has come before it can go, the summary of the morning says it instead; for a person without one, it speaks of today.
+
+### 57. The bell kept the old day of a payment
+
+**FIXED AND VERIFIED** (FM-18), in 0035 and [`notification-records.ts`](../src/features/notifications/notification-records.ts).
+
+- **Reproduction.** The day by which a buyer is to pay went from the 16th to the 18th. Finance and the server had the 18th, the bell the 16th.
+- **Change and evidence.** What a person was told keeps up with the thing: its day, its weight, its stage and its words. On the owner's phone the bell follows the phone's own Finance at once, also without a connection, and also when a part of the money pays the oldest of two sales. What the farm refused changes nothing there.
+
+### 58. "Show names and amounts" showed no amount
+
+**FIXED AND VERIFIED** (FM-19), in 0035 and the [`send-reminders`](../supabase/functions/send-reminders) function.
+
+- **Change and evidence.** What is owed is looked up as the message goes out, for an owner who asked for it, and is written down nowhere: "Buyer One still owes you · 45,000 FCFA", in both languages, alone and in a summary, for each buyer. Without the choice a push says "Payment to receive" as before. A worker is told nothing of the money, and nothing of it is read for them.
+
+### 59. A list that was begun could become a washing
+
+**FIXED AND VERIFIED** (FM-06), in [`cleaning-records.ts`](../src/features/farm/upkeep/cleaning-records.ts) and 0033.
+
+- **Reproduction.** The form that makes a washing that comes back of a list of two sheep was open when the other phone ticked one of them. It could still be saved: the list was gone, and the washing began with nobody washed.
+- **Change and evidence.** The save looks at the list again in the same transaction, and says why it does not. The server refuses it as well when the tick came first. When the tick comes last, from a phone without a connection, that sheep counts as washed in the new washing, by whoever ticked it, until they take it back.
+
+### 60. An animal could be born after it was weighed
+
+**FIXED AND VERIFIED** (FM-07), in `0034_born_first.sql` and [`birth-day.ts`](../src/features/sheep/birth-day.ts).
+
+- **Reproduction.** An animal was weighed and seen by the vet on 2 January. Its birth was then corrected to 10 February.
+- **Change and evidence.** The form lists what is noted from before that birth, each with its day: the weights, the care, the matings, the washes, the lambs, the purchase, the sale and the death. Nothing is removed or moved by itself. The server holds one against the other in both directions, and of two people who each write one half without knowing of it, the second one hears of it. A weight that is moved together with the birth goes first.
+- **What a farm has already** stays, and can be corrected in everything else. `contradictions-preflight.sql` lists it (`before_birth`).
+- **Money is left out of it.** What was spent for an animal can be of before it was born, and a worker who corrects a birth would learn that there is such an entry. So neither the phone nor the server holds it against a birth. The day an animal was bought is held against it, as the farm keeps that day with the animal and not with the money.
+
+### 61. An old price that is missing could not be reached
+
+**FIXED AND VERIFIED** (FM-08), in [`finance-screen.tsx`](../src/features/farm/finance/finance-screen.tsx). It needs no migration.
+
+- **Reproduction.** The only purchase was of March 2025, without a price. The months of Finance and of the report began in December 2026.
+- **Change and evidence.** The first month, in Finance and in the report, is the first with an amount or with one that is missing. The year says how much is missing in it and in each of its months, and a press leads to where it is completed.
+
+### 62. Two buyers, and two choices that looked the same
+
+**FIXED AND VERIFIED** (FM-09), in [`conflicts.ts`](../src/lib/sync/conflicts.ts) and [`conflict-comparison.tsx`](../src/features/farm/conflict-comparison.tsx). It needs no migration.
+
+- **Reproduction.** Two phones gave two names to the buyer of one sale. The question showed 80,000 and 50,000 on both sides, and neither name.
+- **Change and evidence.** Both sides stand line by line, what this phone says and what the farm has: the buyer, the price, what was received, the day, and for another entry its category, its day, its animal and its notes. What differs is marked. An answer only counts for the version that was shown: when the farm has another one by then, the question is asked anew.
+
+### Putting it there
+
+Nothing of this was done yet: each step needs the owner's word.
+
+1. **A copy of the data**, as before each migration, and the four migrations over that copy first.
+2. **What a farm has already that contradicts itself.** [`contradictions-preflight.sql`](../supabase/tests/contradictions-preflight.sql) on the copy lists it, and only reads. The migrations change nothing of it: the owner decides.
+3. **Migrations 0032 to 0035** on the hosted project, after a dry run that names these four alone. They add columns, triggers and functions, and rewrite no row. Versions 0.5.0 to 0.7.0 go on as they did.
+4. **The function** `send-reminders`, of which one file changed (`words.ts`). The order of 3 and 4 does not matter: each works with the other as it was before.
+5. `npm run db:types`, the security advisor, and `notification_health()` after a few minutes.
+6. **The app**, under a new number. Not before step 3: it asks for the new columns, and could not sync without them. To the owner alone first.
+
+**The way back.**
+
+- **As long as no phone has the new app**, [`way-back-to-0031.sql`](../supabase/tests/way-back-to-0031.sql) makes the database what 0031 left, and `supabase migration repair --status reverted 0032 0033 0034 0035` says so to the tool. The tests run it on a farm that has used all four: no row changes, and the columns, the rules, the triggers, the functions and who may use them are those of a database that never had them. The four go over it again after that.
+- **Once a phone has the new app** the columns and the functions stay. The rule on the births can be taken off alone (`drop trigger born_first on` each of its six tables), and what people are told can go back to the daily summary ([how](NOTIFICATIONS.md#the-way-back)).
+- **The function** of before is in Git (`d44d398`).
+- **The app**: a phone only takes 0.7.0 again once the new one was removed from it. The farm comes back from the server, but what was not sent goes with the app: sync first.
+
+### To be seen on a phone
+
+Nothing of this was on a physical phone yet. With the next version on two phones, the owner's and a worker's, and a farm to try it on:
+
+1. **The update.** On 0.7.0, note a feeding and do a task without a connection. Install the new version over it: the farm opens as it was, and both are sent with the connection.
+2. **Undo.** Both phones in flight mode: each gives the same round. One goes online, then the other, which presses Undo while the button is there: "Someone else noted it too, so it stays", and the store has given it once.
+3. **A report.** Both phones in flight mode: each enters a sheep with the same tag number. The second one to go online is told that it was refused. Its report of the flock says that something is not in it, on the page, in the PDF and in the Excel file. Open each file and send it to somebody.
+4. **Quiet hours**, with migration 0035: steps 11 and 12 of [Notifications](NOTIFICATIONS.md#trying-it-on-a-phone).
+5. **A name on two phones of the owner.** Correct the buyer of one sale on both without a connection. The second one to go online shows both names beside each other, and nothing else is in question.
+
+### What stays with an app of before
+
+They go on without an error. What is corrected in the app itself comes with the new version alone: issues 49 to 51, 54, 61 and 62, and the first two faults [below](#also-found-on-the-way). To the rest the server holds them too, but for four things that it cannot tell apart:
+
+- 0.7.0 can still ask, until its next sync, what a payment is whose sale has not arrived, and its answer counts (issue 49).
+- Its Undo of a task takes the task back also when somebody else did it, as the server cannot tell the two apart there. Its Undo of a feeding does not: the server keeps the other one's.
+- It makes a list regular without looking whether it was begun.
+- A round that it takes back and notes anew counts as a second one for somebody who repeats the day before.
+
+What the server refuses of a birth shows there as any refused change, without the reason.
+
+### Limits
+
+- Two people who each make one list regular without a connection make two washings of it. Nothing is lost, and one of the two is to be deleted.
+- A correction of something that somebody else removes at the same time goes with it, as before. A care, a sale and an entry of the money are the exceptions: a person is asked.
+- What was spent for an animal is not held against its birth (issue 60).
+
+### Also found on the way
+
+By several people at once on a real PostgreSQL, and by 16 phones that do as they please for a minute. Each has a test of its own now. The first two are in version 0.7.0, the others were in no version of the app.
+
+- **A sync that never ended.** Somebody saved a feeding round in the very moment in which their phone sent the lines of another one. The phone numbers the rows that it has dealt with, and a line of a round has a column with the name that this number was given: the run came back to the same line for good. Nothing was lost, and closing the app ended it, but until then that phone sent and read nothing. The number has a name of its own now. **Version 0.7.0 has this fault.**
+- **A feeding could be lost** when its sending broke off and somebody else had just taken back the same one: the phone took theirs for its own. **Version 0.7.0 has this fault.**
+- **An Undo that was pressed too early was lost.** Of two people who noted one feeding, one had taken theirs back before and noted it anew: the farm counts both on that row, and the other phone has not read it yet. When its person pressed Undo in that moment, the farm still had their word on the feeding. The farm passes it on to where it counts now, and the phone shows one feeding at once, never two.
+- **A tick in the very moment in which its list became a washing** was in neither of the two. Who comes second waits for the first now.
+- **A list that several people had made regular** stopped the sync of a phone for good, once a sheep was ticked on it: the server wrote the wash of one tick twice in one go. It counts once, for the first washing.
+- **A wash that somebody had removed** was there again with the next tick of that list.
+- **Two rounds with one feed in common**: the farm named the rest of the first alone, and a third phone showed the second one as whole while a part was still on its way. It names both.
+- **Money that was given back** on one phone, and a payment that was corrected on the other: "Use this phone's" was accepted, and shown nowhere. It is refused with the reason.
+- **"Done" pressed twice** before the list shows it: the next one of a task that comes back stood there as done, until the sync.
+
+### Changed files
+
+- **The server.** New: `supabase/migrations/0032_payments_settled_once.sql`, `0033_work_noted_twice.sql`, `0034_born_first.sql` and `0035_told_as_it_is_now.sql`. Not migrations, and only run by hand: `supabase/tests/contradictions-preflight.sql` (reads) and `supabase/tests/way-back-to-0031.sql`. Of the function: `supabase/functions/send-reminders/words.ts`.
+- **The phone's database**, `src/lib/db`: `schema.ts` (step 21), `account.ts`, `shared-ids.ts`.
+- **The sync**, `src/lib/sync`. New: `payments.ts`, `sale-facts.ts`, `shared-work.ts`, `take-back.ts`, `making-room.ts`. Changed: `pull.ts`, `push.ts`, `merge.ts`, `conflicts.ts`, `rows.ts`, `tables.ts`, `farms-rows.ts`, `local-changes.ts`.
+- **The money**, `src/features/farm/finance`: `finance-records.ts`, `finance-screen.tsx`, `finance-words.ts`, `money-lines.tsx`, `payment-form-screen.tsx`, `sale-screen.tsx`, `use-finance.ts`. The comparison of two sides, in `src/features/farm`: `conflict-comparison.tsx` and `conflict-words.ts` (new), `refused-changes.tsx`.
+- **The reports**, `src/features/farm/reports`: `report-records.ts`, `money-report.ts`, `flock-report.ts`, `sheep-report.ts`, their three screens, `report-frame.tsx`, `report-words.ts`, `use-reports.ts`.
+- **The feed**, `src/features/farm/feed`: `feed-records.ts`, `feed-rounds.ts`, `rounds-part.tsx`, `feed-give-screen.tsx`, `feed-movement-form-screen.tsx`, `use-feed.ts`.
+- **The cleaning, the washing and the repairs**, `src/features/farm/upkeep`: `cleaning-records.ts`, `upkeep-records.ts`, `washing-records.ts`, `washing-day-screen.tsx`, `refused-upkeep.tsx`, `use-upkeep.ts`.
+- **The sheep**, `src/features/sheep`. New: `birth-day.ts`, `noted-before.tsx`. Changed: `sheep-records.ts`, `sale-terms.ts`, `weight-records.ts`, `breeding-records.ts`, `family-records.ts`, `health-records.ts`, the forms of an animal, a mating, a birth and a wash, `sheep-status-screen.tsx`, `sheep-breeding.tsx`, `sheep-health.tsx`, `weights-screen.tsx`, `use-flock.ts`, `use-weights.ts`.
+- **The tasks and what is said after a press**: `src/features/tasks/task-records.ts`, `task-form-screen.tsx`, `tasks-screen.tsx`, `use-tasks.ts`, `src/features/shell/use-say-done.ts`.
+- **The notifications**, `src/features/notifications`: `notification-records.ts`, `own-notifications.ts`, `notices-context.tsx`.
+- **The words**, `src/lib/i18n/locales`: `en.ts`, `fr.ts`.
+- **The tests.** New: `shared-money.test.mjs` (issues 48 to 50 and 62), `shared-feedings.test.mjs` (52 to 54), `shared-tasks.test.mjs` (52), `birth-day.test.mjs` (60), `as-it-is-now.test.mjs` (55 to 58) and `same-day-care.test.mjs` (FM-04). Longer: those of the money, the feed (FM-10), the reports (51), the cleaning (59), the repairs, the weights, the notifications, the pull, the push, the upgrade of older apps and the phone's database, and on the server `migrations.test.mjs`, `concurrency.test.mjs` and `many-phones.test.mjs`.
+
+### Tests of before that say something else now
+
+- Of a sale of which one phone changed the day to pay by, and an app of before what was received, `test:concurrency` expected a question. Both stand now (issue 50).
+- The owner who had only bought a supply was not told that somebody else used the last of it, as he had touched it in that minute. He is (issue 55).
+- A press on every kind of notification is played with the messages as they are written, and no longer by handing over all of them at once: what is over is not handed over any more (issue 56).
+- The order in which the phone reads the tables, the files that an older app is made of, the columns that are new, and the form of two calls (`settlePayment`, `recordLeaving`) follow what changed. The farms that are made at random have no mating from before a birth.
 
 ## Version 0.7.0, sent on 2026-12-29
 
