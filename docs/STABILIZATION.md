@@ -1,6 +1,152 @@
 # Farm Management — offline data integrity review
 
-**Migrations 0012–0031 are on the hosted project, and version 0.7.0 of the app was sent to the owner on 2026-12-29. He had put 0.4.0 on his own phone on the 26th and said that it seems fine; nothing else was tried on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`; the first reading of a farm through `a19d6ad`; the room of words on a small phone in `628ccfb`; what the checks of the washing showed (issues 42 to 44) through `16b752e`, and those of the money (issue 45) through `cb41fe0`, all of them in version 0.4.0. Version 0.3.0 needs migrations 0012–0023 and SQLite v16; version 0.4.0, with the washing and the money, also needs 0024, 0025 and SQLite v18, and version 0.5.0, with the reports, needs nothing more. Version 0.6.0, with what people are told, needs 0026 to 0030 and SQLite v19, and version 0.7.0, with the feed in bags and rounds, 0031 and SQLite v20. The hosted project has 0012–0021 since 2026-12-22, 0022 and 0023 since 2026-12-24, 0024 and 0025 since 2026-12-26, 0026 to 0030 since 2026-12-28, and 0031 since 2026-12-29. **What an independent review found in version 0.7.0 is corrected in the repository alone**: migrations 0032 to 0035 and SQLite v21, [below](#after-a-review-from-outside-on-2026-12-29), wait for the owner's word. There are no new packages. Version 0.6.0 has the first native part of the project's own: `plugins/missed-reminders`, for Android.
+**Migrations 0012–0031 are on the hosted project, and version 0.7.0 of the app was sent to the owner on 2026-12-29. He had put 0.4.0 on his own phone on the 26th and said that it seems fine; nothing else was tried on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`; the first reading of a farm through `a19d6ad`; the room of words on a small phone in `628ccfb`; what the checks of the washing showed (issues 42 to 44) through `16b752e`, and those of the money (issue 45) through `cb41fe0`, all of them in version 0.4.0. Version 0.3.0 needs migrations 0012–0023 and SQLite v16; version 0.4.0, with the washing and the money, also needs 0024, 0025 and SQLite v18, and version 0.5.0, with the reports, needs nothing more. Version 0.6.0, with what people are told, needs 0026 to 0030 and SQLite v19, and version 0.7.0, with the feed in bags and rounds, 0031 and SQLite v20. The hosted project has 0012–0021 since 2026-12-22, 0022 and 0023 since 2026-12-24, 0024 and 0025 since 2026-12-26, 0026 to 0030 since 2026-12-28, and 0031 since 2026-12-29. **What two looks from outside found in version 0.7.0 is corrected in the repository alone**: migrations 0032 to 0038 and SQLite v21 wait for the owner's word ([what is left to do](#putting-it-there)). There are no new packages. Version 0.6.0 has the first native part of the project's own: `plugins/missed-reminders`, for Android.
+
+## After a second look from outside, on 2026-12-30
+
+The same reviewer went over the corrections of the day before, at `90476fe`. All 19 scenarios of the first review are as they should be. Two more faults came out of it, and a test that keeps the time was too slow once, in a run of everything. Each was reproduced first, then corrected, with a test in the suites of the project that fails without the correction. **None of it is on the hosted project or in a version of the app yet.** It needs migrations 0036 to 0038 there, which go with 0032 to 0035 ([how](#putting-it-there)). The phone stays at SQLite v21, the function `send-reminders` is as it was, and there are no new packages.
+
+| Review | Issue | State |
+| --- | --- | --- |
+| FM-20 | [63. A summary went at an hour that its person had changed](#63-a-summary-went-at-an-hour-that-its-person-had-changed) | FIXED AND VERIFIED, needs 0036, a push on a phone still to be seen |
+| FM-21 | [64. One list that two people made regular was two washings](#64-one-list-that-two-people-made-regular-was-two-washings) | FIXED AND VERIFIED, needs 0037 |
+| The slow test | [65. A list was counted once for each of its animals](#65-a-list-was-counted-once-for-each-of-its-animals) | FIXED AND VERIFIED, needs 0038 |
+
+| What was checked                                |                                At `90476fe` |                  Now |
+| ----------------------------------------------- | ------------------------------------------: | -------------------: |
+| The 19 scenarios of the first review            |                        19 as they should be | 19 as they should be |
+| The 10 of the second look                       |                         4 as they should be | 10 as they should be |
+| Rules of the server (`npm run test:db`)         |                                1,615 passed |         1,681 passed |
+| The app (`npm run test:local`)                  | 1,936 passed, 1 of them too slow in one run |         2,018 passed |
+| Two people at once (`npm run test:concurrency`) |                              132 situations |       137 situations |
+| Many phones (`npm run test:many-phones`)        |                             passed, 16 runs |      passed, 12 runs |
+| TypeScript, lint with no warnings, formatting   |                                      passed |               passed |
+
+The browser went through the screens again, as the owner and as a worker, in English and in French: 7,042 checks, 72 of them new, for the new cards and for what follows from each choice on them. Four of its 29 scenarios missed something that lasts a moment while the whole test suite ran beside them, and passed alone. The test suite passed both ways, beside them and by itself, and so did the test that had been too slow. The Android emulator was not used this time: nothing native changed, and the cards are those of before with other words.
+
+Neither script of the reviewer was changed. The ten of the second look:
+
+| What was played                                                          | At `90476fe`                         | Now                   |
+| ------------------------------------------------------------------------ | ------------------------------------ | --------------------- |
+| A summary of 07:00 that waits until 08:00, and nothing is changed        | At 08:00                             | At 08:00              |
+| The same, and the tasks are turned off                                   | Nothing                              | Nothing               |
+| The same, and the morning is turned off                                  | At 08:00                             | Nothing               |
+| Nobody chose an hour, and the morning is turned off right before it goes | At 08:00                             | Nothing               |
+| The morning is put to 09:00                                              | At 08:00 and at 09:00                | At 09:00              |
+| A summary of 20:30 that waits until 22:00, and nothing is changed        | At 22:00                             | At 22:00              |
+| The same, and the evening is turned off                                  | At 22:00                             | Nothing               |
+| One person makes a list of two sheep regular                             | One washing, one line in the summary | The same              |
+| Two people do, and the owner's phone sends first                         | Two washings, two lines              | One washing, one line |
+| Two people do, and the worker's phone sends first                        | Two washings, two lines              | One washing, one line |
+
+**Not tried**: anything on a physical phone ([what to look at there](#to-be-seen-on-a-phone)), a push through Expo, Google and Apple, and iOS.
+
+### 63. A summary went at an hour that its person had changed
+
+**FIXED AND VERIFIED** (FM-20), in `0036_told_at_their_hour.sql`. A push on a phone is still to be seen.
+
+- **Reproduction.** A summary of 07:00 waited for the end of the quiet hours, at 08:00. Its person turned the morning off, and it came all the same. They put it to 09:00, and it came at 08:00 and again at 09:00. The evening did the same.
+- **Cause.** What waits is looked at once more before it goes (issue 56): at what it says, and at its subjects. Nobody asked whether its person still wanted a summary, or wanted it then. And the hour is in the name of a summary, so that the one of 09:00 was another one.
+- **Change.** The hours are looked at in the same place: in the minute after the choice, and once more as the message is handed over, for a choice of that very minute. A summary that nobody wants any more is over, and stays so when it is turned on again. One whose new hour is still to come is over as well, and comes at that hour. One whose new hour has passed is the one of that hour, once. Whoever has had it gets another one that day only for an hour that is still to come as they choose it. All the cases are in [Notifications](NOTIFICATIONS.md#when-the-hours-are-changed).
+- **What goes by the hour of the morning** follows it: the reminder of a task without an hour, and the word on the money of a month.
+- **Nothing urgent is lost with it.** What was urgent, and was only said in a summary that goes nowhere, is said by itself.
+- **What was played.** More than thirty mornings, a dozen evenings and the nights between them, each with the minute of the choice; the clocks of Paris, New York and Auckland; a sending that failed, and one that nobody answered for; two phones of which one had heard it; an hour that goes back and forth meanwhile; 24 days on which the hours, the quiet hours, the choices and the failures are drawn, against a few rules that know nothing of how it is done; a choice made on a phone and brought by the sync. On a real PostgreSQL, the choice and the sending at the same moment.
+
+### 64. One list that two people made regular was two washings
+
+**FIXED AND VERIFIED** (FM-21), in [`cleaning-records.ts`](../src/features/farm/upkeep/cleaning-records.ts), [`made-regular.ts`](../src/lib/sync/made-regular.ts), [`merge.ts`](../src/lib/sync/merge.ts), [`push.ts`](../src/lib/sync/push.ts) and `0037_made_regular_once.sql`.
+
+- **Reproduction.** Two phones without a connection made one list of two sheep a washing for each 30 days. After the sync, in either order, the farm had two of them, and the summary asked for the same sheep twice. Nothing waited and nothing was refused. This page had it among the limits.
+- **Cause.** Each phone drew an id for what it entered. The farm noted which task it came from, and nobody looked at that.
+- **Change, in the app.** What a task becomes has an id that every phone works out from that task. Two people who do the same have entered one thing, with its sheep, and what either of them washed for it counts for it. Names are not looked at: two lists that are called the same stay two.
+- **Change, on the server.** One entry takes the place of a task, whatever an app says, and none does as long as the task is there.
+- **When they chose otherwise**, other days, another name, another first day or other sheep, the farm keeps the first, and the second person is asked: "Someone else made this task regular too, but not in the same way." Both stand beside each other with what differs. One of them stays, and no wash is lost, whichever it is.
+- **When somebody had begun the list**, it stays as it is (issue 59), and nothing is entered beside it. Whoever wanted a washing is told why.
+- **What was played.** The owner first, the worker first, a third phone after them, an answer that is lost after each request and a correction made before it is heard, a list made regular in the middle of a sync, a sheep that is ticked meanwhile, a list that is done, other days, other sheep, sheep that have left, a list that is not the same on both phones, what it cost noted already, and two of them that the farm has from before. Version 0.7.0 itself, alone, beside the new app and updated while its washing waits. On a real PostgreSQL, both at the same moment. And phones that do as they please for a while, of which several often make the same list regular.
+- **What a farm has already** stays as it is. [`contradictions-preflight.sql`](../supabase/tests/contradictions-preflight.sql) lists two that were made of one task (`regular_twice`), and two that only look like it (`possible_regular_twice`). It reads and changes nothing: the owner looks at them, and deletes or stops one of the two in the app.
+
+### 65. A list was counted once for each of its animals
+
+**FIXED AND VERIFIED**, in `0038_a_list_summed_up_once.sql`.
+
+- **Seen.** Ticking the last of 500 animals of a task that comes back took 8,311 ms in one run of everything, where the test allows 8,000. By itself it passed each time.
+- **Cause.** The work, and not only the computer. Whoever ticks the last animal waits while the server writes the next list. For each line of it the whole list was counted again: with twice the animals it took almost four times as long. A computer that was busy with the other tests did the rest.
+- **Change and evidence.** Each line is held against the flock by itself, as before. The list is counted once, when all of its lines are written. The test is as it was, with its 500 animals and its limit. Another one counts the work instead of the time. The same 260 steps, drawn at random, leave the same rows with the old way and with the new one.
+
+| Ticking the last animal                       |                   At `90476fe` |          Now |
+| --------------------------------------------- | -----------------------------: | -----------: |
+| 500 animals, nothing else running             |                          2.1 s |        0.3 s |
+| 1,000 animals, nothing else running           |                          7.4 s |        0.8 s |
+| 500 animals, 12 runs at once on this computer | 7.8 to 8.6 s, 8 of 12 too slow | 1.3 to 1.6 s |
+| 500 animals, 24 runs at once                  |                  9.2 to 20.1 s | 1.7 to 3.4 s |
+
+### Put right beside it
+
+- **A washing beside a list that stays.** When a sheep was ticked, or the whole list done, before the other phone made it regular, the list stayed, and the new washing came all the same with a reminder of its own. It does not any more. This was in no version of the app.
+- **The comparison of two versions of a cleaning** did not say the first day nor which animals it is for, also where nothing else differed: two choices that looked the same. **Version 0.7.0 has this fault.**
+- **What is over leaves the queue at once.** It never went out, but `notification_health()` counted it among what waits until its turn came.
+
+### Putting it there
+
+This is for all that both looks from outside found. Nothing of it was done yet: each step needs the owner's word.
+
+1. **A copy of the data**, as before each migration, and the seven migrations over that copy first.
+2. **What a farm has already that contradicts itself.** [`contradictions-preflight.sql`](../supabase/tests/contradictions-preflight.sql) on the copy lists it, and only reads. The migrations change nothing of it: the owner decides.
+3. **Migrations 0032 to 0038** on the hosted project, after a dry run that names these seven alone. They add columns, triggers and functions, and rewrite no row. Versions 0.5.0 to 0.7.0 go on as they did.
+4. **The function** `send-reminders`, of which one file changed (`words.ts`). The order of 3 and 4 does not matter: each works with the other as it was before.
+5. `npm run db:types`, the security advisor, and `notification_health()` after a few minutes.
+6. **The app**, under a new number. Not before step 3: it asks for the new columns, and could not sync without them. To the owner alone first.
+
+**The way back.**
+
+- **As long as no phone has the new app**, [`way-back-to-0031.sql`](../supabase/tests/way-back-to-0031.sql) makes the database what 0031 left, and `supabase migration repair --status reverted 0032 0033 0034 0035 0036 0037 0038` says so to the tool. The tests run it on a farm that has used all seven: no row changes, and the columns, the rules, the triggers, the functions and who may use them are those of a database that never had them. The seven go over it again after that.
+- **Once a phone has the new app** the columns and the functions stay. The rule on the births can be taken off alone (`drop trigger born_first on` each of its six tables), and so can that on what a task becomes (`drop trigger takes_the_place on public.upkeep_items`). What people are told can go back to the daily summary ([how](NOTIFICATIONS.md#the-way-back)).
+- **The function** of before is in Git (`d44d398`).
+- **The app**: a phone only takes 0.7.0 again once the new one was removed from it. The farm comes back from the server, but what was not sent goes with the app: sync first.
+
+### To be seen on a phone
+
+Nothing of this was on a physical phone yet. With the next version on two phones, the owner's and a worker's, and a farm to try it on:
+
+1. **The update.** On 0.7.0, note a feeding and do a task without a connection. Install the new version over it: the farm opens as it was, and both are sent with the connection.
+2. **Undo.** Both phones in flight mode: each gives the same round. One goes online, then the other, which presses Undo while the button is there: "Someone else noted it too, so it stays", and the store has given it once.
+3. **A report.** Both phones in flight mode: each enters a sheep with the same tag number. The second one to go online is told that it was refused. Its report of the flock says that something is not in it, on the page, in the PDF and in the Excel file. Open each file and send it to somebody.
+4. **Quiet hours**, with migrations 0035 and 0036: steps 11 to 13 of [Notifications](NOTIFICATIONS.md#trying-it-on-a-phone).
+5. **A name on two phones of the owner.** Correct the buyer of one sale on both without a connection. The second one to go online shows both names beside each other, and nothing else is in question.
+6. **One list on two phones.** Both in flight mode: each makes the same list of sheep a washing every 30 days. Online again, both have one washing with all of its sheep, and the next summary names it once. Then another list, every 30 days on one phone and every 14 on the other: the second one to go online is asked, with both beside each other, and one washing is left whichever they keep.
+7. **A list that somebody has begun.** One phone in flight mode makes it a washing while the other ticks a sheep of it. Online again, the list is as it was with its tick, the first phone says why, and there is no washing.
+
+### What stays with an app of before
+
+They go on without an error. What is corrected in the app itself comes with the new version alone: issues 49 to 51, 54, 61, 62 and 64, and the first two faults that were [found on the way](#also-found-on-the-way). To the rest the server holds them too, but for five things that it cannot tell apart:
+
+- 0.7.0 can still ask, until its next sync, what a payment is whose sale has not arrived, and its answer counts (issue 49).
+- Its Undo of a task takes the task back also when somebody else did it, as the server cannot tell the two apart there. Its Undo of a feeding does not: the server keeps the other one's.
+- It makes a list regular without looking whether it was begun.
+- It does not say of which task it made something regular. Of two phones that do the same to one list, of which one still has 0.7.0, the farm has two washings: nobody takes them for one because they look alike, and `possible_regular_twice` lists them.
+- A round that it takes back and notes anew counts as a second one for somebody who repeats the day before.
+
+What the server refuses of a birth shows there as any refused change, without the reason.
+
+### Limits
+
+- An hour that is changed counts from when the server has it: what went out before is not called back. And when nobody can say whether a message arrived, as its answer was lost, it can come once more at the new hour.
+- A correction of something that somebody else removes at the same time goes with it, as before. A care, a sale and an entry of the money are the exceptions: a person is asked.
+- What was spent for an animal is not held against its birth (issue 60).
+
+### Files of this part
+
+- **The server.** New: `supabase/migrations/0036_told_at_their_hour.sql`, `0037_made_regular_once.sql` and `0038_a_list_summed_up_once.sql`. Longer: `supabase/tests/contradictions-preflight.sql` and `supabase/tests/way-back-to-0031.sql`, which are run by hand.
+- **The sync**, `src/lib/sync`: `made-regular.ts` (new), `merge.ts`, `push.ts`. The ids that every phone works out: `src/lib/db/shared-ids.ts`.
+- **The cleaning and the tasks**: `cleaning-records.ts`, `upkeep-records.ts`, `upkeep-words.ts` and `refused-upkeep.tsx` in `src/features/farm/upkeep`, `task-records.ts` and `tasks-screen.tsx` in `src/features/tasks`. The words, in both languages: `src/lib/i18n/locales`.
+- **The tests**: `as-it-is-now.test.mjs` with `testing/notified-farm.mjs` (issue 63), `cleaning-records.test.mjs`, `shared-ids.test.mjs` and, with the real code of 0.7.0, `upgrade.test.mjs` (64), and on the server `migrations.test.mjs`, `concurrency.test.mjs` and `many-phones.test.mjs`.
+
+### Tests of this part that say something else now
+
+- Two people who made one list regular had two washings, and a test said so, as it was a limit. They have one (issue 64).
+- The rules of a tick that arrives last were played with a washing beside a task that was still there, and with two washings of one task. The server takes neither any more: they are played in the order in which the app does it.
+- What 0035 leaves as it was is compared without the two columns that 0036 adds.
+- The phones that do as they please had checks that took things for faults that are none. Each was followed up to what the farm had, which was right, and the checks are exact now: two washings of the same sheep may look alike; what is made of a list that is done has the same id as what somebody made of it before; the washes of a washing that its person gave up stay, each for its sheep; the name behind a feeding can come from the second row of it, which the farm has put away; and a care that the farm refuses twice is given up the second time.
 
 ## After a review from outside, on 2026-12-29
 
@@ -180,51 +326,6 @@ The script of the review was not changed. Each of its answers was read against w
 
 - **Reproduction.** Two phones gave two names to the buyer of one sale. The question showed 80,000 and 50,000 on both sides, and neither name.
 - **Change and evidence.** Both sides stand line by line, what this phone says and what the farm has: the buyer, the price, what was received, the day, and for another entry its category, its day, its animal and its notes. What differs is marked. An answer only counts for the version that was shown: when the farm has another one by then, the question is asked anew.
-
-### Putting it there
-
-Nothing of this was done yet: each step needs the owner's word.
-
-1. **A copy of the data**, as before each migration, and the four migrations over that copy first.
-2. **What a farm has already that contradicts itself.** [`contradictions-preflight.sql`](../supabase/tests/contradictions-preflight.sql) on the copy lists it, and only reads. The migrations change nothing of it: the owner decides.
-3. **Migrations 0032 to 0035** on the hosted project, after a dry run that names these four alone. They add columns, triggers and functions, and rewrite no row. Versions 0.5.0 to 0.7.0 go on as they did.
-4. **The function** `send-reminders`, of which one file changed (`words.ts`). The order of 3 and 4 does not matter: each works with the other as it was before.
-5. `npm run db:types`, the security advisor, and `notification_health()` after a few minutes.
-6. **The app**, under a new number. Not before step 3: it asks for the new columns, and could not sync without them. To the owner alone first.
-
-**The way back.**
-
-- **As long as no phone has the new app**, [`way-back-to-0031.sql`](../supabase/tests/way-back-to-0031.sql) makes the database what 0031 left, and `supabase migration repair --status reverted 0032 0033 0034 0035` says so to the tool. The tests run it on a farm that has used all four: no row changes, and the columns, the rules, the triggers, the functions and who may use them are those of a database that never had them. The four go over it again after that.
-- **Once a phone has the new app** the columns and the functions stay. The rule on the births can be taken off alone (`drop trigger born_first on` each of its six tables), and what people are told can go back to the daily summary ([how](NOTIFICATIONS.md#the-way-back)).
-- **The function** of before is in Git (`d44d398`).
-- **The app**: a phone only takes 0.7.0 again once the new one was removed from it. The farm comes back from the server, but what was not sent goes with the app: sync first.
-
-### To be seen on a phone
-
-Nothing of this was on a physical phone yet. With the next version on two phones, the owner's and a worker's, and a farm to try it on:
-
-1. **The update.** On 0.7.0, note a feeding and do a task without a connection. Install the new version over it: the farm opens as it was, and both are sent with the connection.
-2. **Undo.** Both phones in flight mode: each gives the same round. One goes online, then the other, which presses Undo while the button is there: "Someone else noted it too, so it stays", and the store has given it once.
-3. **A report.** Both phones in flight mode: each enters a sheep with the same tag number. The second one to go online is told that it was refused. Its report of the flock says that something is not in it, on the page, in the PDF and in the Excel file. Open each file and send it to somebody.
-4. **Quiet hours**, with migration 0035: steps 11 and 12 of [Notifications](NOTIFICATIONS.md#trying-it-on-a-phone).
-5. **A name on two phones of the owner.** Correct the buyer of one sale on both without a connection. The second one to go online shows both names beside each other, and nothing else is in question.
-
-### What stays with an app of before
-
-They go on without an error. What is corrected in the app itself comes with the new version alone: issues 49 to 51, 54, 61 and 62, and the first two faults [below](#also-found-on-the-way). To the rest the server holds them too, but for four things that it cannot tell apart:
-
-- 0.7.0 can still ask, until its next sync, what a payment is whose sale has not arrived, and its answer counts (issue 49).
-- Its Undo of a task takes the task back also when somebody else did it, as the server cannot tell the two apart there. Its Undo of a feeding does not: the server keeps the other one's.
-- It makes a list regular without looking whether it was begun.
-- A round that it takes back and notes anew counts as a second one for somebody who repeats the day before.
-
-What the server refuses of a birth shows there as any refused change, without the reason.
-
-### Limits
-
-- Two people who each make one list regular without a connection make two washings of it. Nothing is lost, and one of the two is to be deleted.
-- A correction of something that somebody else removes at the same time goes with it, as before. A care, a sale and an entry of the money are the exceptions: a person is asked.
-- What was spent for an animal is not held against its birth (issue 60).
 
 ### Also found on the way
 

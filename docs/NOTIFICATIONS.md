@@ -1,10 +1,10 @@
 # Notifications
 
-What people are told of, when, and how it reaches them. The database part is in migrations 0026 to 0030 and in 0035, the part that sends in [`supabase/functions/send-reminders`](../supabase/functions/send-reminders), the part of the app in [`src/features/notifications`](../src/features/notifications).
+What people are told of, when, and how it reaches them. The database part is in migrations 0026 to 0030, 0035 and 0036, the part that sends in [`supabase/functions/send-reminders`](../supabase/functions/send-reminders), the part of the app in [`src/features/notifications`](../src/features/notifications).
 
 **The server part is on the hosted project since 2026-12-28, and the app that goes with it, version 0.6.0, was sent to the owner the same day.** A phone with version 0.5.0 gets the summary, and what is urgent at once, in the words it knows, and has neither the bell nor the choices. [How it was put there](#putting-it-on-the-hosted-project) and the [way back](#the-way-back) are at the end.
 
-**Migration 0035 is not on the hosted project yet**, nor is the function that goes with it. It is what this page says of a message that is looked at once more before it goes, of who knows of something urgent already, of a day that is corrected and of the amounts. Until it is there, the server does as it did on 2026-12-28 ([what was wrong with that](STABILIZATION.md#after-a-review-from-outside-on-2026-12-29), issues 55 to 58).
+**Migrations 0035 and 0036 are not on the hosted project yet**, nor is the function that goes with them. They are what this page says of a message that is looked at once more before it goes, of hours that are changed while it waits, of who knows of something urgent already, of a day that is corrected and of the amounts. Until they are there, the server does as it did on 2026-12-28 (what was wrong with that is in the [review](STABILIZATION.md), issues 55 to 58 and 63).
 
 ## What a person is told
 
@@ -17,7 +17,7 @@ What people are told of, when, and how it reaches them. The database part is in 
 - **The summary** comes in the morning, at the hour each person has chosen. Whoever has chosen nothing gets it when it always came, at 07:00 universal time. A second one in the evening, for the day after, is there for those who want it. A day with nothing to see to has none.
 - **A task** can have a reminder of its own, so long before its hour; without an hour, before the hour of the morning summary. Whoever is given a task is told at once.
 - **The same is not said twice.** Something urgent that nobody has read or settled comes back after a day, three times in all. What is done, bought, repaired or removed is settled, and a push that is still waiting is taken back. Whoever made a thing urgent is not alerted of it: they know. Whoever only gave the hay another name, or fed from it while there was enough, is told like everybody else.
-- **What waits is looked at once more before it goes.** A message can wait for hours: for the end of the quiet hours, or to be tried again. Right before it leaves, the server looks at what the farm has to see to at that moment and at what this person wants by then. A summary is written anew, and goes nowhere when nothing of it is left. What was done, given to somebody else or turned off in the meantime is over, and stays so when it is turned on again. New quiet hours count for what waits already. The evening speaks of the day after: when that day has come before it could go, the summary of the morning says it instead, or this one speaks of today for whoever has none in the morning.
+- **What waits is looked at once more before it goes.** A message can wait for hours: for the end of the quiet hours, or to be tried again. Right before it leaves, the server looks at what the farm has to see to at that moment and at what this person wants by then. A summary is written anew, and goes nowhere when nothing of it is left. What was done, given to somebody else or turned off in the meantime is over, and stays so when it is turned on again. New quiet hours count for what waits already, and so do [new hours](#when-the-hours-are-changed). The evening speaks of the day after: when that day has come before it could go, the summary of the morning says it instead, or this one speaks of today for whoever has none in the morning.
 - **What a person was told keeps up with the thing.** When the day of a task, a care or a payment is corrected, the line behind the bell has the new day, and its weight and words with it. It is not told a second time for that, unless it has become urgent.
 - **The rules are those of the app.** The server and the phone work out the same list from the same data: [`reminder-rules.test.mjs`](../src/features/notifications/reminder-rules.test.mjs) and [`own-notifications.test.mjs`](../src/features/notifications/own-notifications.test.mjs) hold the two against each other on farms made at random.
 
@@ -30,6 +30,25 @@ Farm, Settings, Notifications (or the wheel in the list behind the bell).
 - For **the owner alone**: payments to receive, off as long as they do not ask. A push says "Payment to receive" and nothing else. Names and amounts come on a locked phone only when the owner asks for that too ("Buyer One still owes you · 45,000 FCFA"), and so does a word on the money of each month. The amount is what is owed at the moment the message goes: it is looked up then, and written down nowhere. A worker is never told anything of the money: the server does not even read it for them.
 
 The hours follow the clock of the phone last used, also when it changes for the summer.
+
+### When the hours are changed
+
+A summary can still be waiting as its person changes the hours: for the end of the quiet hours, or to be tried again. The choice counts from the minute after the server has it, and also when it comes in the very minute in which the message is handed over.
+
+| What was chosen                                   | What comes that day                                                      |
+| ------------------------------------------------- | ------------------------------------------------------------------------ |
+| No summary any more                               | None. When it is turned on again, what was called off does not come back |
+| An hour that is still to come                     | One, at that hour                                                        |
+| An hour that has passed by then                   | The one that waits, once                                                 |
+| A later hour, and then one that has passed        | One, once the quiet hours are over                                       |
+| After it was heard: an hour that is still to come | Another one, at that hour                                                |
+| After it was heard: an hour that has passed       | Nothing more                                                             |
+
+- The morning and the evening are alike in this, each by itself.
+- What goes by the hour of the morning follows it: the reminder of a task without an hour, and the word on the money of a month.
+- Something urgent that was only said in a summary that is called off goes by itself.
+- What a phone has shown is not taken back. When only one of two phones has it, the other one is not told any more of an hour that is no more.
+- The evening of a day can wait over the night. It is left to the summary of the morning where there is one, and is told in its place where there is none.
 
 ## How far a notification has come
 
@@ -110,6 +129,7 @@ Android, then the same on an iPhone:
 10. In French: the same words as in the app.
 11. As the owner turn on "Payments to receive", sell a sheep that is not paid whole, to be paid by today. The next summary has it on the owner's phone and not on the worker's, without the name or the amount. Then turn on "Show names and amounts": the one after that has both, on the owner's phone alone.
 12. With migration 0035: quiet hours over the hour of the summary, and a vaccine that is due today. Note the vaccine before the quiet hours end: the summary that comes no longer asks for it, and none comes when there was nothing else.
+13. With migration 0036: quiet hours over the hour of the summary again, and something that stays to do. Once its hour has passed, put it to an hour after the quiet ones: it comes at that hour alone, and not at the end of the quiet hours. Another day turn the morning off while it waits: none comes, also when it is turned on again before the quiet hours end. The same with a summary in the evening.
 
 ## Putting it on the hosted project
 
@@ -122,11 +142,11 @@ Done on 2026-12-28, each step with the owner's word: how it went is in the [revi
 5. `npm run db:types`, the security advisor (one known notice more: `release_phone` can be called by anybody who is signed in, and only takes a phone away from somebody else), then `notification_health()` after a few minutes.
 6. **The app**, version 0.6.0. It needs the new columns: not before step 3. The app of today works with the new server.
 
-Migration 0035 and the function that names the amounts go there with 0032 to 0034, once the owner says so: the steps are in the [review](STABILIZATION.md#putting-it-there).
+Migrations 0035 and 0036 and the function that names the amounts go there with 0032 to 0034, 0037 and 0038, once the owner says so: the steps are in the [review](STABILIZATION.md#putting-it-there).
 
 ## The way back
 
-- **Without 0035 again**: as long as no phone has the app that comes with it, [`way-back-to-0031.sql`](../supabase/tests/way-back-to-0031.sql) makes the server what it was before 0032 to 0035, and no row changes.
+- **Without 0035 and 0036 again**: as long as no phone has the app that comes with them, [`way-back-to-0031.sql`](../supabase/tests/way-back-to-0031.sql) makes the server what it was before 0032 to 0038, and no row changes.
 - **Stop the new way of sending**, and go back to the daily summary:
 
   ```sql
