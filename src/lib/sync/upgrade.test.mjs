@@ -9,12 +9,12 @@ import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { applyMigration, asUser, createDatabase, listMigrationFiles, projectDefaults, userA, userB } from "../../../supabase/tests/server-database.mjs";
 import * as feed from "../../features/farm/feed/feed-records.ts";
-import { createRound, givePortions, readFedOn, readFeedRound } from "../../features/farm/feed/feed-rounds.ts";
-import { readSales, recordPayment } from "../../features/farm/finance/finance-records.ts";
+import { createRound, givePortions, readFedOn, readFeedRound, removeFeedings } from "../../features/farm/feed/feed-rounds.ts";
+import { allDays, readMoney, readSales, recordPayment, settlePayment, totalsOf } from "../../features/farm/finance/finance-records.ts";
 import { correctHealth, readHealth, readHealthEntry, undoHealthChange } from "../../features/sheep/health-records.ts";
-import { readSheepProfile, putBackInFlock, recordLeaving as recordExit } from "../../features/sheep/sheep-records.ts";
-import { reviewConflict } from "./conflicts.ts";
-import { readTaskEntry, tickAnimals, untickAnimal } from "../../features/tasks/task-records.ts";
+import { correctSheep, readSheepEntry, readSheepProfile, putBackInFlock, recordLeaving as recordExit } from "../../features/sheep/sheep-records.ts";
+import { restoreConflict, reviewConflict } from "./conflicts.ts";
+import { completeTask, readTaskEntry, tickAnimals, untickAnimal } from "../../features/tasks/task-records.ts";
 import { createLocalDatabase } from "../db/local-database.ts";
 import { migrate, readSchemaVersion } from "../db/migrate.ts";
 import { localSchema } from "../db/schema.ts";
@@ -24,6 +24,7 @@ import { syncAccount } from "./sync.ts";
 import {
   addFeedItem,
   addFeedMovement,
+  addFeedRound,
   addHealthRecord,
   addSheep,
   addTask,
@@ -32,6 +33,7 @@ import {
   addUpkeepRecord,
   addWash,
   addWashing,
+  addWeight,
   changesFor,
   createFarm,
   join,
@@ -74,6 +76,18 @@ const released = await oldApp([...itsPhone, "src/lib/sync/local-changes.ts", "sr
 const beforeNotices = await oldApp([...itsPhone, "src/lib/sync/local-changes.ts", "src/features/farm/upkeep/upkeep-records.ts"], "311adb5");
 // Version 0.6.0: the last one before the packs and the rounds of the feed.
 const beforeRounds = await oldApp([...itsPhone, "src/lib/sync/local-changes.ts", "src/features/farm/feed/feed-records.ts"], "819d263");
+// Version 0.7.0: the last one before two people could note one thing, and one of them take only their own word back.
+const beforeNotes = await oldApp(
+  [
+    ...itsPhone,
+    "src/lib/sync/local-changes.ts",
+    "src/features/farm/feed/feed-records.ts",
+    "src/features/farm/feed/feed-rounds.ts",
+    "src/features/farm/finance/finance-records.ts",
+    "src/features/sheep/sheep-records.ts",
+  ],
+  "b22f980",
+);
 const day = "2026-12-15";
 const files = listMigrationFiles();
 const audit = readFileSync("supabase/tests/stabilization-preflight.sql", "utf8");
@@ -352,9 +366,9 @@ test("a care question asked before 0016: named by the upgrade, and an older colu
   const short = "2026-12-22";
   const long = "2027-01-05";
   const step = files.findIndex((file) => path.basename(file).startsWith("0016_"));
-  // The phones run the app of today, which reads the column of 0021 and what 0023 to 0028 and 0031 add: a server without them cannot answer their reading.
-  const readByTheApp = files.filter((file) => /^(0021|0023|0024|0025|0026|0027|0028|0031)_/.test(path.basename(file)));
-  assert.equal(readByTheApp.length, 8);
+  // The phones run the app of today, which reads the column of 0021 and what 0023 to 0028 and 0031 to 0033 add: a server without them cannot answer their reading.
+  const readByTheApp = files.filter((file) => /^(0021|0023|0024|0025|0026|0027|0028|0031|0032|0033)_/.test(path.basename(file)));
+  assert.equal(readByTheApp.length, 10);
   const server = await createDatabase([...files.slice(0, step), ...readByTheApp], projectDefaults.current);
   t.after(() => server.close());
   const farm = await createFarm(server, userA, "Asked before");
@@ -670,6 +684,267 @@ test("0.6.0 on a server that knows packs and rounds goes on working, and its upd
   assert.equal(await feed.undoFeedItemChange(database, grain), true);
   assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
   assert.deepEqual(await phoneRows(database, "feed_items"), await serverRows(server, "feed_items"));
+});
+
+// A farm on a server that is up to date, with 100 kg of hay and a round of 23. The owner has the
+// new app, and somebody 0.7.0: the worker, or the owner on another phone.
+async function besideTheLastVersion(t, person = userB) {
+  const server = await createDatabase(files, projectDefaults.current);
+  t.after(() => server.close());
+  const farm = await createFarm(server, userA, "Baobab");
+  await join(server, userA, farm, userB, "Moussa");
+  const hay = await addFeedItem(server, userA, farm, { name: "Hay" });
+  await addFeedMovement(server, userA, farm, hay, { kind: "purchase", quantity: 100, recorded_on: "2026-12-01" });
+  const round = await addFeedRound(server, userA, farm, {}, [[hay, 23]]);
+  const api = (user) => ({ sendChange: changesFor(server, user), fetchPage: pagesFor(server, user) });
+  const file = path.join(folder, randomUUID() + ".db");
+  const opened = openNodeDatabase(file);
+  t.after(() => {
+    if (opened.connection.isOpen) opened.connection.close();
+  });
+  const old = beforeNotes.createLocalDatabase(opened.driver);
+  await beforeNotes.migrate(old, beforeNotes.localSchema);
+  assert.equal(await readSchemaVersion(old), 20);
+  const fresh = createLocalDatabase(openNodeDatabase().driver);
+  await migrate(fresh, localSchema);
+  const oldSync = async () => assert.deepEqual(await beforeNotes.syncAccount(old, api(person), person), { ok: true });
+  const newSync = async () => assert.deepEqual(await syncAccount(fresh, api(userA), userA), { ok: true });
+  // The same phone with the new app, and what waited on it.
+  const update = async () => {
+    opened.connection.close();
+    const updated = openNodeDatabase(file);
+    t.after(() => updated.connection.close());
+    const database = createLocalDatabase(updated.driver);
+    assert.deepEqual(await migrate(database, localSchema), { from: 20, to: localSchema.length });
+    return { database, sync: async () => assert.deepEqual(await syncAccount(database, api(person), person), { ok: true }) };
+  };
+  const gives = async (app, database, user, note) => {
+    const [line] = (await app.readFeedRound(database, farm, round)).lines;
+    const given = await app.givePortions(database, {
+      ...{ farmId: farm, userId: user, day, portions: [{ base: line.id, itemId: hay, quantity: 23, species: null }] },
+      ...(note ? { noteId: note } : {}),
+    });
+    assert.equal(given.ok, true);
+    return given.ids;
+  };
+  const left = async (app, database) => (await app.readFeedOverview(database, farm, day)).stocks.find((stock) => stock.item.id === hay).stock;
+  const feedings = async () => (await serverRows(server, "feed_movements", "kind = 'usage' and deleted_at is null")).map((row) => [row.quantity, row.done_by]);
+  return { server, farm, hay, round, person, old, fresh, oldSync, newSync, update, gives, left, feedings };
+}
+const thisApp = { readFeedRound, givePortions, readFeedOverview: feed.readFeedOverview };
+
+test("0.7.0 takes back a round that the owner gave too: the feeding of the owner stays, with either app and whoever was first", async (t) => {
+  for (const oldFirst of [true, false]) {
+    const { person, old, fresh, farm, oldSync, newSync, gives, left, feedings } = await besideTheLastVersion(t);
+    await oldSync();
+    await newSync();
+    const note = randomUUID();
+    const oldIds = await gives(beforeNotes, old, person);
+    const newIds = await gives(thisApp, fresh, userA, note);
+    for (const sync of oldFirst ? [oldSync, newSync, oldSync] : [newSync, oldSync, newSync]) await sync();
+    assert.deepEqual(await feedings(), [[23, oldFirst ? person : userA]]);
+    assert.deepEqual([await left(beforeNotes, old), await left(thisApp, fresh)], [77, 77]);
+
+    // Undo in 0.7.0 takes the row away. The farm keeps the word of the owner, and the old phone has it again.
+    assert.deepEqual(await beforeNotes.removeFeedings(old, farm, oldIds), { ok: true });
+    for (const sync of [oldSync, newSync, oldSync]) await sync();
+    assert.deepEqual(await feedings(), [[23, userA]]);
+    assert.deepEqual([await left(beforeNotes, old), await left(thisApp, fresh)], [77, 77]);
+    assert.deepEqual(await beforeNotes.countWaiting(old, person), { waiting: 0, refused: 0 });
+
+    // Given again by the old app, and taken back by the owner: it is the worker's then.
+    await gives(beforeNotes, old, person);
+    await oldSync();
+    assert.equal((await feedings()).length, 2, "0.7.0 counts a round that it took back as a second one");
+    assert.deepEqual(await removeFeedings(fresh, farm, newIds, { note, quantities: [23] }), { ok: true });
+    for (const sync of [newSync, oldSync, newSync]) await sync();
+    assert.deepEqual(await feedings(), [[23, person]]);
+    assert.deepEqual([await left(beforeNotes, old), await left(thisApp, fresh)], [77, 77]);
+  }
+});
+
+test("0.7.0 removes a feeding of somebody else for everybody, as it always did", async (t) => {
+  const { old, fresh, farm, oldSync, newSync, gives, left, feedings } = await besideTheLastVersion(t);
+  await newSync();
+  const ids = await gives(thisApp, fresh, userA, randomUUID());
+  for (const sync of [newSync, oldSync]) await sync();
+  assert.deepEqual(await beforeNotes.removeMovement(old, farm, ids[0]), { ok: true });
+  for (const sync of [oldSync, newSync]) await sync();
+  assert.deepEqual(await feedings(), []);
+  assert.deepEqual([await left(beforeNotes, old), await left(thisApp, fresh)], [100, 100]);
+});
+
+test("0.7.0 updated with a round and a finished task that wait: they are there once, with what the other phone noted meanwhile", async (t) => {
+  const { server, person, old, fresh, farm, oldSync, newSync, update, gives, left, feedings } = await besideTheLastVersion(t);
+  const fence = await addTask(server, userA, farm, { title: "Check the fence", kind: "general", due_on: day, repeat_days: 7 });
+  await oldSync();
+  await newSync();
+  await gives(beforeNotes, old, person);
+  assert.deepEqual(await beforeNotes.completeTask(old, farm, fence, true, `${day}T08:00:00.000Z`), { ok: true });
+  const note = randomUUID();
+  const ids = await gives(thisApp, fresh, userA, note);
+  assert.deepEqual(await completeTask(fresh, farm, fence, true, `${day}T08:01:00.000Z`, note), { ok: true });
+  await newSync();
+
+  const { database, sync } = await update();
+  assert.deepEqual(await countWaiting(database, person), { waiting: 2, refused: 0 }, "what waited is still there");
+  assert.equal(await left(thisApp, database), 77);
+  for (const each of [sync, newSync, sync]) await each();
+  assert.deepEqual(await feedings(), [[23, userA]]);
+  for (const [phone, user] of [
+    [database, person],
+    [fresh, userA],
+  ]) {
+    assert.deepEqual(await countWaiting(phone, user), { waiting: 0, refused: 0 });
+    assert.equal(await left(thisApp, phone), 77);
+    for (const table of ["feed_movements", "farm_tasks"]) assert.deepEqual(await phoneRows(phone, table), await serverRows(server, table), table);
+  }
+  // The farm knows that the worker noted both as well: when the owner takes theirs back, both are the worker's.
+  assert.deepEqual(await removeFeedings(fresh, farm, ids, { note, quantities: [23] }), { ok: true, stays: true });
+  assert.deepEqual(await completeTask(fresh, farm, fence, false, undefined, note), { ok: true, stays: true });
+  for (const each of [newSync, sync]) await each();
+  assert.deepEqual(await feedings(), [[23, person]]);
+  const tasks = await serverRows(server, "farm_tasks", "deleted_at is null");
+  assert.deepEqual(tasks.map((row) => [row.due_on, row.completed_by]).sort(), [
+    ["2026-12-15", person],
+    ["2026-12-22", null],
+  ]);
+});
+
+test("0.7.0 gives an animal a birth after what the farm has of it: it is told no, before its update and after it, and the update says why", async (t) => {
+  for (const sentBefore of [true, false]) {
+    const { server, farm, person, old, oldSync, update } = await besideTheLastVersion(t);
+    const ewe = await addSheep(server, userA, farm, { tag_number: "E-1" });
+    await oldSync();
+    await addWeight(server, userA, farm, ewe, { measured_on: "2026-01-02", weight_kg: 21.5 });
+    // It looks at nothing itself.
+    const opened = await beforeNotes.readSheepEntry(old, farm, ewe);
+    assert.deepEqual(await beforeNotes.correctSheep(old, farm, ewe, { ...opened, birthDay: "2026-02-10", opened }), { ok: true });
+    if (sentBefore) {
+      await oldSync();
+      assert.deepEqual(await beforeNotes.countWaiting(old, person), { waiting: 0, refused: 1 });
+      assert.deepEqual((await beforeNotes.readSheepEntry(old, farm, ewe)).refused, { reason: "other", isNew: false, removal: false }, "in the words it has");
+    }
+    const { database, sync } = await update();
+    assert.deepEqual(await countWaiting(database, person), sentBefore ? { waiting: 0, refused: 1 } : { waiting: 1, refused: 0 }, "it is still there");
+    await sync();
+    assert.equal((await serverRows(server, "sheep"))[0].birth_date, null);
+    const now = await readSheepEntry(database, farm, ewe);
+    assert.deepEqual([now.birthDay, now.refused.reason, now.noted], ["2026-02-10", "notedBefore", [{ kind: "weight", day: "2026-01-02", kilograms: 21.5 }]]);
+    assert.deepEqual(await correctSheep(database, farm, ewe, { ...now, birthDay: "2026-01-02", opened: now }), { ok: true });
+    await sync();
+    assert.equal((await serverRows(server, "sheep"))[0].birth_date, "2026-01-02");
+    assert.deepEqual(await countWaiting(database, person), { waiting: 0, refused: 0 });
+  }
+});
+
+// The payment of a sale that a worker took back, read by the owner on 0.7.0 and on another phone.
+async function withALoosePayment(t, other) {
+  const kit = await besideTheLastVersion(t, userA);
+  const { server, farm, old, fresh, oldSync, newSync } = kit;
+  const ram = await addSheep(server, userA, farm, { tag_number: "R-1", sex: "male" });
+  await newSync();
+  assert.ok((await recordExit(fresh, farm, ram, { kind: "sold", day: "2026-10-01", salePrice: 80000, terms: { received: 50000, buyer: "Ousmane" } })).ok);
+  await newSync();
+  const [{ termsId }] = (await readSales(fresh, farm)).sales;
+  const payment = randomUUID();
+  const shares = [{ id: payment, termsId, amount: 20000 }];
+  assert.ok((await recordPayment(fresh, { farmId: farm, userId: userA, shares, day: "2026-10-10", notes: null })).ok);
+  await newSync();
+  const back = "update public.sheep set status = 'alive', sale_date = null, sale_id = null where id = $1";
+  assert.ok((await asUser(server, userB, () => server.query(back, [ram]))).ok);
+  for (const sync of [newSync, oldSync]) await sync();
+  assert.deepEqual(
+    (await beforeNotes.readSales(old, farm)).loose.map((one) => one.id),
+    [payment],
+  );
+  assert.deepEqual(
+    (await readSales(fresh, farm)).loose.map((one) => one.id),
+    [payment],
+  );
+  assert.deepEqual(await beforeNotes.settlePayment(old, farm, payment, { newId: randomUUID(), termsId: null }), { ok: true });
+  assert.deepEqual(await other(kit, payment), { ok: true });
+  const incomes = async () => (await serverRows(server, "finance_entries", "deleted_at is null")).map((row) => [row.amount, row.replaces_id]);
+  const income = async (app, database) => app.totalsOf(await app.readMoney(database, farm, app.allDays)).income;
+  return { ...kit, payment, incomes, income };
+}
+const itsMoney = { readMoney, totalsOf, allDays };
+
+test("one payment, settled on 0.7.0 and on the new app without a connection, is one income, whoever is first", async (t) => {
+  for (const oldFirst of [true, false]) {
+    const { old, fresh, payment, oldSync, newSync, incomes, income } = await withALoosePayment(t, ({ fresh: phone, farm }, id) =>
+      settlePayment(phone, farm, id, { termsId: null }),
+    );
+    const [first, last] = oldFirst ? [oldSync, newSync] : [newSync, oldSync];
+    for (const sync of [first, last, first, last]) await sync();
+    assert.deepEqual(await incomes(), [[20000, payment]]);
+    // Whoever came second is told that it is settled, and gives theirs up.
+    const [oldWaits, newWaits] = [await beforeNotes.countWaiting(old, userA), await countWaiting(fresh, userA)];
+    assert.deepEqual([oldWaits, newWaits][oldFirst ? 0 : 1], { waiting: 0, refused: 0 });
+    assert.deepEqual([oldWaits, newWaits][oldFirst ? 1 : 0], { waiting: 0, refused: 1 });
+    assert.equal(await income(itsMoney, fresh), 20000, "a refused entry counts nowhere in the new app");
+    if (oldFirst) {
+      const { fresh: database, farm } = { fresh, farm: (await fresh.first("select id from farms")).id };
+      const conflict = await reviewConflict(database, farm, true);
+      assert.equal(conflict.reason, "paymentSettled");
+      assert.equal(await restoreConflict(database, farm, conflict), true);
+      await newSync();
+      assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+      assert.equal(await income(itsMoney, database), 20000);
+    }
+  }
+});
+
+test("one payment, settled on two phones that both still have 0.7.0, is one income, also when the first of them drops half way", async (t) => {
+  for (const drops of [false, true]) {
+    let second;
+    const kit = await withALoosePayment(t, async ({ server, farm }, id) => {
+      second = beforeNotes.createLocalDatabase(openNodeDatabase().driver);
+      await beforeNotes.migrate(second, beforeNotes.localSchema);
+      assert.deepEqual(await beforeNotes.syncAccount(second, { sendChange: changesFor(server, userA), fetchPage: pagesFor(server, userA) }, userA), {
+        ok: true,
+      });
+      return beforeNotes.settlePayment(second, farm, id, { newId: randomUUID(), termsId: null });
+    });
+    const { server, old, oldSync, newSync, fresh, incomes, income } = kit;
+    const api = { sendChange: changesFor(server, userA), fetchPage: pagesFor(server, userA) };
+    const secondSync = async () => assert.deepEqual(await beforeNotes.syncAccount(second, api, userA), { ok: true });
+    if (drops) {
+      // The payment is taken back, and what it was does not get there yet.
+      let sent = 0;
+      const sendChange = async (request) => ((sent += 1) > 1 ? { ok: false, error: "offline" } : api.sendChange(request));
+      assert.deepEqual(await beforeNotes.syncAccount(old, { ...api, sendChange }, userA), { ok: false, error: "offline" });
+      assert.deepEqual(await incomes(), []);
+    } else {
+      await oldSync();
+    }
+    for (const sync of [secondSync, oldSync, secondSync, newSync]) await sync();
+    assert.deepEqual(await incomes(), [[20000, kit.payment]], "the farm has it once");
+    assert.equal(await income(itsMoney, fresh), 20000);
+
+    // Whoever came second is told that it was not taken. Given up there, both phones have what the farm has.
+    const late = drops ? old : second;
+    for (const phone of [old, second]) assert.deepEqual(await beforeNotes.countWaiting(phone, userA), { waiting: 0, refused: phone === late ? 1 : 0 });
+    const [{ id }] = await late.all("select id from finance_entries where local_state = 'refused'");
+    assert.equal(await beforeNotes.undoEntryChange(late, id), true);
+    for (const sync of [secondSync, oldSync]) await sync();
+    for (const phone of [old, second]) assert.equal(await income(beforeNotes, phone), 20000);
+  }
+});
+
+test("a payment that was settled on 0.7.0 and waits as the app is updated is still settled once", async (t) => {
+  for (const updatedFirst of [true, false]) {
+    const { payment, update, newSync, incomes, income } = await withALoosePayment(t, ({ fresh, farm }, id) =>
+      settlePayment(fresh, farm, id, { termsId: null }),
+    );
+    const { database, sync } = await update();
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 2, refused: 0 }, "what waited is still there");
+    assert.equal(await income(itsMoney, database), 20000);
+    for (const each of updatedFirst ? [sync, newSync, sync] : [newSync, sync, newSync]) await each();
+    assert.deepEqual(await incomes(), [[20000, payment]]);
+    assert.equal(await income(itsMoney, database), 20000);
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: updatedFirst ? 0 : 1 });
+  }
 });
 
 test("0.5.0 corrects a sale and leaves the day by which the rest is to be paid, which it does not know", async (t) => {

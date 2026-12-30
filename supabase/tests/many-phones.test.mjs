@@ -15,7 +15,7 @@
 //   * the last thing a person said of a row has been on the server, or they are
 //     told that it was refused: nothing is lost without a word;
 //   * the server holds nothing that nobody said, and nothing twice;
-//   * the records make sense together (stabilization-preflight.sql);
+//   * the records make sense together (stabilization-preflight.sql, contradictions-preflight.sql);
 //   * every refusal can be settled, and then everybody sees the same lists,
 //     reminders and stocks.
 //
@@ -34,6 +34,7 @@ import * as feeding from "../../src/features/farm/feed/feed-rounds.ts";
 import { readCost } from "../../src/features/farm/finance/cost-records.ts";
 import * as finance from "../../src/features/farm/finance/finance-records.ts";
 import * as members from "../../src/features/farm/members/members-records.ts";
+import { makeRegular } from "../../src/features/farm/upkeep/cleaning-records.ts";
 import * as upkeep from "../../src/features/farm/upkeep/upkeep-records.ts";
 import * as washing from "../../src/features/farm/upkeep/washing-records.ts";
 import * as notices from "../../src/features/notifications/notification-records.ts";
@@ -285,6 +286,15 @@ const diary = [];
 const lineOfCare = new Map();
 // The care that someone chose to keep on the animal's card, apart from its line.
 const keptApart = new Set();
+// The presses that noted some work, each with its person, and those that were taken back (see shared-work.ts).
+const presses = new Map();
+const takenBack = new Set();
+// A feeding of a round that was taken back and noted anew has another id for the same turn of the day: the farm keeps one of them.
+const turnOfDay = (id) => (id.charAt(14) === "8" ? `${id.slice(0, -4)}${id.slice(-2)}` : id);
+// The feedings that were noted together, by the turn of each of them: the farm names those of every press that it keeps as one.
+const notedTogether = new Map();
+const pressesOf = ({ note_id: first, also_noted: others }) =>
+  [first, ...(others?.split(" ") ?? []).map((one) => one.split("/")[1])].filter((id) => id && id !== "-");
 
 async function everyRow(calls) {
   const rows = new Map();
@@ -321,7 +331,15 @@ function inTheHandOf(phone, db) {
           if (known || row[column] !== null) phone.decisions.set(`${name} ${column}`, { name, table, column, value: row[column] });
         }
         if (Object.keys(words).length > 0) diary.push({ at: new Date().toISOString(), who: phone.letter, name, note: `says ${JSON.stringify(words)}` });
-        if (words[signedMoments[table]]) doers.set(name, (doers.get(name) ?? new Set()).add(phone.user));
+        const [asks, press] = words.my_word?.split(" ") ?? [];
+        if (words[signedMoments[table]] || asks === "also") doers.set(name, (doers.get(name) ?? new Set()).add(phone.user));
+        // A task that is to do again has the note it had before, which is of whoever did it then.
+        const isNoted = row.deleted_at === null && (table !== "farm_tasks" || row.completed_at !== null);
+        for (const note of [isNoted ? words.note_id : null, asks === "also" ? press : null]) if (note) presses.set(note, phone.user);
+        // Somebody corrected what they took back, they were asked, and gave their Undo up again.
+        const [had, which] = known?.my_word?.split(" ") ?? [];
+        if (had === "back" && words.my_word === null) takenBack.delete(which);
+        for (const id of words.noted_with?.split(" ") ?? []) notedTogether.set(turnOfDay(row.id), (notedTogether.get(turnOfDay(row.id)) ?? new Set()).add(id));
         if (table === "farm_task_animals") {
           if (row.health_record_id) lineOfCare.set(row.health_record_id, row.id);
           const left = known?.health_record_id;
@@ -352,9 +370,10 @@ const isAlive = (animal) => animal.status === "alive" && animal.refused === null
 const anAnimal = async (phone, farm, isWanted = isAlive) => oneOf(phone, await animalsOf(phone, farm, isWanted));
 const aTag = (phone) => `T-${upTo(phone, 150)}`;
 
+// What the form was opened with: only what is typed otherwise there is written.
 async function theSaleInView(phone, farm, animal) {
   const profile = await flock.readSheepProfile(phone.hand, farm.id, animal.id);
-  return { expectedSaleId: profile?.saleId ?? null };
+  return { expectedSaleId: profile?.saleId ?? null, ...(profile && { opened: profile }) };
 }
 async function leaves(phone, farm, kind) {
   const animal = await anAnimal(phone, farm, kind === "sold" ? (one) => one.refused === null && one.status !== "dead" : isAlive);
@@ -458,6 +477,7 @@ const aPlan = (phone, farm) => ({
   plan: beside(phone, farm),
   ...oneOf(phone, [
     { kind: "general", health: null },
+    { kind: "cleaning", health: null, plan: tasks.noPlan },
     { kind: "health", health: { kind: oneOf(phone, ["treatment", "vaccination"]), title: aText(phone), ...laterDays(phone) } },
     { kind: "health", health: { kind: "deworming", title: aText(phone), ...laterDays(phone) } },
   ]),
@@ -548,11 +568,47 @@ async function correctsARound(phone, farm) {
   const opened = { name: round.name, species: round.species, notes: round.notes, lines };
   return inAForm(phone, opened, oneOf(phone, changes), (entry) => feeding.correctRound(phone.hand, farm.id, round.id, entry));
 }
+// "Undo" is there for a moment after a press. Meanwhile the sync goes on, and others do the same thing.
+async function maybeTakesThatBack(phone, press, undo) {
+  if (phone.chance() > 0.3) return;
+  await sleep(phone.chance() * 600);
+  const answer = await undo(phone.hand);
+  if (answer.ok) takenBack.add(press);
+  doings["presses Undo"] ??= {};
+  count(doings["presses Undo"], answer.ok ? (answer.stays ? "another one noted it too" : "done") : answer.error);
+}
 // Of a round, or of what the day before had; most often as much as it says.
 async function gives(phone, farm, portions, day) {
   if (portions.length === 0) return undefined;
   const given = portions.map(({ base, itemId, quantity }) => ({ base, itemId, quantity: phone.chance() < 0.2 ? aQuantity(phone) : quantity, species: null }));
-  return feeding.givePortions(phone.hand, { farmId: farm.id, userId: phone.user, day, portions: given });
+  const note = randomUUID();
+  const answer = await feeding.givePortions(phone.hand, { farmId: farm.id, userId: phone.user, day, portions: given, noteId: note });
+  if (answer.ok) {
+    const press = { note, quantities: given.map(({ quantity }) => quantity) };
+    await maybeTakesThatBack(phone, note, (db) => feeding.removeFeedings(db, farm.id, answer.ids, press));
+  }
+  return answer;
+}
+// Finishes a task by one press, or by two before the list shows it.
+async function finishes(phone, farm, task) {
+  const note = randomUUID();
+  if (phone.chance() < 0.2) await tasks.completeTask(phone.hand, farm.id, task.id, true, undefined, randomUUID());
+  const answer = await tasks.completeTask(phone.hand, farm.id, task.id, true, undefined, note);
+  if (answer.ok) await maybeTakesThatBack(phone, note, (db) => tasks.completeTask(db, farm.id, task.id, false, undefined, note));
+  return answer;
+}
+// What was to do once for some of the sheep is done regularly from now on.
+async function makesRegular(phone, farm) {
+  const task = oneOf(
+    phone,
+    (await tasks.readTasks(phone.hand, farm.id)).filter((one) => one.kind === "cleaning" && one.refused === null && one.animals.total > 0),
+  );
+  const opened = task && (await tasks.readTaskEntry(phone.hand, farm.id, task.id));
+  if (!opened) return undefined;
+  if (phone.chance() < 0.3) await sleep(phone.chance() * 80);
+  const picked = opened.list.map(({ sheepId }) => sheepId);
+  const values = { flockGroup: "picked", name: opened.title, species: "sheep", everyDays: upTo(phone, 15), day: aDay(phone), picked, notes: null };
+  return makeRegular(phone.hand, handOf(phone, farm, theDay), opened, values);
 }
 
 // The day the lists are looked at in the end.
@@ -721,8 +777,11 @@ async function settlesARefusal(phone, farm, { insists = false } = {}) {
 const habits = [];
 const habit = (often, name, act) => habits.push({ often, name, act });
 
+// Before most of what is noted of an animal, in the middle of it, or not known.
+const aBirthDay = (phone) => oneOf(phone, [null, null, "2024-03-01", "2025-06-15", "2026-07-10", "2026-07-20", "2026-12-03", "2026-12-12"]);
 habit(3, "enters an animal", (phone, farm) => {
-  const values = { ...mine(phone, farm), tag: aTag(phone), sex: oneOf(phone, ["female", "female", "male"]), name: aText(phone) };
+  const birthDay = phone.chance() < 0.5 ? "2025-01-01" : null;
+  const values = { ...mine(phone, farm), tag: aTag(phone), sex: oneOf(phone, ["female", "female", "male"]), name: aText(phone), birthDay };
   return flock.createSheep(phone.hand, phone.isOwner ? { ...values, purchasePrice: maybe(phone, anAmount(phone)) } : values);
 });
 habit(8, "corrects an animal", async (phone, farm) => {
@@ -735,6 +794,8 @@ habit(8, "corrects an animal", async (phone, farm) => {
     { notes: aText(phone) },
     { heightCm: (400 + upTo(phone, 400)) / 10 },
     { tag: aTag(phone) },
+    { birthDay: aBirthDay(phone) },
+    { birthDay: aBirthDay(phone) },
     { sireId: await parent("male") },
     { damId: await parent("female") },
     ...(phone.isOwner ? [{ purchasePrice: anAmount(phone) }, { purchasePrice: null }] : []),
@@ -817,8 +878,11 @@ habit(10, "ticks", ticks);
 habit(4, "takes a tick back", unticks);
 habit(6, "finishes a task", async (phone, farm) => {
   const task = await aTask(phone, farm);
-  return task && tasks.completeTask(phone.hand, farm.id, task.id, phone.chance() < 0.7);
+  if (!task) return undefined;
+  if (phone.chance() < 0.7) return finishes(phone, farm, task);
+  return phone.chance() < 0.5 ? tasks.completeTask(phone.hand, farm.id, task.id, false) : tasks.reopenTask(phone.hand, farm.id, task.id);
 });
+habit(3, "makes a list regular", makesRegular);
 // Several people do the same one, take it back, and go on to the next.
 const comeBack = async (phone, farm) => (await tasks.readTasks(phone.hand, farm.id)).filter((one) => one.repeatDays !== null && one.animals.total === 0);
 habit(2, "plans one thing to do that comes back", (phone, farm) =>
@@ -830,7 +894,8 @@ habit(2, "plans one thing to do that comes back", (phone, farm) =>
 );
 habit(8, "does one that comes back, or takes it back", async (phone, farm) => {
   const task = oneOf(phone, await comeBack(phone, farm));
-  return task && tasks.completeTask(phone.hand, farm.id, task.id, task.completedAt === null || phone.chance() < 0.2);
+  if (!task) return undefined;
+  return task.completedAt === null || phone.chance() < 0.2 ? finishes(phone, farm, task) : tasks.completeTask(phone.hand, farm.id, task.id, false);
 });
 habit(1, "removes one that comes back", async (phone, farm) => {
   const task = oneOf(phone, await comeBack(phone, farm));
@@ -1081,7 +1146,7 @@ habit(
     if (!payment) return undefined;
     if (phone.chance() < 0.2) return finance.removeEntry(phone.hand, farm.id, payment.id);
     const termsId = maybe(phone, payment.currentTerms);
-    return finance.settlePayment(phone.hand, farm.id, payment.id, { newId: randomUUID(), termsId });
+    return finance.settlePayment(phone.hand, farm.id, payment.id, { termsId });
   }),
 );
 
@@ -1273,8 +1338,10 @@ const ofTheServer = {
   feed_round_items: ["place"],
   sheep_prices: ["deleted_at"],
   sheep_health_records: ["plan_review"],
-  farm_tasks: ["completed_at"],
+  // By whose press work was noted is looked at by itself.
+  farm_tasks: ["completed_at", "note_id", "my_word"],
   farm_task_animals: ["done_at"],
+  feed_movements: ["note_id", "my_word"],
 };
 // The id of the task after another one, and of its lines, is worked out: 8, where chance has 4.
 const isNext = (table, row) => ["farm_tasks", "farm_task_animals"].includes(table) && row.id.charAt(14) === "8";
@@ -1330,6 +1397,8 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
 
   const there = await heldByTheServer(server, ...farms.map((farm) => farm.id));
   for (const table of tables) versions[table] = await historyOf(table);
+  // The line of a list that a wash comes from, when the server wrote it: its id follows from the line's.
+  const carried = new Map(there.farm_task_animals.map((line) => [followingId(line.id), line]));
 
   await t.test("nothing was lost without a word", () => {
     const wereThere = new Set();
@@ -1357,6 +1426,21 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
       const said = (part) => phone.decisions.get(`sheep_health_records ${care} ${part}`)?.value ?? null;
       return column !== "notes" && ofItsLine.length > 0 && partsOfCare.every((part) => stands(phone, care, part, said(part)));
     };
+    // A feeding stands by the presses that noted it (see shared-work.ts). Whoever took theirs back
+    // says nothing of it any more, and it can still be there by another press: of somebody else, or
+    // of their other phone. What was noted together is named beside what others noted with it.
+    const isHeardOf = (phone, name, column, value) => {
+      const all = versionsOf.get(name) ?? [];
+      const feeding = all.at(-1);
+      const press = phone.decisions.get(`${name} note_id`)?.value;
+      if (column === "deleted_at") {
+        const isTheirs = (row) => (press ? pressesOf(row).includes(press) : JSON.stringify([row.done_by, row.also_noted]).includes(phone.user));
+        return feeding !== undefined && !isTheirs(feeding);
+      }
+      const withIt = all.filter((version) => pressesOf(version).includes(press));
+      const names = (version) => value?.split(" ").every((id) => version.noted_with?.includes(id));
+      return Boolean(phone.decisions.get(`${name} deleted_at`)?.value) || (column === "noted_with" && (withIt.length === 0 || withIt.some(names)));
+    };
     let decisions = 0;
     const lost = [];
     const unclear = new Set();
@@ -1367,6 +1451,7 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
         if (wereThere.has(`${name} ${column} ${told(column, value)}`)) continue;
         // Its person is told, has given it up, or someone took the whole row away.
         if (phone.refused.has(name) || phone.givenUp.has(name) || removed.has(name)) continue;
+        if (table === "feed_movements" && isHeardOf(phone, name, column, value)) continue;
         // Or they took it back themselves before it ever arrived.
         if (!versionsOf.has(name) && phone.decisions.get(`${name} deleted_at`)?.value) continue;
         // A sale that is taken back takes its price along: the server puts the amount away.
@@ -1396,6 +1481,13 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
           if (table === "sheep_prices" && row[column] === null) continue;
           // The server made the next one of a task that comes back, and its lines.
           if (isNext(table, row)) continue;
+          // It wrote down the washes of a list that has become a washing, and put away a payment as it took its answer.
+          if (table === "sheep_washes" && carried.has(row.id)) continue;
+          if (table === "finance_entries" && column === "deleted_at" && there.finance_entries.some((one) => one.replaces_id === row.id)) continue;
+          if (column === "noted_with" && row.noted_with.split(" ").every((id) => notedTogether.get(turnOfDay(row.id))?.has(id))) continue;
+          // And it put away the second row of one feeding, whose press is remembered on the first.
+          const isAside = (one) => one.id !== row.id && one.quantity === row.quantity && turnOfDay(one.id) === turnOfDay(row.id);
+          if (table === "feed_movements" && column === "deleted_at" && there.feed_movements.some(isAside)) continue;
           // The care of a tick is dated by the server, and can have the dates of its plan.
           if (lineOfCare.has(row.id) && ["created_at", ...datesOfCare].includes(column)) continue;
           madeUp.push(`${name} ${column} = ${JSON.stringify(row[column])}`);
@@ -1414,10 +1506,83 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
         const name = `${table} ${keyOf(table, row)}`;
         // The list of a task says who did it, and its last line, or the last animal that leaves, completes it.
         if (table === "farm_tasks" && there.farm_task_animals.some((line) => line.task_id === row.id)) continue;
-        const expected = row[moment] === null ? row[person] === null : doers.get(name)?.has(row[person]);
+        // A wash that came from a list is of whoever ticked the sheep there.
+        const signed = table === "sheep_washes" && carried.has(row.id) ? doers.get(`farm_task_animals ${carried.get(row.id).id}`) : doers.get(name);
+        const expected = row[moment] === null ? row[person] === null : signed?.has(row[person]);
         if (!expected) wrong.push(`${name}: ${row[person]}, and not one of ${JSON.stringify([...(doers.get(name) ?? [])])}`);
       }
     }
+    for (const one of wrong.slice(0, 5)) tellTheStory(t, one.split(":")[0]);
+    assert.deepEqual(wrong, []);
+  });
+
+  await t.test("a press counts for its person alone, until they take it back", () => {
+    const wrong = [];
+    let shared = 0;
+    for (const table of ["feed_movements", "farm_tasks"]) {
+      for (const row of there[table]) {
+        const name = `${table} ${keyOf(table, row)}`;
+        const [person, ...others] = [row.completed_by ?? row.done_by, ...(row.also_noted?.split(" ") ?? []).map((one) => one.split("/")[0])];
+        const notes = pressesOf(row);
+        if (others.length > 0) shared += 1;
+        for (const note of notes) if (![person, ...others].includes(presses.get(note))) wrong.push(`${name}: the press ${note} is of somebody else`);
+        // One that was taken back stands for nothing, unless its phone still says otherwise.
+        const stands = row.deleted_at === null && (table === "feed_movements" || row.completed_at !== null);
+        const refused = phones.some((phone) => phone.refused.has(name));
+        if (stands && !refused) for (const note of notes) if (takenBack.has(note)) wrong.push(`${name}: the press ${note} was taken back`);
+      }
+    }
+    t.diagnostic(`${presses.size} presses, ${takenBack.size} of them taken back; ${shared} things were noted by several people`);
+    for (const one of wrong.slice(0, 5)) tellTheStory(t, one.split(":")[0]);
+    assert.deepEqual(wrong, []);
+  });
+
+  await t.test("nothing is noted of an animal from before its birth", () => {
+    const born = new Map(
+      there.sheep.filter((animal) => animal.deleted_at === null && animal.birth_date !== null).map((animal) => [animal.id, animal.birth_date]),
+    );
+    const wrong = [];
+    for (const [table, day, ...of] of [
+      ["sheep_weight_records", "measured_on", "sheep_id"],
+      ["sheep_health_records", "recorded_on", "sheep_id"],
+      ["sheep_washes", "washed_on", "sheep_id"],
+      ["sheep_matings", "mated_on", "ewe_id", "ram_id"],
+      ["sheep", "birth_date", "sire_id", "dam_id"],
+    ]) {
+      for (const row of there[table].filter((one) => one.deleted_at === null && one[day] !== null)) {
+        for (const column of of) if (born.get(row[column]) > row[day]) wrong.push(`${table} ${row.id}: ${row[day]}, born ${born.get(row[column])}`);
+      }
+    }
+    for (const one of wrong.slice(0, 5)) tellTheStory(t, one.split(":")[0]);
+    assert.deepEqual(wrong, []);
+  });
+
+  await t.test("a list that was made a washing takes its ticks along, and a payment is settled once", () => {
+    const wrong = [];
+    let ticks = 0;
+    const since = (table, id, isSo) => Date.parse(versions[table].find((version) => version.id === id && isSo(version))?.updated_at);
+    const lists = new Map(there.farm_tasks.filter((task) => task.deleted_at !== null).map((task) => [task.id, task]));
+    for (const washing of there.upkeep_items.filter((item) => item.deleted_at === null && lists.has(item.from_task_id))) {
+      const goneAt = since("farm_tasks", washing.from_task_id, (task) => task.deleted_at !== null);
+      for (const line of there.farm_task_animals.filter((one) => one.task_id === washing.from_task_id && one.deleted_at === null)) {
+        const wash = there.sheep_washes.find((one) => carried.get(one.id) === line);
+        // A list that was begun stays, and what was ticked goes with it when somebody removes it after that.
+        const isListsOwn = goneAt > since("farm_task_animals", line.id, (one) => one.done_at !== null) && goneAt > Date.parse(washing.created_at);
+        if (line.done_at !== null) ticks += 1;
+        // Somebody can have removed the wash after that. It is never lost, and never there for a sheep that nobody ticked.
+        if (line.done_at !== null ? !wash && !isListsOwn : wash?.deleted_at === null) {
+          wrong.push(`farm_task_animals ${line.id}: ${line.done_at}, ${JSON.stringify(wash)}`);
+        }
+      }
+    }
+    const answered = new Set();
+    for (const answer of there.finance_entries.filter((entry) => entry.replaces_id !== null)) {
+      const payment = there.finance_entries.find((entry) => entry.id === answer.replaces_id);
+      if (answered.has(answer.replaces_id)) wrong.push(`finance_entries ${answer.replaces_id}: settled twice`);
+      if (!payment || payment.deleted_at === null) wrong.push(`finance_entries ${answer.replaces_id}: counts beside its answer`);
+      answered.add(answer.replaces_id);
+    }
+    t.diagnostic(`${ticks} ticks of lists that became a washing; ${answered.size} payments were settled`);
     for (const one of wrong.slice(0, 5)) tellTheStory(t, one.split(":")[0]);
     assert.deepEqual(wrong, []);
   });
@@ -1456,8 +1621,11 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
   });
 
   await t.test("the records make sense together", async () => {
-    const check = readFileSync(path.join(here, "stabilization-preflight.sql"), "utf8");
-    const { rows } = await server.query(check.replace(/^--.*$/gm, ""));
+    const rows = [];
+    for (const file of ["stabilization-preflight.sql", "contradictions-preflight.sql"]) {
+      const check = readFileSync(path.join(here, file), "utf8");
+      rows.push(...(await server.query(check.replace(/^--.*$/gm, ""))).rows);
+    }
     const ids = farms.map((farm) => farm.id);
     // A care that someone kept on the card, while the line was ticked again, was reported twice.
     const found = rows.filter((row) => ids.includes(row.farm_id) && !(row.issue === "possible_duplicate_dose" && keptApart.has(row.record_id)));

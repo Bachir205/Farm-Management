@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { asUser, userA, userB, userC, userD } from "../../../supabase/tests/server-database.mjs";
+import { createRound } from "../../features/farm/feed/feed-rounds.ts";
 import { belongsTo, forgetAccount } from "../db/account.ts";
 import { addExpectedRow, addRow, changeRow, countWaiting, dropChanges, forgetUnlessChangesWait, waitingTables } from "./local-changes.ts";
 import { pullAccount, pullClaimed } from "./pull.ts";
@@ -953,8 +954,9 @@ describe("a row made on this phone", () => {
       "read farms by id",
       "read farm_members by farm_id",
       "read sheep by farm_id",
-      "read sheep_weight_records by farm_id",
       "read sheep_prices by farm_id",
+      "read finance_entries by farm_id",
+      "read sheep_weight_records by farm_id",
       "read sheep_health_records by farm_id",
       "read sheep_matings by farm_id",
       "read farm_tasks by farm_id",
@@ -964,7 +966,6 @@ describe("a row made on this phone", () => {
       "read feed_movements by farm_id",
       "read feed_rounds by farm_id",
       "read feed_round_items by farm_id",
-      "read finance_entries by farm_id",
       "read upkeep_items by farm_id",
       "read upkeep_item_animals by farm_id",
       "read sheep_washes by farm_id",
@@ -1058,8 +1059,9 @@ describe("a row made on this phone", () => {
         "farms by id",
         "farm_members by farm_id",
         "sheep by farm_id",
-        "sheep_weight_records by farm_id",
         "sheep_prices by farm_id",
+        "finance_entries by farm_id",
+        "sheep_weight_records by farm_id",
         "sheep_health_records by farm_id",
         "sheep_matings by farm_id",
         "farm_tasks by farm_id",
@@ -1069,7 +1071,6 @@ describe("a row made on this phone", () => {
         "feed_movements by farm_id",
         "feed_rounds by farm_id",
         "feed_round_items by farm_id",
-        "finance_entries by farm_id",
         "upkeep_items by farm_id",
         "upkeep_item_animals by farm_id",
         "sheep_washes by farm_id",
@@ -1749,6 +1750,77 @@ describe("the feed entered on this phone", () => {
       [[fed, 24]],
     );
     await server.close();
+  });
+
+  test("a round that is entered while the lines of another one are on their way waits for the next run, and this one ends", async () => {
+    const { server, database, farmId } = await farmWithWorkers();
+    const changes = watched(changesFor(server, userA));
+    for (const [id, name] of [
+      [hay, "Hay"],
+      [concentrate, "Concentrate"],
+    ]) {
+      await addRow(database, "feed_items", item(farmId, id, { name }));
+    }
+    const enters = async (id, name, lines) =>
+      assert.deepEqual(
+        await createRound(database, {
+          id,
+          farmId,
+          userId: userA,
+          name,
+          species: null,
+          notes: null,
+          lines: lines.map(([itemId, quantity]) => ({ itemId, quantity })),
+        }),
+        { ok: true },
+      );
+    const [morning, evening] = ["feed0000-0000-4000-8000-0000000000b1", "feed0000-0000-4000-8000-0000000000b2"];
+    await enters(morning, "Morning", [
+      [hay, 23],
+      [concentrate, 6],
+    ]);
+    // Entered in the moment in which the run is past the rounds, and at their lines.
+    let isEntered = false;
+    const sendChange = async (request) => {
+      if (request.table === "feed_round_items" && !isEntered) {
+        isEntered = true;
+        await enters(evening, "Evening", [
+          [hay, 20],
+          [concentrate, 5],
+        ]);
+      }
+      return changes.call(request);
+    };
+    // A run that goes over the same row again and again never ends, and sends nothing any more.
+    let looks = 0;
+    const counted = {
+      ...database,
+      inOneTransaction: (work) => {
+        looks += 1;
+        if (looks > 1000) throw new Error("The run goes round in circles.");
+        return database.inOneTransaction(work);
+      },
+    };
+    assert.deepEqual(await pushChanges(counted, sendChange, userA), { ok: true });
+    assert.deepEqual(sent(changes.requests), ["add feed_items", "add feed_items", "add feed_rounds", "add feed_round_items", "add feed_round_items"]);
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 3, refused: 0 }, "the other round, whole");
+
+    assert.deepEqual(await syncAccount(database, { fetchPage: pagesFor(server, userA), sendChange: changes.call }, userA), { ok: true });
+    assert.deepEqual(await countWaiting(database, userA), { waiting: 0, refused: 0 });
+    assert.deepEqual((await serverRows(server, "feed_round_items")).map((row) => [row.round_id, row.quantity, row.place]).sort(), [
+      [morning, 23, 0],
+      [morning, 6, 1],
+      [evening, 20, 0],
+      [evening, 5, 1],
+    ]);
+    for (const table of ["feed_rounds", "feed_round_items"]) assert.deepEqual(await phoneRows(database, table), await serverRows(server, table), table);
+    await server.close();
+  });
+
+  test("what the phone adds to a row to send it is the name of no column", () => {
+    for (const [table, { columns }] of Object.entries(syncedTables)) {
+      for (const own of ["arrival", "local_state", "local_error", "local_revision", "local_changes"]) assert.ok(!columns.includes(own), `${table}.${own}`);
+    }
   });
 });
 

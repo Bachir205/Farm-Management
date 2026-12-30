@@ -71,8 +71,9 @@ const theOwnerAsks = [
   "farms where id",
   "farm_members where farm_id",
   "sheep where farm_id",
-  "sheep_weight_records where farm_id",
   "sheep_prices where farm_id",
+  "finance_entries where farm_id",
+  "sheep_weight_records where farm_id",
   "sheep_health_records where farm_id",
   "sheep_matings where farm_id",
   "farm_tasks where farm_id",
@@ -82,7 +83,6 @@ const theOwnerAsks = [
   "feed_movements where farm_id",
   "feed_rounds where farm_id",
   "feed_round_items where farm_id",
-  "finance_entries where farm_id",
   "upkeep_items where farm_id",
   "upkeep_item_animals where farm_id",
   "sheep_washes where farm_id",
@@ -201,7 +201,7 @@ describe("what is asked of the server", () => {
 
     assert.deepEqual(
       forTheOwner.filter((table) => !forAWorker.includes(table)),
-      ["sheep_prices", "feed_purchase_costs", "finance_entries"],
+      ["sheep_prices", "finance_entries", "feed_purchase_costs"],
       "what only the owner has",
     );
     assert.deepEqual(forAWorker, [
@@ -294,8 +294,9 @@ describe("an owner's phone", () => {
       "farms where id: moment",
       "farm_members where farm_id: moment",
       "sheep where farm_id: beginning",
-      "sheep_weight_records where farm_id: beginning",
       "sheep_prices where farm_id: beginning",
+      "finance_entries where farm_id: beginning",
+      "sheep_weight_records where farm_id: beginning",
       "sheep_health_records where farm_id: beginning",
       "sheep_matings where farm_id: beginning",
       "farm_tasks where farm_id: beginning",
@@ -305,7 +306,6 @@ describe("an owner's phone", () => {
       "feed_movements where farm_id: beginning",
       "feed_rounds where farm_id: beginning",
       "feed_round_items where farm_id: beginning",
-      "finance_entries where farm_id: beginning",
       "upkeep_items where farm_id: beginning",
       "upkeep_item_animals where farm_id: beginning",
       "sheep_washes where farm_id: beginning",

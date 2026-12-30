@@ -51,7 +51,9 @@ import {
   readSales,
   recordPayment,
   removeEntry,
+  settlePayment,
 } from "../../src/features/farm/finance/finance-records.ts";
+import { makeRegular } from "../../src/features/farm/upkeep/cleaning-records.ts";
 import {
   correctUpkeepItem,
   correctUpkeepRecord,
@@ -116,6 +118,7 @@ import { openServer, openSession } from "./local-server.mjs";
 const rounds = Number(process.env.ROUNDS ?? 3);
 const day = "2026-12-15";
 const fine = { ok: true };
+const noLine = { ok: false, error: "offline" };
 
 let server;
 let keeper;
@@ -150,7 +153,11 @@ async function openTheirPhone(farm, letter, user) {
   const isOwner = user === farm.owner;
   let events = 0;
   let washes = 0;
+  // The last press on this phone that can be taken back (see shared-work.ts).
+  let press;
   const sync = () => syncAccount(db, requests, user);
+  // What waits is sent, and the connection drops before anything is read.
+  const sends = async () => assert.deepEqual(await syncAccount(db, { ...requests, fetchPage: async () => noLine }, user), noLine);
   // Who holds the phone, on that day: what it writes about a washing is called "wash 1 of A", in the order it is written.
   const hand = (today = day) => ({ farmId, userId, today, newId: () => farm.newId(`wash ${(washes += 1)} of ${letter}`) });
   return {
@@ -159,6 +166,7 @@ async function openTheirPhone(farm, letter, user) {
     isOwner,
     db,
     sync,
+    sends,
     enter: (name, tag, values) => did(createSheep(db, { farmId, userId, id: farm.newId(name), tag, sex: "female", ...values })),
     // As the form does: it opens on what the phone holds, and saves all it shows.
     async edit(sheepId, change) {
@@ -171,9 +179,10 @@ async function openTheirPhone(farm, letter, user) {
     // Out of the flock, with the price when it is the owner's phone, and how it
     // was paid. On an animal already sold, the same form corrects that sale.
     async leaves(sheepId, kind, leftOn, salePrice, terms) {
-      const { saleId } = await readSheepProfile(db, farmId, sheepId);
+      // As the form does, with the animal as it was when the form was opened.
+      const opened = await readSheepProfile(db, farmId, sheepId);
       const price = isOwner && { salePrice: salePrice ?? null, terms: terms ?? null };
-      await did(recordLeaving(db, farmId, sheepId, { kind, day: leftOn, expectedSaleId: saleId ?? null, ...price }));
+      await did(recordLeaving(db, farmId, sheepId, { kind, day: leftOn, expectedSaleId: opened.saleId ?? null, opened, ...price }));
     },
     async comesBack(sheepId) {
       const { saleId } = await readSheepProfile(db, farmId, sheepId);
@@ -308,6 +317,22 @@ async function openTheirPhone(farm, letter, user) {
       await did(givePortions(db, { farmId, userId, day: on, portions }));
     },
     givesYesterday: () => readYesterday(db, farmId, day).then((portions) => did(givePortions(db, { farmId, userId, day, portions }))),
+    // The round, or a task that is done, by a press that can be taken back.
+    async pressesGiven(roundId) {
+      const round = await readFeedRound(db, farmId, roundId);
+      const portions = round.lines.map(({ id, itemId, quantity }) => ({ base: id, itemId, quantity, species: round.species }));
+      const noteId = farm.newId(`the press of ${letter}`);
+      const given = await givePortions(db, { farmId, userId, day, portions, noteId });
+      await did(given);
+      press = () => removeFeedings(db, farmId, given.ids, { note: noteId, quantities: portions.map(({ quantity }) => quantity) });
+    },
+    async pressesDone(name) {
+      const note = farm.newId(`the press of ${letter}`);
+      const id = farm.idOf(name);
+      await did(completeTask(db, farmId, id, true, `${day}T12:0${letter === "A" ? 1 : 2}:00.000Z`, note));
+      press = () => completeTask(db, farmId, id, false, `${day}T12:30:00.000Z`, note);
+    },
+    takesThePressBack: () => did(press()),
     fed: () => readFedOn(db, farmId, day),
     takesBackWhatWasGiven: () =>
       readFedOn(db, farmId, day).then((fed) =>
@@ -342,6 +367,8 @@ async function openTheirPhone(farm, letter, user) {
       await did(correctEntry(db, farmId, entryId, { ...opened, ...change, opened }));
     },
     removeEntry: (entryId) => did(removeEntry(db, farmId, entryId)),
+    // What a payment is whose sale was taken back: another income of the farm.
+    saysIncome: (paymentId) => did(settlePayment(db, farmId, paymentId, { termsId: null })),
     // What the buyer of this animal gives after the day of the sale.
     async pays(name, sheepId, amount) {
       const { termsId } = (await readSales(db, farmId)).sales.find((sale) => sale.sheep.id === sheepId);
@@ -406,6 +433,13 @@ async function openTheirPhone(farm, letter, user) {
     showsUpkeep: (itemId) => readUpkeepEntry(db, farmId, itemId, day),
     showsDone: () => readUpkeepDone(db, farmId, day),
 
+    // The list of the farm, done regularly from now on: a washing of its sheep.
+    async makesRegular() {
+      const opened = await readTaskEntry(db, farmId, farm.task);
+      const picked = opened.list.map(({ sheepId }) => sheepId);
+      const values = { flockGroup: "picked", name: opened.title, species: "sheep", everyDays: 14, day, picked, notes: null };
+      await did(makeRegular(db, hand(), opened, values));
+    },
     washes: (itemId, sheepIds) => did(washSheep(db, hand(), itemId, sheepIds, day)),
     unwashes: (itemId, sheepId) => did(unwashSheep(db, hand(), itemId, sheepId)),
     finishes: (itemId) => did(finishWashing(db, hand(), itemId)),
@@ -692,6 +726,57 @@ function show(name, first, outcome, refused) {
     }
   }
 }
+
+// --- A birth, and what is noted of the animal -------------------------------------------------
+// Neither phone knows what the other one writes. The farm holds one against the other
+// (0034_born_first.sql), and whoever comes second hears of it.
+describe("a birth date", () => {
+  const before = "2026-07-15";
+  const bornLater = (phone, farm) => phone.edit(farm.ewe, { birthDay: "2026-08-01" });
+  const theEwe = (farm) => theRow("sheep", farm.ewe);
+  const oneOfTheTwo = (table) => (outcome) => {
+    const { first, refused, sheep } = outcome;
+    assert.deepEqual(refused, refusedToTheSecond(first, first === "a" ? `${table} 23514` : "sheep 23514"));
+    assert.equal(named(sheep, "ewe").birth_date, first === "a" ? "2026-08-01" : null);
+    assert.equal(alive(outcome[table]).length, first === "a" ? 0 : 1);
+  };
+
+  situation("is entered while the animal is mated on a day before it", {
+    a: bornLater,
+    b: (phone, farm) => phone.mates("the mating", farm.ewe, farm.ram),
+    held: theEwe,
+    anyOrder: true,
+    expected: oneOfTheTwo("sheep_matings"),
+  });
+
+  situation("is entered while a care from before it is noted", {
+    a: bornLater,
+    b: (phone, farm) => phone.care("the care", farm.ewe, { day: before }),
+    held: theEwe,
+    anyOrder: true,
+    expected: oneOfTheTwo("sheep_health_records"),
+  });
+
+  situation("is entered while a wash from before it is noted", {
+    a: bornLater,
+    b: (phone, farm) => phone.washesOne(farm.ewe, before),
+    held: theEwe,
+    anyOrder: true,
+    expected: oneOfTheTwo("sheep_washes"),
+  });
+
+  situation("of a dam is entered while a lamb of hers is, that was born before it", {
+    a: bornLater,
+    b: (phone, farm) => phone.enter("the first lamb", "N-9", { birthDay: before, damId: farm.ewe }),
+    held: (farm) => `select 1 from private.pedigree_revisions where farm_id = '${farm.id}' for update`,
+    anyOrder: true,
+    expected({ first, refused, sheep }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "sheep 23514"));
+      assert.equal(named(sheep, "ewe").birth_date, first === "a" ? "2026-08-01" : null);
+      assert.equal(named(sheep, "the first lamb") !== undefined, first === "b");
+    },
+  });
+});
 
 // --- The family tree ---------------------------------------------------------------------------
 describe("the family tree", () => {
@@ -1099,11 +1184,10 @@ describe("a sale and its price", () => {
     b: correctsWithTheAppOfBefore(60000),
     held: (farm) => `select 1 from public.sheep_prices where sheep_id = '${farm.ewe}' for update`,
     anyOrder: true,
-    // When the app of before comes first, the day stays with what it received, and the other phone, which
-    // took that day away from what it had in view, is asked which of the two counts.
-    expected({ first, refused, ...records }) {
-      assert.deepEqual(refused, first === "a" ? nothingRefused : { a: ["sheep_prices conflict"], b: [] });
-      assert.deepEqual(termsOf(records), { received: 60000, due: first === "a" ? null : "2027-01-15" });
+    // Each of them corrected another fact of the sale: both stand, whoever was first (see sale-facts.ts).
+    expected({ refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(termsOf(records), { received: 60000, due: null });
     },
   });
 
@@ -1117,9 +1201,9 @@ describe("a sale and its price", () => {
     b: correctsWithTheAppOfBefore(60000),
     held: (farm) => `select 1 from public.sheep_prices where sheep_id = '${farm.ewe}' for update`,
     anyOrder: true,
-    expected({ first, refused, ...records }) {
-      assert.deepEqual(refused, first === "a" ? nothingRefused : { a: ["sheep_prices conflict"], b: [] });
-      assert.deepEqual(termsOf(records), { received: 60000, due: first === "a" ? "2027-02-01" : "2027-01-15" });
+    expected({ refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(termsOf(records), { received: 60000, due: "2027-02-01" });
     },
   });
 
@@ -1244,6 +1328,7 @@ describe("a round of feedings", () => {
     };
   const theHay = (farm) => theRow("feed_items", farm.hay);
   const theRound = (farm) => theRow("feed_rounds", farm.round);
+  const theFeeding = (farm) => `select 1 from public.feed_movements where farm_id = '${farm.id}' and kind = 'usage' for update`;
   const feedings = (rows) => alive(rows).filter(({ kind, recorded_on: on }) => kind === "usage" && on === day);
   const whoCame = (first) => (first === "a" ? "the owner" : "the worker");
   const linesOf = (rows) =>
@@ -1299,6 +1384,69 @@ describe("a round of feedings", () => {
           [quantity],
         );
       }
+    },
+  });
+
+  // The farm keeps it once, for everyone who noted it (0033_work_noted_twice.sql).
+  situation("one gives a round while the other, who gave it too, takes theirs back", {
+    async prepare(farm) {
+      await withRound()(farm);
+      await farm.b.pressesGiven(farm.round);
+      // The other phone has not heard of it.
+      assert.deepEqual(await farm.b.sync(), fine);
+    },
+    a: (phone, farm) => phone.pressesGiven(farm.round),
+    b: (phone) => phone.takesThePressBack(),
+    held: theFeeding,
+    anyOrder: true,
+    async expected({ farm, refused, feed_movements }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(
+        feedings(feed_movements).map(({ quantity, done_by: by, note_id: note, also_noted: others }) => [quantity, by, note, others]),
+        [[23, "the owner", "the press of A", null]],
+      );
+      for (const phone of farm.phones) assert.equal((await phone.fed()).length, 1);
+    },
+  });
+
+  situation("both take back what both gave, each by their own press", {
+    async prepare(farm) {
+      await withRound()(farm);
+      for (const phone of farm.phones) await phone.pressesGiven(farm.round);
+      await farm.share();
+    },
+    a: (phone) => phone.takesThePressBack(),
+    b: (phone) => phone.takesThePressBack(),
+    held: theFeeding,
+    anyOrder: true,
+    async expected({ farm, refused, feed_movements }) {
+      assert.deepEqual([refused, feedings(feed_movements)], [nothingRefused, []]);
+      for (const phone of farm.phones) assert.deepEqual(await phone.fed(), []);
+    },
+  });
+
+  // The farm counts them on one row, under an id that the other phone has not read (see sign_feeding in 0033).
+  situation("both take back what both gave, and one of them has not heard where the farm counts it", {
+    async prepare(farm) {
+      await withRound()(farm);
+      await farm.a.pressesGiven(farm.round);
+      await farm.a.takesThePressBack();
+      await farm.a.pressesGiven(farm.round);
+      assert.deepEqual(await farm.a.sync(), fine);
+      await farm.b.pressesGiven(farm.round);
+      await farm.b.sends();
+      const { rows } = await server.query(
+        `select also_noted is not null as both from public.feed_movements where farm_id = '${farm.id}' and kind = 'usage' and deleted_at is null`,
+      );
+      assert.deepEqual(rows, [{ both: true }]);
+    },
+    a: (phone) => phone.takesThePressBack(),
+    b: (phone) => phone.takesThePressBack(),
+    held: theFeeding,
+    anyOrder: true,
+    async expected({ farm, refused, feed_movements }) {
+      assert.deepEqual([refused, feedings(feed_movements)], [nothingRefused, []]);
+      for (const phone of farm.phones) assert.deepEqual(await phone.fed(), []);
     },
   });
 
@@ -1572,6 +1720,50 @@ describe("the money", () => {
     },
   });
 
+  // One payment is one thing, however many phones say what it was (0032_payments_settled_once.sql).
+  const isLeftBehind = async (farm) => {
+    await isSoldInPart(farm);
+    await farm.a.pays("the payment", farm.ewe, 10000);
+    await farm.share();
+    await farm.b.comesBack(farm.ewe);
+    await farm.share();
+    farm.payment = farm.idOf("the payment");
+  };
+  const thePayment = (farm) => theRow("finance_entries", farm.payment);
+
+  situation("both phones say that a payment whose sale is gone was another income", {
+    farm,
+    prepare: isLeftBehind,
+    a: (phone, farm) => phone.saysIncome(farm.payment),
+    b: (phone, farm) => phone.saysIncome(farm.payment),
+    held: thePayment,
+    async expected({ farm, refused, finance_entries }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(
+        alive(finance_entries).map((entry) => [entry.amount, entry.category, entry.replaces_id]),
+        [[10000, "other", "the payment"]],
+      );
+      await theOwnerSees(farm, lines("entry 10000"));
+    },
+  });
+
+  situation("one says that such a payment was another income, the other that it was given back", {
+    farm,
+    prepare: isLeftBehind,
+    a: (phone, farm) => phone.saysIncome(farm.payment),
+    b: (phone, farm) => phone.removeEntry(farm.payment),
+    held: thePayment,
+    async expected({ first, farm, refused, finance_entries }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "finance_entries conflict"));
+      assert.deepEqual(
+        alive(finance_entries).map((entry) => entry.amount),
+        first === "a" ? [10000] : [],
+      );
+      const early = first === "a" ? farm.a : farm.b;
+      assert.deepEqual(await early.showsMoney(), lines(...(first === "a" ? ["entry 10000"] : [])));
+    },
+  });
+
   situation("two phones say otherwise what was received of a sale", {
     farm,
     prepare: isSoldInPart,
@@ -1790,6 +1982,32 @@ describe("the upkeep", () => {
 });
 
 // --- The washing of the sheep ---------------------------------------------------------------------------------
+describe("a list that is made a washing that comes back", () => {
+  const washTwo = { title: "Wash two", kind: "cleaning", species: "sheep", dueOn: day, health: null, notes: null, plan: noPlan };
+  situation("while one of its sheep is ticked", {
+    prepare: (farm) => farm.checklist(washTwo),
+    a: (phone) => phone.makesRegular(),
+    b: (phone, farm) => phone.tick([farm.items[0]]),
+    held: (farm) => theRow("farm_tasks", farm.task),
+    anyOrder: true,
+    async expected({ first, farm, refused, farm_tasks, farm_task_animals, sheep_washes }) {
+      const isTicked = alive(farm_task_animals).filter((line) => line.done_at !== null);
+      assert.deepEqual(
+        isTicked.map(({ id, done_by: by }) => [id, by]),
+        [["the ewe's line", "the worker"]],
+      );
+      const washes = alive(sheep_washes).map(({ sheep_id: sheep, item_id: of, done_by: by }) => [sheep, of !== null, by]);
+      if (first === "a") {
+        // The list is gone, and the wash counts for what it has become.
+        assert.deepEqual([refused, alive(farm_tasks), washes], [nothingRefused, [], [["ewe", true, "the worker"]]]);
+      } else {
+        // What was begun stays a list, and the one who made it regular is asked.
+        assert.deepEqual([refused, alive(farm_tasks).length, washes], [{ a: ["farm_tasks 23514"], b: [] }, 1, []]);
+      }
+    },
+  });
+});
+
 describe("a washing", () => {
   const everyTwoWeeks = { kind: "washing", name: "", species: "sheep", flockGroup: "all", everyDays: 14 };
   const flockOf = (farm) => [farm.ewe, farm.lamb, farm.ram, farm.ram2, farm.ram3];
@@ -2907,6 +3125,39 @@ describe("a task that comes back", () => {
     },
   });
 
+  situation("one says that it is done while the other, who said so too, takes that back", {
+    async prepare(farm) {
+      await isPlanned(farm);
+      await farm.b.pressesDone("the task");
+      assert.deepEqual(await farm.b.sync(), fine);
+    },
+    a: (phone) => phone.pressesDone("the task"),
+    b: (phone) => phone.takesThePressBack(),
+    held: theTask,
+    anyOrder: true,
+    expected({ refused, farm_tasks }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(tasksOf({ farm_tasks }), [`the task, ${day}, Milk, done`, `the next one, ${nextWeek}, Milk`]);
+      const { completed_by: by, note_id: note, also_noted: others } = named(farm_tasks, "the task");
+      assert.deepEqual([by, note, others], ["the owner", "the press of A", null]);
+    },
+  });
+
+  situation("both take back that it is done, each by their own press", {
+    async prepare(farm) {
+      await isPlanned(farm);
+      for (const phone of farm.phones) await phone.pressesDone("the task");
+      await farm.share();
+    },
+    a: (phone) => phone.takesThePressBack(),
+    b: (phone) => phone.takesThePressBack(),
+    held: theTask,
+    anyOrder: true,
+    expected({ refused, ...records }) {
+      assert.deepEqual([refused, tasksOf(records)], [nothingRefused, [`the task, ${day}, Milk`]]);
+    },
+  });
+
   situation("one takes it back while the other does the next one", {
     prepare: isDone,
     a: (phone) => phone.completes("the task", false),
@@ -3204,6 +3455,53 @@ describe("what a person wants to be told, and was told", () => {
       const answersOf = ({ rows }) => JSON.stringify(rows.map(({ delivery }) => ({ delivery, ticket: `ticket ${delivery}` })));
       await Promise.all(sessions.map((session, index) => session.exec(`select public.settle_notification_deliveries('${answersOf(handed[index])}')`)));
       assert.equal(await countOf(`${ofThisFarm} and d.status = 'accepted'`), waiting);
+    } finally {
+      for (const session of sessions) await session.close();
+    }
+    await settle(farm);
+  });
+
+  // Everybody writes, runs and sends at the same moment: what goes out was true when it was handed over (0035_told_as_it_is_now.sql).
+  test("what is over goes to nobody, however close the writing, the run and two senders are", async (t) => {
+    const farm = await newFarm({});
+    const sessions = [openSession(), openSession(), openSession()];
+    try {
+      const phone = { farm_id: farm.id, user_id: farm.worker, device_id: `first ${farm.id}`, token: `token ${randomUUID()}`, platform: "android" };
+      await asked(farm.worker, (api) =>
+        api
+          .from("push_tokens")
+          .insert({ ...phone, language: "en", app_level: 2 })
+          .select("id"),
+      );
+      const looks = () => sessions[0].exec("select private.notifications_tick()");
+      const sends = async (session) =>
+        (await session.query(`select details from public.claim_notification_deliveries(500) where farm = '${farm.id}'`)).rows.map(
+          ({ details }) => JSON.parse(details).title,
+        );
+      let gone = 0;
+      const times = rounds * 4;
+      for (let round = 0; round < times; round += 1) {
+        const title = `Bloat ${round}`;
+        await farm.a.care(title, farm.ewe, { title, isEmergency: true });
+        assert.deepEqual(await farm.a.sync(), fine);
+        await looks();
+        await farm.a.endsEmergency(farm.idOf(title));
+        const [synced, , first, second] = await Promise.all([farm.a.sync(), looks(), sends(sessions[1]), sends(sessions[2])]);
+        assert.deepEqual(synced, fine);
+        const handed = [...first, ...second];
+        assert.ok(handed.length <= 1 && handed.every((one) => one === title), `handed over once at most: ${handed}`);
+        gone += handed.length;
+        await looks();
+        assert.deepEqual(await sends(sessions[1]), [], "from here on it is over");
+      }
+      t.diagnostic(`${gone} of ${times} went before they were over`);
+      const { rows } = await server.query(
+        `select d.status, count(*) as count from private.notification_deliveries d join public.notifications n on n.id = d.notification_id
+         where n.farm_id = '${farm.id}' and d.status not in ('sending', 'cancelled') group by d.status`,
+      );
+      assert.deepEqual(rows, [], "nothing is left that waits");
+      const failures = await server.query(`select step, message from private.notification_failures where farm_id = '${farm.id}' or farm_id is null`);
+      assert.deepEqual(failures.rows, []);
     } finally {
       for (const session of sessions) await session.close();
     }
