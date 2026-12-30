@@ -25,15 +25,24 @@ export async function notifiedFarm({ from = "2026-12-14T08:00:00Z", server = nul
     ).rows[0].rows;
   const all = async (sql, values = []) => (await database.query(sql, values)).rows;
 
-  // As if everybody had been looked at last at this moment.
-  const startAt = (moment) => database.query("update private.notification_people set looked_at = $1, next_at = $1, slot = null", [moment]);
+  // The clock of the test: the last moment at which something was done.
+  let clock = from;
 
-  // Whoever joined or chose something else since is waiting to be looked at: by the
-  // database's own clock, which is not the one of the test.
+  // As if everybody had been looked at last at this moment.
+  const startAt = (moment) => {
+    clock = moment;
+    return database.query("update private.notification_people set looked_at = $1, next_at = $1, slot = null", [moment]);
+  };
+
+  // Whoever joined or chose something else since is waiting to be looked at, from the moment
+  // they did: that is by the database's own clock, which is not the one of the test.
   const tick = async (moment) => {
-    await database.query("update private.notification_people set next_at = '-infinity', looked_at = least(looked_at, $1::timestamptz) where slot is null", [
-      moment,
-    ]);
+    await database.query(
+      `update private.notification_people set next_at = least($1::timestamptz, $2::timestamptz), looked_at = least(looked_at, $1::timestamptz)
+       where slot is null`,
+      [moment, clock],
+    );
+    clock = moment;
     await database.query("select private.notifications_tick($1::timestamptz, '1 hour')", [moment]);
   };
   // Every minute between two moments would take long: the tests name the ones that matter.
@@ -64,7 +73,9 @@ export async function notifiedFarm({ from = "2026-12-14T08:00:00Z", server = nul
     return added.rows[0].id;
   };
 
-  const prefer = async (person, values, farmId = farm) => {
+  // `moment` is when they choose, where nothing else was done at it yet.
+  const prefer = async (person, values, farmId = farm, moment = clock) => {
+    clock = moment;
     const row = { farm_id: farmId, user_id: person, ...values };
     const columns = Object.keys(row);
     await done(
@@ -89,7 +100,10 @@ export async function notifiedFarm({ from = "2026-12-14T08:00:00Z", server = nul
   const toldWords = async (person, where) => (await told(person, where)).map((row) => row.words);
 
   // What goes out at a moment, as the function that sends is handed it: "owner critical feed empty".
-  const claim = async (moment, most = 500) => sender("select * from public.claim_notification_deliveries($1, $2)", [most, moment]);
+  const claim = async (moment, most = 500) => {
+    clock = moment;
+    return sender("select * from public.claim_notification_deliveries($1, $2)", [most, moment]);
+  };
   const settle = (results, moment) => sender("select public.settle_notification_deliveries($1::jsonb, $2)", [JSON.stringify(results), moment]);
   const names = { [owner]: "owner", [worker]: "worker" };
   const goesOut = async (moment) => {

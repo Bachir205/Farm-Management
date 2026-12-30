@@ -29,11 +29,13 @@ import {
   removeMember,
   setPrices,
 } from "../../lib/sync/testing/phone-and-server.mjs";
+import { countWaiting } from "../../lib/sync/local-changes.ts";
 import { syncAccount } from "../../lib/sync/sync.ts";
 import { debtsOf, readSales, recordPayment } from "../farm/finance/finance-records.ts";
 import { readSheepProfile, recordLeaving } from "../sheep/sheep-records.ts";
 import { readBoard } from "../tasks/task-records.ts";
 import { readNotices, readOwed, standingOf } from "./notification-records.ts";
+import { choose, readPreferences } from "./preference-records.ts";
 import { notifiedFarm, owner, worker } from "./testing/notified-farm.mjs";
 
 const day = "2026-12-15";
@@ -534,12 +536,14 @@ describe("what waits for the end of the quiet hours", () => {
         assert.deepEqual(await messages(at("09:01"), owner), ["owner: For you: Check the well | From Moussa · Due Dec 17"]);
       }
       // Off and on again before the end of the night.
-      const { farm, begins, tick, prefer, messages } = await aFarm({ quiet });
+      const { farm, begins, tick, prefer, messages, deliveries } = await aFarm({ quiet });
       await begins();
       await assign(farm, "Check the gate");
       await tick(at("05:30"));
+      assert.equal((await deliveries("status = 'queued'")).length, 1);
       await prefer(owner, { tasks: false });
       await tick(at("06:00"));
+      assert.deepEqual(await deliveries("status = 'queued'"), [], "it leaves the queue with the choice");
       await prefer(owner, { tasks: true });
       await tick(at("06:30"));
       assert.deepEqual(await messages(at("08:00"), owner), []);
@@ -676,6 +680,632 @@ describe("what waits for the end of the quiet hours", () => {
       await tick(at("05:30"));
       await removeMember(server, owner, farm, worker);
       assert.deepEqual(await messages(at("08:00")), []);
+    });
+  });
+
+  describe("the hours the person chose in the meantime", () => {
+    // The minutes of a day that matter here, with the run of each and what goes out after it.
+    const minutes = ["06:00", "07:00", "07:11", "07:21", "07:30", "07:41", "08:00", "08:01", "08:31", "09:00", "09:31", "10:00", "12:00", "12:30"];
+    const eveningMinutes = ["12:00", "20:30", "20:41", "20:51", "21:00", "21:30", "22:00", "22:01", "23:00", "23:30"];
+
+    // Plays a day and gives the minutes in which something went to the owner's phones. `changes` are what they choose,
+    // each after a minute, or between its run and the sending ("just before 08:00").
+    async function plays(found, changes, { on = day, moments = minutes } = {}) {
+      const { tick, prefer, messages, all, deliveries } = found;
+      const went = [];
+      for (const minute of moments) {
+        await tick(at(minute, on));
+        if (changes[`just before ${minute}`]) await prefer(owner, changes[`just before ${minute}`]);
+        for (const message of await messages(at(minute, on), owner)) went.push(`${minute} ${message.replace("owner: ", "")}`);
+        if (changes[minute]) await prefer(owner, changes[minute]);
+      }
+      assert.deepEqual(await all("select step, message from private.notification_failures"), []);
+      // Nothing waits any more, and nothing that is over still stands in the queue.
+      const waiting = (await deliveries("status in ('queued', 'sending')")).map((row) => row.notification_id);
+      assert.deepEqual(await all("select item_key from public.notifications where id = any($1) and resolved_at is not null", [waiting]), []);
+      return went;
+    }
+    const hours = (went) => went.map((message) => message.slice(0, 5));
+
+    // Something to do that day and the next ones, and quiet hours over the morning or the evening.
+    async function withATask(preferences) {
+      const found = await aFarm({ quiet: preferences });
+      await addTask(server, owner, found.farm, { title: "Shear", kind: "general", due_on: day });
+      await found.begins();
+      return found;
+    }
+
+    const off = { morning: false };
+    const on = { morning: true };
+    const to = (hour) => ({ morning_at: hour });
+    const mornings = [
+      // What is chosen and when, and the minutes in which the summary goes that day.
+      ["nothing changes", {}, ["08:00"]],
+      ["turned off", { "07:00": off }, []],
+      ["turned off in the minute it would go", { "just before 08:00": off }, []],
+      ["turned off and on again before anybody looked", { "just before 08:00": { ...off, ...on } }, ["08:00"]],
+      ["turned off, and on again later", { "07:00": off, "07:11": on }, []],
+      ["turned off, and on again at an hour that has passed", { "07:00": off, "07:11": { ...on, ...to("06:30") } }, []],
+      ["turned off, and on again at an hour to come", { "07:00": off, "07:11": { ...on, ...to("09:00") } }, ["09:00"]],
+      ["put to a later hour", { "07:00": to("09:00") }, ["09:00"]],
+      ["put to a later hour in the minute it would go", { "just before 08:00": to("09:00") }, ["09:00"]],
+      ["put to a later hour that is quiet too", { "07:00": to("07:30") }, ["08:00"]],
+      ["put to a later hour that has passed in the minute it goes", { "just before 08:00": to("07:30") }, ["08:00"]],
+      ["put to an hour that comes in the next minute", { "07:21": to("07:30") }, ["08:00"]],
+      ["put to the minute it goes anyway", { "just before 08:00": to("08:00") }, ["08:00"]],
+      ["put to that minute a while before", { "07:41": to("08:00") }, ["08:00"]],
+      ["put to an earlier hour", { "07:00": to("06:00") }, ["08:00"]],
+      ["put to an earlier hour in the minute it goes", { "just before 08:00": to("05:00") }, ["08:00"]],
+      ["put later twice", { "07:00": to("09:00"), "07:11": to("10:00") }, ["10:00"]],
+      ["put later, and back again", { "07:00": to("09:00"), "07:11": to("07:00") }, ["08:00"]],
+      ["put later, and to an hour before the first one", { "07:00": to("09:00"), "07:11": to("05:00") }, ["08:00"]],
+      ["put later, and back again once the quiet hours are over", { "07:00": to("09:00"), "08:01": to("07:00") }, ["08:31"]],
+      ["put to the afternoon, and back again hours after it would have gone", { "07:00": to("13:00"), "12:00": to("07:00") }, []],
+      ["put later, heard, and back again", { "07:00": to("09:00"), "09:00": to("07:00") }, ["09:00"]],
+      ["put later, turned off, and all of it taken back", { "07:00": to("09:00"), "07:11": off, "07:21": { ...on, ...to("07:00") } }, []],
+      [
+        "put later, everything turned off, and all of it taken back",
+        { "07:00": to("09:00"), "07:11": { enabled: false }, "07:21": { enabled: true, ...to("07:00") } },
+        [],
+      ],
+      ["put later and turned off before that hour", { "07:00": to("09:00"), "08:01": off }, []],
+      ["turned off, and on again at an hour between the two", { "07:00": off, "07:21": { ...on, ...to("07:11") } }, []],
+      ["turned off with a later hour, and on again at one that has passed", { "07:00": { ...off, ...to("09:00") }, "07:11": { ...on, ...to("07:05") } }, []],
+      // Whoever has had it gets another one only for an hour that is to come as they choose it.
+      ["heard, and put to an hour that has passed", { "08:00": to("07:30") }, ["08:00"]],
+      ["heard, and put to the hour it is", { "08:00": to("08:00") }, ["08:00"]],
+      ["heard, and put to an hour to come", { "08:00": to("09:00") }, ["08:00", "09:00"]],
+      ["heard, and put to an hour that comes in the next minute", { "08:01": to("08:31") }, ["08:00", "09:00"]],
+      ["heard, put to an hour to come, and to one that has passed", { "08:00": to("09:00"), "08:01": to("07:30") }, ["08:00"]],
+    ];
+    for (const [name, changes, expected] of mornings) {
+      test(`a summary of the morning that waits: ${name}`, async () => {
+        const found = await withATask({ morning_at: "07:00" });
+        const went = await plays(found, changes);
+        assert.deepEqual(hours(went), expected);
+        assert.ok(went.every((message) => message.endsWith("1 thing to see to | Shear · Due today")));
+        // The day after it comes as it is chosen by then, once.
+        const last = Object.values(changes).reduce((all, change) => ({ ...all, ...change }), { morning: true, morning_at: "07:00" });
+        const next = last.morning ? [last.morning_at < "08:00" ? "08:00" : last.morning_at] : [];
+        assert.deepEqual(hours(await plays(found, {}, { on: dayFrom(1) })), next);
+      });
+    }
+
+    test("the first summary of a day comes as it always did, also for an hour that has just passed", async () => {
+      const found = await withATask({ morning: false, morning_at: "07:00" });
+      // The run after the choice sees that its hour has come, and the one after that tells it.
+      assert.deepEqual(hours(await plays(found, { "08:01": { ...on, ...to("08:00") } })), ["09:00"]);
+      // The run of the minute stood still over the hour, and its person chose something else meanwhile.
+      const still = await withATask({ quiet_from: null, quiet_until: null, morning_at: "07:00" });
+      await still.tick(at("06:59"));
+      await still.claim(at("07:10"));
+      await still.prefer(owner, { cleaning: false });
+      assert.deepEqual(hours(await plays(still, {}, { moments: ["07:20", "07:21"] })), ["07:21"]);
+    });
+
+    test("the hour of someone who never chose one is an hour like the others", async () => {
+      for (const [changes, expected] of [
+        [{}, ["08:00"]],
+        [{ "07:00": off }, []],
+        [{ "just before 08:00": off }, []],
+        [{ "07:00": to("09:00") }, ["09:00"]],
+        // The very hour it comes at anyway, but by name from then on.
+        [{ "07:00": to("07:00") }, ["08:00"]],
+      ]) {
+        const found = await withATask({});
+        assert.deepEqual(hours(await plays(found, changes)), expected, JSON.stringify(changes));
+      }
+    });
+
+    test("a summary of the evening that waits: turned off, put to another hour, and as it was", async () => {
+      const at2030 = { quiet_from: "20:00", quiet_until: "22:00", evening_at: "20:30", morning: false };
+      const hour = (evening_at) => ({ evening_at });
+      for (const [changes, expected] of [
+        [{}, ["22:00"]],
+        [{ "20:30": hour(null) }, []],
+        [{ "just before 22:00": hour(null) }, []],
+        [{ "20:30": hour(null), "20:41": hour("20:30") }, []],
+        [{ "20:30": hour("23:00") }, ["23:00"]],
+        [{ "just before 22:00": hour("23:00") }, ["23:00"]],
+        [{ "20:30": hour("21:00") }, ["22:00"]],
+        [{ "20:30": hour("18:00") }, ["22:00"]],
+        [{ "20:30": hour("23:00"), "20:41": hour("20:30") }, ["22:00"]],
+        [{ "20:30": hour("23:00"), "20:41": hour(null), "20:51": hour("20:30") }, []],
+        [{ "22:00": hour("21:00") }, ["22:00"]],
+        [{ "22:00": hour("23:00") }, ["22:00", "23:00"]],
+      ]) {
+        const found = await aFarm({ quiet: at2030 });
+        await addTask(server, owner, found.farm, { title: "Shear", kind: "general", due_on: dayFrom(1) });
+        await found.begins();
+        const went = await plays(found, changes, { moments: eveningMinutes });
+        assert.deepEqual(hours(went), expected, JSON.stringify(changes));
+        assert.ok(went.every((message) => message.endsWith("1 thing for tomorrow | Shear · Due tomorrow")));
+      }
+      // In Auckland the hour that nobody chose is in the evening, half an hour before this one: nothing is told at it instead.
+      const found = await aFarm({ quiet: { ...at2030, time_zone: "Pacific/Auckland" } });
+      await addTask(server, owner, found.farm, { title: "Shear", kind: "general", due_on: dayFrom(1) });
+      await found.begins();
+      const moments = ["06:00", "07:00", "07:30", "07:41", "08:00", "09:00", "09:01", "10:00"];
+      assert.deepEqual(await plays(found, { "07:30": hour("23:00"), "09:00": hour(null) }, { moments }), []);
+    });
+
+    test("an evening that waits over the night: what is chosen after midnight counts, and its day is said once", async () => {
+      const night = { quiet_from: "20:00", quiet_until: "08:00", evening_at: "20:30", morning: false };
+      for (const [change, expected] of [
+        [null, ["08:00"]],
+        [{ evening_at: null }, []],
+        [{ evening_at: "21:00" }, ["08:00"]],
+        // The morning says it from now on: at its hour that is still to come, and not where that has passed without it.
+        [{ morning: true, morning_at: "09:00" }, ["09:00"]],
+        [{ morning: true, morning_at: "05:00" }, ["08:00"]],
+        [{ morning: true, evening_at: null, morning_at: "09:00" }, ["09:00"]],
+      ]) {
+        for (const looked of [true, false]) {
+          const found = await aFarm({ quiet: night });
+          await addTask(server, owner, found.farm, { title: "Shear", kind: "general", due_on: dayFrom(1) });
+          await found.begins();
+          assert.deepEqual(await plays(found, {}, { moments: eveningMinutes }), []);
+          const changes = change ? { [looked ? "07:11" : "just before 08:00"]: change } : {};
+          const went = await plays(found, changes, { on: dayFrom(1) });
+          assert.deepEqual(hours(went), expected, JSON.stringify([change, looked]));
+          assert.ok(went.every((message) => message.endsWith("1 thing to see to | Shear · Due today")));
+        }
+      }
+    });
+
+    test("an evening and the morning after it that wait for the same end of the night: the day is said once", async () => {
+      const both = { quiet_from: "20:00", quiet_until: "09:30", evening_at: "20:30", morning_at: "07:00" };
+      for (const [changes, expected] of [
+        [{}, ["09:31"]],
+        // Without the morning, the evening says what is for that day.
+        [{ "07:00": off }, ["09:31"]],
+        [{ "07:00": { evening_at: null } }, ["09:31"]],
+        [{ "07:00": { ...off, evening_at: null } }, []],
+        // The morning comes later. That it is left to it stays so.
+        [{ "07:00": to("10:00") }, ["10:00"]],
+      ]) {
+        const found = await aFarm({ quiet: both });
+        await addTask(server, owner, found.farm, { title: "Shear", kind: "general", due_on: dayFrom(1) });
+        await found.begins();
+        assert.deepEqual(await plays(found, {}, { moments: eveningMinutes }), []);
+        const went = await plays(found, changes, { on: dayFrom(1) });
+        assert.deepEqual(hours(went), expected, JSON.stringify(changes));
+        assert.ok(went.every((message) => message.endsWith("1 thing to see to | Shear · Due today")));
+      }
+    });
+
+    test("where the person is: hours of their clock, and a journey while it waits", async () => {
+      // 07:30 in Paris is 06:30 by the universal clock, and 10:00 is 09:00.
+      const paris = { morning_at: "07:30", quiet_from: "21:00", quiet_until: "09:00", time_zone: "Europe/Paris" };
+      const around = ["06:00", "06:30", "07:00", "07:11", "08:00", "08:01", "09:00", "12:00", "13:00", "13:01"];
+      for (const [changes, expected] of [
+        [{}, ["08:00"]],
+        [{ "06:30": off }, []],
+        [{ "06:30": to("10:00") }, ["09:00"]],
+        [{ "06:30": to("08:30") }, ["08:00"]],
+        // To New York, six hours behind: there 07:30 and the end of the quiet hours are still to come.
+        [{ "07:00": { time_zone: "America/New_York", quiet_until: "08:00" } }, ["13:00"]],
+      ]) {
+        const found = await withATask(paris);
+        assert.deepEqual(hours(await plays(found, changes, { moments: around })), expected, JSON.stringify(changes));
+      }
+      // The usual hour is one of the universal clock: two in the morning over there, in the night until six.
+      const newYork = { quiet_from: "21:00", quiet_until: "06:00", time_zone: "America/New_York" };
+      for (const [changes, expected] of [
+        [{}, ["11:00"]],
+        [{ "07:00": off }, []],
+        [{ "07:00": to("02:00") }, ["11:00"]],
+        [{ "07:00": to("07:00") }, ["12:00"]],
+      ]) {
+        const found = await withATask(newYork);
+        const moments = ["06:00", "07:00", "07:11", "10:00", "11:00", "11:01", "12:00", "13:00"];
+        assert.deepEqual(hours(await plays(found, changes, { moments })), expected, JSON.stringify(changes));
+      }
+    });
+
+    test("a try that failed, or that nobody answered for, is not made again for an hour that is no more", async () => {
+      const moments = ["07:00", "07:03", "07:04", "07:30", "09:00", "09:03", "09:30"];
+      for (const answer of ["failed", "none"]) {
+        for (const [change, expected] of [
+          [null, ["07:03"]],
+          [off, []],
+          [to("09:00"), ["09:00"]],
+          [to("06:00"), ["07:03"]],
+        ]) {
+          const found = await withATask({ quiet_from: null, quiet_until: null });
+          await found.tick(at("07:00"));
+          const [job] = await found.claim(at("07:00"));
+          assert.equal(job.item_key, `summary:morning:${day}:usual`);
+          if (answer === "failed") await found.settle([{ delivery: job.delivery, error: "expo 503", retry: true }], at("07:00"));
+          if (change) await found.prefer(owner, change);
+          const went = await plays(found, {}, { moments: moments.slice(1) });
+          assert.deepEqual(hours(went), expected, JSON.stringify([answer, change]));
+          assert.deepEqual(await found.deliveries("status in ('queued', 'sending')"), []);
+        }
+      }
+    });
+
+    test("of two phones of which one has heard it, the other is not told of an hour that is no more", async () => {
+      for (const [change, expected] of [
+        [null, { "07:03": ["tablet"] }],
+        [off, {}],
+        [to("09:00"), { "09:00": ["phone", "tablet"] }],
+        [to("06:00"), { "07:03": ["tablet"] }],
+      ]) {
+        const found = await withATask({ quiet_from: null, quiet_until: null });
+        const { tick, claim, settle, prefer, deliveries } = found;
+        await found.phone(owner, { device: "tablet" });
+        await server.query("delete from public.push_tokens where user_id = $1", [worker]);
+        await tick(at("07:00"));
+        const jobs = await claim(at("07:00"));
+        assert.equal(jobs.length, 2);
+        const isTablet = (job) => job.token.endsWith("tablet");
+        await settle(
+          jobs.map((job) => (isTablet(job) ? { delivery: job.delivery, error: "expo 503", retry: true } : { delivery: job.delivery, ticket: "heard" })),
+          at("07:00"),
+        );
+        if (change) await prefer(owner, change);
+        const went = {};
+        for (const minute of ["07:03", "07:30", "09:00", "09:03"]) {
+          await tick(at(minute));
+          const later = await claim(at(minute));
+          await settle(
+            later.map((job) => ({ delivery: job.delivery, ticket: `ticket-${job.delivery}` })),
+            at(minute),
+          );
+          if (later.length > 0) went[minute] = later.map((job) => (isTablet(job) ? "tablet" : "phone")).sort();
+        }
+        assert.deepEqual(went, expected, JSON.stringify(change));
+        assert.deepEqual(await deliveries("status in ('queued', 'sending')"), []);
+      }
+    });
+
+    // The two phones of the owner, without quiet hours. `goes` runs a minute, says whom something is handed to, and how that
+    // ends for each of them: it is heard, it fails and is tried again, or nobody answers for it.
+    async function withTwoPhones() {
+      const found = await withATask({ quiet_from: null, quiet_until: null, morning_at: "07:00" });
+      const { tick, claim, settle } = found;
+      await found.phone(owner, { device: "tablet" });
+      await server.query("delete from public.push_tokens where user_id = $1", [worker]);
+      const nameOf = (job) => (job.token.endsWith("tablet") ? "tablet" : "phone");
+      const goes = async (minute, ends = {}) => {
+        await tick(at(minute));
+        const jobs = await claim(at(minute));
+        const answered = jobs.filter((job) => ends[nameOf(job)] !== "no answer");
+        const failed = { error: "expo 503", retry: true };
+        await settle(
+          answered.map((job) => ({ delivery: job.delivery, ...(ends[nameOf(job)] === "failed" ? failed : { ticket: `ticket-${job.delivery}` }) })),
+          at(minute),
+        );
+        return jobs.map((job) => `${nameOf(job)} ${job.kind}`).sort();
+      };
+      const stands = async (kind = "summary") => (await found.told(owner, `kind = '${kind}'`)).map((row) => row.resolved_at === null);
+      const goNowhere = async (...moments) => {
+        for (const minute of moments) assert.deepEqual(await goes(minute), [], minute);
+      };
+      return { ...found, goes, goNowhere, stands };
+    }
+
+    test("what somebody has heard, or may be hearing, is not told again when the hour goes back and forth", async () => {
+      for (const [ends, choices, expected] of [
+        [{ phone: "heard", tablet: "failed" }, ["09:00", "07:00"], {}],
+        [{ phone: "heard", tablet: "no answer" }, ["09:00", "07:00"], {}],
+        [{ phone: "heard", tablet: "no answer" }, [null], {}],
+        [{ phone: "failed", tablet: "no answer" }, [null], {}],
+        // Nobody has heard it: it is still to be told.
+        [{ phone: "no answer", tablet: "no answer" }, ["09:00", "07:00"], { "07:06": ["phone summary", "tablet summary"] }],
+        [{ phone: "no answer", tablet: "no answer" }, ["09:00"], { "09:00": ["phone summary", "tablet summary"] }],
+      ]) {
+        const { goes, stands, prefer } = await withTwoPhones();
+        assert.deepEqual(await goes("07:00", ends), ["phone summary", "tablet summary"]);
+        const went = {};
+        for (const [index, minute] of ["07:05", "07:06", "07:30", "09:00", "09:01"].entries()) {
+          const choice = choices[index];
+          if (choice !== undefined) await prefer(owner, choice === null ? off : to(choice));
+          const now = await goes(minute);
+          if (now.length > 0) went[minute] = now;
+          // What was heard stays behind the bell as it is, and what nobody had is over.
+          if (index === 0) assert.deepEqual(await stands(), [ends.phone === "heard"], JSON.stringify([ends, choices]));
+        }
+        assert.deepEqual(went, expected, JSON.stringify([ends, choices]));
+      }
+
+      // Handed over a moment ago, and the answer comes after two more choices.
+      const { tick, claim, settle, prefer, goNowhere, stands } = await withTwoPhones();
+      await tick(at("07:00"));
+      const jobs = await claim(at("07:00"));
+      await prefer(owner, to("09:00"));
+      await tick(at("07:01"));
+      await prefer(owner, to("07:00"));
+      await tick(at("07:02"));
+      await settle(
+        jobs.map((job) => ({ delivery: job.delivery, ticket: `ticket-${job.delivery}` })),
+        at("07:02"),
+      );
+      await goNowhere("07:03", "07:30", "09:00");
+      assert.deepEqual(await stands(), [true]);
+    });
+
+    test("of two summaries of a day, the one of the hour that stands counts, where somebody has it", async () => {
+      // Quiet until half past nine: that of seven waits, and so does that of nine.
+      const longer = { morning_at: "07:00", quiet_until: "09:30" };
+      // The first one was turned off before anybody had it. It does not hold back the second.
+      const turnedOff = { "07:00": off, "07:11": { ...on, ...to("09:00") }, "09:00": to("07:00") };
+      assert.deepEqual(hours(await plays(await withATask(longer), turnedOff)), ["09:31"]);
+      assert.deepEqual(hours(await plays(await withATask(longer), { "07:00": to("09:00"), "09:00": to("07:00") })), ["09:31"]);
+      // The first one was read behind the bell before it went, and the quiet hours of that day became longer.
+      const read = await withATask({ morning_at: "07:00" });
+      assert.deepEqual(await plays(read, {}, { moments: ["07:00"] }), []);
+      await server.query("update public.notifications set read_at = $1 where kind = 'summary' and user_id = $2", [at("07:01"), owner]);
+      const readAlready = { "08:01": { ...to("09:00"), quiet_until: "09:30" }, "09:00": to("07:00") };
+      assert.deepEqual(await plays(read, readAlready, { moments: minutes.slice(2) }), []);
+      // One phone has heard both, and the other one neither.
+      const { goes, goNowhere, prefer } = await withTwoPhones();
+      await goes("07:00", { tablet: "failed" });
+      await prefer(owner, to("09:00"));
+      await goNowhere("07:01");
+      assert.deepEqual(await goes("09:00", { tablet: "failed" }), ["phone summary", "tablet summary"]);
+      await prefer(owner, to("07:00"));
+      await goNowhere("09:01", "09:30");
+      // And where the first one never arrived anywhere, the second one goes.
+      const lost = await withTwoPhones();
+      await lost.goes("07:00", { phone: "failed", tablet: "failed" });
+      await server.query("update private.notification_deliveries set status = 'failed'");
+      await lost.prefer(owner, to("09:00"));
+      await lost.goNowhere("07:01");
+      await lost.goes("09:00", { phone: "failed", tablet: "failed" });
+      await lost.prefer(owner, to("07:00"));
+      assert.deepEqual(await lost.goes("09:03"), ["phone summary", "tablet summary"]);
+    });
+
+    test("what was called off is not told again, whatever asks for its moment once more", async () => {
+      const found = await withATask({ morning_at: "07:00" });
+      assert.deepEqual(await plays(found, { "07:00": off, "07:11": on }), []);
+      // As if the run of the minute had not looked at this person since the hour before.
+      await found.startFrom(at("06:00"));
+      assert.deepEqual(await plays(found, {}, { moments: ["08:31", "09:00", "10:00"] }), []);
+    });
+
+    test("what is urgent and was only said in a summary that goes nowhere is said by itself", async () => {
+      // A lambing that nobody noted for four days is urgent from that morning on. This person wants nothing in their quiet hours.
+      const lambing = async (preferences) => {
+        const found = await aFarm({ quiet: { morning_at: "07:00", urgent_anytime: false, ...preferences } });
+        const ewe = await addSheep(server, owner, found.farm, { tag_number: "E-7" });
+        await addMating(server, owner, found.farm, ewe, { expected_lambing_on: dayFrom(-4) });
+        await found.begins();
+        // That was said on the evening before, when the day was not that late.
+        await server.query("delete from public.notifications");
+        return found;
+      };
+      for (const [changes, expected] of [
+        [{}, ["08:00 1 thing to see to"]],
+        [{ "07:00": off }, ["08:00 Lambing: #E-7"]],
+        [{ "just before 08:00": off }, ["08:00 Lambing: #E-7"]],
+        [{ "07:00": to("09:00") }, ["08:00 Lambing: #E-7", "09:00 1 thing to see to"]],
+        [{ "07:00": to("06:00") }, ["08:00 1 thing to see to"]],
+      ]) {
+        const went = await plays(await lambing(), changes);
+        assert.deepEqual(
+          went.map((message) => message.split(" | ")[0]),
+          expected,
+          JSON.stringify(changes),
+        );
+      }
+      // It was told once by then, and not twice.
+      await plays(await lambing(), { "07:00": off });
+      const timesTold = "select a.told from private.notification_alerts a join public.notifications n on n.id = a.notification_id where n.user_id = $1";
+      assert.deepEqual((await server.query(timesTold, [owner])).rows, [{ told: 1 }]);
+      // Who lets urgent things through is told at once. When that failed, turning the summary off leaves the lambing to be told.
+      const heard = await plays(await lambing({ urgent_anytime: true }), { "07:00": off });
+      assert.deepEqual(hours(heard), ["07:00"]);
+
+      // What was said by itself before is only a line of the summary that is turned off.
+      const sick = await withATask({ morning_at: "07:00" });
+      const ewe = await addSheep(server, owner, sick.farm, { tag_number: "E-9" });
+      await addHealthRecord(server, worker, sick.farm, ewe, { kind: "treatment", title: "Bloat", recorded_on: day, emergency: "open" });
+      assert.deepEqual(await plays(sick, { "07:00": off }), ["06:00 Emergency: #E-9 | Bloat"]);
+    });
+
+    test("what else comes with the morning follows its hour: a task without one, and the money of the month", async () => {
+      const meeting = { title: "Meet the vet", kind: "general", due_on: day, remind_before: 0, created_at: at("05:00", yesterday), assigned_to: owner };
+      const reminded = async (change, values = {}) => {
+        const found = await aFarm({ quiet: { morning_at: "07:00" } });
+        await addTask(server, worker, found.farm, { ...meeting, ...values });
+        await found.begins();
+        // The word that it was given to them has gone by then, and there is no summary.
+        await found.prefer(owner, { task_days: 0 });
+        await server.query("delete from public.notifications");
+        const went = await plays(found, change ? { "07:00": change } : {});
+        return went.filter((message) => message.includes("Meet the vet | ") || message.includes("Reminder")).map((message) => message.slice(0, 5));
+      };
+      assert.deepEqual(await reminded(null), ["08:00"]);
+      assert.deepEqual(await reminded(to("09:00")), ["09:00"]);
+      assert.deepEqual(await reminded(to("06:00")), ["08:00"]);
+      // Turned off is the summary alone: whoever asked to be reminded of a task is.
+      assert.deepEqual(await reminded(off), ["08:00"]);
+      // A day before the task, at the hour of the morning.
+      const dayBefore = { due_on: dayFrom(1), remind_before: 1440 };
+      assert.deepEqual(await reminded(null, dayBefore), ["08:00"]);
+      assert.deepEqual(await reminded(to("09:00"), dayBefore), ["09:00"]);
+      assert.deepEqual(await reminded(to("06:00"), dayBefore), ["08:00"]);
+      // A task with an hour of its own is not of the morning.
+      assert.deepEqual(await reminded(to("09:00"), { due_at: "07:30", remind_before: 30 }), ["08:00"]);
+
+      // One phone has it: the other one is reminded as well, whatever the hour is by then. Nobody is a second time.
+      const two = await withTwoPhones();
+      await addTask(server, worker, two.farm, meeting);
+      await two.prefer(owner, { task_days: 0, morning: false });
+      await two.goes("06:59");
+      assert.deepEqual(await two.goes("07:00", { tablet: "failed" }), ["phone reminder", "tablet reminder"]);
+      await two.prefer(owner, to("09:00"));
+      assert.deepEqual(await two.goes("07:03"), ["tablet reminder"]);
+      await two.goNowhere("07:04", "09:00", "09:01");
+
+      // The summary was heard, and the reminder was not: only the reminder comes for the hours that are chosen then.
+      const one = await withTwoPhones();
+      await addTask(server, worker, one.farm, meeting);
+      await one.goes("06:59");
+      assert.deepEqual(await one.goes("07:00", { tablet: "no answer", phone: "no answer" }), [
+        "phone reminder",
+        "phone summary",
+        "tablet reminder",
+        "tablet summary",
+      ]);
+      const heard =
+        "update private.notification_deliveries d set status = 'accepted' from public.notifications n where n.id = d.notification_id and n.kind = 'summary'";
+      await server.query(heard);
+      await one.prefer(owner, to("09:00"));
+      await one.goNowhere("07:05");
+      await one.prefer(owner, to("06:30"));
+      assert.deepEqual([...(await one.goes("07:06")), ...(await one.goes("07:07"))], ["phone reminder", "tablet reminder"]);
+      await one.goNowhere("07:08", "09:00");
+
+      for (const [change, expected] of [
+        [null, ["08:00"]],
+        [to("09:00"), ["09:00"]],
+        [to("06:00"), ["08:00"]],
+      ]) {
+        const found = await aFarm({ quiet: { morning_at: "07:00", money: true, money_monthly: true } });
+        await found.startFrom(at("08:00", "2026-12-31"));
+        await found.tick(at("08:01", "2026-12-31"));
+        const went = await plays(found, change ? { "07:00": change } : {}, { on: "2027-01-01" });
+        assert.deepEqual(hours(went), expected, JSON.stringify(change));
+      }
+    });
+
+    test("with other quiet hours and other subjects chosen at the same time, all of it counts", async () => {
+      const found = await withATask({ morning_at: "07:00" });
+      await addUpkeep(server, owner, found.farm, { name: "Shelter A", every_days: 14, first_due_on: day });
+      const change = { morning_at: "09:00", quiet_until: "09:30", cleaning: false };
+      assert.deepEqual(await plays(found, { "07:00": change }), ["09:31 1 thing to see to | Shear · Due today"]);
+
+      // No quiet hours any more: what waits for the hour that stands goes at once, and what waits for another one does not.
+      const none = { quiet_from: null, quiet_until: null };
+      assert.deepEqual(hours(await plays(await withATask({ morning_at: "07:00" }), { "07:00": none })), ["07:11"]);
+      assert.deepEqual(hours(await plays(await withATask({ morning_at: "07:00" }), { "07:00": { ...none, ...to("09:00") } })), ["09:00"]);
+    });
+
+    // Rules instead of examples: whatever somebody chooses and whenever, whatever fails, on one phone or two.
+    test("on days on which everything is chosen at random, only what is wanted goes, at its hour, and once", async () => {
+      const clock = (minute) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+      for (let seed = 1; seed <= 24; seed += 1) {
+        let state = seed * 40503;
+        const next = () => {
+          state = (Math.imul(state ^ (state >>> 15), 2246822519) + 0x6d2b79f5) | 0;
+          state ^= state >>> 13;
+          return ((state >>> 0) % 65536) / 65536;
+        };
+        const pick = (list) => list[Math.floor(next() * list.length)];
+        const [from, until] = pick([
+          ["21:00", "08:00"],
+          ["06:30", "08:00"],
+          ["20:00", "09:30"],
+          [null, null],
+        ]);
+        let mine = { morning: next() < 0.8, morning_at: pick([null, "07:00"]), evening_at: pick([null, "18:00", "20:30"]) };
+        const found = await aFarm({ quiet: { quiet_from: from, quiet_until: until, ...mine } });
+        const { farm, tick, claim, settle, prefer, all } = found;
+        if (next() < 0.5) await found.phone(owner, { device: "tablet" });
+        for (const due of [day, dayFrom(1)]) await addTask(server, owner, farm, { title: "Shear", kind: "general", due_on: due });
+        await found.begins();
+
+        const story = [JSON.stringify([seed, from, until, mine])];
+        // The hours that were still to come when they were chosen last, and what each phone has heard.
+        const awaited = { morning: mine.morning ? (mine.morning_at ?? "07:00") : null, evening: mine.evening_at };
+        const heard = [];
+        // Whether a phone that has heard of a day can hear of it again: only at an hour that was to come as it was chosen.
+        const isToCome = { morning: true, evening: true };
+        const chooses = async (minute) => {
+          const morning_at = pick(["05:30", "07:00", "07:30", "09:00", "10:30", "13:00"]);
+          const evening_at = pick(["17:00", "18:00", "20:30", "21:30"]);
+          const change = pick([{ morning: !mine.morning }, { morning_at }, { morning: true, morning_at }, { evening_at }, { evening_at: null }]);
+          mine = { ...mine, ...change };
+          story.push(`${clock(minute)} ${JSON.stringify(change)}`);
+          await prefer(owner, change, farm, at(clock(minute)));
+          for (const [slot, hour] of [
+            ["morning", mine.morning ? (mine.morning_at ?? "07:00") : null],
+            ["evening", mine.evening_at],
+          ]) {
+            awaited[slot] = hour !== null && hour > clock(minute) ? hour : null;
+            isToCome[slot] = awaited[slot] !== null;
+          }
+        };
+        for (let minute = 5 * 60; minute < 24 * 60; minute += pick([1, 2, 7, 20, 45])) {
+          const now = at(clock(minute));
+          if (next() < 0.12) await chooses(minute);
+          if (next() < 0.9) await tick(now);
+          // In the very minute in which it goes.
+          if (next() < 0.06) await chooses(minute);
+          for (const job of (await claim(now)).filter(({ person }) => person === owner)) {
+            const failed = next() < 0.2;
+            await settle([{ delivery: job.delivery, ...(failed ? { error: "expo 503", retry: true } : { ticket: "heard" }) }], now);
+            story.push(`${clock(minute)} ${job.token} ${job.item_key}${failed ? ", which fails" : ""}`);
+            const [, slot] = job.item_key.split(":");
+            const hour = slot === "evening" ? mine.evening_at : mine.morning ? (mine.morning_at ?? "07:00") : null;
+            assert.notEqual(hour, null, `nobody wants it any more\n${story.join("\n")}`);
+            assert.ok(hour <= clock(minute), `its hour is still to come\n${story.join("\n")}`);
+            const hadOne = heard.some((one) => one.startsWith(`${slot} ${job.token}`));
+            assert.ok(!hadOne || isToCome[slot], `a second one of that day\n${story.join("\n")}`);
+            if (!failed) heard.push(`${slot} ${job.token} ${job.item_key}`);
+          }
+        }
+        assert.equal(new Set(heard).size, heard.length, `heard twice\n${story.join("\n")}`);
+        const over =
+          "select n.item_key from private.notification_deliveries d join public.notifications n on n.id = d.notification_id where d.status in ('queued', 'sending') and n.resolved_at is not null";
+        assert.deepEqual(await all(over), [], story.join("\n"));
+        assert.deepEqual(await all("select step, message from private.notification_failures"), [], story.join("\n"));
+        for (const [slot, latest] of [
+          ["morning", "13:00"],
+          ["evening", until === null ? "21:30" : "19:00"],
+        ]) {
+          const isDue = awaited[slot] !== null && awaited[slot] <= latest;
+          assert.ok(!isDue || heard.some((one) => one.startsWith(slot)), `the ${slot} was not heard of\n${story.join("\n")}`);
+        }
+      }
+    });
+
+    test("chosen on a phone and brought by the sync: the phone, the farm and what goes out say the same", async () => {
+      const found = await withATask({ morning_at: "07:00" });
+      const { farm, tick, messages, all } = found;
+      const queued = () =>
+        all(
+          "select n.item_key from private.notification_deliveries d join public.notifications n on n.id = d.notification_id where d.status = 'queued' and n.user_id = $1",
+          [owner],
+        );
+      const database = await openPhone();
+      const calls = { fetchPage: pagesFor(server, owner), sendChange: changesFor(server, owner) };
+      const connect = async () => {
+        assert.deepEqual(await syncAccount(database, calls, owner), { ok: true });
+        assert.deepEqual(await countWaiting(database, owner), { waiting: 0, refused: 0 });
+      };
+      await connect();
+      const chooses = (change) => choose(database, { farmId: farm, userId: owner, zone: "UTC" }, change);
+      const isTold = async (hour) => {
+        const phone = await readPreferences(database, farm, owner);
+        const [person] = await all("select morning, morning_at from private.people_to_tell($1, $2)", [farm, owner]);
+        assert.deepEqual([person.morning, person.morning_at], [phone.morning, phone.morningAt]);
+        assert.equal(phone.morningAt, hour);
+      };
+      await tick(at("07:00"));
+      assert.deepEqual(await queued(), [{ item_key: `summary:morning:${day}:07:00` }]);
+      await chooses({ morningAt: "09:00" });
+      // Until the phone has a connection the farm does not know: that is when it would still have gone at the old hour.
+      await connect();
+      await isTold("09:00");
+      await tick(at("07:05"));
+      assert.deepEqual(await queued(), [], "it left the queue with the choice");
+      assert.deepEqual(await messages(at("08:00"), owner), []);
+      await tick(at("09:00"));
+      assert.deepEqual(await messages(at("09:00"), owner), ["owner: 1 thing to see to | Shear · Due today"]);
+      await connect();
+      const told = await database.all("select item_key, resolved_at is null as stands from notifications where kind = 'summary' order by created_at");
+      assert.deepEqual(
+        told.map(({ item_key, stands }) => [item_key.split(":").slice(0, 5).join(":"), stands]),
+        [
+          [`summary:morning:${day}:07:00`, 0],
+          [`summary:morning:${day}:09:00`, 1],
+        ],
+      );
     });
   });
 
