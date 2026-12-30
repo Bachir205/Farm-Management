@@ -53,7 +53,7 @@ import {
   removeEntry,
   settlePayment,
 } from "../../src/features/farm/finance/finance-records.ts";
-import { makeRegular } from "../../src/features/farm/upkeep/cleaning-records.ts";
+import { makeRegular, readCleaning } from "../../src/features/farm/upkeep/cleaning-records.ts";
 import {
   correctUpkeepItem,
   correctUpkeepRecord,
@@ -434,12 +434,13 @@ async function openTheirPhone(farm, letter, user) {
     showsDone: () => readUpkeepDone(db, farmId, day),
 
     // The list of the farm, done regularly from now on: a washing of its sheep.
-    async makesRegular() {
+    async makesRegular(change = {}) {
       const opened = await readTaskEntry(db, farmId, farm.task);
       const picked = opened.list.map(({ sheepId }) => sheepId);
       const values = { flockGroup: "picked", name: opened.title, species: "sheep", everyDays: 14, day, picked, notes: null };
-      await did(makeRegular(db, hand(), opened, values));
+      await did(makeRegular(db, hand(), opened, { ...values, ...change }));
     },
+    showsCleaning: () => readCleaning(db, farmId, day),
     washes: (itemId, sheepIds) => did(washSheep(db, hand(), itemId, sheepIds, day)),
     unwashes: (itemId, sheepId) => did(unwashSheep(db, hand(), itemId, sheepId)),
     finishes: (itemId) => did(finishWashing(db, hand(), itemId)),
@@ -2006,6 +2007,105 @@ describe("a list that is made a washing that comes back", () => {
       }
     },
   });
+
+  // Somebody else does the same in that moment (0037_made_regular_once.sql).
+  const isOne = ({ farm_tasks, upkeep_items, upkeep_item_animals }, every, sheep) => {
+    assert.deepEqual(alive(farm_tasks), []);
+    assert.deepEqual(
+      alive(upkeep_items).map((entry) => [entry.name, entry.every_days, entry.first_due_on]),
+      [["Wash two", every, day]],
+    );
+    assert.deepEqual(
+      alive(upkeep_item_animals)
+        .map((pick) => pick.sheep_id)
+        .sort(),
+      sheep,
+    );
+  };
+  situation("by both, in the same way", {
+    prepare: (farm) => farm.checklist(washTwo),
+    a: (phone) => phone.makesRegular(),
+    b: (phone) => phone.makesRegular(),
+    held: (farm) => theRow("farm_tasks", farm.task),
+    anyOrder: true,
+    async expected({ farm, refused, ...outcome }) {
+      assert.deepEqual(refused, nothingRefused);
+      isOne(outcome, 14, ["ewe", "lamb"]);
+      const lines = (await theServerRemindsOf(farm)).filter(({ kind }) => kind === "washing" || kind === "task");
+      assert.deepEqual(
+        lines.map(({ kind, details }) => [kind, details.name]),
+        [["washing", "Wash two"]],
+        "one line, for everybody",
+      );
+    },
+  });
+
+  situation("by both, after other days", {
+    prepare: (farm) => farm.checklist(washTwo),
+    a: (phone) => phone.makesRegular(),
+    b: (phone) => phone.makesRegular({ everyDays: 30 }),
+    held: (farm) => theRow("farm_tasks", farm.task),
+    anyOrder: true,
+    expected({ first, refused, ...outcome }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "upkeep_items madeTwice"));
+      isOne(outcome, first === "a" ? 14 : 30, ["ewe", "lamb"]);
+    },
+  });
+
+  // Here the phones do not work out one id: only the server keeps to one.
+  situation("by both, for other sheep", {
+    prepare: (farm) => farm.checklist(washTwo),
+    a: (phone, farm) => phone.makesRegular({ picked: [farm.ewe] }),
+    b: (phone, farm) => phone.makesRegular({ picked: [farm.lamb] }),
+    held: (farm) => theRow("farm_tasks", farm.task),
+    anyOrder: true,
+    expected({ first, refused, ...outcome }) {
+      // With the washing that was not taken, its sheep are not either.
+      assert.deepEqual(refused, refusedToTheSecond(first, "upkeep_item_animals 23503", "upkeep_items madeTwice"));
+      isOne(outcome, 14, [first === "a" ? "ewe" : "lamb"]);
+    },
+  });
+
+  // Both have let the task go by then, and what they made of it is on its way: it needs the farm, which is held.
+  situation("by both, for other sheep, once the task is gone for both", {
+    prepare: (farm) => farm.checklist(washTwo),
+    a: (phone, farm) => phone.makesRegular({ picked: [farm.ewe] }),
+    b: (phone, farm) => phone.makesRegular({ picked: [farm.lamb] }),
+    held: (farm) => theRow("farms", farm.id),
+    anyOrder: true,
+    expected({ first, refused, ...outcome }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "upkeep_item_animals 23503", "upkeep_items madeTwice"));
+      isOne(outcome, 14, [first === "a" ? "ewe" : "lamb"]);
+    },
+  });
+
+  situation("by both, when each has washed one of them already", {
+    prepare: (farm) => farm.checklist(washTwo),
+    a: async (phone, farm) => {
+      await phone.makesRegular();
+      await phone.washes((await phone.showsCleaning()).regular[0].id, [farm.ewe]);
+    },
+    b: async (phone, farm) => {
+      await phone.makesRegular();
+      await phone.washes((await phone.showsCleaning()).regular[0].id, [farm.lamb]);
+    },
+    held: (farm) => theRow("farm_tasks", farm.task),
+    anyOrder: true,
+    async expected({ farm, refused, sheep_washes, ...outcome }) {
+      assert.deepEqual(refused, nothingRefused);
+      isOne(outcome, 14, ["ewe", "lamb"]);
+      assert.deepEqual(
+        alive(sheep_washes)
+          .map((wash) => `${wash.sheep_id}: ${wash.done_by}`)
+          .sort(),
+        ["ewe: the owner", "lamb: the worker"],
+      );
+      for (const phone of farm.phones) {
+        const [washing] = (await phone.showsCleaning()).regular;
+        assert.deepEqual([washing.washed, washing.total, washing.time], [2, 2, day]);
+      }
+    },
+  });
 });
 
 describe("a washing", () => {
@@ -3504,6 +3604,76 @@ describe("what a person wants to be told, and was told", () => {
       assert.deepEqual(failures.rows, []);
     } finally {
       for (const session of sessions) await session.close();
+    }
+    await settle(farm);
+  });
+
+  // The owner turns the summary off, or puts it to a later hour, while the one that waited is handed over: by days to
+  // come, as the clock of the server is no part of it (0036_told_at_their_hour.sql).
+  test("a summary goes once at most at each hour that was chosen, however close the choice, the run and two senders are", async (t) => {
+    const farm = await newFarm({});
+    const sessions = [openSession(), openSession(), openSession()];
+    try {
+      await server.exec(`update private.notification_people set next_at = 'infinity' where farm_id <> '${farm.id}'`);
+      const phone = { farm_id: farm.id, user_id: farm.owner, device_id: `first ${farm.id}`, token: `token ${randomUUID()}`, platform: "android" };
+      await asked(farm.owner, (api) =>
+        api
+          .from("push_tokens")
+          .insert({ ...phone, language: "en", app_level: 2 })
+          .select("id"),
+      );
+      await farm.a.plan("the shearing", { title: "Shear", kind: "general", species: null, dueOn: day, health: null, notes: null, plan: noPlan }, []);
+      const quiet = { from: "21:00", until: "08:00" };
+      await farm.a.chooses({ morning: true, morningAt: "07:00", quiet });
+      assert.deepEqual(await farm.a.sync(), fine);
+      const looks = (moment) => sessions[0].exec(`select private.notifications_tick('${moment}'::timestamptz)`);
+      const sends = async (session, moment) => {
+        const { rows } = await session.query(`select delivery, item_key from public.claim_notification_deliveries(500, '${moment}') where farm = '${farm.id}'`);
+        const answers = JSON.stringify(rows.map(({ delivery }) => ({ delivery, ticket: `ticket ${delivery}` })));
+        await session.exec(`select public.settle_notification_deliveries('${answers}', '${moment}')`);
+        return rows.map((row) => row.item_key);
+      };
+      await looks("2027-03-01T06:00:00Z");
+      const times = rounds * 4;
+      let before = 0;
+      for (let round = 0; round < times; round += 1) {
+        const on = new Date(Date.UTC(2027, 2, 2 + round)).toISOString().slice(0, 10);
+        const at = (hour) => `${on}T${hour}:00Z`;
+        const key = (hour) => `summary:morning:${on}:${hour}`;
+        for (const hour of ["06:00", "07:00"]) await looks(at(hour));
+        assert.deepEqual(await sends(sessions[1], at("07:00")), [], "it waits");
+        const isOff = round % 2 === 0;
+        await farm.a.chooses(isOff ? { morning: false } : { morningAt: "09:00" });
+        const [synced, , first, second] = await Promise.all([
+          farm.a.sync(),
+          looks(at("08:00")),
+          sends(sessions[1], at("08:00")),
+          sleep(round % 5).then(() => sends(sessions[2], at("08:00"))),
+        ]);
+        assert.deepEqual(synced, fine);
+        const went = [...first, ...second];
+        assert.ok(went.length <= 1 && went.every((one) => one === key("07:00")), `${on}: ${went}`);
+        before += went.length;
+        // The choice is there: from now on nothing goes but what was chosen.
+        await looks(at("08:01"));
+        assert.deepEqual(await sends(sessions[1], at("08:01")), [], `${on}: what is wanted no more`);
+        const later = [];
+        for (const hour of ["08:30", "09:00", "09:01", "10:00"]) {
+          await looks(at(hour));
+          later.push(...(await sends(sessions[1], at(hour))));
+        }
+        assert.deepEqual(later, isOff ? [] : [key("09:00")], `${on}: after ${went}`);
+        await farm.a.chooses({ morning: true, morningAt: "07:00" });
+        assert.deepEqual(await farm.a.sync(), fine);
+        await looks(at("20:00"));
+        assert.deepEqual(await sends(sessions[1], at("20:00")), [], `${on}: chosen anew, that day is over`);
+      }
+      t.diagnostic(`${before} of ${times} went before the choice was there`);
+      const failures = await server.query(`select step, message from private.notification_failures where farm_id = '${farm.id}' or farm_id is null`);
+      assert.deepEqual(failures.rows, []);
+    } finally {
+      for (const session of sessions) await session.close();
+      await server.exec("update private.notification_people set next_at = now() + interval '1 day' where next_at = 'infinity'");
     }
     await settle(farm);
   });
