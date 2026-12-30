@@ -52,8 +52,9 @@ export const useAllMoney = () => useMoneyQuery((local, farmId) => readMoney(loca
 // Those of one month ("2026-12"), for the card of Home and the tile of the Farm tab.
 export const useMoneyOf = (month: string) => useMoneyQuery((local, farmId) => readMoney(local, farmId, periodOfMonth(month)), month);
 export const useSales = () => useMoneyQuery(readSales, "sales");
-// What is missing of a month ("2026-12") or of a year ("2026").
+// What is missing of a month ("2026-12") or of a year ("2026"), and of all the days there were.
 export const useMissing = (period: string) => useMoneyQuery((local, farmId) => readMissing(local, farmId, daysOf(period)), `missing ${period}`);
+export const useAllMissing = () => useMoneyQuery((local, farmId) => readMissing(local, farmId, allDays), "all that is missing");
 export const useMoneyByAnimal = () => useMoneyQuery(readMoneyByAnimal, "animals");
 // One entry, or one payment, for the form that corrects it. Null when the farm has no such entry (any more).
 export const useEntry = (id: string | null) => useMoneyQuery((local, farmId) => (id ? readEntry(local, farmId, id) : Promise.resolve(null)), id ?? "no entry");
@@ -101,6 +102,6 @@ export function useFinanceWriter() {
         return recordPayment(database, { farmId: farm, userId, shares, day, notes });
       }),
     // Says what a payment is whose sale was taken back: for the sale the animal has now, or an income of the farm.
-    settle: (id: string, termsId: string | null) => written((farm) => settlePayment(database, farm, id, { newId: newId(), termsId })),
+    settle: (id: string, termsId: string | null) => written((farm) => settlePayment(database, farm, id, { termsId })),
   };
 }

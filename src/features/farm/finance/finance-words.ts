@@ -69,6 +69,11 @@ export function detailsOfLine(t: TFunction<"finance">, line: MoneyLine): string[
   return [line.sheep ? titleOf(line.sheep) : null, title === line.what ? category : null, buyer, line.notes].filter((part): part is string => Boolean(part));
 }
 
+// What the server refused of a line: the entry itself, which counts nowhere, or only what
+// this phone said of it since, and the line says what the farm has. Nothing for the others.
+export const refusalOfLine = (t: TFunction<"finance">, { refused, uncounted }: Pick<MoneyLine, "refused" | "uncounted">): string | null =>
+  uncounted ? t("notCounted") : refused ? t("changeRefused") : null;
+
 // What a line of money is called, and what is said under it: "Ivermectin", over
 // "Dec 4 · #0231 · Vet and medicine".
 export function useLineWords() {
@@ -76,7 +81,7 @@ export function useLineWords() {
 
   return (line: MoneyLine, today: string): { title: string; description: string } => ({
     title: partsOfLine(t, line).title,
-    description: inOneLine([formatNearDay(line.day, i18n.language, today), ...detailsOfLine(t, line)]),
+    description: inOneLine([refusalOfLine(t, line), formatNearDay(line.day, i18n.language, today), ...detailsOfLine(t, line)]),
   });
 }
 
@@ -96,7 +101,7 @@ export function missingWordsIn(t: TFunction<"finance">, one: Missing, language: 
     case "overpaid":
       return { title, text: t(`missing.${one.type}`, { amount: formatMoney(one.amount, language) }) };
     case "payment":
-      return { title, text: t("missing.payment", { amount: formatMoney(one.payment.amount, language) }) };
+      return { title, text: t(one.payment.isChecking ? "missing.checking" : "missing.payment", { amount: formatMoney(one.payment.amount, language) }) };
   }
 }
 

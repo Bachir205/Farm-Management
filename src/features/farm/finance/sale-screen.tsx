@@ -12,7 +12,7 @@ import colors from "@/lib/theme/colors.json";
 import { ActionBar, AppText, BackHeader, Badge, Button, Card, Chip, EmptyState, Icon, ProgressBar, Row, Screen } from "@/lib/ui";
 
 import type { Sale } from "./finance-records";
-import { inOneLine } from "./finance-words";
+import { inOneLine, refusalOfLine } from "./finance-words";
 import { OwnerOnly } from "./owner-only";
 import { useSales } from "./use-finance";
 
@@ -67,13 +67,14 @@ function OneSale() {
                 title={formatMoney(sale.received, i18n.language)}
                 description={inOneLine([t("sale.onTheDay"), date(sale.day)])}
               />
-              {sale.payments.map((payment) => (
+              {/* Those that the server refused come last, to be put right: what is left to pay goes without them. */}
+              {[...sale.payments, ...(sale.refusedPayments ?? [])].map((payment) => (
                 <Row
                   key={payment.id}
                   compact
                   leading={<Badge tone={payment.refused ? "danger" : "ok"} icon={payment.refused ? "alert" : "plus-circle"} />}
                   title={formatMoney(payment.amount, i18n.language)}
-                  description={inOneLine([date(payment.day), payment.notes])}
+                  description={inOneLine([refusalOfLine(t, payment), date(payment.day), payment.notes])}
                   trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
                   onPress={() => router.push({ pathname: "/farm/finance/payment", params: { id: payment.id } })}
                 />

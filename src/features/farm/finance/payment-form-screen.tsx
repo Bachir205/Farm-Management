@@ -64,7 +64,9 @@ function PaymentPage() {
     <Screen>
       <BackHeader title={t(paymentId ? "payment.editTitle" : "payment.title")} subtitle={subtitle} backLabel={tCommon("back")} onBack={goBack} />
       <SyncBanner />
-      {!read || (isGone && removing) ? null : loose ? (
+      {!read || (isGone && removing) ? null : loose?.isChecking ? (
+        <SaleNotHereYet payment={loose} />
+      ) : loose ? (
         <WithoutItsSale
           payment={loose}
           owed={read.sales.find((sale) => sale.termsId === loose.currentTerms)?.owed ?? 0}
@@ -261,6 +263,24 @@ function RemovePayment({ payment, onRemoving, onRemove, onDone }: RemovePaymentP
         return false;
       }}
     />
+  );
+}
+
+// A payment whose sale this phone has not read yet: it may only be on its way. There is
+// nothing to say of it before the phone has, so nothing is asked.
+function SaleNotHereYet({ payment }: { payment: LoosePayment }) {
+  const { t, i18n } = useTranslation("finance");
+
+  return (
+    <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
+      <Card className="gap-3" testID="payment-to-check">
+        <AppText variant="strong">{t("payment.checking.title", { tag: payment.sheep.tag })}</AppText>
+        <AppText variant="body">
+          {t("payment.checking.text", { amount: formatMoney(payment.amount, i18n.language), date: formatCalendarDay(payment.day, i18n.language) })}
+        </AppText>
+        <Banner tone="neutral" icon="clock" text={t("payment.checking.wait")} />
+      </Card>
+    </ScrollView>
   );
 }
 

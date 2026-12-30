@@ -6,6 +6,11 @@
 // an animal always say the same. Money counts on the day it was paid or received:
 // what a buyer still owes is not an income yet.
 //
+// What counts is what the farm has (see farmsRows): what waits to be sent counts at
+// once, and where the server refused what this phone said, its own version stands
+// until the owner has settled it. An entry that it refused as a new one is shown to
+// be put right, and counts nowhere.
+//
 // Only the owner's phone holds any of this (see tables.ts): on a worker's phone
 // everything here is empty. Like every "...-records.ts" file, this one is run by
 // the tests in Node on a real SQLite: it imports types with "import type", and
@@ -14,10 +19,12 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayFromParts, partsOfDay, shiftMonth } from "../../../lib/calendar-date.ts";
 import { belongsTo, ownsFarm } from "../../../lib/db/account.ts";
+import { answerId } from "../../../lib/db/shared-ids.ts";
+import { farmsRows, refusedNewRows } from "../../../lib/sync/farms-rows.ts";
 import { addRow, changeRowIn, dropChanges, ownAnswers, tryAgainIn } from "../../../lib/sync/local-changes.ts";
-import { countingRows } from "../../sheep/health-records.ts";
+import { isApart } from "../../../lib/sync/payments.ts";
 import type { SheepSex, SheepStatus } from "../../sheep/sheep-records";
-import { standingPrice, standingTerms, termsIn, termsOf } from "../../sheep/sale-terms.ts";
+import { standingPayments, termsIn, termsOf } from "../../sheep/sale-terms.ts";
 import { toHundredths } from "../feed/feed-quantities.ts";
 import { highestCost, type FeedFilter, type FeedSpecies } from "../feed/feed-records.ts";
 
@@ -85,8 +92,10 @@ export type MoneyLine = {
   // What was paid for, when it has a name: the treatment, the feed, the tool.
   what: string | null;
   notes: string | null;
-  // The server refused what this phone said of this entry.
+  // The server refused what this phone said of this entry: the line says what the farm has.
   refused: boolean;
+  // The farm has no such entry: the line is there to be put right, and counts nowhere.
+  uncounted?: true;
 };
 
 // A stretch of days: from the first one until the day before `to`.
@@ -117,7 +126,7 @@ const itsName = "s.id as sheep_id, s.tag_number, s.name";
 
 // --- The sales ------------------------------------------------------------------------
 
-export type Payment = { id: string; amount: number; day: string; at: string; notes: string | null; refused: boolean };
+export type Payment = { id: string; amount: number; day: string; at: string; notes: string | null; refused: boolean; uncounted?: true };
 
 // An animal that was sold and is still said to be.
 export type Sale = {
@@ -133,8 +142,9 @@ export type Sale = {
   buyer: string | null;
   // The day by which the rest is to be paid, when they have agreed on one.
   due?: string;
-  // What was paid since, the first payment first.
+  // What was paid since, the first payment first, and what the farm would not take of it.
   payments: Payment[];
+  refusedPayments?: Payment[];
   // What the buyer still owes. Less than 0 when more than the price was paid.
   owed: number;
   // What was said of who owes is about another sale of this animal, and counts for nothing.
@@ -142,9 +152,20 @@ export type Sale = {
 };
 
 // A payment whose sale is gone: it was taken back, or another one has taken its place.
-export type LoosePayment = Payment & { sheep: SheepName; currentTerms: string | null };
+// `isChecking` as long as this phone has not read the sales since the payment came: the
+// sale may only not be here yet (see payments.ts). Nobody is asked what it was before that.
+export type LoosePayment = Payment & { sheep: SheepName; currentTerms: string | null; isChecking?: true };
 
-type PaymentRow = NamedRow & { id: string; sale_terms_id: string; amount: number; day: string; at: string; notes: string | null; local_state: string };
+type PaymentRow = NamedRow & {
+  id: string;
+  sale_terms_id: string;
+  amount: number;
+  day: string;
+  at: string;
+  notes: string | null;
+  local_state: string;
+  to_check: number;
+};
 
 // Every sale of the farm, the first one first, and the payments that belong to none of them.
 export async function readSales(calls: Pick<DatabaseCalls, "all">, farmId: string): Promise<{ sales: Sale[]; loose: LoosePayment[] }> {
@@ -159,24 +180,32 @@ export async function readSales(calls: Pick<DatabaseCalls, "all">, farmId: strin
       sale_terms: string | null;
     }
   >(
-    `select ${itsName}, s.sale_date as day, coalesce(p.created_at, s.created_at) as at, s.sale_id, ${standingPrice} as sale_price, ${standingTerms} as sale_terms
-     from sheep s left join sheep_prices p on p.sheep_id = s.id and p.deleted_at is null
+    `select ${itsName}, s.sale_date as day, coalesce(p.created_at, s.created_at) as at, s.sale_id,
+       case when p.sale_id is s.sale_id then p.sale_price end as sale_price, p.sale_terms
+     from ${farmsRows("sheep")} s left join ${farmsRows("sheep_prices")} p on p.sheep_id = s.id and p.deleted_at is null
      where s.farm_id = ? and s.deleted_at is null and s.status = 'sold'
      order by s.sale_date, at, s.id`,
     [farmId],
   );
-  const paid = await calls.all<PaymentRow>(
-    `select f.id, f.sale_terms_id, f.amount, f.entered_on as day, f.created_at as at, f.notes, f.local_state, ${itsName}
-     from finance_entries f join sheep s on s.id = f.sheep_id
-     where f.farm_id = ? and f.sale_terms_id is not null and f.deleted_at is null
-     order by f.entered_on, f.created_at, f.id`,
-    [farmId],
-  );
+  const paymentsIn = (source: string) =>
+    calls.all<PaymentRow>(
+      `select f.id, f.sale_terms_id, f.amount, f.entered_on as day, f.created_at as at, f.notes, f.local_state, ${itsName},
+         exists (select 1 from payments_to_check c where c.id = f.id) or ${isApart("f.sheep_id")} as to_check
+       from ${source} f join sheep s on s.id = f.sheep_id
+       where f.farm_id = ? and f.sale_terms_id is not null and f.deleted_at is null
+       order by f.entered_on, f.created_at, f.id`,
+      [farmId],
+    );
+  const paid = await paymentsIn(standingPayments);
+  const refused = await paymentsIn(refusedNewRows("finance_entries"));
   const paymentOf = ({ id, amount, day, at, notes, local_state }: PaymentRow): Payment => ({ id, amount, day, at, notes, refused: local_state === "refused" });
 
   const sales = rows.map((row): Sale => {
     const terms = termsOf(row);
     const payments = terms ? paid.filter((payment) => payment.sale_terms_id === terms.id).map(paymentOf) : [];
+    const refusedPayments = refused
+      .filter((payment) => terms !== null && payment.sale_terms_id === terms.id)
+      .map((payment): Payment => ({ ...paymentOf(payment), uncounted: true }));
     const received = terms ? terms.received : (row.sale_price ?? 0);
     return {
       sheep: { id: row.sheep_id, tag: row.tag_number, name: row.name },
@@ -188,6 +217,7 @@ export async function readSales(calls: Pick<DatabaseCalls, "all">, farmId: strin
       buyer: terms?.buyer ?? null,
       ...(terms?.due ? { due: terms.due } : {}),
       payments,
+      ...(refusedPayments.length > 0 ? { refusedPayments } : {}),
       owed: terms ? toHundredths((row.sale_price ?? 0) - received - payments.reduce((sum, payment) => sum + payment.amount, 0)) : 0,
       outdated: terms === null && row.sale_price !== null && termsIn(row.sale_terms) !== null,
     };
@@ -199,6 +229,7 @@ export async function readSales(calls: Pick<DatabaseCalls, "all">, farmId: strin
       ...paymentOf(row),
       sheep: { id: row.sheep_id ?? "", tag: row.tag_number ?? "", name: row.name },
       currentTerms: sales.find((sale) => sale.sheep.id === row.sheep_id)?.termsId ?? null,
+      ...(row.to_check ? { isChecking: true } : {}),
     }));
   return { sales, loose };
 }
@@ -244,10 +275,12 @@ export function shareOut(amount: number, sales: readonly Sale[]): { sale: Sale; 
 // comparing words takes it many times longer, and a farm has thousands of lines.
 const inOrder = (one: string, other: string) => (one < other ? -1 : one > other ? 1 : 0);
 
+// The animals as the farm has them, and as this phone says of one that the farm does not have.
+const named = farmsRows("sheep", { table: "sheep", by: "id" });
+
 // Every line of money of these days, the last one first.
 export async function readMoney(calls: Pick<DatabaseCalls, "all">, farmId: string, { from, to }: Period): Promise<MoneyLine[]> {
   type Row = NamedRow & { id: string; amount: number; day: string; at: string; what: string | null; species: string | null; local_state: string };
-  const rowsOf = <More extends object>(sql: string) => calls.all<Row & More>(sql, [farmId, from, to]);
   const inPeriod = (day: string) => `${day} >= ? and ${day} < ?`;
   const lineOf = (row: Row, source: MoneySource, kind: MoneyKind, category: Category, notes: string | null = null): MoneyLine => ({
     source,
@@ -264,51 +297,68 @@ export async function readMoney(calls: Pick<DatabaseCalls, "all">, farmId: strin
     refused: row.local_state === "refused",
   });
 
-  const entries = await rowsOf<{ kind: string; category: string; notes: string | null }>(
-    `select f.id, f.amount, f.entered_on as day, f.created_at as at, null as what, f.species, f.local_state, f.kind, f.category, f.notes, ${itsName}
-     from finance_entries f left join sheep s on s.id = f.sheep_id
-     where f.farm_id = ? and ${inPeriod("f.entered_on")} and f.deleted_at is null and f.sale_terms_id is null and f.upkeep_item_id is null`,
-  );
-  const tools = await rowsOf<{ category: string }>(
-    `select f.id, f.amount, f.entered_on as day, f.created_at as at, i.name as what, i.species, f.local_state, f.category, null as sheep_id, null as tag_number, null as name
-     from finance_entries f join upkeep_items i on i.id = f.upkeep_item_id
-     where f.farm_id = ? and ${inPeriod("f.entered_on")} and f.deleted_at is null and i.deleted_at is null`,
-  );
-  const care = await rowsOf<{ category: string }>(
-    `select f.id, f.amount, h.recorded_on as day, f.created_at as at, h.title as what, null as species, f.local_state, f.category, ${itsName}
-     from finance_entries f join sheep_health_records h on h.id = f.health_record_id join sheep s on s.id = h.sheep_id
-     where f.farm_id = ? and ${inPeriod("h.recorded_on")} and f.deleted_at is null and s.deleted_at is null and ${countingRows("h")}`,
-  );
-  const upkeep = await rowsOf<{ category: string; act: string }>(
-    `select f.id, f.amount, r.done_on as day, f.created_at as at, i.name as what, i.species, f.local_state, f.category, r.kind as act,
-       null as sheep_id, null as tag_number, null as name
-     from finance_entries f join upkeep_records r on r.id = f.upkeep_record_id join upkeep_items i on i.id = r.item_id
-     where f.farm_id = ? and ${inPeriod("r.done_on")} and f.deleted_at is null and r.deleted_at is null and i.deleted_at is null`,
-  );
-  const feed = await rowsOf(
-    `select m.id, c.total_cost as amount, m.recorded_on as day, c.created_at as at, i.name as what, i.species, c.local_state,
-       null as sheep_id, null as tag_number, null as name
-     from feed_purchase_costs c join feed_movements m on m.id = c.movement_id join feed_items i on i.id = m.feed_item_id
-     where c.farm_id = ? and ${inPeriod("m.recorded_on")} and c.deleted_at is null and m.deleted_at is null and m.kind = 'purchase' and i.deleted_at is null`,
-  );
-  const bought = await rowsOf(
-    `select s.id, p.purchase_price as amount, s.purchase_date as day, p.created_at as at, null as what, 'sheep' as species, p.local_state, ${itsName}
-     from sheep s join sheep_prices p on p.sheep_id = s.id
-     where s.farm_id = ? and ${inPeriod("s.purchase_date")} and s.deleted_at is null and p.deleted_at is null and p.purchase_price is not null`,
-  );
+  // The rows of an amount, with those of what it was paid for: `money` and `of` say where each comes from.
+  const linesIn = async (money: (table: MoneyTable) => string, of: (table: PaidFor) => string): Promise<MoneyLine[]> => {
+    const rowsOf = <More extends object>(sql: string) => calls.all<Row & More>(sql, [farmId, from, to]);
+    const entries = await rowsOf<{ kind: string; category: string; notes: string | null }>(
+      `select f.id, f.amount, f.entered_on as day, f.created_at as at, null as what, f.species, f.local_state, f.kind, f.category, f.notes, ${itsName}
+       from ${money("finance_entries")} f left join ${named} s on s.id = f.sheep_id
+       where f.farm_id = ? and ${inPeriod("f.entered_on")} and f.deleted_at is null and f.sale_terms_id is null and f.upkeep_item_id is null`,
+    );
+    const tools = await rowsOf<{ category: string }>(
+      `select f.id, f.amount, f.entered_on as day, f.created_at as at, i.name as what, i.species, f.local_state, f.category, null as sheep_id, null as tag_number, null as name
+       from ${money("finance_entries")} f join ${of("upkeep_items")} i on i.id = f.upkeep_item_id
+       where f.farm_id = ? and ${inPeriod("f.entered_on")} and f.deleted_at is null and i.deleted_at is null`,
+    );
+    const care = await rowsOf<{ category: string }>(
+      `select f.id, f.amount, h.recorded_on as day, f.created_at as at, h.title as what, null as species, f.local_state, f.category, ${itsName}
+       from ${money("finance_entries")} f join ${of("sheep_health_records")} h on h.id = f.health_record_id join ${of("sheep")} s on s.id = h.sheep_id
+       where f.farm_id = ? and ${inPeriod("h.recorded_on")} and f.deleted_at is null and s.deleted_at is null and h.deleted_at is null`,
+    );
+    const upkeep = await rowsOf<{ category: string; act: string }>(
+      `select f.id, f.amount, r.done_on as day, f.created_at as at, i.name as what, i.species, f.local_state, f.category, r.kind as act,
+         null as sheep_id, null as tag_number, null as name
+       from ${money("finance_entries")} f join ${of("upkeep_records")} r on r.id = f.upkeep_record_id join ${of("upkeep_items")} i on i.id = r.item_id
+       where f.farm_id = ? and ${inPeriod("r.done_on")} and f.deleted_at is null and r.deleted_at is null and i.deleted_at is null`,
+    );
+    const feed = await rowsOf(
+      `select m.id, c.total_cost as amount, m.recorded_on as day, c.created_at as at, i.name as what, i.species, c.local_state,
+         null as sheep_id, null as tag_number, null as name
+       from ${money("feed_purchase_costs")} c join ${of("feed_movements")} m on m.id = c.movement_id join ${of("feed_items")} i on i.id = m.feed_item_id
+       where c.farm_id = ? and ${inPeriod("m.recorded_on")} and c.deleted_at is null and m.deleted_at is null and m.kind = 'purchase' and i.deleted_at is null`,
+    );
+    const bought = await rowsOf(
+      `select s.id, p.purchase_price as amount, s.purchase_date as day, p.created_at as at, null as what, 'sheep' as species, p.local_state, ${itsName}
+       from ${of("sheep")} s join ${money("sheep_prices")} p on p.sheep_id = s.id
+       where s.farm_id = ? and ${inPeriod("s.purchase_date")} and s.deleted_at is null and p.deleted_at is null and p.purchase_price is not null`,
+    );
+    return [
+      ...entries.map((row) => {
+        const kind = row.kind === "income" ? "income" : "expense";
+        return lineOf(row, "entry", kind, categoryOf(kind, row.category), row.notes);
+      }),
+      ...tools.map((row) => lineOf(row, "tool", "expense", categoryOf("expense", row.category))),
+      ...care.map((row) => lineOf(row, "care", "expense", categoryOf("expense", row.category))),
+      ...upkeep.map((row) => lineOf(row, row.act === "purchase" ? "supply" : "upkeep", "expense", categoryOf("expense", row.category))),
+      ...feed.map((row) => lineOf(row, "feed", "expense", "feed")),
+      ...bought.map((row) => lineOf(row, "bought", "expense", "animals")),
+    ];
+  };
+  const counted = await linesIn(farmsRows, farmsRows);
+  // An amount that the farm does not have, as it refused it, or the very thing it was paid for.
+  const isCounted = new Set(counted.map((line) => `${line.source} ${line.id}`));
+  const others = (
+    await linesIn(
+      (table) => `(select * from ${table} where local_state <> 'synced' and updated_at is null)`,
+      (table) => table,
+    )
+  ).filter((line) => !isCounted.has(`${line.source} ${line.id}`));
+
   const { sales } = await readSales(calls, farmId);
   const inside = (day: string) => day >= from && day < to;
-
   const lines: MoneyLine[] = [
-    ...entries.map((row) => {
-      const kind = row.kind === "income" ? "income" : "expense";
-      return lineOf(row, "entry", kind, categoryOf(kind, row.category), row.notes);
-    }),
-    ...tools.map((row) => lineOf(row, "tool", "expense", categoryOf("expense", row.category))),
-    ...care.map((row) => lineOf(row, "care", "expense", categoryOf("expense", row.category))),
-    ...upkeep.map((row) => lineOf(row, row.act === "purchase" ? "supply" : "upkeep", "expense", categoryOf("expense", row.category))),
-    ...feed.map((row) => lineOf(row, "feed", "expense", "feed")),
-    ...bought.map((row) => lineOf(row, "bought", "expense", "animals")),
+    ...counted,
+    ...others.map((line): MoneyLine => ({ ...line, refused: true, uncounted: true })),
     ...sales.flatMap((sale) => {
       const received = (source: "sold" | "payment", payment: Payment): MoneyLine => ({
         ...{ source, ...payment },
@@ -322,12 +372,14 @@ export async function readMoney(calls: Pick<DatabaseCalls, "all">, farmId: strin
         ...(sale.price !== null && inside(sale.day)
           ? [received("sold", { id: sale.sheep.id, amount: sale.received, day: sale.day, at: sale.at, notes: null, refused: false })]
           : []),
-        ...sale.payments.filter((payment) => inside(payment.day)).map((payment) => received("payment", payment)),
+        ...[...sale.payments, ...(sale.refusedPayments ?? [])].filter((payment) => inside(payment.day)).map((payment) => received("payment", payment)),
       ];
     }),
   ];
   return lines.filter((line) => line.amount !== 0).sort((one, other) => inOrder(other.day, one.day) || inOrder(other.at, one.at) || inOrder(other.id, one.id));
 }
+type MoneyTable = "finance_entries" | "feed_purchase_costs" | "sheep_prices";
+type PaidFor = "sheep" | "sheep_health_records" | "upkeep_items" | "upkeep_records" | "feed_movements" | "feed_items";
 
 // The lines a screen shows under one choice of species. What is for the whole
 // farm is of no species: it counts under "All" alone, and the screen says so.
@@ -337,7 +389,7 @@ export const linesOfTheFarm = (lines: readonly MoneyLine[]) => lines.filter((lin
 export type Totals = { income: number; expenses: number; result: number };
 
 export function totalsOf(lines: readonly MoneyLine[]): Totals {
-  const sumOf = (kind: MoneyKind) => toHundredths(lines.reduce((sum, line) => sum + (line.kind === kind ? line.amount : 0), 0));
+  const sumOf = (kind: MoneyKind) => toHundredths(lines.reduce((sum, line) => sum + (line.kind === kind && !line.uncounted ? line.amount : 0), 0));
   const income = sumOf("income");
   const expenses = sumOf("expense");
   return { income, expenses, result: toHundredths(income - expenses) };
@@ -347,7 +399,7 @@ export function totalsOf(lines: readonly MoneyLine[]): Totals {
 export function byCategory(lines: readonly MoneyLine[], kind: MoneyKind): { category: Category; amount: number; count: number }[] {
   const sums = new Map<Category, { category: Category; amount: number; count: number }>();
   for (const line of lines) {
-    if (line.kind === kind) {
+    if (line.kind === kind && !line.uncounted) {
       const sum = sums.get(line.category) ?? { category: line.category, amount: 0, count: 0 };
       sums.set(line.category, { ...sum, amount: toHundredths(sum.amount + line.amount), count: sum.count + 1 });
     }
@@ -364,8 +416,10 @@ export function byMonth(lines: readonly MoneyLine[], year: number, last: string)
     .map((month) => ({ month, ...totalsOf(lines.filter((line) => monthOf(line.day) === month)) }));
 }
 
-// The first month with any money, or that of `today`: there is nothing to see before it.
-export const firstMonthOf = (lines: readonly MoneyLine[], today: string) => monthOf(lines.at(-1)?.day ?? today);
+// The first month with any money or, among what is `missing`, with an amount that nobody
+// has said yet. That of `today` without either: there is nothing to see before it.
+export const firstMonthOf = (lines: readonly MoneyLine[], today: string, missing: readonly Missing[] = []) =>
+  monthOf(missing.reduce((first, one) => ("day" in one && one.day < first ? one.day : first), lines.at(-1)?.day ?? today));
 
 // --- What is missing --------------------------------------------------------------------
 
@@ -389,32 +443,36 @@ export async function readMissing(calls: Pick<DatabaseCalls, "all">, farmId: str
   const feed = await purchases(
     "feed",
     `select m.id, i.name as what, m.recorded_on as day
-     from feed_movements m join feed_items i on i.id = m.feed_item_id left join feed_purchase_costs c on c.movement_id = m.id and c.deleted_at is null
+     from ${farmsRows("feed_movements")} m join ${farmsRows("feed_items")} i on i.id = m.feed_item_id
+       left join ${farmsRows("feed_purchase_costs")} c on c.movement_id = m.id and c.deleted_at is null
      where m.farm_id = ? and m.recorded_on >= ? and m.recorded_on < ? and m.kind = 'purchase' and m.deleted_at is null and i.deleted_at is null and c.movement_id is null
      order by m.recorded_on desc, m.id`,
   );
   const supplies = await purchases(
     "supply",
     `select r.id, i.name as what, r.done_on as day
-     from upkeep_records r join upkeep_items i on i.id = r.item_id left join finance_entries f on f.id = r.id and f.deleted_at is null
+     from ${farmsRows("upkeep_records")} r join ${farmsRows("upkeep_items")} i on i.id = r.item_id
+       left join ${farmsRows("finance_entries")} f on f.id = r.id and f.deleted_at is null
      where r.farm_id = ? and r.done_on >= ? and r.done_on < ? and r.kind = 'purchase' and r.deleted_at is null and i.deleted_at is null and f.id is null
      order by r.done_on desc, r.id`,
   );
   const animals = await calls.all<NamedRow & { sheep_id: string; tag_number: string; day: string | null; price: number | null }>(
     `select ${itsName}, s.purchase_date as day, p.purchase_price as price
-     from sheep s left join sheep_prices p on p.sheep_id = s.id and p.deleted_at is null
+     from ${farmsRows("sheep")} s left join ${farmsRows("sheep_prices")} p on p.sheep_id = s.id and p.deleted_at is null
      where s.farm_id = ? and s.deleted_at is null
        and ((s.purchase_date >= ? and s.purchase_date < ? and p.purchase_price is null) or (s.purchase_date is null and p.purchase_price > 0))
      order by s.purchase_date desc, s.id`,
     [farmId, from, to],
   );
   const { sales, loose } = await readSales(calls, farmId);
+  // The price of a sale that is still on its way here comes with it, like the payment that came first.
+  const isComing = new Set(loose.filter((payment) => payment.isChecking).map((payment) => payment.sheep.id));
   const nameOf = (row: { sheep_id: string; tag_number: string; name: string | null }): SheepName => ({ id: row.sheep_id, tag: row.tag_number, name: row.name });
   return [
     ...loose.map((payment): Missing => ({ type: "payment", sheep: payment.sheep, payment })),
     ...sales.filter((sale) => sale.owed < 0).map((sale): Missing => ({ type: "overpaid", sheep: sale.sheep, amount: -sale.owed })),
     ...sales
-      .filter((sale) => sale.day >= from && sale.day < to && (sale.price === null || sale.outdated))
+      .filter((sale) => sale.day >= from && sale.day < to && (sale.price === null || sale.outdated) && !isComing.has(sale.sheep.id))
       .reverse()
       .map((sale): Missing => ({ type: sale.price === null ? "sold" : "outdated", sheep: sale.sheep, day: sale.day })),
     ...animals.map((row): Missing =>
@@ -452,7 +510,7 @@ export type AnimalMoney = {
 // first, then those of the flock, by what they cost.
 export async function readMoneyByAnimal(database: LocalDatabase, farmId: string): Promise<AnimalMoney[]> {
   const typed = (kind: MoneyKind) =>
-    `(select coalesce(sum(f.amount), 0) from finance_entries f where f.sheep_id = s.id and f.kind = '${kind}' and f.sale_terms_id is null and f.deleted_at is null)`;
+    `(select coalesce(sum(f.amount), 0) from ${farmsRows("finance_entries")} f where f.sheep_id = s.id and f.kind = '${kind}' and f.sale_terms_id is null and f.deleted_at is null)`;
   const rows = await database.all<
     NamedRow & {
       sheep_id: string;
@@ -468,10 +526,10 @@ export async function readMoneyByAnimal(database: LocalDatabase, farmId: string)
     }
   >(
     `select ${itsName}, s.sex, s.status, s.sale_date, s.death_date, p.purchase_price,
-       (select coalesce(sum(f.amount), 0) from sheep_health_records h join finance_entries f on f.id = h.id
-        where h.sheep_id = s.id and f.deleted_at is null and ${countingRows("h")}) as care,
+       (select coalesce(sum(f.amount), 0) from ${farmsRows("sheep_health_records")} h join ${farmsRows("finance_entries")} f on f.id = h.id
+        where h.sheep_id = s.id and f.deleted_at is null and h.deleted_at is null) as care,
        ${typed("expense")} as spent, ${typed("income")} as got
-     from sheep s left join sheep_prices p on p.sheep_id = s.id and p.deleted_at is null
+     from ${farmsRows("sheep")} s left join ${farmsRows("sheep_prices")} p on p.sheep_id = s.id and p.deleted_at is null
      where s.farm_id = ? and s.deleted_at is null`,
     [farmId],
   );
@@ -512,7 +570,8 @@ export async function readMoneyByAnimal(database: LocalDatabase, farmId: string)
 // changed     another phone changed the same thing in the meantime
 // tooMuch     a payment of more than what is still owed
 // beforeSale  a payment from before the day of the sale
-export type FinanceResult = { ok: true } | { ok: false; error: "notHere" | "changed" | "tooMuch" | "beforeSale" };
+// checking    the sale of a payment may only not be here yet: the next sync says
+export type FinanceResult = { ok: true } | { ok: false; error: "notHere" | "changed" | "tooMuch" | "beforeSale" | "checking" };
 const notHere: FinanceResult = { ok: false, error: "notHere" };
 
 // What the owner types of an entry.
@@ -570,7 +629,10 @@ const isTheirs = async (calls: DatabaseCalls, farmId: string, userId: string) =>
 const isHere = async (calls: DatabaseCalls, farmId: string, sheepId: string | null) =>
   sheepId === null || (await calls.first("select 1 as found from sheep where id = ? and farm_id = ? and deleted_at is null", [sheepId, farmId])) !== null;
 
-const noLinks = { sheep_id: null, species: null, health_record_id: null, upkeep_record_id: null, upkeep_item_id: null, sale_terms_id: null, notes: null };
+const noLinks = {
+  ...{ sheep_id: null, species: null, health_record_id: null, upkeep_record_id: null, upkeep_item_id: null },
+  ...{ sale_terms_id: null, replaces_id: null, notes: null },
+};
 
 export type NewEntry = EntryValues & {
   // Made on the phone, see newId.
@@ -684,11 +746,18 @@ export async function correctEntry(
 
 // Takes back an entry or a payment that was a mistake. It leaves the phone's
 // screens at once, and those of the owner's other phones when the sync has sent
-// it: the server keeps the row, marked as deleted.
+// it: the server keeps the row, marked as deleted. Of a payment whose sale was taken
+// back this says what it was, as settlePayment does: the money was given back.
 export async function removeEntry(database: LocalDatabase, farmId: string, id: string, at: string = new Date().toISOString()): Promise<FinanceResult> {
   return database.inOneTransaction(async (transaction): Promise<FinanceResult> => {
-    if (!(await entryRow(transaction, farmId, id)) || !(await ownsFarm(transaction, farmId))) {
+    const entry = await entryRow(transaction, farmId, id);
+    if (!entry || !(await ownsFarm(transaction, farmId))) {
       return notHere;
+    }
+    if (entry.sale_terms_id !== null) {
+      const { loose } = await readSales(transaction, farmId);
+      const payment = loose.find((one) => one.id === id);
+      if (payment) return answerFor(transaction, farmId, payment, { termsId: null, givenBack: true, at });
     }
     await changeRowIn(transaction, "finance_entries", { id }, { deleted_at: at });
     return { ok: true };
@@ -793,12 +862,17 @@ export async function correctPayment(
 
 // A payment whose sale is gone counts nowhere until the owner says what it is:
 // another income of the farm, or for the sale the animal has now (`termsId`).
-// What a row was paid for never changes: it is taken back, and written anew.
+//
+// What a row was paid for never changes: the answer is a row of its own, which names the
+// payment it takes the place of. Every phone of the owner writes it under the same id, so
+// that two of them who say the same have said it once, and two who do not are asked. The
+// payment itself is not written on: it is hidden here by its answer (see standingPayments),
+// and the farm puts it away in the moment it takes that (0032_payments_settled_once.sql).
 export async function settlePayment(
   database: LocalDatabase,
   farmId: string,
   id: string,
-  { newId, termsId, at = new Date().toISOString() }: { newId: string; termsId: string | null; at?: string },
+  { termsId, at = new Date().toISOString() }: { termsId: string | null; at?: string },
 ): Promise<FinanceResult> {
   return database.inOneTransaction(async (transaction): Promise<FinanceResult> => {
     const { sales, loose } = await readSales(transaction, farmId);
@@ -806,7 +880,7 @@ export async function settlePayment(
     if (!payment || !(await ownsFarm(transaction, farmId))) {
       return notHere;
     }
-    if (termsId !== null) {
+    if (termsId !== null && !payment.isChecking) {
       const problem = problemWith(
         sales.find((sale) => sale.termsId === termsId && sale.sheep.id === payment.sheep.id),
         payment.amount,
@@ -815,22 +889,38 @@ export async function settlePayment(
       );
       if (problem) return problem;
     }
-    await changeRowIn(transaction, "finance_entries", { id }, { deleted_at: at });
-    await addRow(transaction, "finance_entries", {
-      id: newId,
-      farm_id: farmId,
-      kind: "income",
-      ...noLinks,
-      category: termsId === null ? "other" : "animals",
-      amount: payment.amount,
-      entered_on: payment.day,
-      species: "sheep",
-      sheep_id: payment.sheep.id,
-      sale_terms_id: termsId,
-      notes: payment.notes,
-      created_at: at,
-      deleted_at: null,
-    });
-    return { ok: true };
+    return answerFor(transaction, farmId, payment, { termsId, at });
   });
+}
+
+// Writes what a payment is whose sale was taken back. That the money was given back is an
+// answer like the others, on a row that is deleted from the start: another phone that says
+// something else of the same payment is then asked as well.
+async function answerFor(
+  transaction: DatabaseCalls,
+  farmId: string,
+  payment: LoosePayment,
+  { termsId, givenBack = false, at }: { termsId: string | null; givenBack?: boolean; at: string },
+): Promise<FinanceResult> {
+  if (payment.isChecking) {
+    return { ok: false, error: "checking" };
+  }
+  const id = answerId(payment.id);
+  const answer = {
+    category: termsId === null ? "other" : "animals",
+    amount: payment.amount,
+    entered_on: payment.day,
+    species: "sheep",
+    sheep_id: payment.sheep.id,
+    sale_terms_id: termsId,
+    notes: payment.notes,
+    deleted_at: givenBack ? at : null,
+  };
+  // It was answered before, and then the payment was there again.
+  if (await changeRowIn(transaction, "finance_entries", { id }, answer)) {
+    await tryAgainIn(transaction, "finance_entries", { id });
+    return { ok: true };
+  }
+  await addRow(transaction, "finance_entries", { id, farm_id: farmId, kind: "income", ...noLinks, ...answer, replaces_id: payment.id, created_at: at });
+  return { ok: true };
 }

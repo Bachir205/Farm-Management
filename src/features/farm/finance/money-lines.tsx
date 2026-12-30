@@ -37,7 +37,8 @@ function placeOf(line: MoneyLine): Href {
 }
 
 // The lines of money themselves, the last one first, each with its amount and
-// its sign. A press opens the place where it was entered.
+// its sign. A press opens the place where it was entered. One that the server refused is
+// there to be put right: it is grey, and says that it is not counted.
 export function MoneyLines({ lines, today }: { lines: readonly MoneyLine[]; today: string }) {
   const { t, i18n } = useTranslation("finance");
   const router = useRouter();
@@ -54,7 +55,7 @@ export function MoneyLines({ lines, today }: { lines: readonly MoneyLine[]; toda
           leading={<Badge tone={line.refused ? "danger" : line.kind === "income" ? "ok" : "neutral"} icon={line.refused ? "alert" : iconOf(line.category)} />}
           {...lineWords(line, today)}
           beside={
-            <AppText variant="strong" color={line.kind === "income" ? "primary" : "ink"} className="ml-auto">
+            <AppText variant="strong" color={line.uncounted ? "muted" : line.kind === "income" ? "primary" : "ink"} className="ml-auto">
               {formatSignedMoney(line.kind === "income" ? line.amount : -line.amount, i18n.language)}
             </AppText>
           }

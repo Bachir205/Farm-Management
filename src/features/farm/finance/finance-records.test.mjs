@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 
 import { claimFor } from "../../../lib/db/account.ts";
+import { answerId } from "../../../lib/db/shared-ids.ts";
 import { keepAmount, restoreConflict, reviewConflict } from "../../../lib/sync/conflicts.ts";
 import { addRow, countWaiting } from "../../../lib/sync/local-changes.ts";
 import { syncAccount } from "../../../lib/sync/sync.ts";
@@ -40,6 +41,7 @@ import {
   correctEntry,
   correctPayment,
   createEntry,
+  daysOf,
   debtsOf,
   firstMonthOf,
   highestAmount,
@@ -302,6 +304,52 @@ describe("what counts", () => {
     await payment(database, old, terms, 10000, "2025-04-02");
     assert.equal(firstMonthOf(await readMoney(database, baobab, allDays), today), "2025-04");
   });
+
+  test("an amount that nobody has said yet is reached from its month, however old, and leaves once it is said", async () => {
+    const reached = async (database) => firstMonthOf(await readMoney(database, baobab, allDays), today, await readMissing(database, baobab, allDays));
+    // Each of them alone, with no other money on the farm.
+    const alone = {
+      bought: (database) => sheep(database, "E-1", { purchase_date: "2025-03-14" }),
+      sold: (database) => soldSheep(database, "E-2", "2025-03-14"),
+      feed: async (database) => {
+        const hay = await insert(database, "feed_items", { id: nextId(), name: "Hay", unit: "kg", low_stock_days: 14 });
+        await insert(database, "feed_movements", { id: nextId(), feed_item_id: hay, kind: "purchase", quantity: 50, recorded_on: "2025-03-14" });
+      },
+      supply: async (database) => {
+        const diesel = await insert(database, "upkeep_items", { id: nextId(), kind: "supply", name: "Diesel", unit: "L", first_due_on: today });
+        await insert(database, "upkeep_records", { id: nextId(), item_id: diesel, kind: "purchase", quantity: 20, done_on: "2025-03-14" });
+      },
+    };
+    for (const [type, enter] of Object.entries(alone)) {
+      const database = await phoneWithFarm();
+      assert.equal(await reached(database), "2026-12", "nothing leads back on a farm without money");
+      await enter(database);
+      assert.equal(await reached(database), "2025-03", type);
+      for (const period of ["2025-03", "2025"]) {
+        assert.deepEqual(
+          (await readMissing(database, baobab, daysOf(period))).map((one) => [one.type, one.day]),
+          [[type, "2025-03-14"]],
+        );
+      }
+      assert.deepEqual(await readMissing(database, baobab, daysOf("2025-04")), []);
+    }
+    // What is of no day at all is to complete in every month, and leads to none.
+    const database = await phoneWithFarm();
+    const ewe = await sheep(database, "E-3");
+    await prices(database, ewe, { purchase_price: 30000 });
+    assert.equal(await reached(database), "2026-12");
+    // Completed at its place, the price counts in its month, which stays as easy to reach.
+    const bought = await sheep(database, "E-4", { purchase_date: "2025-03-14" });
+    assert.equal(await reached(database), "2025-03");
+    const opened = await readSheepEntry(database, baobab, bought);
+    await ok(correctSheep(database, baobab, bought, { ...opened, purchasePrice: 45000, opened }));
+    assert.deepEqual(
+      (await readMissing(database, baobab, daysOf("2025-03"))).map((one) => one.type),
+      ["noDay"],
+    );
+    assert.equal(totalsOf(await readMoney(database, baobab, daysOf("2025-03"))).expenses, 45000);
+    assert.equal(await reached(database), "2025-03");
+  });
 });
 
 describe("a sale that was not paid whole", () => {
@@ -341,12 +389,12 @@ describe("a sale that was not paid whole", () => {
     assert.deepEqual(await missingOf(database), ["payment R-1 20000"]);
     assert.deepEqual(await missingOf(database, periodOfMonth("2026-01")), ["payment R-1 20000"], "whatever the month");
 
-    const other = nextId();
-    await ok(settlePayment(database, baobab, id, { newId: other, termsId: null, at: noon }));
+    await ok(settlePayment(database, baobab, id, { termsId: null, at: noon }));
     assert.deepEqual(await linesOf(database), ["income other 20000 on 2026-12-09 (entry #R-1)"]);
     assert.deepEqual(await missingOf(database), []);
-    assert.equal((await readEntry(database, baobab, other)).notes, "Cash");
-    await fails(settlePayment(database, baobab, id, { newId: nextId(), termsId: null }), "notHere");
+    // Under an id that every phone of the owner works out alike.
+    assert.equal((await readEntry(database, baobab, answerId(id))).notes, "Cash");
+    await fails(settlePayment(database, baobab, id, { termsId: null }), "notHere");
   });
 
   test("or that it is for the sale that the animal has now", async () => {
@@ -359,11 +407,11 @@ describe("a sale that was not paid whole", () => {
       (await readSales(database, baobab)).loose.map((one) => one.currentTerms),
       [terms, terms],
     );
-    await fails(settlePayment(database, baobab, id, { newId: nextId(), termsId: terms }), "tooMuch");
-    await fails(settlePayment(database, baobab, early, { newId: nextId(), termsId: terms }), "beforeSale");
-    await fails(settlePayment(database, baobab, id, { newId: nextId(), termsId: nextId() }), "changed");
+    await fails(settlePayment(database, baobab, id, { termsId: terms }), "tooMuch");
+    await fails(settlePayment(database, baobab, early, { termsId: terms }), "beforeSale");
+    await fails(settlePayment(database, baobab, id, { termsId: nextId() }), "changed");
     await database.run("update finance_entries set amount = 15000 where id = ?", [id]);
-    await ok(settlePayment(database, baobab, id, { newId: nextId(), termsId: terms }));
+    await ok(settlePayment(database, baobab, id, { termsId: terms }));
     const [sale] = (await readSales(database, baobab)).sales;
     assert.deepEqual([sale.owed, sale.payments.length], [0, 1]);
   });
@@ -1429,7 +1477,7 @@ describe("with the server", () => {
     assert.deepEqual(await settled(), []);
     const [missing, ...others] = await readMissing(a.database, farmId, december);
     assert.deepEqual([missing.type, missing.sheep.tag, missing.payment.amount, others.length], ["payment", "R-1", 20000, 1]);
-    await ok(settlePayment(a.database, farmId, missing.payment.id, { newId: randomUUID(), termsId: null }));
+    await ok(settlePayment(a.database, farmId, missing.payment.id, { termsId: null }));
     assert.deepEqual(await settled(), ["income other 20000 on 2026-12-12 (entry #R-1)"]);
   });
 

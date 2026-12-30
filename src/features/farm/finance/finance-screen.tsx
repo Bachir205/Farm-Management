@@ -27,6 +27,7 @@ import {
   monthOf,
   owedInAll,
   totalsOf,
+  type Missing,
   type MoneyKind,
   type MoneyLine,
 } from "./finance-records";
@@ -35,7 +36,7 @@ import { MoneyCard } from "./money-card";
 import { MoneyLines } from "./money-lines";
 import { OwnerOnly } from "./owner-only";
 import { PeriodSwitcher } from "./period-switcher";
-import { useAllMoney, useMissing, useSales } from "./use-finance";
+import { useAllMissing, useAllMoney, useMissing, useSales } from "./use-finance";
 
 const views = ["month", "year", "animals"] as const;
 type View_ = (typeof views)[number];
@@ -67,9 +68,11 @@ function Finance() {
   // A month that is still to come has nothing to show.
   const month = typeof askedMonth === "string" && /^\d{4}-\d{2}$/.test(askedMonth) && askedMonth < thisMonth ? askedMonth : thisMonth;
   const lines = useAllMoney();
+  const missing = useAllMissing();
   const { refreshControl } = usePullToSync();
   const shown = lines ? linesFor(lines, species) : [];
-  const first = lines ? firstMonthOf(lines, today) : thisMonth;
+  // An amount that nobody has said yet leads as far back as one that is known: it is completed from its month.
+  const first = lines ? firstMonthOf(lines, today, missing ?? []) : thisMonth;
 
   return (
     <Screen>
@@ -99,10 +102,17 @@ function Finance() {
           onChange={(chosen) => router.setParams({ view: chosen })}
           tabs={views.map((value) => ({ value, label: t(`views.${value}`) }))}
         />
-        {lines == null ? null : view === "animals" ? (
+        {lines == null || missing == null ? null : view === "animals" ? (
           <AnimalsMoney />
         ) : view === "year" ? (
-          <YearView lines={shown} year={Number(month.slice(0, 4))} first={first} last={thisMonth} onOpen={(chosen) => router.setParams(chosen)} />
+          <YearView
+            lines={shown}
+            missing={missing}
+            year={Number(month.slice(0, 4))}
+            first={first}
+            last={thisMonth}
+            onOpen={(chosen) => router.setParams(chosen)}
+          />
         ) : (
           <MonthView
             key={month}
@@ -174,7 +184,7 @@ function MonthView({ lines, all, month, first, today, onMonth }: MonthViewProps)
         </AppText>
       ) : null}
       <StillOwed />
-      <ToComplete month={month} />
+      <ToComplete period={month} />
       {own.length === 0 ? (
         <NothingYet icon="wallet" title={t("empty.title")} text={t("empty.text")} />
       ) : (
@@ -228,11 +238,11 @@ function StillOwed() {
   );
 }
 
-// How many amounts of the month are not known, with the way to them.
-function ToComplete({ month }: { month: string }) {
+// How many amounts of the month, or of the year, are not known, with the way to them.
+function ToComplete({ period }: { period: string }) {
   const { t } = useTranslation("finance");
   const router = useRouter();
-  const missing = useMissing(month);
+  const missing = useMissing(period);
 
   if (!missing || missing.length === 0) {
     return null;
@@ -243,7 +253,7 @@ function ToComplete({ month }: { month: string }) {
       title={t("missing.entry", { count: missing.length })}
       description={t("missing.entryText")}
       trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
-      onPress={() => router.push({ pathname: "/farm/finance/missing", params: { month } })}
+      onPress={() => router.push({ pathname: "/farm/finance/missing", params: { month: period } })}
     />
   );
 }
@@ -287,6 +297,8 @@ function Categories({ title, lines, kind }: { title: string; lines: readonly Mon
 
 type YearViewProps = {
   lines: readonly MoneyLine[];
+  // All that is to complete, of every year.
+  missing: readonly Missing[];
   year: number;
   // The first and the last month that can have any.
   first: string;
@@ -294,10 +306,12 @@ type YearViewProps = {
   onOpen: (chosen: { view?: View_; month: string }) => void;
 };
 
-// The months of a year, the last one first, each with what was left of it. A press opens one.
-function YearView({ lines, year, first, last, onOpen }: YearViewProps) {
+// The months of a year, the last one first, each with what was left of it and what is
+// still to complete. A press opens one.
+function YearView({ lines, missing, year, first, last, onOpen }: YearViewProps) {
   const { t, i18n } = useTranslation("finance");
   const ofYear = lines.filter((line) => line.day.startsWith(`${year}-`));
+  const missingIn = (period: string) => missing.filter((one) => "day" in one && one.day.startsWith(`${period}-`)).length;
   const months = byMonth(ofYear, year, last).filter((month) => month.month >= first);
   // The same month of another year, or the first or the last one there is.
   const beside = (years: number) => {
@@ -317,7 +331,8 @@ function YearView({ lines, year, first, last, onOpen }: YearViewProps) {
         />
         <MoneyCard totals={totalsOf(ofYear)} />
       </View>
-      {ofYear.length === 0 ? (
+      <ToComplete period={String(year)} />
+      {ofYear.length === 0 && missingIn(String(year)) === 0 ? (
         <NothingYet icon="wallet" title={t("year.empty.title", { year })} text={t("year.empty.text")} />
       ) : (
         <>
@@ -331,9 +346,12 @@ function YearView({ lines, year, first, last, onOpen }: YearViewProps) {
                 compact
                 title={formatMonthTitle(month, i18n.language, false)}
                 description={
-                  income === 0 && expenses === 0
-                    ? undefined
-                    : `${t("income")} ${formatMoney(income, i18n.language)}\n${t("expenses")} ${formatMoney(expenses, i18n.language)}`
+                  [
+                    ...(income === 0 && expenses === 0
+                      ? []
+                      : [`${t("income")} ${formatMoney(income, i18n.language)}`, `${t("expenses")} ${formatMoney(expenses, i18n.language)}`]),
+                    ...(missingIn(month) > 0 ? [t("missing.entry", { count: missingIn(month) })] : []),
+                  ].join("\n") || undefined
                 }
                 beside={
                   <AppText variant="strong" color={result > 0 ? "primary" : result < 0 ? "danger" : "muted"} className="ml-auto">
