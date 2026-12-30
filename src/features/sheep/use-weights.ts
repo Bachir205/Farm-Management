@@ -17,8 +17,10 @@ import {
   readWeight,
   readWeights,
   removeWeight,
+  takeBackWeight,
   undoWeightChange,
   weightTables,
+  type NotedWeight,
   type WeightResult,
 } from "./weight-records";
 
@@ -105,6 +107,8 @@ export function useWeightWriter() {
       written((farmId) => correctWeight(database, farmId, weightId, entry)),
     // Removes a weight that was noted by mistake.
     remove: (weightId: string) => written((farmId) => removeWeight(database, farmId, weightId)),
+    // Takes back one that was just noted, as long as it is still the one.
+    takeBack: (noted: NotedWeight) => written((farmId) => takeBackWeight(database, farmId, noted)),
   };
 }
 
@@ -114,7 +118,7 @@ type Weighed = Parameters<typeof titleOf>[0] & { id: string };
 // the animal had for that day already, if any: it has that one again then.
 export function useNoteWeight() {
   const { t, i18n } = useTranslation("sheep");
-  const { note, remove } = useWeightWriter();
+  const { note, takeBack } = useWeightWriter();
   const sayDone = useSayDone();
 
   return async (animal: Weighed, entry: { day: string; kilograms: number }, replaced: number | null): Promise<WeightResult> => {
@@ -122,11 +126,9 @@ export function useNoteWeight() {
     const result = await note(animal.id, entry, id);
     if (result.ok) {
       const text = t("weights.noted", { animal: titleOf(animal), weight: t("weight", { weight: formatNumber(entry.kilograms, i18n.language) }) });
-      if (!result.replaced) {
-        sayDone(text, () => remove(id));
-      } else {
-        sayDone(text, replaced === null ? undefined : () => note(animal.id, { ...entry, kilograms: replaced }));
-      }
+      const noted = { ...entry, id, sheepId: animal.id, replaced: result.replaced ? replaced : null };
+      // It took the place of a weight that this screen does not know: that one could not be put back.
+      sayDone(text, result.replaced && replaced === null ? undefined : () => takeBack(noted));
     }
     return result;
   };

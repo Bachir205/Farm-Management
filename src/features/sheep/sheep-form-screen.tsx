@@ -32,6 +32,7 @@ import {
 } from "@/lib/ui";
 
 import { DeleteSheep } from "./delete-sheep";
+import { NotedBefore } from "./noted-before";
 import { SheepPicker } from "./sheep-picker";
 import {
   highestPrice,
@@ -106,7 +107,7 @@ type Section = "parents" | "measures" | "purchase" | "notes";
 type Problems = {
   tag?: "tagRequired" | "tagTaken";
   sex?: "sexRequired" | "sexFixed";
-  birth?: "dateInvalid" | "dateInFuture";
+  birth?: "dateInvalid" | "dateInFuture" | "notedBefore" | "parentYounger";
   sire?: "sireUnfit";
   dam?: "damUnfit";
   height?: "measureInvalid" | "measureTooLarge";
@@ -159,7 +160,12 @@ const problemsOf = (entry: Editing): Problems => {
   if (entry.refused === null) {
     return {};
   }
-  return entry.refused.reason === "tagTaken" ? { tag: "tagTaken" } : { form: "refused" };
+  const { reason } = entry.refused;
+  if (reason === "tagTaken") {
+    return { tag: "tagTaken" };
+  }
+  // What stood in the way of its birth date can have been put right since: then it only has to be saved again.
+  return entry.noted && (reason === "notedBefore" || reason === "parentYounger") ? { birth: reason } : { form: "refused" };
 };
 
 // A new animal: its first fields, then the parts that most entries leave
@@ -255,6 +261,8 @@ function SheepForm({ title, editing, showsPurchase = false, onDeleting, onDelete
   const [photo, setPhoto] = useState<Capture | null>();
   const [typed, setTyped] = useState<Typed>(() => (editing ? typedOf(editing, decimalSign) : nothingTyped));
   const [problems, setProblems] = useState<Problems>(() => (editing ? problemsOf(editing) : {}));
+  // What speaks against the birth date that was given, with that date.
+  const [against, setAgainst] = useState(() => (editing?.noted && editing.birthDay !== null ? { noted: editing.noted, birthDay: editing.birthDay } : null));
   const [open, setOpen] = useState<Record<Section, boolean>>({ parents: false, measures: false, purchase: showsPurchase && !editing, notes: false });
   // The parent that is being chosen: the list of the animals that can be one takes the place of the form.
   const [picking, setPicking] = useState<"sire" | "dam" | null>(null);
@@ -321,7 +329,7 @@ function SheepForm({ title, editing, showsPurchase = false, onDeleting, onDelete
   };
   const pick = (animal: FlockAnimal) => {
     const chosen: ParentTyped = { id: animal.id, named: { id: animal.id, tag: animal.tag, name: animal.name } };
-    type(picking === "sire" ? { sire: chosen } : { dam: chosen }, picking === "sire" ? ["sire"] : ["dam"]);
+    type(picking === "sire" ? { sire: chosen } : { dam: chosen }, picking === "sire" ? ["sire", "birth"] : ["dam", "birth"]);
     setPicking(null);
   };
 
@@ -414,6 +422,9 @@ function SheepForm({ title, editing, showsPurchase = false, onDeleting, onDelete
         show(result.error === "tagTaken" ? { tag: "tagTaken" } : { sex: "sexFixed" });
       } else if (result.error === "sireUnfit" || result.error === "damUnfit") {
         show(result.error === "sireUnfit" ? { sire: "sireUnfit" } : { dam: "damUnfit" });
+      } else if ((result.error === "notedBefore" || result.error === "parentYounger") && birthDay !== null) {
+        setAgainst({ noted: result.noted, birthDay });
+        show({ birth: result.error });
       } else {
         show({ form: result.error === "changed" ? "changed" : "unknown" });
       }
@@ -507,6 +518,7 @@ function SheepForm({ title, editing, showsPurchase = false, onDeleting, onDelete
                 onChange={(birth) => type({ birth }, ["birth"])}
                 error={problems.birth ? t(`form.errors.${problems.birth}`) : undefined}
               />
+              {against && (problems.birth === "notedBefore" || problems.birth === "parentYounger") ? <NotedBefore {...against} /> : null}
             </BroughtIntoView>
             <TextField
               label={t("form.breed")}
@@ -559,7 +571,7 @@ function SheepForm({ title, editing, showsPurchase = false, onDeleting, onDelete
                               <IconButton
                                 icon="x"
                                 accessibilityLabel={t(parent === "sire" ? "form.removeSire" : "form.removeDam")}
-                                onPress={() => type({ [parent]: null }, [parent])}
+                                onPress={() => type({ [parent]: null }, [parent, "birth"])}
                               />
                             }
                           />

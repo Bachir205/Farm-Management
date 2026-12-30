@@ -24,6 +24,7 @@ import {
   readWeight,
   readWeights,
   removeWeight,
+  takeBackWeight,
   undoWeightChange,
   weightAsTyped,
   weightTables,
@@ -572,6 +573,57 @@ describe("with the server", () => {
       ["2026-11-09", 51.9, null],
     ]);
     await server.close();
+  });
+
+  test("a weight that was just noted is taken back alone: what somebody else noted or corrected of that day stays", async () => {
+    const day = "2026-12-01";
+    for (const [what, { had = null, heard = true, corrected = null, both = false, sent = true }] of Object.entries({
+      "a new one that was not sent": { sent: false },
+      "a new one that was sent": {},
+      "one that took the place of another, not sent": { had: 51.9, sent: false },
+      "one that took the place of another, sent": { had: 51.9 },
+      "one that the owner corrected, which this phone has read": { corrected: 55 },
+      "one that the owner corrected, which this phone has not read": { corrected: 55, heard: false },
+      "one that took the place of another and was corrected, not read": { had: 51.9, corrected: 55, heard: false },
+      "a second one of that day, which the farm did not take": { both: true },
+    })) {
+      const { server, database, farmId, calls } = await ownersPhone();
+      const ewe = await addSheep(server, userA, farmId, { tag_number: "0231" });
+      const first = had === null ? null : await addWeight(server, userA, farmId, ewe, { measured_on: day, weight_kg: had });
+      const workersPhone = await openPhone();
+      const workersCalls = { fetchPage: pagesFor(server, userB), sendChange: changesFor(server, userB) };
+      const connects = async (...who) => {
+        for (const one of who) {
+          assert.deepEqual(await syncAccount(...(one === userA ? [database, calls, userA] : [workersPhone, workersCalls, userB])), { ok: true });
+        }
+      };
+      await connects(userA, userB);
+      if (both) await noteWeight(database, { id: nextId(), farmId, sheepId: ewe, userId: userA, day, kilograms: 60 });
+      const id = nextId();
+      const noted = { sheepId: ewe, day, kilograms: 54 };
+      const { replaced } = await noteWeight(workersPhone, { ...noted, id, farmId, userId: userB });
+      assert.equal(replaced, had !== null);
+      if (sent) await connects(userA, userB, userA);
+      if (corrected !== null) {
+        assert.equal((await correctWeight(database, farmId, first ?? id, { day, kilograms: corrected })).ok, true);
+        await connects(userA);
+        if (heard) await connects(userB);
+      }
+      const outcome = await takeBackWeight(workersPhone, farmId, { ...noted, id, replaced: had });
+      assert.deepEqual(outcome, corrected !== null && heard ? { ok: false, error: "changed" } : { ok: true, replaced: had !== null }, what);
+      await connects(userB, userA, userB);
+      const stands = corrected ?? had ?? (both ? 60 : null);
+      const active = (await weights(server)).filter((row) => row.deleted_at === null);
+      assert.deepEqual(
+        active.map((row) => row.weight_kg),
+        stands === null ? [] : [stands],
+        what,
+      );
+      assert.equal((await readFlock(database, farmId))[0].lastWeightKg, stands, what);
+      assert.equal((await readFlock(workersPhone, farmId))[0].lastWeightKg, stands, what);
+      assert.deepEqual(await countWaiting(workersPhone, userB), { waiting: 0, refused: corrected !== null && !heard ? 1 : 0 }, `${what}: a person decides`);
+      await server.close();
+    }
   });
 
   test("noted for an animal entered without a connection, under a tag number another phone took: the weight waits for the animal and goes with it once it is corrected", async () => {

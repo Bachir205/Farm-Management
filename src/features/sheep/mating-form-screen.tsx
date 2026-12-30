@@ -5,7 +5,7 @@ import { Keyboard, View } from "react-native";
 
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayAfter, dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
-import { formatNearDay } from "@/lib/i18n/format";
+import { formatCalendarDay, formatNearDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import {
   AboveKeyboard,
@@ -55,7 +55,9 @@ type Typed = {
 type Problems = {
   ewe?: "eweRequired" | "notAEwe";
   ram?: "notARam";
-  matedOn?: "dayRequired" | "dayInvalid" | "dayInFuture";
+  matedOn?: "dayRequired" | "dayInvalid" | "dayInFuture" | "eweUnborn" | "ramUnborn";
+  // The birth that the day of the mating is before.
+  born?: string;
   expectedOn?: "expectedInvalid" | "expectedBeforeDay";
   form?: "changed" | "unknown";
 };
@@ -219,7 +221,9 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
           ? { ewe: "notAEwe" }
           : result.error === "notARam"
             ? { ram: "notARam" }
-            : { form: result.error === "changed" ? "changed" : "unknown" },
+            : result.error === "eweUnborn" || result.error === "ramUnborn"
+              ? { matedOn: result.error, born: result.born }
+              : { form: result.error === "changed" ? "changed" : "unknown" },
       );
       return;
     }
@@ -242,7 +246,7 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
             trailing={
               // The ewe of a mating that is corrected stays: the mating is hers.
               editing && which === "ewe" ? undefined : (
-                <IconButton icon="x" accessibilityLabel={t("breeding.form.clear")} onPress={() => type({ [which]: null }, [which])} />
+                <IconButton icon="x" accessibilityLabel={t("breeding.form.clear")} onPress={() => type({ [which]: null }, [which, "matedOn"])} />
               )
             }
           />
@@ -284,7 +288,11 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
                 label={t("breeding.form.matedOn")}
                 value={typed.matedOn}
                 onChange={typeMatedOn}
-                error={problems.matedOn ? t(`breeding.form.errors.${problems.matedOn}`) : undefined}
+                error={
+                  problems.matedOn
+                    ? t(`breeding.form.errors.${problems.matedOn}`, { date: problems.born ? formatCalendarDay(problems.born, i18n.language) : "" })
+                    : undefined
+                }
               />
               <DateField
                 label={t("breeding.form.expectedOn")}
@@ -357,7 +365,7 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
           emptyTitle={t(picking === "ewe" ? "breeding.form.pickEweEmpty.title" : "breeding.form.pickRamEmpty.title")}
           emptyText={t(picking === "ewe" ? "breeding.form.pickEweEmpty.text" : "breeding.form.pickRamEmpty.text")}
           onPick={(animal) => {
-            type({ [picking]: asMatingAnimal(animal) }, [picking]);
+            type({ [picking]: asMatingAnimal(animal) }, [picking, "matedOn"]);
             setPicking(null);
           }}
           onClose={() => setPicking(null)}

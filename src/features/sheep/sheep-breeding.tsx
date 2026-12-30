@@ -295,7 +295,7 @@ export function RefusedMatingCard({
         <View className="flex-1">
           <AppText variant="strong">{`${titleOf(mating.ewe)} · ${matingWords(mating, today)}`}</AppText>
           <AppText variant="description" color="danger">
-            {t(refused.removal ? "breeding.refused.removal" : "breeding.refused.notSaved")}
+            {t(refused.removal ? "breeding.refused.removal" : refused.unborn ? "breeding.refused.unborn" : "breeding.refused.notSaved")}
           </AppText>
         </View>
       </View>

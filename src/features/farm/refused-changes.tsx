@@ -13,6 +13,8 @@ import { formatCalendarDay, formatMoney } from "@/lib/i18n/format";
 import { conflictTables, keepAmount, keepReportedCare, reviewConflict, restoreConflict, type Conflict } from "@/lib/sync/conflicts";
 import { AppText, Badge, Banner, Button, Card } from "@/lib/ui";
 
+import { ConflictComparison } from "./conflict-comparison";
+import { factsOf, inShort } from "./conflict-words";
 import { useFarm } from "./farm-context";
 import { categoryOf } from "./finance/finance-records";
 import { useCategoryWords } from "./finance/finance-words";
@@ -171,40 +173,32 @@ function RefusedFarm({ name, title }: { name: string; title: string }) {
   );
 }
 
+// One amount, or one tick, that the server refused: what this phone says beside what the
+// farm has, and the choice between them. The choice is for the two versions that were
+// looked at: when one of them changes meanwhile, the person looks again first.
 function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Conflict; title: string }) {
   const { t, i18n } = useTranslation("sync");
+  const { t: tFinance } = useTranslation("finance");
+  const { t: tSpecies } = useTranslation("species");
   const db = useDatabase();
   const { syncAfterChange } = useSync();
   const careWords = useCareWords();
   const categoryWords = useCategoryWords();
-  const [asking, setAsking] = useState(false);
+  // The conflict as the person saw it when they opened it. Null as long as it is closed.
+  const [seen, setSeen] = useState<Conflict | null>(null);
   const [busy, setBusy] = useState<"restore" | "keep" | null>(null);
   const [failed, setFailed] = useState(false);
   // Care that was given stays true whatever became of its checklist: the
   // person can keep it on the animal's card instead of losing it.
-  const { care } = conflict;
+  const { care, entry, reason } = conflict;
   // An undo that would have taken away what someone else said since.
   const undo = !care && Boolean(conflict.reported);
   const money = (value?: number | null) => (value == null ? t("noAmount") : formatMoney(value, i18n.language));
   // Another phone of the owner wrote an amount there too: one of the two is right.
   const twoAmounts = Boolean(conflict.choice);
-  const { entry } = conflict;
-  const wordOf = (category: string) =>
-    entry ? categoryWords(entry.kind === "income" ? "income" : "expense", categoryOf(entry.kind === "income" ? "income" : "expense", category)) : "";
-  // One side of the question: its amount, with what else it says otherwise than the other side.
-  const payDay = (due: string | null | undefined) =>
-    conflict.due === conflict.serverDue ? null : due ? t("payBy", { date: formatCalendarDay(due, i18n.language) }) : t("noPayDay");
-  const side = (amount: number | null | undefined, received: number | null | undefined, due: string | null, category?: string, day?: string | null) => {
-    const said = received == null ? money(amount) : t("amountReceived", { amount: money(amount), received: money(received) });
-    return [
-      said,
-      due,
-      entry && category && entry.category !== entry.farmCategory ? wordOf(category) : null,
-      entry && day && entry.day !== entry.farmDay ? formatCalendarDay(day, i18n.language) : null,
-    ]
-      .filter(Boolean)
-      .join(", ");
-  };
+  const kind = entry?.kind === "income" ? "income" : "expense";
+  const facts = factsOf(conflict, { language: i18n.language, t, tFinance, tSpecies });
+  const about = conflict.label || (entry ? categoryWords(kind, categoryOf(kind, entry.category)) : "");
   const text =
     conflict.type === "check"
       ? t(undo ? "undoConflict" : "checkConflict", { entry: conflict.label })
@@ -214,49 +208,74 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
             phone: conflict.amount == null ? t("clearSaleAmount") : money(conflict.amount),
             farm: money(conflict.serverAmount),
           })
-        : t("amountConflict", {
-            entry: conflict.label || wordOf(entry?.category ?? ""),
-            phone: side(conflict.amount, conflict.received, payDay(conflict.due), entry?.category, entry?.day),
-            farm: side(conflict.serverAmount, conflict.serverReceived, payDay(conflict.serverDue), entry?.farmCategory, entry?.farmDay),
-          });
-  if (!asking) return <Banner tone="danger" icon="alert" title={title} text={text} onPress={() => setAsking(true)} />;
+        : t("amountConflict", { entry: about, ...inShort(facts) });
+  if (!seen) return <Banner tone="danger" icon="alert" title={title} text={text} onPress={() => setSeen(conflict)} />;
+  const hasChanged = JSON.stringify(seen) !== JSON.stringify(conflict);
   const resolve = async (choice: "restore" | "keep") => {
     if (busy) return;
     setBusy(choice);
-    const done = await (choice === "restore" ? restoreConflict : care ? keepReportedCare : keepAmount)(db, farmId, conflict).catch(() => false);
+    const done = await (choice === "restore" ? restoreConflict : care ? keepReportedCare : keepAmount)(db, farmId, seen).catch(() => false);
     setFailed(!done);
     setBusy(null);
     if (done) void syncAfterChange();
   };
+  const isBlocked = busy !== null || hasChanged;
   return (
-    <Card className="gap-2">
-      <AppText variant="strong">{text}</AppText>
-      <AppText>
-        {care
-          ? t("careConflict", { care: careWords(care.kind, care.title), date: formatCalendarDay(care.day, i18n.language) })
-          : t(conflict.saleChanged ? "confirmSaleRestore" : undo ? "confirmUndoRestore" : twoAmounts ? "whichAmount" : "confirmRestore")}
-      </AppText>
+    <Card className="gap-3" testID="review-entry">
+      <AppText variant="strong">{facts.length > 0 ? about : text}</AppText>
+      {facts.length > 0 ? <ConflictComparison facts={facts} /> : null}
+      {reason ? <AppText>{t(`reasons.${reason}`)}</AppText> : null}
+      {hasChanged ? (
+        <>
+          <Banner tone="warn" icon="alert" text={t("compare.changed")} />
+          <Button
+            label={t("compare.seen")}
+            onPress={() => {
+              setFailed(false);
+              setSeen(conflict);
+            }}
+          />
+        </>
+      ) : (
+        <AppText>
+          {care
+            ? t("careConflict", { care: careWords(care.kind, care.title), date: formatCalendarDay(care.day, i18n.language) })
+            : t(conflict.saleChanged ? "confirmSaleRestore" : undo ? "confirmUndoRestore" : twoAmounts ? "whichAmount" : "confirmRestore")}
+        </AppText>
+      )}
       {failed ? <Banner tone="danger" text={t("notResolved")} icon="alert" /> : null}
       <View className="flex-row flex-wrap gap-2">
         {care ? (
-          <Button className="grow" label={t("keepCare")} loading={busy === "keep"} disabled={busy === "restore"} onPress={() => void resolve("keep")} />
+          <Button
+            className="grow"
+            label={t("keepCare")}
+            loading={busy === "keep"}
+            disabled={isBlocked && busy !== "keep"}
+            onPress={() => void resolve("keep")}
+          />
         ) : null}
         {twoAmounts ? (
-          <Button className="grow" label={t("keepMine")} loading={busy === "keep"} disabled={busy === "restore"} onPress={() => void resolve("keep")} />
+          <Button
+            className="grow"
+            label={t("keepMine")}
+            loading={busy === "keep"}
+            disabled={isBlocked && busy !== "keep"}
+            onPress={() => void resolve("keep")}
+          />
         ) : null}
         <Button
           className="grow"
           variant="soft"
           label={t(conflict.saleChanged ? "keepProposal" : "notNow")}
           disabled={busy !== null}
-          onPress={() => setAsking(false)}
+          onPress={() => setSeen(null)}
         />
         <Button
           className="grow"
           variant="danger"
           label={t(conflict.saleChanged ? "discardProposal" : care ? "discardCare" : "restore")}
           loading={busy === "restore"}
-          disabled={busy === "keep"}
+          disabled={isBlocked && busy !== "restore"}
           onPress={() => void resolve("restore")}
         />
       </View>

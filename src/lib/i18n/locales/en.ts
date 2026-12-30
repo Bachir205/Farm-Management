@@ -23,7 +23,13 @@ export const en = {
     },
     hour: { choose: "Choose an hour", minutes_one: "{{count}} minute", minutes_other: "{{count}} minutes", ok: "OK" },
     // Beside what was just noted, for a moment.
-    undo: { action: "Undo", done: "Undone", failed: "It could not be undone. Open it to correct it." },
+    undo: {
+      action: "Undo",
+      done: "Undone",
+      // Somebody else noted the same thing: only this person's own word on it is taken back.
+      stays: "Someone else noted it too, so it stays.",
+      failed: "It could not be undone. Open it to correct it.",
+    },
   },
   tabs: {
     home: "Home",
@@ -147,9 +153,45 @@ export const en = {
     amountConflict: "{{entry}} · This phone: {{phone}}. Farm: {{farm}}. Tap to review.",
     noAmount: "no amount",
     // A sale whose price was not paid whole.
-    amountReceived: "{{amount}}, {{received}} received",
-    payBy: "to be paid by {{date}}",
     noPayDay: "no day to pay by",
+    // The two versions beside each other, fact by fact.
+    compare: {
+      mine: "On this phone",
+      farm: "In the farm",
+      // Read by a screen reader after a fact that the two sides do not agree on.
+      differs: "Not the same",
+      nothing: "Nothing",
+      none: "None",
+      removed: "Removed",
+      all: "All of it",
+      otherSale: "Another sale",
+      notSold: "Not sold",
+      answers: { income: "Another income of the farm", sale: "For the sale it has now", givenBack: "The money was given back" },
+      facts: {
+        answer: "What this payment is",
+        buyer: "Buyer",
+        price: "Sale price",
+        amount: "Amount",
+        cost: "Cost",
+        received: "Received on the day of the sale",
+        due: "Rest to be paid by",
+        soldOn: "Sold on",
+        bought: "Purchase price",
+        category: "Category",
+        day: "Day",
+        about: "For",
+        notes: "Notes",
+      },
+      changed: "The farm has changed while this was open. Look at both versions again before you choose.",
+      seen: "I have looked",
+    },
+    // Why the farm keeps a payment as it is.
+    reasons: {
+      paymentSettled: "This payment has been settled on another phone since.",
+      saleStands: "The sale of this payment stands: the payment counts for it.",
+      noSale: "The animal no longer has the sale that you chose.",
+      paymentCorrected: "This payment has been corrected on another phone since.",
+    },
     // Two phones of the owner said something else of one amount.
     whichAmount: "Another phone changed it too. Which one is right?",
     keepMine: "Use this phone's",
@@ -349,6 +391,8 @@ export const en = {
       given: "Given today",
       givenTimes_one: "Given {{count}} time today",
       givenTimes_other: "Given {{count}} times today",
+      // Somebody gave it, and not all of their feedings are on this phone yet.
+      partly: "Not all received yet",
       yesterday: "Same as yesterday",
     },
     feeding: "Feeding",
@@ -550,6 +594,8 @@ export const en = {
       check: "Check each quantity, then save all of it at once.",
       alreadyBy: "Already given today, {{by}}. Saving notes it once more.",
       already: "Already given today. Saving notes it once more.",
+      partlyBy: "Noted today, {{by}}, but a part of it has not reached this phone yet. Wait for it before you note it again.",
+      partly: "Noted today, but a part of it has not reached this phone yet. Wait for it before you note it again.",
       today: "Today already: {{quantity}}",
       leaveOut: "Leave {{name}} out",
       leftOut: "Left out this time",
@@ -922,6 +968,8 @@ export const en = {
         dayInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
         dayInFuture: "The day cannot be after today.",
         beforeProblem: "The problem was reported for a later day. Enter that day, or one after it.",
+        // Of a washing that is moved to another day.
+        unborn: "#{{tag}} was washed too, and was born on {{date}}. Enter that day or a later one, or correct its birth date.",
         quantityRequired: "Enter the quantity.",
         quantityInvalid: "Enter a quantity, with a comma or a point for the decimals.",
         quantityTooLarge: "At most {{max}} for one entry.",
@@ -945,6 +993,8 @@ export const en = {
       itemRemoval: "The server did not accept that this was deleted.",
       record: "The server did not accept this entry as it is.",
       recordRemoval: "The server did not accept that this entry was removed.",
+      // A wash of a sheep.
+      unborn: "In the farm this sheep was born after this day. Correct the day, or its birth date.",
       // Beside the farm's version, when it has one.
       removedByFarm: "This was removed on another phone.",
       thisPhone: "This phone",
@@ -999,6 +1049,9 @@ export const en = {
     },
     // What a buyer paid after the day of the sale, in the list of the entries.
     laterPayment: "Payment for a sheep sold",
+    // An entry that the server did not take, and one of which it did not take a change.
+    notCounted: "Refused, not counted",
+    changeRefused: "Your change was refused",
     // The entries of a year, month by month.
     year: { months: "Month by month", empty: { title: "Nothing in {{year}}", text: "The months show here once there is an expense or an income." } },
     // What each animal cost and brought in.
@@ -1064,6 +1117,7 @@ export const en = {
         dayInFuture: "The day cannot be after today.",
         beforeSale: "The day cannot be before the sale.",
         changed: "The sale or this payment was changed meanwhile. Nothing was saved. Go back and look at it again.",
+        checking: "This payment is still being checked. Connect to the internet, then look at it again.",
         unknown: "Something went wrong. Try again.",
       },
       remove: {
@@ -1083,6 +1137,12 @@ export const en = {
         asIncome: "Another income of the farm",
         removeText: "Remove it if the money was given back.",
       },
+      // One whose sale may only not be on this phone yet.
+      checking: {
+        title: "A payment for #{{tag}}",
+        text: "{{amount}} received on {{date}}. This phone has not received its sale yet.",
+        wait: "There is nothing to do. It is checked by itself the next time this phone is connected.",
+      },
       gone: { title: "Payment not found", text: "It may have been removed on another phone.", back: "Back to Finance" },
     },
     // What keeps the result from being whole.
@@ -1098,6 +1158,7 @@ export const en = {
       outdated: "The sale of {{date}} has changed. Is something still owed?",
       overpaid: "{{amount}} more than the price was paid. Is a payment there twice?",
       payment: "{{amount}} paid for a sale that was taken back: it does not count.",
+      checking: "{{amount}} received for a sale that is not on this phone yet. It is checked with the next connection.",
       empty: { title: "Nothing to complete", text: "Every amount is known." },
     },
     // An expense or an income that the owner types.
@@ -1206,12 +1267,19 @@ export const en = {
       saved: "Saved in the folder you chose.",
       noApp: "No app on this phone opens this kind of file. You can send it or save it.",
       failed: "That did not work. Try again.",
+      // Instead of the file, once the report says something else than it does.
+      outdated: "The farm has changed since this file was made. Make it again.",
     },
     // What every file says of itself, and the words its tables share.
     page: {
       made: "Made on {{date}} at {{time}}",
       // When this phone has not been in step with the farm since a day before.
       heard: "What the other phones noted after {{date}} at {{time}} is not in it.",
+      // What this phone noted: what it has not sent yet, which is in the report, and what was refused, which is not.
+      waiting_one: "{{count}} change noted on this phone is not sent yet: the other phones do not have it.",
+      waiting_other: "{{count}} changes noted on this phone are not sent yet: the other phones do not have them.",
+      refused_one: "{{count}} change noted on this phone was refused. It is not in this report, which shows what the farm has.",
+      refused_other: "{{count}} changes noted on this phone were refused. They are not in this report, which shows what the farm has.",
       day: "Day",
       what: "What",
       details: "Details",
@@ -1315,6 +1383,8 @@ export const en = {
       noCare: "No care noted.",
       next: "Due next",
       nothingNext: "Nothing is due.",
+      // One that was refused when it was entered on this phone.
+      refused: "The farm has not accepted this sheep: what was entered was refused. Nothing said here is confirmed.",
     },
   },
   notifications: {
@@ -1608,6 +1678,10 @@ export const en = {
       conflict: "Another phone changed this animal. Undo to use the farm’s version, then re-enter any correction.",
       tagTaken: "This tag number is already used by another animal of the farm.",
       hasOffspring: "It has offspring, so it cannot be deleted.",
+      notedBefore: "Something was recorded of this animal before this birth date. Correct one of the two.",
+      parentYounger: "One of its parents was born after this birth date. Correct one of the two.",
+      // Of something that was recorded of it.
+      unborn: "In the farm this animal was born after this day. Correct the day, or its birth date.",
       notSaved: "The server did not accept this animal.",
       changeRefused: "The last change to this animal was refused.",
       correct: "Correct",
@@ -1616,6 +1690,24 @@ export const en = {
       question: "Remove #{{tag}} from this phone?",
       onlyHere: "This animal is only on this phone. Removing it cannot be undone.",
       keep: "Keep",
+    },
+    // What was recorded of an animal before a day: each is followed by its own day.
+    before: {
+      title: "Recorded before {{date}}",
+      parents: "Born after {{date}}",
+      weight: "Weighing: {{weight}}",
+      task: "Task: {{title}}",
+      mating: "Mating",
+      lambing: "Lambing",
+      wash: "Washing",
+      purchase: "Purchase",
+      sale: "Sale",
+      death: "Death",
+      lamb: "Birth of its lamb #{{tag}}",
+      sire: "Its sire #{{tag}}",
+      dam: "Its dam #{{tag}}",
+      more_one: "And {{count}} more",
+      more_other: "And {{count}} more",
     },
     // An animal that is no longer on this phone when its profile or its form opens.
     gone: {
@@ -2108,6 +2200,7 @@ export const en = {
       historyEmpty: { title: "No mating yet", text: "Matings, gestations and births appear here, the latest first." },
       refused: {
         notSaved: "The server did not accept this mating.",
+        unborn: "In the farm one of the two was born after this day. Correct the day, or that birth date.",
         removal: "The server did not accept that this mating was removed.",
       },
       // The form of a mating.
@@ -2138,6 +2231,8 @@ export const en = {
           dayInFuture: "The day cannot be after today.",
           expectedInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
           expectedBeforeDay: "The lambing cannot be expected before the mating.",
+          eweUnborn: "This ewe was born on {{date}}, after this day. Correct the day, or her birth date.",
+          ramUnborn: "This ram was born on {{date}}, after this day. Correct the day, or his birth date.",
           notAEwe: "This animal is not a ewe of the flock any more.",
           notARam: "This animal is not a ram of the flock any more.",
           changed: "Someone changed this mating while it was open. Nothing was saved. Go back and open it again.",
@@ -2180,6 +2275,8 @@ export const en = {
           dayInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
           dayInFuture: "The day cannot be after today.",
           dayBeforeMating: "The lambing cannot be before the mating.",
+          eweUnborn: "This ewe was born on {{date}}: she was too young for this lambing. Correct the day, or her birth date.",
+          ramUnborn: "This ram was born on {{date}}: he was too young for this lambing. Correct the day, or his birth date.",
           stillbornInvalid: "Between 0 and {{max}}.",
           nothingBorn: "Enter a lamb, or count those born dead.",
           tagRequired: "Enter its tag number.",
@@ -2269,6 +2366,8 @@ export const en = {
         purchaseInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
         purchaseInFuture: "The purchase cannot be after today.",
         purchaseBeforeBirth: "The purchase cannot be before its birth.",
+        notedBefore: "Something was recorded of it before this day. Correct that first, or enter an earlier day.",
+        parentYounger: "One of its parents was born after this day. Correct one of the two birth dates, or the parent.",
         refused: "The server did not accept this animal. Correct it, then save.",
         changed: "Someone changed this animal while it was open. Nothing was saved. Go back and open it again.",
         unknown: "Something went wrong. Try again.",
@@ -2348,6 +2447,8 @@ export const en = {
     refused: {
       notSaved: "The server did not accept this task.",
       removal: "The server did not accept that this task was removed.",
+      // It was made regular on this phone while somebody ticked an animal of it.
+      begun: "Someone had already ticked an animal of this list, so it stays as it was. The regular washing is there too: remove it if you do not need it yet.",
       // Beside the farm's version, when it has one.
       removedByFarm: "This task was removed on another phone.",
       thisPhone: "This phone",
@@ -2466,6 +2567,8 @@ export const en = {
         nextInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
         withdrawalInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
         changed: "Someone changed this task while it was open. Nothing was saved. Go back and open it again.",
+        // A list of animals that is to be made regular: what was done of it would be lost.
+        begun: "Someone has ticked an animal of this list. Made regular, it would start again from nothing. Finish the list first, or untick the animal.",
         unknown: "Something went wrong. Try again.",
       },
       remove: {

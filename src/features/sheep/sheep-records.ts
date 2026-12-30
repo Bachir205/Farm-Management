@@ -7,27 +7,31 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { ageOn, dayFromParts, partsOfDay, type Age } from "../../lib/calendar-date.ts";
 import { belongsTo, ownsFarm } from "../../lib/db/account.ts";
-import { addRow, changeRow, changeRowIn, dropChangesIn, ownAnswers } from "../../lib/sync/local-changes.ts";
+import { farmsRows } from "../../lib/sync/farms-rows.ts";
+import { addRow, changeRow, changeRowIn, dropChangesIn, ownAnswers, tryAgainIn } from "../../lib/sync/local-changes.ts";
 import { saleFirst } from "../../lib/sync/merge.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
+import { bothSay, differences, type SaleFacts } from "../../lib/sync/sale-facts.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
-import { longestBuyer, standingPrice, standingTerms, termsOf, termsText, type SaleTerms } from "./sale-terms.ts";
+import { bornBeforeParent, notBornYet, notedBeforeBirth, readNotedBefore, readYoungerParent, type Noted } from "./birth-day.ts";
+import { longestBuyer, standingPayments, standingPrice, standingTerms, termsOf, termsText, type SaleTerms } from "./sale-terms.ts";
 
 export type SheepSex = "female" | "male";
 
 // What became of an animal. The flock is the animals that are alive.
 export type SheepStatus = "alive" | "sold" | "dead";
 
-const statusOf = (status: string): SheepStatus => (status === "sold" ? "sold" : status === "dead" ? "dead" : "alive");
+export const statusOf = (status: string): SheepStatus => (status === "sold" ? "sold" : status === "dead" ? "dead" : "alive");
 // The day an animal left the flock: the day of its sale or of its death, when it was noted.
-const leftOnOf = (row: { status: string; sale_date: string | null; death_date: string | null }): string | null =>
+export const leftOnOf = (row: { status: string; sale_date: string | null; death_date: string | null }): string | null =>
   row.status === "sold" ? row.sale_date : row.status === "dead" ? row.death_date : null;
 
 // Why the server would not take what this phone said of an animal. "tagTaken":
 // another animal of the farm already has its tag number, entered on another
 // phone in the meantime. "hasOffspring": it was deleted here, and the server
-// knows a lamb of it.
-export type SheepRefusal = "tagTaken" | "hasOffspring" | "cycle" | "conflict" | "other";
+// knows a lamb of it. "notedBefore": something was noted of it before the birth
+// date that this phone gives it. "parentYounger": one of its parents was born after it.
+export type SheepRefusal = "tagTaken" | "hasOffspring" | "cycle" | "conflict" | "notedBefore" | "parentYounger" | "other";
 
 // What the server refused about an animal, which then waits for the person to
 // correct it or to give it up. `isNew`: the animal was entered on this phone
@@ -116,6 +120,8 @@ function reasonOf(error: string | null): SheepRefusal {
       return "tagTaken";
     }
     if (reason?.code === "23514" && message.includes("ancestry cycle")) return "cycle";
+    if (message === notedBeforeBirth) return "notedBefore";
+    if (message === bornBeforeParent) return "parentYounger";
     if (reason?.code === "conflict") return "conflict";
     // Its rule about lineages: no animal of a family tree is ever a deleted one.
     if (reason?.code === "23514" && message.includes("offspring cannot be deleted")) {
@@ -181,6 +187,40 @@ export async function readFlock(database: LocalDatabase, farmId: string): Promis
       refused: refusalOf(row),
     }))
     .sort((first, second) => Number(second.refused !== null) - Number(first.refused !== null) || compareTags(first.tag, second.tag));
+}
+
+// An animal as the farm has it, with where it comes from.
+export type FarmsAnimal = Omit<FlockAnimal, "photoPath" | "lastWeightKg" | "refused"> & {
+  breed: string | null;
+  purchaseDay: string | null;
+  sireId: string | null;
+  damId: string | null;
+};
+
+// The same animals by tag number, for what is given to others: without those that the
+// server refused, and with what it has of the others (see farmsRows).
+export async function readFarmsFlock(database: LocalDatabase, farmId: string): Promise<FarmsAnimal[]> {
+  type Said = "name" | "birth_date" | "sale_date" | "death_date" | "breed" | "purchase_date" | "sire_id" | "dam_id";
+  const rows = await database.all<Record<"id" | "tag_number" | "sex" | "status", string> & Record<Said, string | null>>(
+    `select id, tag_number, name, sex, birth_date, status, sale_date, death_date, breed, purchase_date, sire_id, dam_id
+     from ${farmsRows("sheep")} where farm_id = ? and deleted_at is null`,
+    [farmId],
+  );
+  return rows
+    .map((row): FarmsAnimal => ({
+      id: row.id,
+      tag: row.tag_number,
+      name: row.name,
+      sex: row.sex === "male" ? "male" : "female",
+      birthDay: row.birth_date,
+      status: statusOf(row.status),
+      leftOn: leftOnOf(row),
+      breed: row.breed,
+      purchaseDay: row.purchase_date,
+      sireId: row.sire_id,
+      damId: row.dam_id,
+    }))
+    .sort((one, other) => compareTags(one.tag, other.tag));
 }
 
 // How many animals of the farm the server refused and that still wait for someone.
@@ -332,13 +372,16 @@ export type NewSheep = SheepEntry & {
 // damUnfit        farm, is not of the right sex, or descends from the animal
 //                 itself (the same for the dam)
 // dayBeforeBirth  the day given for its sale or its death is before its birth
+// notedBefore     something is noted of it from before the birth date it was given: `noted` says what
+// parentYounger   the sire or the dam was born after it: `noted` says which, and when
 // notHere         the phone's database is no longer this person's, they are no
 //                 longer in this farm, or the phone has no such animal: they
 //                 signed out, were removed, or the animal left the phone meanwhile
 // changed         something the person corrected is no longer what the form was opened with
 export type SheepResult =
   | { ok: true }
-  | { ok: false; error: "changed" | "tagTaken" | "hasOffspring" | "sexFixed" | "sireUnfit" | "damUnfit" | "dayBeforeBirth" | "notHere" | "saleChanged" };
+  | { ok: false; error: "changed" | "tagTaken" | "hasOffspring" | "sexFixed" | "sireUnfit" | "damUnfit" | "dayBeforeBirth" | "notHere" | "saleChanged" }
+  | { ok: false; error: "notedBefore" | "parentYounger"; noted: Noted[] };
 
 const lengthOf = (text: string) => [...text].length;
 
@@ -541,6 +584,11 @@ export async function createSheepIn(
   if (unfit) {
     return { ok: false, error: unfit };
   }
+  const younger =
+    columns.birth_date && (await readYoungerParent(transaction, columns.birth_date, { sire: columns.sire_id ?? null, dam: columns.dam_id ?? null }));
+  if (younger) {
+    return { ok: false, error: "parentYounger", noted: [younger] };
+  }
   await addRow(transaction, "sheep", {
     id: sheep.id,
     farm_id: sheep.farmId,
@@ -633,6 +681,8 @@ export type SheepEntryRead = Required<SheepEntry> & {
   sire: SheepParent | null;
   dam: SheepParent | null;
   refused: RefusedSheep | null;
+  // What stands in the way of the birth date it has here, where the server refused the animal.
+  noted?: Noted[];
   hasOffspring: boolean;
   sexFixed: SheepSex | null;
 };
@@ -660,6 +710,10 @@ export async function readSheepEntry(database: LocalDatabase, farmId: string, sh
   const price = await database.first<{ purchase_price: number | null }>("select purchase_price from sheep_prices where sheep_id = ? and deleted_at is null", [
     sheepId,
   ]);
+  const refused = refusalOf(row);
+  const birthDay = refused ? row.birth_date : null;
+  const younger = birthDay !== null && (await readYoungerParent(database, birthDay, { sire: row.sire_id, dam: row.dam_id }));
+  const noted = birthDay === null ? [] : [...(await readNotedBefore(database, farmId, sheepId, birthDay)), ...(younger ? [younger] : [])];
   return {
     tag: row.tag_number,
     ...(row.photo_path ? { photoPath: row.photo_path } : {}),
@@ -679,7 +733,8 @@ export async function readSheepEntry(database: LocalDatabase, farmId: string, sh
     purchaseDay: row.purchase_date,
     notes: row.notes,
     purchasePrice: price?.purchase_price ?? null,
-    refused: refusalOf(row),
+    refused,
+    ...(noted.length > 0 ? { noted } : {}),
     hasOffspring: await hasOffspring(database, sheepId),
     sexFixed: await sexToKeep(database, sheepId, row.sex),
   };
@@ -789,7 +844,7 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
   const terms = price && row.status === "sold" ? termsOf(price) : null;
   const paid = terms
     ? await database.first<{ total: number; payments: number }>(
-        "select coalesce(sum(amount), 0) as total, count(*) as payments from finance_entries where sale_terms_id = ? and farm_id = ? and deleted_at is null",
+        `select coalesce(sum(f.amount), 0) as total, count(*) as payments from ${standingPayments} f where f.sale_terms_id = ? and f.farm_id = ? and f.deleted_at is null`,
         [terms.id, farmId],
       )
     : null;
@@ -855,13 +910,15 @@ export async function readSheepProfile(database: LocalDatabase, farmId: string, 
 const rowsOfAnAnimal = ["sheep_weight_records", "sheep_prices", "sheep_health_records", "farm_task_animals", "upkeep_item_animals", "sheep_washes"] as const;
 
 // What is said of a row that names an animal the farm has otherwise than this
-// phone: gone from the flock, of the other sex, or without its sale.
+// phone: gone from the flock, of the other sex, born later, or without its sale.
 const animalIsOtherwise = [
   "not in the flock",
   "sire must be a male animal of the same farm",
   "dam must be a female animal of the same farm",
   "the ewe of a mating must be a female animal of the same farm",
   "the ram of a mating must be a male animal of the same farm",
+  notBornYet,
+  bornBeforeParent,
   saleFirst.message,
 ].map((message) => `'${message.replaceAll("'", "''")}'`);
 
@@ -975,8 +1032,11 @@ export async function correctSheep(
 
   return database.inOneTransaction(async (transaction): Promise<SheepResult> => {
     const animal = await transaction.first<
-      SectionRow & { tag_number: string; name: string | null; breed: string | null; sex: string; birth_date: string | null }
-    >(`select tag_number, name, breed, sex, birth_date, ${sectionColumns} from sheep where id = ? and farm_id = ? and deleted_at is null`, [sheepId, farmId]);
+      SectionRow & { tag_number: string; name: string | null; breed: string | null; sex: string; birth_date: string | null; local_state: string }
+    >(`select tag_number, name, breed, sex, birth_date, ${sectionColumns}, local_state from sheep where id = ? and farm_id = ? and deleted_at is null`, [
+      sheepId,
+      farmId,
+    ]);
     if (!animal) {
       return { ok: false, error: "notHere" };
     }
@@ -1001,9 +1061,14 @@ export async function correctSheep(
     if (unfit) {
       return { ok: false, error: unfit };
     }
+    const contradicted = await againstItsBirth(transaction, farmId, sheepId, animal, mine);
+    if (contradicted) {
+      return contradicted;
+    }
     if (!(await changeRowIn(transaction, "sheep", { id: sheepId }, mine))) {
       return { ok: false, error: "notHere" };
     }
+    await tryAgainIn(transaction, "sheep", { id: sheepId });
     if (Object.hasOwn(price, "purchase_price")) {
       await writePrices(transaction, farmId, sheepId, price, at);
     }
@@ -1011,6 +1076,38 @@ export async function correctSheep(
     await retryFamily(transaction, sheepId);
     return { ok: true };
   });
+}
+
+// What speaks against the birth date that a correction gives an animal, or leaves it: what is
+// noted of it from before that day, and a parent that was born after it. Only what the person
+// changes is looked at, and all of it where the server has refused the animal.
+async function againstItsBirth(
+  tx: DatabaseCalls,
+  farmId: string,
+  sheepId: string,
+  animal: Record<"birth_date" | "purchase_date" | "sire_id" | "dam_id", string | null> & { local_state: string },
+  mine: Partial<Record<"birth_date" | "purchase_date" | "sire_id" | "dam_id", string | null>>,
+): Promise<Extract<SheepResult, { noted: Noted[] }> | null> {
+  const birthDay = mine.birth_date === undefined ? animal.birth_date : mine.birth_date;
+  const isRefused = animal.local_state === "refused";
+  if (birthDay === null) {
+    return null;
+  }
+  if (isRefused || mine.birth_date !== undefined) {
+    // The day it was bought is on the same form, which holds the two against each other.
+    const noted = (await readNotedBefore(tx, farmId, sheepId, birthDay)).filter((one) => one.kind !== "purchase" || mine.purchase_date === undefined);
+    if (noted.length > 0) {
+      return { ok: false, error: "notedBefore", noted };
+    }
+  }
+  if (isRefused || mine.birth_date !== undefined || mine.sire_id !== undefined || mine.dam_id !== undefined) {
+    const parents = { sire: mine.sire_id === undefined ? animal.sire_id : mine.sire_id, dam: mine.dam_id === undefined ? animal.dam_id : mine.dam_id };
+    const younger = await readYoungerParent(tx, birthDay, parents);
+    if (younger) {
+      return { ok: false, error: "parentYounger", noted: [younger] };
+    }
+  }
+  return null;
 }
 
 // The same question about what it cost, which is a row of its own.
@@ -1073,7 +1170,7 @@ async function termsToWrite(tx: DatabaseCalls, sheepId: string, sale: { before: 
     return known && written({ ...known, sale: sale.now });
   }
   if (terms === null) {
-    const payment = known && (await tx.first("select 1 as found from finance_entries where sale_terms_id = ? and deleted_at is null", [known.id]));
+    const payment = known && (await tx.first(`select 1 as found from ${standingPayments} f where f.sale_terms_id = ? and f.deleted_at is null`, [known.id]));
     return payment ? ("paid" as const) : null;
   }
   const { received, buyer, due } = terms;
@@ -1095,6 +1192,9 @@ async function hasSaleProposal(tx: DatabaseCalls, farmId: string, sheepId: strin
 export type SheepLeaving = {
   // Pin a form to its initial decision across background refreshes.
   expectedSaleId?: string | null;
+  // The animal as the form showed it when it was opened: what the person left as it was is
+  // not written, and what somebody else corrected since stays (see asItIsNow).
+  opened?: Pick<SheepProfile, "status" | "leftOn" | "salePrice" | "saleTerms">;
   kind: "sold" | "dead";
   // In the server's words ("2026-12-14"), see dayFromParts.
   day: string;
@@ -1108,6 +1208,68 @@ export type SheepLeaving = {
   terms?: { received: number; buyer: string | null; due?: string | null } | null;
 };
 
+const nothingSaid: SaleFacts = { price: null, received: null, buyer: null, due: null };
+const factsOf = ({ salePrice, terms }: Pick<SheepLeaving, "salePrice" | "terms">): SaleFacts => ({
+  price: salePrice ?? null,
+  received: terms?.received ?? null,
+  buyer: terms?.buyer ?? null,
+  due: terms?.due ?? null,
+});
+
+// What a form says of an animal that left the flock, on top of what the phone has by now. It
+// stays open while the owner's other phones correct the same sale, and still holds all that it
+// showed when it was opened: the price too, when somebody only corrects the name of the buyer.
+// So what the person changed is told from what they left as it was. Null when they changed
+// what someone else changed as well: nothing is written then, and they look at it again.
+async function asItIsNow(tx: DatabaseCalls, sheepId: string, animal: ExitRow, leaving: SheepLeaving): Promise<SheepLeaving | null> {
+  const { opened, expectedSaleId } = leaving;
+  const status = statusOf(animal.status);
+  const day = leftOnOf(animal);
+  const isPriced = leaving.kind === "sold" && leaving.salePrice !== undefined;
+  const shown = status === "sold" && leaving.salePrice !== undefined ? await saleShown(tx, sheepId) : nothingSaid;
+  const said = { ...factsOf(leaving), ...(leaving.terms === undefined ? { received: shown.received, buyer: shown.buyer, due: shown.due } : {}) };
+  if (!opened) {
+    // A form that says which sale it is about, and not what it showed of it, can be one from
+    // before the last correction. Of one fact that is another here the person may have
+    // typed it. Of several, nobody knows which are theirs.
+    const isStale = expectedSaleId !== undefined && isPriced && shown.price !== null && differences(said, shown) > 1;
+    return isStale ? null : leaving;
+  }
+
+  const changedHere = leaving.kind !== opened.status || leaving.day !== opened.leftOn;
+  const changedElsewhere = status !== opened.status || day !== opened.leftOn;
+  if (changedElsewhere && ((changedHere && (leaving.kind !== status || leaving.day !== day)) || status === "alive" || day === null)) {
+    return null;
+  }
+  const exit = changedHere || status === "alive" || day === null ? { kind: leaving.kind, day: leaving.day } : { kind: status, day };
+  if (leaving.salePrice === undefined) {
+    return { ...leaving, ...exit };
+  }
+  const before = opened.status === "sold" ? factsOf({ salePrice: opened.salePrice, terms: opened.saleTerms }) : nothingSaid;
+  if (exit.kind !== "sold") {
+    // The sale goes with what was said of it: with what the person has seen of it.
+    return differences(before, shown) > 0 ? null : { ...leaving, ...exit };
+  }
+  const facts = bothSay(before, said, shown);
+  if (!facts || (facts.received !== null && (facts.price === null || facts.received >= facts.price)) || (facts.due !== null && facts.due < exit.day)) {
+    return null;
+  }
+  const { price, received, buyer, due } = facts;
+  return { ...leaving, ...exit, salePrice: price, terms: received === null ? null : { received, buyer, due } };
+}
+
+type ExitRow = { birth_date: string | null; status: string; sale_date: string | null; death_date: string | null; sale_id: string | null };
+
+// What the phone shows of the sale of an animal, on the phone of the owner.
+async function saleShown(tx: DatabaseCalls, sheepId: string): Promise<SaleFacts> {
+  const row = await tx.first<{ sale_price: number | null; sale_id: string | null; sale_terms: string | null }>(
+    `select ${standingPrice} as sale_price, s.sale_id, ${standingTerms} as sale_terms
+     from sheep_prices p join sheep s on s.id = p.sheep_id where p.sheep_id = ? and p.deleted_at is null`,
+    [sheepId],
+  );
+  return factsOf({ salePrice: row?.sale_price ?? null, terms: row && termsOf(row) });
+}
+
 // Records that an animal was sold or died: it leaves the flock of this phone at
 // once and stays among the animals that are gone, with its day. The sync sends
 // it like any other change. The owner's price is a row of its own, which only
@@ -1119,27 +1281,30 @@ export async function recordLeaving(
   database: LocalDatabase,
   farmId: string,
   sheepId: string,
-  leaving: SheepLeaving,
+  asked: SheepLeaving,
   // The moment by the phone's clock, for a price that is noted for the first time.
   at: string = new Date().toISOString(),
 ): Promise<SheepResult> {
-  if (leaving.kind !== "sold" && leaving.kind !== "dead") {
+  if (asked.kind !== "sold" && asked.kind !== "dead") {
     throw new Error("An animal leaves the flock sold or dead.");
   }
-  if (dayFromParts(partsOfDay(leaving.day)) !== leaving.day) {
+  if (dayFromParts(partsOfDay(asked.day)) !== asked.day) {
     throw new Error("The day is not a day of the calendar, written as the server writes one.");
   }
-  const price = checkedPrice(leaving.salePrice ?? null);
-  const terms = checkedTerms(leaving);
+  checkedPrice(asked.salePrice ?? null);
+  const checked = { ...asked, terms: checkedTerms(asked) };
 
   return database.inOneTransaction(async (transaction): Promise<SheepResult> => {
-    const animal = await transaction.first<{ birth_date: string | null; status: string; sale_date: string | null; sale_id: string | null }>(
-      "select birth_date,status,sale_date,sale_id from sheep where id=? and farm_id=? and deleted_at is null",
+    const animal = await transaction.first<ExitRow>(
+      "select birth_date,status,sale_date,death_date,sale_id from sheep where id=? and farm_id=? and deleted_at is null",
       [sheepId, farmId],
     );
     if (!animal) return { ok: false, error: "notHere" };
-    if (leaving.expectedSaleId !== undefined && leaving.expectedSaleId !== animal.sale_id) return { ok: false, error: "saleChanged" };
+    if (asked.expectedSaleId !== undefined && asked.expectedSaleId !== animal.sale_id) return { ok: false, error: "saleChanged" };
     if (await hasSaleProposal(transaction, farmId, sheepId)) return { ok: false, error: "saleChanged" };
+    const leaving = await asItIsNow(transaction, sheepId, animal, checked);
+    if (!leaving) return { ok: false, error: "changed" };
+    const { salePrice: price = null, terms } = leaving;
     // Days written this way compare as texts.
     if (animal.birth_date !== null && leaving.day < animal.birth_date) {
       return { ok: false, error: "dayBeforeBirth" };

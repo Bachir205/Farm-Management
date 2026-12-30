@@ -23,6 +23,7 @@ import { addRow, changeRowIn, dropChanges, ownAnswers, tryAgainIn } from "../../
 import { isMadeHere, readChanges } from "../../../lib/sync/rows.ts";
 import { momentInOrderSql } from "../../../lib/sync/server-time.ts";
 import { syncedTables } from "../../../lib/sync/tables.ts";
+import { isBornBy, isUnborn, readLaterBirth } from "../../sheep/birth-day.ts";
 import { compareTags, groupOf, stageOf, type SheepSex } from "../../sheep/sheep-records.ts";
 import {
   asTheFarmHas,
@@ -457,8 +458,9 @@ type SheepWashRow = {
   deleted_at: string | null;
   local_state: string;
   local_changes: string | null;
+  local_error: string | null;
 };
-const sheepWashColumns = "id, washed_on, notes, done_by, updated_at, deleted_at, local_state, local_changes";
+const sheepWashColumns = "id, washed_on, notes, done_by, updated_at, deleted_at, local_state, local_changes, local_error";
 
 function sheepWashOf(row: SheepWashRow): SheepWash {
   const isRefused = row.local_state === "refused";
@@ -469,7 +471,12 @@ function sheepWashOf(row: SheepWashRow): SheepWash {
     day: row.washed_on,
     by: row.done_by,
     notes: row.notes,
-    refused: isRefused ? { isNew: isMadeHere(syncedTables.sheep_washes, row), removal: row.deleted_at !== null } : null,
+    refused: isRefused
+      ? {
+          ...{ isNew: isMadeHere(syncedTables.sheep_washes, row), removal: row.deleted_at !== null },
+          ...(isUnborn(row.local_error) ? { unborn: true as const } : {}),
+        }
+      : null,
     ...(farms && { accepted: farms.deleted_at !== null ? "removed" : { day: farms.washed_on, notes: farms.notes } }),
   };
 }
@@ -523,9 +530,22 @@ export async function readSheepWash(database: LocalDatabase, farmId: string, was
 //          in this farm, or the phone has no such washing, sheep or wash
 // changed  the wash is no longer what the form was opened with
 // nobody   there is no sheep to wash
-export type WashingResult = { ok: true } | { ok: false; error: "notHere" | "changed" | "nobody" };
+// unborn   a sheep that was washed was born after that day: `tag` and `born` say which, and when
+export type WashingResult = { ok: true } | { ok: false; error: "notHere" | "changed" | "nobody" } | { ok: false; error: "unborn"; tag: string; born: string };
 
 const notHere: WashingResult = { ok: false, error: "notHere" };
+
+// The first of these sheep that was not born yet on that day, if there is one.
+async function unbornOn(tx: DatabaseCalls, sheepIds: Iterable<string>, day: string): Promise<WashingResult | null> {
+  for (const sheepId of sheepIds) {
+    const born = await readLaterBirth(tx, sheepId, day);
+    if (born !== null) {
+      const animal = await tx.first<{ tag_number: string }>("select tag_number from sheep where id = ?", [sheepId]);
+      return { ok: false, error: "unborn", tag: animal?.tag_number ?? "", born };
+    }
+  }
+  return null;
+}
 const earlier = (one: string, other: string) => (one < other ? one : other);
 
 // Who notes it, and what the phone gives to every writing.
@@ -605,6 +625,10 @@ export async function washSheep(database: LocalDatabase, hand: Hand, itemId: str
     const asked = [...new Set(sheepIds)].filter((id) => !washed.has(id));
     if (asked.some((id) => !isFor.has(id))) {
       return notHere;
+    }
+    const unborn = await unbornOn(tx, asked, day);
+    if (unborn) {
+      return unborn;
     }
     for (const sheepId of asked) {
       await addRow(tx, "sheep_washes", washRow(hand, sheepId, itemId, day, null));
@@ -695,14 +719,15 @@ export async function finishWashing(database: LocalDatabase, hand: Hand, itemId:
 // The sheep that are noted when all of them were washed on a day, today or
 // before: those that are left of the time that is under way, or of the one that
 // was over on that day. A day beside one that is over is a time of its own, for
-// all of them.
+// all of them. A lamb that was born since was not washed with them.
 function leftOn(plan: Plan, day: string, today: string): AnimalRow[] {
   const time = timeOf(day, plan.over, plan.item.everyDays);
+  const born = (animals: AnimalRow[]) => animals.filter((animal) => isBornBy(animal.birth_date, day));
   if (time === null || time === day) {
-    return leftToWash(plan, washesFor(plan, time, today));
+    return born(leftToWash(plan, washesFor(plan, time, today)));
   }
   const washed = new Set(plan.washes.filter((wash) => wash.washed_on === day).map((wash) => wash.sheep_id));
-  return plan.sheep.filter((animal) => !washed.has(animal.id));
+  return born(plan.sheep.filter((animal) => !washed.has(animal.id)));
 }
 
 // How many they are, for the form that asks for the day.
@@ -725,7 +750,7 @@ export async function washAllOn(
     if (!plan) {
       return notHere;
     }
-    if (plan.sheep.length === 0) {
+    if (!plan.sheep.some((animal) => isBornBy(animal.birth_date, day))) {
       return { ok: false, error: "nobody" };
     }
     const time = timeOf(day, plan.over, plan.item.everyDays);
@@ -766,11 +791,23 @@ export async function correctTime(
     if (!said || mine === null) {
       return { ok: false, error: "changed" };
     }
+    const moved = plan.washes.filter((one) => one.washed_on === opened.day);
+    const unborn =
+      mine?.day === undefined
+        ? null
+        : await unbornOn(
+            tx,
+            moved.map((wash) => wash.sheep_id),
+            day,
+          );
+    if (unborn) {
+      return unborn;
+    }
     for (const { id } of records) {
       await changeRowIn(tx, "upkeep_records", { id }, { done_on: day, ...(id === said.id && mine?.notes !== undefined ? { notes } : {}) });
       await tryAgainIn(tx, "upkeep_records", { id });
     }
-    for (const wash of plan.washes.filter((one) => one.washed_on === opened.day)) {
+    for (const wash of moved) {
       await changeRowIn(tx, "sheep_washes", { id: wash.id }, { washed_on: day });
     }
     return { ok: true };
@@ -829,6 +866,10 @@ export async function noteWash(
     if (!inFlock || !(await stillTheirs(tx, hand.farmId, hand.userId))) {
       return notHere;
     }
+    const unborn = await unbornOn(tx, [sheepId], day);
+    if (unborn) {
+      return unborn;
+    }
     if (await tx.first("select 1 as found from sheep_washes where sheep_id = ? and washed_on = ? and deleted_at is null", [sheepId, day])) {
       return { ok: true };
     }
@@ -874,6 +915,10 @@ export async function correctWash(
     const mine = ownAnswers(found.wash, { washed_on: opened.day, notes: opened.notes }, values);
     if (mine === null) {
       return { ok: false, error: "changed" };
+    }
+    const unborn = await unbornOn(tx, [found.wash.sheep_id], values.washed_on);
+    if (unborn) {
+      return unborn;
     }
     const plans = await plansWith(tx, hand, found.rows);
     for (const { id } of found.rows) {

@@ -6,6 +6,7 @@ import { Keyboard, View } from "react-native";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
+import { formatCalendarDay } from "@/lib/i18n/format";
 import { useGoBack } from "@/lib/navigation";
 import { AboveKeyboard, BackHeader, Banner, Button, DateField, EmptyState, FormScrollView, Screen, TextField } from "@/lib/ui";
 
@@ -16,7 +17,9 @@ import { nameOf, type WashingTime } from "./washing-records";
 import { useWashingWords } from "./washing-words";
 
 type Problems = {
-  day?: "dayRequired" | "dayInvalid" | "dayInFuture";
+  day?: "dayRequired" | "dayInvalid" | "dayInFuture" | "unborn";
+  // The sheep that was washed too, and was born after the day that was typed.
+  unborn?: { tag: string; born: string };
   form?: "changed" | "unknown";
 };
 
@@ -74,7 +77,7 @@ type DayFormProps = {
 };
 
 function DayForm({ itemId, today, opened, onDone }: DayFormProps) {
-  const { t } = useTranslation("upkeep");
+  const { t, i18n } = useTranslation("upkeep");
   const { washAllOn, correctTime, removeTime } = useWashingWriter();
   // Today is there, to be changed: the month and the year most often stay.
   const [day, setDay] = useState<DateParts>(() => partsOfDay(opened?.day ?? today));
@@ -111,7 +114,7 @@ function DayForm({ itemId, today, opened, onDone }: DayFormProps) {
 
     if (!result.ok) {
       Keyboard.dismiss();
-      setProblems({ form: result.error === "changed" ? "changed" : "unknown" });
+      setProblems(result.error === "unborn" ? { day: "unborn", unborn: result } : { form: result.error === "changed" ? "changed" : "unknown" });
       return;
     }
     onDone();
@@ -128,7 +131,13 @@ function DayForm({ itemId, today, opened, onDone }: DayFormProps) {
             setProblems({});
           }}
           hint={hint}
-          error={problems.day ? t(`record.errors.${problems.day}`) : undefined}
+          error={
+            problems.day === "unborn" && problems.unborn
+              ? t("record.errors.unborn", { tag: problems.unborn.tag, date: formatCalendarDay(problems.unborn.born, i18n.language) })
+              : problems.day
+                ? t(`record.errors.${problems.day}`)
+                : undefined
+          }
         />
         <TextField
           label={t("notes")}
@@ -137,7 +146,7 @@ function DayForm({ itemId, today, opened, onDone }: DayFormProps) {
           onChangeText={(changed) => {
             setNotes(changed);
             // What was wrong with the day still is.
-            setProblems((current) => ({ day: current.day }));
+            setProblems((current) => ({ day: current.day, unborn: current.unborn }));
           }}
           placeholder={t("washing.form.notesPlaceholder")}
           maxLength={longestUpkeepNotes}

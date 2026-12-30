@@ -96,7 +96,9 @@ function StatusForm({ profile, isSale, onDone }: { profile: SheepProfile; isSale
   // The price of a sale is the owner's: a worker neither sees nor types one.
   const isOwner = farm?.role === "owner";
   const gone = profile.status !== "alive";
-  const [openedSaleId] = useState(profile.saleId ?? null);
+  // The animal as this form was opened with it: only what the person changes from here is written.
+  const [opened] = useState(profile);
+  const openedSaleId = opened.saleId ?? null;
   const terms = profile.saleTerms;
   // The buyer has paid something since the day of the sale: that it was paid whole then cannot be said any more.
   const paidSince = terms !== undefined && terms.payments > 0;
@@ -173,6 +175,7 @@ function StatusForm({ profile, isSale, onDone }: { profile: SheepProfile; isSale
     setSaving(true);
     const result = await leave(profile.id, {
       expectedSaleId: openedSaleId,
+      opened,
       kind: typed.kind,
       day,
       ...(isOwner ? { salePrice: price, terms: partly ? { received, buyer: typed.buyer, due } : null } : {}),

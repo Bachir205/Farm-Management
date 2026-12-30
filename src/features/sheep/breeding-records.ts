@@ -10,9 +10,10 @@ import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 import { dayAfter, dayFromParts, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
 import { farmsRows } from "../../lib/sync/farms-rows.ts";
-import { addRow, changeRow, changeRowIn, dropChanges, ownAnswers } from "../../lib/sync/local-changes.ts";
+import { addRow, changeRow, changeRowIn, dropChanges, ownAnswers, tryAgainIn } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
+import { isUnborn, readLaterBirth } from "./birth-day.ts";
 import { compareTags, createSheepIn, type NewSheep, type SheepResult } from "./sheep-records.ts";
 import { heaviestKg } from "./weight-records.ts";
 
@@ -36,6 +37,8 @@ export type RefusedMating = {
   isNew: boolean;
   // The mating is removed on this phone, and the server keeps it.
   removal: boolean;
+  // The farm has one of the two born after the day of the mating.
+  unborn?: true;
 };
 
 // One of the two animals of a mating, as the screens name it.
@@ -75,13 +78,21 @@ type MatingRow = {
   updated_at: string | null;
   deleted_at: string | null;
   local_state: string;
+  local_error: string | null;
 };
 
-const matingSelect = `select m.id, m.ewe_id, ewe.tag_number as ewe_tag, ewe.name as ewe_name, m.ram_id, ram.tag_number as ram_tag, ram.name as ram_name,
-    m.mated_on, m.expected_lambing_on, m.status, m.lambed_on, m.stillborn_count, m.notes, m.updated_at, m.deleted_at, m.local_state
-  from sheep_matings m
-  join sheep ewe on ewe.id = m.ewe_id
-  left join sheep ram on ram.id = m.ram_id and ram.deleted_at is null`;
+const matingSelectOf = (
+  matings: string,
+  sheep: string,
+  said = "null as local_error",
+) => `select m.id, m.ewe_id, ewe.tag_number as ewe_tag, ewe.name as ewe_name,
+    m.ram_id, ram.tag_number as ram_tag, ram.name as ram_name,
+    m.mated_on, m.expected_lambing_on, m.status, m.lambed_on, m.stillborn_count, m.notes, m.updated_at, m.deleted_at, m.local_state,
+    ${said}
+  from ${matings} m
+  join ${sheep} ewe on ewe.id = m.ewe_id
+  left join ${sheep} ram on ram.id = m.ram_id and ram.deleted_at is null`;
+const matingSelect = matingSelectOf("sheep_matings", "sheep", "m.local_error");
 
 const matingOf = (row: MatingRow): Mating => ({
   id: row.id,
@@ -94,7 +105,13 @@ const matingOf = (row: MatingRow): Mating => ({
   lambedOn: row.lambed_on,
   stillborn: row.stillborn_count,
   notes: row.notes,
-  refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.sheep_matings, row), removal: row.deleted_at !== null } : null,
+  refused:
+    row.local_state === "refused"
+      ? {
+          ...{ isNew: isMadeHere(syncedTables.sheep_matings, row), removal: row.deleted_at !== null },
+          ...(isUnborn(row.local_error) ? { unborn: true as const } : {}),
+        }
+      : null,
 });
 
 // The matings of the farm, the latest first. One recorded on this phone is
@@ -119,6 +136,18 @@ export async function readMatingsOf(database: LocalDatabase, farmId: string, she
     [farmId, sheepId, sheepId],
   );
   return rows.map(matingOf);
+}
+
+// The matings as the farm has them (see farmsRows), of all its animals or of one of them,
+// for what is given to others: what the server refused is not among them.
+export async function readFarmsMatings(database: LocalDatabase, farmId: string, sheepId: string | null = null): Promise<Mating[]> {
+  const rows = await database.all<MatingRow>(
+    `${matingSelectOf(farmsRows("sheep_matings"), farmsRows("sheep"))}
+     where m.farm_id = ? and ewe.deleted_at is null and m.deleted_at is null ${sheepId === null ? "" : "and (m.ewe_id = ? or m.ram_id = ?)"}
+     order by m.mated_on desc, m.created_at desc, m.id desc`,
+    sheepId === null ? [farmId] : [farmId, sheepId, sheepId],
+  );
+  return rows.map((row) => ({ ...matingOf(row), refused: null }));
 }
 
 // One mating, for the form that corrects it. Null when the farm has no such mating.
@@ -215,8 +244,11 @@ export async function readExpectedLambings(database: LocalDatabase, farmId: stri
 // notHere         the phone's database is no longer this person's, they are no
 //                 longer in this farm, or the phone has no such mating
 // changed         what the person corrected is no longer what the form was opened with
+// eweUnborn       the ewe, or the ram, was born after the day of the mating: `born` says when.
+// ramUnborn       A mating that was not recorded is dated by the lambing (see recordBirth)
 // tagTaken...     what entering a lamb can say (see createSheep)
-export type MatingResult = { ok: true } | { ok: false; error: "changed" | "notAEwe" | "notARam" | "notHere" };
+export type MatingResult =
+  { ok: true } | { ok: false; error: "changed" | "notAEwe" | "notARam" | "notHere" } | { ok: false; error: "eweUnborn" | "ramUnborn"; born: string };
 
 export type MatingEntry = {
   ramId: string | null;
@@ -266,6 +298,16 @@ async function animalsFit(
   return { ok: true };
 }
 
+// Which of the two was not born yet on that day, if one of them was not.
+async function unbornOn(calls: DatabaseCalls, day: string, eweId: string | null, ramId: string | null) {
+  const ewe = await readLaterBirth(calls, eweId, day);
+  if (ewe !== null) {
+    return { ok: false, error: "eweUnborn", born: ewe } as const;
+  }
+  const ram = await readLaterBirth(calls, ramId, day);
+  return ram === null ? null : ({ ok: false, error: "ramUnborn", born: ram } as const);
+}
+
 const stillTheirs = async (calls: DatabaseCalls, farmId: string, userId: string) =>
   (await belongsTo(calls, userId)) &&
   (await calls.first("select 1 as member from farm_members where farm_id = ? and user_id = ? and deleted_at is null", [farmId, userId])) !== null;
@@ -294,6 +336,10 @@ export async function recordMating(database: LocalDatabase, mating: NewMating): 
     const fit = await animalsFit(transaction, mating.farmId, mating.eweId, mating.ramId);
     if (!fit.ok) {
       return fit;
+    }
+    const unborn = await unbornOn(transaction, mating.matedOn, mating.eweId, mating.ramId);
+    if (unborn) {
+      return unborn;
     }
     await addRow(transaction, "sheep_matings", {
       id: mating.id,
@@ -329,8 +375,8 @@ export async function correctMating(
   checkedMating(entry);
 
   return database.inOneTransaction(async (transaction): Promise<MatingResult> => {
-    const found = await transaction.first<{ ewe_id: string; ram_id: string | null; mated_on: string; lambed_on: string | null; status: string }>(
-      "select ewe_id, ram_id, mated_on, expected_lambing_on, status, lambed_on, notes from sheep_matings where id = ? and farm_id = ? and deleted_at is null",
+    const found = await transaction.first<Pick<MatingRow, "ewe_id" | "ram_id" | "mated_on" | "lambed_on" | "status" | "local_state">>(
+      "select ewe_id, ram_id, mated_on, expected_lambing_on, status, lambed_on, notes, local_state from sheep_matings where id = ? and farm_id = ? and deleted_at is null",
       [matingId, farmId],
     );
     if (!found) {
@@ -359,11 +405,24 @@ export async function correctMating(
     if (mine === null || (opened && !lambed && found.lambed_on !== null && (mine.mated_on ?? found.mated_on) > found.lambed_on)) {
       return { ok: false, error: "changed" };
     }
-    const fit = await animalsFit(transaction, farmId, found.ewe_id, mine.ram_id === undefined ? found.ram_id : mine.ram_id);
+    const ramId = mine.ram_id === undefined ? found.ram_id : mine.ram_id;
+    const fit = await animalsFit(transaction, farmId, found.ewe_id, ramId);
     if (!fit.ok) {
       return fit;
     }
+    // Only what is said anew is held against the births: what was noted before can always be corrected.
+    const saysAnew = mine.mated_on !== undefined || found.local_state === "refused";
+    const unborn = await unbornOn(
+      transaction,
+      mine.mated_on ?? found.mated_on,
+      saysAnew ? found.ewe_id : null,
+      saysAnew || mine.ram_id !== undefined ? ramId : null,
+    );
+    if (unborn) {
+      return unborn;
+    }
     const changed = await changeRowIn(transaction, "sheep_matings", { id: matingId }, mine);
+    await tryAgainIn(transaction, "sheep_matings", { id: matingId });
     return changed ? { ok: true } : { ok: false, error: "notHere" };
   });
 }
@@ -419,6 +478,7 @@ export type LambProblem = Exclude<SheepResult, { ok: true }>["error"];
 export type BirthResult =
   | { ok: true }
   | { ok: false; error: "alreadyLambed" | "notAEwe" | "notARam" | "notHere" | "nothingBorn" }
+  | { ok: false; error: "eweUnborn" | "ramUnborn"; born: string }
   | { ok: false; error: "lamb"; tag: string; reason: LambProblem };
 
 function checkedBirth(birth: NewBirth) {
@@ -472,6 +532,10 @@ export async function recordBirth(database: LocalDatabase, birth: NewBirth): Pro
           throw new Error("A ewe does not lamb before her mating.");
         }
         ramId = mating.ram_id;
+        const unborn = await unbornOn(transaction, birth.lambedOn, birth.eweId, ramId);
+        if (unborn) {
+          return unborn;
+        }
         // What was noted of the mating stays unless the birth has notes of its own.
         const notes = kept(birth.notes);
         await changeRowIn(
@@ -485,13 +549,18 @@ export async function recordBirth(database: LocalDatabase, birth: NewBirth): Pro
         if (!fit.ok) {
           return fit;
         }
+        // The mating was not recorded: it is dated as the usual gestation says.
+        const matedOn = dayAfter(birth.lambedOn, -gestationDays) ?? birth.lambedOn;
+        const unborn = await unbornOn(transaction, matedOn, birth.eweId, ramId);
+        if (unborn) {
+          return unborn;
+        }
         await addRow(transaction, "sheep_matings", {
           id: birth.id,
           farm_id: birth.farmId,
           ewe_id: birth.eweId,
           ram_id: ramId,
-          // The mating was not recorded: it is dated as the usual gestation says.
-          mated_on: dayAfter(birth.lambedOn, -gestationDays) ?? birth.lambedOn,
+          mated_on: matedOn,
           expected_lambing_on: birth.lambedOn,
           status: "lambed",
           lambed_on: birth.lambedOn,

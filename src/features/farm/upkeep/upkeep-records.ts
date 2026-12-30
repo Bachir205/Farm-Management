@@ -19,6 +19,7 @@ import { addRow, changeRowIn, dropChanges, dropChangesIn, ownAnswers, tryAgainIn
 import { isMadeHere, readChanges } from "../../../lib/sync/rows.ts";
 import { momentInOrderSql } from "../../../lib/sync/server-time.ts";
 import { syncedTables } from "../../../lib/sync/tables.ts";
+import { takeBackRowIn } from "../../../lib/sync/take-back.ts";
 import { largestQuantity, toHundredths } from "../feed/feed-quantities.ts";
 import { inSpecies, longestUnit, usageWindowDays, type FeedFilter, type FeedSpecies } from "../feed/feed-records.ts";
 import { checkedCost, ownCost, writeCost, type Cost, type CostCategory } from "../finance/cost-records.ts";
@@ -67,6 +68,8 @@ export type RefusedUpkeep = {
   isNew: boolean;
   // The row is removed on this phone, and the server keeps it.
   removal: boolean;
+  // A wash of a sheep that the farm has born after that day.
+  unborn?: true;
 };
 
 // What the farm has of an entry, or of a record, whose correction or removal
@@ -664,6 +667,8 @@ export type NewUpkeep = UpkeepValues & {
   price?: Cost;
   // The sheep that were picked for a washing, each row under an id made on the phone.
   picks?: readonly { id: string; sheepId: string }[];
+  // The list of sheep to wash once that a washing takes the place of (see makeRegular).
+  fromTaskId?: string;
   // The moment by the phone's clock.
   at?: string;
 };
@@ -703,6 +708,7 @@ export async function createUpkeepItemIn(transaction: DatabaseCalls, item: NewUp
     kind: item.kind,
     ...columns,
     stopped_on: null,
+    from_task_id: item.fromTaskId ?? null,
     created_at: at,
     deleted_at: null,
   });
@@ -1100,6 +1106,36 @@ export async function removeUpkeepRecord(
       return { ok: false, error: "notHere" };
     }
     await changeRowIn(transaction, "upkeep_records", { id: recordId }, { deleted_at: at });
+    return { ok: true };
+  });
+}
+
+// Takes back what one press noted (see markUpkeepDone), and nothing that anybody else did:
+// when somebody had noted the same that day, the press wrote nothing, and theirs stays. A
+// record that was corrected since, or that has its cost by now, is not taken away with that.
+export async function takeBackUpkeep(
+  database: LocalDatabase,
+  farmId: string,
+  { id, day }: { id: string; day: string },
+  at: string = new Date().toISOString(),
+): Promise<UpkeepResult & { stays?: true }> {
+  return database.inOneTransaction(async (transaction): Promise<UpkeepResult & { stays?: true }> => {
+    const record = await transaction.first<{ done_on: string; quantity: number | null; notes: string | null; deleted_at: string | null; costs: number }>(
+      `select r.done_on, r.quantity, r.notes, r.deleted_at,
+         exists (select 1 from finance_entries f where f.upkeep_record_id = r.id and f.deleted_at is null) as costs
+       from upkeep_records r where r.id = ? and r.farm_id = ?`,
+      [id, farmId],
+    );
+    if (!record) {
+      return { ok: true, stays: true };
+    }
+    // Days written this way compare as texts: a repair can be on the later day of its problem.
+    if (record.deleted_at === null && (record.done_on < day || record.quantity !== null || record.notes !== null || record.costs)) {
+      return { ok: false, error: "changed" };
+    }
+    if (record.deleted_at === null) {
+      await takeBackRowIn(transaction, "upkeep_records", id, { said: ["kind", "done_on", "quantity", "urgent", "notes"], at });
+    }
     return { ok: true };
   });
 }

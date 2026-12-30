@@ -6,7 +6,7 @@ import { Keyboard, View } from "react-native";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { newId } from "@/lib/db/new-id";
-import { formatNearDay, formatNumber } from "@/lib/i18n/format";
+import { formatCalendarDay, formatNearDay, formatNumber } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import {
   AboveKeyboard,
@@ -63,7 +63,9 @@ type LambProblems = { tag?: "tagRequired" | "tagTaken" | "tagTwice"; sex?: "sexR
 type Problems = {
   ewe?: "eweRequired" | "notAEwe";
   ram?: "notARam";
-  lambedOn?: "dayRequired" | "dayInvalid" | "dayInFuture" | "dayBeforeMating";
+  lambedOn?: "dayRequired" | "dayInvalid" | "dayInFuture" | "dayBeforeMating" | "eweUnborn" | "ramUnborn";
+  // The birth of the ewe, or of the ram, that leaves no time for this lambing.
+  born?: string;
   stillborn?: "stillbornInvalid";
   lambs?: "nothingBorn";
   form?: "alreadyLambed" | "unknown";
@@ -271,6 +273,8 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
         setProblems({ ewe: "notAEwe" });
       } else if (result.error === "notARam") {
         setProblems({ ram: "notARam" });
+      } else if (result.error === "eweUnborn" || result.error === "ramUnborn") {
+        setProblems({ lambedOn: result.error, born: result.born });
       } else if (result.error === "nothingBorn") {
         setProblems({ lambs: "nothingBorn" });
       } else {
@@ -317,7 +321,7 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
                         <IconButton
                           icon="x"
                           accessibilityLabel={t("breeding.form.clear")}
-                          onPress={() => type({ ewe: null, matingId: null, ram: null }, ["ewe"])}
+                          onPress={() => type({ ewe: null, matingId: null, ram: null }, ["ewe", "lambedOn"])}
                         />
                       )
                     }
@@ -334,7 +338,7 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
                       compact
                       leading={<Thumb icon="sheep" />}
                       title={titleOf(typed.ram)}
-                      trailing={<IconButton icon="x" accessibilityLabel={t("breeding.form.clear")} onPress={() => type({ ram: null }, ["ram"])} />}
+                      trailing={<IconButton icon="x" accessibilityLabel={t("breeding.form.clear")} onPress={() => type({ ram: null }, ["ram", "lambedOn"])} />}
                     />
                   ) : (
                     <Button variant="soft" size="small" icon="search" label={t("breeding.form.pickRam")} onPress={() => setPicking("ram")} />
@@ -345,7 +349,11 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
                 label={t("breeding.birthForm.lambedOn")}
                 value={typed.lambedOn}
                 onChange={(lambedOn) => type({ lambedOn }, ["lambedOn"])}
-                error={problems.lambedOn ? t(`breeding.birthForm.errors.${problems.lambedOn}`) : undefined}
+                error={
+                  problems.lambedOn
+                    ? t(`breeding.birthForm.errors.${problems.lambedOn}`, { date: problems.born ? formatCalendarDay(problems.born, i18n.language) : "" })
+                    : undefined
+                }
               />
               <TextField
                 label={t("breeding.birthForm.stillborn")}
@@ -462,7 +470,7 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
               picking === "ewe"
                 ? { ewe: asMatingAnimal(animal), matingId: carryingOf(matings, animal.id)?.id ?? null, ram: null }
                 : { ram: asMatingAnimal(animal) },
-              [picking],
+              [picking, "lambedOn"],
             );
             setPicking(null);
           }}

@@ -4,6 +4,7 @@
 // a connection that drops never brings one without the other. A sale without
 // terms was paid whole.
 import { dayFromParts, partsOfDay } from "../../lib/calendar-date.ts";
+import { farmsRows } from "../../lib/sync/farms-rows.ts";
 
 export type SaleTerms = {
   // What the later payments of the buyer point to (sale_terms_id of
@@ -54,6 +55,13 @@ export const standingPrice = `case
 export const standingTerms = `case
   when ${isProposal} and json_type(p.local_changes, '$.sale_terms') is not null then json_extract(p.local_changes, '$.sale_terms')
   else p.sale_terms end`;
+
+// What buyers paid after the day of their sales, in SQL, as the farm has it (see farmsRows).
+// A payment whose sale was taken back is no longer one from the moment the owner has said
+// what it was: what they said counts in its place (see settlePayment). The farm puts the
+// payment away as it takes that. If it refuses it, the payment is there again.
+export const standingPayments = `(select f.* from ${farmsRows("finance_entries")} f where f.sale_terms_id is not null and not exists (
+  select 1 from finance_entries a where a.replaces_id = f.id and (a.local_state <> 'refused' or a.updated_at is not null)))`;
 
 // The terms that a row of the prices has of the sale its price is of. Those of
 // another sale say nothing of this one: an earlier version of the app wrote the

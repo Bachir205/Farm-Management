@@ -16,6 +16,7 @@ import { has, isMadeHere, readChanges, type LocalChanges } from "../../lib/sync/
 import { momentInOrder, momentInOrderSql } from "../../lib/sync/server-time.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 import { dropCheckIn, releaseCare, undoTick, type ChecklistRow } from "../../lib/sync/task-checks.ts";
+import { notBornYet } from "./birth-day.ts";
 
 // The tables the health of an animal depends on: read them again when one changes.
 export const healthTables = ["sheep", "sheep_health_records", "farm_tasks", "farm_task_animals"] as const;
@@ -38,6 +39,8 @@ export type RefusedHealth = {
   // It keeps it because someone else reported or corrected the same care since.
   reported?: true;
   otherDose?: boolean;
+  // The farm has the animal born after the day of the event.
+  unborn?: true;
 };
 
 // One more side of a question: its two dates and, only where they differ
@@ -116,6 +119,7 @@ export type HealthRow = {
   local_changes: string | null;
   other_dose: number;
   reported: number;
+  unborn: number;
 };
 
 const refusedAs = (name: string, code: string) =>
@@ -128,7 +132,9 @@ export const healthColumnsOf = (name: string) =>
     ...["created_at", "updated_at", "deleted_at", "local_state", "local_changes"],
   ]
     .map((column) => `${name}.${column}`)
-    .join(", ") + `, ${refusedAs(name, "otherDose")} as other_dose, ${refusedAs(name, "careReported")} as reported`;
+    .join(", ") +
+  `, ${refusedAs(name, "otherDose")} as other_dose, ${refusedAs(name, "careReported")} as reported,
+      coalesce(${name}.local_error like '%${notBornYet}%', 0) as unborn`;
 const healthColumns = healthColumnsOf("sheep_health_records");
 // The events that say something of an animal: those it has, and those the
 // farm keeps although this phone removed them (see standingCare).
@@ -257,6 +263,7 @@ export const recordOf = (row: HealthRow): HealthRecord => {
             removal: row.deleted_at !== null,
             ...(row.reported ? { reported: true } : {}),
             ...(row.other_dose ? { otherDose: true } : {}),
+            ...(row.unborn ? { unborn: true as const } : {}),
           }
         : null,
     ...(accepted ? { accepted } : {}),

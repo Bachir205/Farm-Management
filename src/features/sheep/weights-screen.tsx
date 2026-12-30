@@ -135,7 +135,7 @@ function RefusedWeightCard({
             {`${t("weight", { weight: formatNumber(weight.kilograms, i18n.language) })} · ${formatCalendarDay(weight.day, i18n.language)}`}
           </AppText>
           <AppText variant="description" color="danger">
-            {t(refused.removal ? "weights.refused.removal" : "weights.refused.notSaved")}
+            {t(refused.removal ? "weights.refused.removal" : refused.unborn ? "refused.unborn" : "weights.refused.notSaved")}
           </AppText>
         </View>
       </View>

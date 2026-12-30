@@ -7,9 +7,11 @@ import type { LocalDatabase } from "@/lib/db/local-database";
 
 import { dayFromParts, partsOfDay } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
-import { addRow, changeRow, changeRowIn, dropChanges, ownAnswers } from "../../lib/sync/local-changes.ts";
+import { addRow, changeRow, changeRowIn, dropChanges, dropChangesIn, ownAnswers } from "../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../lib/sync/rows.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
+import { takeBackRowIn } from "../../lib/sync/take-back.ts";
+import { isUnborn } from "./birth-day.ts";
 import { acceptedWeights, compareTags } from "./sheep-records.ts";
 
 // The tables the weights of an animal depend on: read them again when one changes.
@@ -69,6 +71,8 @@ export type RefusedWeight = {
   isNew: boolean;
   // The weight is removed on this phone, and the server keeps it.
   removal: boolean;
+  // The farm has the animal born after the day of the weighing.
+  unborn?: true;
 };
 
 export type WeightRecord = {
@@ -94,8 +98,9 @@ export async function readWeights(database: LocalDatabase, farmId: string, sheep
     updated_at: string | null;
     deleted_at: string | null;
     local_state: string;
+    local_error: string | null;
   }>(
-    `select id, measured_on, weight_kg, updated_at, deleted_at, local_state
+    `select id, measured_on, weight_kg, updated_at, deleted_at, local_state, local_error
      from sheep_weight_records
      where sheep_id = ? and farm_id = ? and (deleted_at is null or local_state = 'refused')
      order by measured_on desc, created_at desc, id desc`,
@@ -110,7 +115,13 @@ export async function readWeights(database: LocalDatabase, farmId: string, sheep
       day: row.measured_on,
       kilograms: row.weight_kg,
       change: before ? { kilograms: changeBetween(row.weight_kg, before.weight_kg), since: before.measured_on } : null,
-      refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.sheep_weight_records, row), removal: row.deleted_at !== null } : null,
+      refused:
+        row.local_state === "refused"
+          ? {
+              ...{ isNew: isMadeHere(syncedTables.sheep_weight_records, row), removal: row.deleted_at !== null },
+              ...(isUnborn(row.local_error) ? { unborn: true as const } : {}),
+            }
+          : null,
     };
   });
 }
@@ -336,6 +347,44 @@ export async function removeWeight(
   return (await changeRow(database, "sheep_weight_records", { id: weightId }, { deleted_at: at }))
     ? { ok: true, replaced: false }
     : { ok: false, error: "notHere" };
+}
+
+// What a press noted: the weight of an animal on a day, and the one it had that day before, if any.
+export type NotedWeight = WeightEntry & { replaced: number | null };
+
+// Takes back a weight that was just noted: it goes, or the animal has the one again that it
+// had that day. Only as long as it is the one that was noted: a weight that somebody has
+// corrected since is not taken away with their correction.
+export async function takeBackWeight(
+  database: LocalDatabase,
+  farmId: string,
+  { id, sheepId, day, kilograms, replaced }: NotedWeight,
+  // The moment by the phone's clock.
+  at: string = new Date().toISOString(),
+): Promise<WeightResult> {
+  return database.inOneTransaction(async (transaction): Promise<WeightResult> => {
+    const of = replaced === null ? { that: "id = ?", values: [id] } : { that: "sheep_id = ? and measured_on = ?", values: [sheepId, day] };
+    const row = await transaction.first<{ id: string; measured_on: string; weight_kg: number; updated_at: string | null; local_state: string }>(
+      `select id, measured_on, weight_kg, updated_at, local_state from sheep_weight_records
+       where ${of.that} and farm_id = ? and deleted_at is null order by created_at desc, id desc limit 1`,
+      [...of.values, farmId],
+    );
+    if (!row) {
+      return { ok: false, error: "notHere" };
+    }
+    if (row.measured_on !== day || row.weight_kg !== kilograms) {
+      return { ok: false, error: "changed" };
+    }
+    // What the farm would not take has nothing to be taken back there.
+    if (row.local_state === "refused") {
+      await dropChangesIn(transaction, "sheep_weight_records", { id: row.id });
+    } else if (replaced === null) {
+      await takeBackRowIn(transaction, "sheep_weight_records", row.id, { said: ["measured_on", "weight_kg", "notes"], at });
+    } else {
+      await changeRowIn(transaction, "sheep_weight_records", { id: row.id }, { weight_kg: replaced });
+    }
+    return { ok: true, replaced: replaced !== null };
+  });
 }
 
 // Gives up what the server has not accepted about a weight: it is again as the

@@ -5,6 +5,7 @@
 // path with the ".ts" at the end.
 import type { LocalDatabase } from "@/lib/db/local-database";
 
+import { farmsRows } from "../../lib/sync/farms-rows.ts";
 import { compareTags, type SheepSex, type SheepStatus } from "./sheep-records.ts";
 
 // The tables a family depends on: read it again when one of them changes.
@@ -25,28 +26,42 @@ export type Ancestor = {
   path: string;
 };
 
+// The animals that a tree is read from, and the ones whose parents nobody has settled: they
+// have none in it. The screens show an animal as this phone has it. A report is given to
+// others, and goes by what the farm has.
+const onThisPhone = { sheep: "sheep", unsettled: (name: string) => `${name}.local_state = 'refused'` };
+export const asTheFarmHas: typeof onThisPhone = {
+  sheep: farmsRows("sheep", { table: "sheep", by: "id" }),
+  unsettled: (name) => `(${name}.local_state = 'refused' and ${name}.updated_at is null)`,
+};
+
 // The tree above each of the animals that `seed` picks, as one query. It is
 // the query of the server's function sheep_ancestors (0002_sheep.sql), which
 // the tests compare it with: generation 0 is the animal itself, a deleted
 // animal is never an ancestor (and nothing is reached through it), and an
 // ancestor reached through two branches is given once per branch. `root` is
 // the animal whose tree a row belongs to.
-async function treesOf(database: LocalDatabase, seed: { where: string; values: string[] }, maxDepth: number): Promise<(Ancestor & { root: string })[]> {
+async function treesOf(
+  database: LocalDatabase,
+  seed: { where: string; values: string[] },
+  maxDepth: number,
+  { sheep, unsettled } = onThisPhone,
+): Promise<(Ancestor & { root: string })[]> {
   const rows = await database.all<{ root: string; id: string; child_id: string | null; generation: number; relation: string; path: string }>(
     `with recursive anc(root, id, child_id, generation, relation, path, sire_id, dam_id) as (
        select s.id, s.id, null, 0, 'self', '',
-              case when s.local_state='refused' then null else s.sire_id end,
-              case when s.local_state='refused' then null else s.dam_id end
-       from sheep s
+              case when ${unsettled("s")} then null else s.sire_id end,
+              case when ${unsettled("s")} then null else s.dam_id end
+       from ${sheep} s
        where ${seed.where}
        union all
        select anc.root, p.id, anc.id, anc.generation + 1,
               case when p.id = anc.sire_id then 'sire' else 'dam' end,
               anc.path || case when p.id = anc.sire_id then 'S' else 'D' end,
-              case when p.local_state='refused' then null else p.sire_id end,
-              case when p.local_state='refused' then null else p.dam_id end
+              case when ${unsettled("p")} then null else p.sire_id end,
+              case when ${unsettled("p")} then null else p.dam_id end
        from anc
-       join sheep p on p.id in (anc.sire_id, anc.dam_id) and p.deleted_at is null
+       join ${sheep} p on p.id in (anc.sire_id, anc.dam_id) and p.deleted_at is null
        where anc.generation < ?
      )
      select root, id, child_id, generation, relation, path from anc`,
@@ -66,8 +81,14 @@ async function treesOf(database: LocalDatabase, seed: { where: string; values: s
 // the animal itself first: what the server's sheep_ancestors gives, read on
 // the phone, so that a family tree and a mating check work without a
 // connection. Nothing for an animal the farm does not have on this phone.
-export async function readAncestors(database: LocalDatabase, farmId: string, sheepId: string, maxDepth: number = generationsChecked): Promise<Ancestor[]> {
-  const tree = await treesOf(database, { where: "s.id = ? and s.farm_id = ?", values: [sheepId, farmId] }, maxDepth);
+export async function readAncestors(
+  database: LocalDatabase,
+  farmId: string,
+  sheepId: string,
+  maxDepth: number = generationsChecked,
+  from = onThisPhone,
+): Promise<Ancestor[]> {
+  const tree = await treesOf(database, { where: "s.id = ? and s.farm_id = ?", values: [sheepId, farmId] }, maxDepth, from);
   return tree.map(({ root: _root, ...place }) => place).sort((one, other) => one.generation - other.generation || comparePlaces(one.path, other.path));
 }
 
@@ -99,13 +120,13 @@ const familyAnimalOf = (row: FamilyRow): FamilyAnimal => ({
   status: row.status === "sold" ? "sold" : row.status === "dead" ? "dead" : "alive",
 });
 
-async function animalsById(database: LocalDatabase, ids: readonly string[]): Promise<Map<string, FamilyAnimal>> {
+async function animalsById(database: LocalDatabase, ids: readonly string[], { sheep } = onThisPhone): Promise<Map<string, FamilyAnimal>> {
   const found = new Map<string, FamilyAnimal>();
   const wanted = [...new Set(ids)];
   // In lots: a statement takes a limited number of values.
   for (let start = 0; start < wanted.length; start += 200) {
     const lot = wanted.slice(start, start + 200);
-    const rows = await database.all<FamilyRow>(`select ${familyColumns} from sheep where id in (${lot.map(() => "?").join(", ")})`, lot);
+    const rows = await database.all<FamilyRow>(`select ${familyColumns} from ${sheep} where id in (${lot.map(() => "?").join(", ")})`, lot);
     for (const row of rows) {
       found.set(row.id, familyAnimalOf(row));
     }
@@ -120,14 +141,15 @@ async function animalsById(database: LocalDatabase, ids: readonly string[]): Pro
 // animal on this phone, or when it was deleted.
 export type Family = { ancestors: Partial<Record<string, FamilyAnimal>>; offspring: FamilyAnimal[] };
 
-export async function readFamily(database: LocalDatabase, farmId: string, sheepId: string): Promise<Family | null> {
-  if ((await database.first("select 1 as found from sheep where id = ? and farm_id = ? and deleted_at is null", [sheepId, farmId])) === null) {
+export async function readFamily(database: LocalDatabase, farmId: string, sheepId: string, from = onThisPhone): Promise<Family | null> {
+  if ((await database.first(`select 1 as found from ${from.sheep} where id = ? and farm_id = ? and deleted_at is null`, [sheepId, farmId])) === null) {
     return null;
   }
-  const tree = (await readAncestors(database, farmId, sheepId, 2)).filter((place) => place.generation > 0);
+  const tree = (await readAncestors(database, farmId, sheepId, 2, from)).filter((place) => place.generation > 0);
   const animals = await animalsById(
     database,
     tree.map((place) => place.sheepId),
+    from,
   );
   const ancestors: Partial<Record<string, FamilyAnimal>> = {};
   for (const place of tree) {
@@ -137,7 +159,7 @@ export async function readFamily(database: LocalDatabase, farmId: string, sheepI
     }
   }
   const offspring = (
-    await database.all<FamilyRow>(`select ${familyColumns} from sheep where farm_id = ? and deleted_at is null and (sire_id = ? or dam_id = ?)`, [
+    await database.all<FamilyRow>(`select ${familyColumns} from ${from.sheep} where farm_id = ? and deleted_at is null and (sire_id = ? or dam_id = ?)`, [
       farmId,
       sheepId,
       sheepId,

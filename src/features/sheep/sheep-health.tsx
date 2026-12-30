@@ -314,7 +314,9 @@ function RefusedHealthCard({
         ? refused.reported
           ? "health.refused.reported"
           : "health.refused.removal"
-        : "health.refused.notSaved";
+        : refused.unborn
+          ? "refused.unborn"
+          : "health.refused.notSaved";
   // The notes of this phone are shown beside other ones of the farm, and when they would go with an event that was removed.
   const notes = accepted === "removed" ? (record.notes ?? undefined) : accepted?.notes === undefined ? undefined : record.notes;
   const giveUp = refused.isNew ? "refused.remove" : accepted === "removed" ? "health.refused.removeHere" : accepted ? "health.refused.useFarm" : "refused.undo";

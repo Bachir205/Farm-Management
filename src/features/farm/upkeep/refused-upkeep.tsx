@@ -34,7 +34,9 @@ export function RefusedUpkeepCard({ title, about, refused, versions, onCorrect, 
         : "refused.item"
       : refused.removal
         ? "refused.recordRemoval"
-        : "refused.record";
+        : refused.unborn
+          ? "refused.unborn"
+          : "refused.record";
   const giveUp = refused.isNew ? "refused.remove" : goneThere ? "refused.removeHere" : versions ? "refused.useFarm" : "refused.undo";
 
   return (

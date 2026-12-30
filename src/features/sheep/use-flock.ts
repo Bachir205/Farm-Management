@@ -108,7 +108,12 @@ export function useSheepWriter() {
     // a worker's phone holds no price and writes none, whatever the screen gives.
     leave: (sheepId: string, leaving: SheepLeaving) =>
       written((farmId) =>
-        recordLeaving(database, farmId, sheepId, isOwner ? leaving : { kind: leaving.kind, day: leaving.day, expectedSaleId: leaving.expectedSaleId }),
+        recordLeaving(
+          database,
+          farmId,
+          sheepId,
+          isOwner ? leaving : { kind: leaving.kind, day: leaving.day, expectedSaleId: leaving.expectedSaleId, opened: leaving.opened },
+        ),
       ),
     // Puts back in the flock an animal that was noted as sold or dead by mistake.
     putBack: (sheepId: string, expectedSaleId: string | null) =>

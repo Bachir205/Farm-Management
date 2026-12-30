@@ -121,7 +121,7 @@ function WashForm({ profile, editing, onRemoving, onDone }: WashFormProps) {
 
     if (!result.ok) {
       Keyboard.dismiss();
-      setProblems({ form: result.error === "changed" ? "changed" : "unknown" });
+      setProblems(result.error === "unborn" ? { day: "dayBeforeBirth" } : { form: result.error === "changed" ? "changed" : "unknown" });
       return;
     }
     onDone();

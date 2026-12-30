@@ -40,6 +40,7 @@ import {
   resumeUpkeepItem,
   stopUpkeepItem,
   supplyStateOf,
+  takeBackUpkeep,
   undoUpkeepDone,
   undoUpkeepItemChange,
   undoUpkeepRecordChange,
@@ -1077,6 +1078,40 @@ describe("with the server", () => {
     await server.close();
   });
 
+  test("what one press noted is not taken back once somebody has corrected it, or said what it cost", async () => {
+    for (const what of ["a correction that was read", "a correction that was not read", "its cost"]) {
+      const { server, farmId, owner, worker, pump } = await twoPhones();
+      await addUpkeepRecord(server, userA, farmId, pump, { kind: "problem", done_on: "2026-12-10" });
+      for (const phone of [owner, worker]) await sync(phone);
+      const presses = what === "its cost" ? owner : worker;
+      const noted = { id: nextId(), day: today };
+      await markUpkeepDone(presses.database, { ...noted, farmId, itemId: pump, userId: presses.id, need: "repair" });
+      await sync(presses);
+      await sync(owner);
+      const opened = await readUpkeepRecord(owner.database, farmId, noted.id);
+      const { day, quantity } = opened.record ?? opened;
+      const values = { day, quantity: quantity ?? null, notes: what === "its cost" ? null : "New seal" };
+      assert.deepEqual(
+        await correctUpkeepRecord(owner.database, farmId, noted.id, { ...values, ...(what === "its cost" ? { cost: { amount: 4000 } } : {}) }),
+        { ok: true },
+        what,
+      );
+      await sync(owner);
+      const isHeard = what !== "a correction that was not read";
+      if (isHeard) await sync(presses);
+      assert.deepEqual(await takeBackUpkeep(presses.database, farmId, noted), isHeard ? { ok: false, error: "changed" } : { ok: true });
+      for (const phone of [presses, owner]) await sync(phone);
+      const row = (await serverRows(server, "upkeep_records")).find((one) => one.id === noted.id);
+      assert.equal(row.deleted_at, null, `${what}: the farm keeps it`);
+      assert.deepEqual(
+        await countWaiting(presses.database, presses.id),
+        { waiting: 0, refused: isHeard ? 0 : 1 },
+        "a person decides on what they had not read",
+      );
+      await server.close();
+    }
+  });
+
   for (const ownerFirst of [true, false]) {
     test(`the same cleaning noted on both phones without a connection (${ownerFirst ? "owner" : "worker"} first): both agree on the next one, and one press takes it back`, async () => {
       const { server, farmId, owner, worker, shelter } = await twoPhones();
@@ -1102,6 +1137,45 @@ describe("with the server", () => {
       assert.deepEqual(await seenOn(owner, farmId, "cleaning"), ["Shelter A: due 2026-12-15, in 0 days"]);
       await settled(owner, worker);
       await server.close();
+    });
+
+    test(`done in one press on both phones (${ownerFirst ? "owner" : "worker"} first): each takes back their own press and leaves the other's`, async () => {
+      for (const what of ["cleaning", "repair"]) {
+        for (const heard of [false, true]) {
+          const { server, farmId, owner, worker, shelter, pump } = await twoPhones();
+          const [first, last] = ownerFirst ? [owner, worker] : [worker, owner];
+          const [itemId, need] = what === "cleaning" ? [shelter, "done"] : [pump, "repair"];
+          if (what === "repair") {
+            await addUpkeepRecord(server, userA, farmId, pump, { kind: "problem", done_on: "2026-12-10" });
+            await sync(first);
+            await sync(last);
+          }
+          const pressed = async (phone) => {
+            const noted = { id: nextId(), day: today };
+            assert.deepEqual(await markUpkeepDone(phone.database, { ...noted, farmId, itemId, userId: phone.id, need }), { ok: true });
+            return noted;
+          };
+          await pressed(first);
+          await sync(first);
+          // Having read it already, the second press writes nothing: it says the same.
+          if (heard) await sync(last);
+          const noted = await pressed(last);
+          if (!heard) await sync(last);
+          assert.deepEqual(await takeBackUpkeep(last.database, farmId, noted), heard ? { ok: true, stays: true } : { ok: true });
+          for (const phone of [last, first, last]) await sync(phone);
+          const records = (await serverRows(server, "upkeep_records")).filter(
+            (row) => row.deleted_at === null && row.kind === (what === "repair" ? "repair" : "done"),
+          );
+          assert.deepEqual(
+            records.map((row) => row.done_by),
+            [first.id],
+          );
+          const seen = what === "cleaning" ? "Shelter A: due 2026-12-29, in 14 days, last 2026-12-15" : "Water pump: due 2027-01-10, in 26 days";
+          for (const phone of [owner, worker]) assert.deepEqual(await seenOn(phone, farmId, what === "cleaning" ? "cleaning" : "equipment"), [seen]);
+          await settled(owner, worker);
+          await server.close();
+        }
+      }
     });
 
     // What was noted last of a day counts, not what reached the server last.
