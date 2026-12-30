@@ -7,6 +7,9 @@ import type { SqlValue } from "../db/local-database";
 
 import { unanswered, type Attempt } from "./attempts.ts";
 import { answerIn, careColumns, confirmedIn, saysUndone } from "./care-answers.ts";
+import { settledBy } from "./payments.ts";
+import { bothRowsSay } from "./sale-facts.ts";
+import { hasNote, isDone, noteColumns, notesOf, sharedIn, wordIn, written, type Word as Asked } from "./shared-work.ts";
 import { isWorkedOut } from "../db/shared-ids.ts";
 import type { Refusal } from "./push.ts";
 
@@ -24,12 +27,12 @@ export const has = (object: object, name: string) => Object.prototype.hasOwnProp
 // them are one care: a correction of one part was made with the others in
 // view, and so was a removal. What a task plans is one care in the same way,
 // and what a purchase cost is one decision with its removal. So is an entry of
-// the money of the farm: an amount is that of its day, of what it was for and of
-// whom it was for.
+// the money of the farm: an amount is that of its day, of what it was for, of
+// whom it was for and of the sale it was paid for.
 const healthCare: readonly string[] = [...careColumns, "deleted_at"];
 const plannedCare: readonly string[] = ["health_kind", "health_title", "health_next_due_on", "health_withdrawal_until", "deleted_at"];
 const wholeCost: readonly string[] = ["total_cost", "deleted_at"];
-const wholeEntry: readonly string[] = ["category", "amount", "entered_on", "species", "sheep_id", "deleted_at"];
+const wholeEntry: readonly string[] = ["category", "amount", "entered_on", "species", "sheep_id", "sale_terms_id", "deleted_at"];
 // A pack is a word and what one holds: a bag of 50 is not a bale of 50.
 const wholePack: readonly string[] = ["pack_unit", "pack_size"];
 
@@ -138,6 +141,8 @@ type Meeting = {
   // nothing says what was changed: the server had nothing (see isMadeHere).
   madeHere: boolean;
   revision: number;
+  // The account that the phone belongs to, where a row says who noted it (see shared-work.ts).
+  me: string | null;
 };
 
 // A row of the server that is not the answer to a change this phone sent.
@@ -189,6 +194,93 @@ export function effectOf(values: ServerRow): ServerRow {
   return saysUndone(said) ? others : values;
 }
 
+// What this phone asks of a row beside its values, as long as the server has not heard it.
+const askedIn = ({ mine, before, madeHere }: Meeting): Asked | null => (madeHere || has(before, "my_word") ? wordIn(mine.my_word) : null);
+
+// The columns that no two sides have to settle: who noted what is worked out by itself, and
+// so is whether the work ends when a person takes back only what they noted.
+const isSettledWithNotes = (meeting: Meeting, column: string): boolean => {
+  const shared = sharedIn(meeting.tableName);
+  return shared !== null && (noteColumns.includes(column) || (column === shared.ends && askedIn(meeting)?.asks === "back"));
+};
+
+// A press that is taken back on a feeding that the farm has removed. The farm may count that
+// press on another row of the same turn, as somebody else had noted that first, and this phone
+// need not have heard of it: the word goes there by way of this row (0033_work_noted_twice.sql),
+// of which nothing else is left to say.
+function wordPassedOn(meeting: Meeting): Verdict | null {
+  const { tableName, mine, theirs } = meeting;
+  const asked = askedIn(meeting);
+  return tableName === "feed_movements" && theirs.deleted_at !== null && asked?.asks === "back" && isWorkedOut(String(theirs.id))
+    ? { changes: { my_word: theirs.my_word }, values: { my_word: mine.my_word }, refusal: null }
+    : null;
+}
+
+// Work that several people can have noted, each without knowing of the others (see
+// shared-work.ts), once the rest of the row is weighed. `requests` is what this phone sent of it.
+//
+// A note that is taken back goes, and nothing else: the work ends when it was the only one.
+// Work that somebody else noted first stays theirs, and the farm is told that this person
+// noted the same. Work that the farm no longer has, or never had, is there again as theirs.
+function withNotes(meeting: Meeting, verdict: Verdict, requests: readonly ServerRow[]): Verdict {
+  const { tableName, mine, theirs, before, madeHere, me } = meeting;
+  const shared = sharedIn(tableName);
+  if (!shared) {
+    return verdict;
+  }
+  const { ends } = shared;
+  const isThere = (note: SqlValue) => hasNote(tableName, theirs, { person: me, id: note as string | null });
+  const changes = { ...verdict.changes };
+  const values = { ...verdict.values };
+  let { refusal } = verdict;
+  const keep = (column: string, value: SqlValue) => {
+    changes[column] = theirs[column];
+    values[column] = value;
+  };
+  const asked = askedIn(meeting);
+  const isFeeding = ends === "deleted_at";
+  // Said of the feeding as it stands: one that was noted with it is given up. What goes with a note is there with the note.
+  if (!madeHere && asked === null && has(before, "noted_with") && mine.noted_with !== theirs.noted_with) {
+    keep("noted_with", mine.noted_with);
+  }
+
+  if (asked?.asks === "back") {
+    if (!isDone(tableName, theirs) || !isThere(asked.note)) {
+      // Nothing of it is there. What this phone made then never was the farm's: that is somebody else's.
+      return wordPassedOn(meeting) ?? (madeHere && isFeeding ? nothingLeft() : { changes, values, refusal });
+    }
+    keep("my_word", mine.my_word);
+    if (notesOf(tableName, theirs).length === 1 && !isDone(tableName, mine)) {
+      keep(ends, mine[ends]);
+      // Somebody has corrected it since: taking the note back would take that away too.
+      const isCorrected = (column: string) => !has(before, column) && ![mine, ...requests].some((row) => row[column] === theirs[column]);
+      if (isFeeding && ["quantity", "recorded_on", "notes"].some(isCorrected)) refusal = conflict;
+    }
+    return { changes, values, refusal };
+  }
+  if (asked?.asks === "all" || asked?.asks === "unbegun") {
+    if (has(changes, asked.asks === "all" ? ends : "deleted_at")) keep("my_word", mine.my_word);
+    return { changes, values, refusal };
+  }
+
+  // What this person noted, and the farm may not have heard.
+  const isNoted = asked?.asks === "also" || madeHere || has(before, "note_id") || (!isFeeding && has(before, ends));
+  if (!isNoted || !isDone(tableName, mine)) {
+    return { changes, values, refusal };
+  }
+  const note = asked?.asks === "also" ? asked.note : mine.note_id;
+  if (has(changes, ends) || (asked?.asks === "also" && !isDone(tableName, theirs) && (isFeeding || theirs.deleted_at === null))) {
+    keep(ends, mine[ends]);
+    keep("note_id", note);
+    if (isFeeding) keep("noted_with", mine.noted_with);
+  } else if (refusal === null && isDone(tableName, theirs) && !isThere(note) && !has(changes, "quantity")) {
+    keep("my_word", written({ asks: "also", note: note as string | null }));
+    // With what else was noted in that press: it can still be on its way when this arrives.
+    if (isFeeding && mine.noted_with !== null && mine.noted_with !== theirs.noted_with) keep("noted_with", mine.noted_with);
+  }
+  return { changes, values, refusal };
+}
+
 // What this phone sent of a row: the values, and the revision the phone's row
 // had. `shown` is the row as the phone showed it until the same run read
 // another version and sent the values for that one: what came on the screen
@@ -209,8 +301,16 @@ export type Sent = { values: ServerRow; revision: number; shown?: ServerRow; kno
 export function afterReply(meeting: Meeting, sent: Sent): Verdict {
   const { tableName, changeable, mine, theirs, before, madeHere, revision } = meeting;
   const answering = isAnswering(meeting);
-  const own = answering ? [] : madeHere ? changeable.filter((column) => has(sent.values, column) && mine[column] !== sent.values[column]) : Object.keys(before);
-  if ((revision === sent.revision && !answering) || decidedAlike(tableName, own, mine, theirs) || bothRemoved(meeting)) {
+  const own = (
+    answering ? [] : madeHere ? changeable.filter((column) => has(sent.values, column) && mine[column] !== sent.values[column]) : Object.keys(before)
+  ).filter((column) => !isSettledWithNotes(meeting, column));
+  if (revision === sent.revision && !answering) {
+    return nothingLeft();
+  }
+  if (bothRemoved(meeting)) {
+    return wordPassedOn(meeting) ?? nothingLeft();
+  }
+  if (decidedAlike(tableName, own, mine, theirs)) {
     return nothingLeft();
   }
   const ruled = answering && sent.values.plan_review === mine.plan_review;
@@ -225,7 +325,7 @@ export function afterReply(meeting: Meeting, sent: Sent): Verdict {
   let refusal = competing ? conflict : null;
   const columns = madeHere ? changeable : coupledColumns(tableName, [...Object.keys(before), ...Object.keys(sent.values)]);
   for (const column of new Set(columns)) {
-    if (mine[column] === theirs[column]) continue;
+    if (mine[column] === theirs[column] || isSettledWithNotes(meeting, column)) continue;
     // Terms that this phone neither changed nor sent are the farm's (see sentColumns).
     if (column === "sale_terms" && !madeHere && !has(before, column) && !has(sent.values, column)) continue;
     if (answering && careColumns.includes(column)) {
@@ -247,7 +347,7 @@ export function afterReply(meeting: Meeting, sent: Sent): Verdict {
     if (asSent && !(competing && decision.includes(column))) continue;
     changes[column] = theirs[column];
   }
-  return { changes, values: {}, refusal };
+  return withNotes(meeting, { changes, values: {}, refusal }, [sent.values]);
 }
 
 type Word = "mine" | "theirs" | "conflict";
@@ -288,6 +388,11 @@ function weigh(reading: Reading, asked: readonly ServerRow[], group: readonly st
     return "mine";
   }
   if (shows({}, group)) {
+    // A list that this phone made regular is still there: nobody brings one back, so that never
+    // arrived. Whether somebody has begun it, the farm asks itself (0033_work_noted_twice.sql).
+    if (askedIn(reading)?.asks === "unbegun") {
+      return "mine";
+    }
     // The server says what the person had in view. Usually nobody touched it.
     // But when this very change was sent before, it may have arrived, and
     // someone may have put the old value back: sending it again would undo
@@ -330,6 +435,18 @@ function amountUnderSharedKey(tableName: string, row: ServerRow): string | null 
 function weighNew(reading: Reading, asked: readonly ServerRow[], group: readonly string[]): Word {
   const { tableName, mine, theirs, source } = reading;
   const shows = (request: ServerRow) => group.every((column) => sameValue(column, theirs[column], request[column]));
+  // What the owner says of a payment whose sale was taken back (see settlePayment). Two
+  // phones that do not say the same made two decisions, also when one is that it was
+  // given back: what one of them says never takes the place of the other by itself.
+  if (tableName === "finance_entries" && settledBy(mine) !== null) {
+    return asked.some(shows) ? "mine" : "conflict";
+  }
+  // A feeding that the farm has put away, and that never had this press: somebody else took
+  // theirs back, and what this phone sent of it did not arrive. It is there again as this one's.
+  const isTheirsAlone = (note: SqlValue) => sharedIn(tableName) !== null && !hasNote(tableName, theirs, { person: reading.me, id: note as string | null });
+  if (tableName === "feed_movements" && theirs.deleted_at !== null && mine.deleted_at === null && isTheirsAlone(mine.note_id)) {
+    return "mine";
+  }
   const amount = amountUnderSharedKey(tableName, mine);
   if (amount) {
     // One row for each thing: another phone can have made it as well. One that is no
@@ -376,19 +493,24 @@ export function afterReading(reading: Reading): Verdict {
     answering &&
     theirs.deleted_at !== null &&
     asked.some((request) => has(request, "withdrawal_until") && careColumns.every((column) => !has(request, column) || request[column] === theirs[column]));
-  if (bothRemoved(reading) || invitedAgain || answeredThenRemoved) {
+  if (invitedAgain || answeredThenRemoved) {
     return nothingLeft();
+  }
+  if (bothRemoved(reading)) {
+    return wordPassedOn(reading) ?? nothingLeft();
   }
   if (tableName === "sheep_prices") {
     return priceAfterReading(reading, asked);
   }
 
   const differs = (column: string) => !sameValue(column, mine[column], theirs[column]);
-  const own = madeHere
-    ? changeable.filter(differs)
-    : answering
-      ? ["deleted_at", ...Object.keys(before).filter((column) => !careColumns.includes(column))]
-      : Object.keys(before);
+  const own = (
+    madeHere
+      ? changeable.filter(differs)
+      : answering
+        ? ["deleted_at", ...Object.keys(before).filter((column) => !careColumns.includes(column))]
+        : Object.keys(before)
+  ).filter((column) => !isSettledWithNotes(reading, column));
   const wordOn = (column: string, group: readonly string[]): Word => {
     const said = own.filter((each) => group.includes(each));
     if (
@@ -440,7 +562,7 @@ export function afterReading(reading: Reading): Verdict {
       if (mine[column] !== theirs[column]) changes[column] = theirs[column];
     }
   }
-  return { changes, values: {}, refusal };
+  return withNotes(reading, { changes, values: {}, refusal }, asked);
 }
 
 const purchaseHalf: readonly string[] = ["purchase_price"];
@@ -498,10 +620,19 @@ function priceAfterReading(reading: Reading, asked: readonly ServerRow[]): Verdi
     return weigh(reading, asked, half);
   };
   const purchase = wordOn(purchaseHalf, "purchase_price", saidOf(purchaseHalf), false);
-  const sale = wordOn(saleHalf, "sale_price", saysSale, newSale || saleEnded);
 
   const changes: LocalChanges = {};
   const values: ServerRow = {};
+  // Someone corrected another fact of the very same sale: both stand. After a request about
+  // it whose answer was lost, only when the farm has all of it already: a fact that is as
+  // it was before may have been put back by someone who saw the change.
+  const beforeMine = Object.fromEntries(saleHalf.map((column) => [column, inView(column)]));
+  const isOneSale = saysSale && !madeHere && !archived && !replaced && !saleEnded;
+  const said = isOneSale ? bothRowsSay(beforeMine, mine, theirs) : null;
+  const left = (["sale_price", "sale_terms"] as const).filter((column) => said && said[column] !== theirs[column]);
+  const isAsked = asked.some((request) => saleHalf.some((column) => has(request, column)));
+  const isBoth = said !== null && !said.inQuestion && (left.length === 0 || !isAsked);
+  const sale = isBoth ? "theirs" : wordOn(saleHalf, "sale_price", saysSale, newSale || saleEnded);
   const halves: [readonly string[], Word][] = [
     [purchaseHalf, purchase],
     [saleHalf, sale],
@@ -509,6 +640,16 @@ function priceAfterReading(reading: Reading, asked: readonly ServerRow[]): Verdi
   for (const [half, word] of halves) {
     for (const column of half) {
       if (word !== "theirs" && mine[column] !== theirs[column]) changes[column] = theirs[column];
+    }
+  }
+  // Also where a person has to choose, only what this phone changed is its word: whoever keeps
+  // the name of a buyer does not bring back a price that somebody has corrected since.
+  if (said && (isBoth || sale === "conflict")) {
+    delete changes.sale_price;
+    delete changes.sale_terms;
+    for (const column of left) {
+      values[column] = said[column];
+      changes[column] = theirs[column];
     }
   }
   // Keep a refused sale proposal and its identity together even when the

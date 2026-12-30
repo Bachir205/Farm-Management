@@ -1,7 +1,7 @@
 // Ids that two phones work out alike, without a connection. What two people can each write
 // down of one and the same thing is then one row, not two: a feed that both put in a round,
-// and what a round gave on a day. An id that is drawn (new-id.ts) would make two of it, and
-// the hay of one morning would be given twice.
+// what a round gave on a day, and what the owner says of a payment. An id that is drawn
+// (new-id.ts) would make two of it, and the hay of one morning would be given twice.
 //
 // The digit that says how an id was made is 8 for these, where it is 4 for those that are
 // drawn. The task that comes after another one has such an id too (see following.ts).
@@ -32,11 +32,23 @@ function idFrom(words: string): string {
   return `${digits.slice(0, 8)}-${digits.slice(8, 12)}-8${digits.slice(13, 16)}-${fourth}${digits.slice(17, 20)}-${digits.slice(20)}`;
 }
 
+// The id of the answer to what a payment is whose sale was taken back (see settlePayment):
+// one for each payment, whoever gives it.
+export const answerId = (paymentId: string): string => idFrom(`${paymentId} settled`);
+
 // One id for two things together, whichever comes first.
 export const idOfBoth = (one: string, other: string): string => idFrom([one, other].sort().join(" "));
 
 // The id of what is done with a thing on a day ("2026-12-29"): the first time there, the
-// second, and so on up to 9999. Its last digits say which time.
+// second, and so on. Its last four digits say which time. The last two of them are the turn:
+// the first feeding of a line that day, the second. The two before say how often that turn was
+// taken back and noted anew, as an id that was taken back is not used again: 1 and 101 are
+// both the first turn, and one feeding when two people noted them (0033_work_noted_twice.sql).
+const turnsInADay = 100;
+export const timeOf = (turn: number, again: number): number => again * turnsInADay + turn;
+export const turnOf = (time: number): number => time % turnsInADay;
+export const isTurn = (turn: number): boolean => turn > 0 && turn < turnsInADay;
+
 export const idOnDay = (id: string, day: string, time: number): string => `${idFrom(`${id} ${day}`).slice(0, -4)}${String(time).padStart(4, "0")}`;
 
 // Which time of that day an id stands for, when it follows from `base`. Null for any other id.
@@ -44,3 +56,9 @@ export function timeOnDay(id: string, base: string, day: string): number | null 
   const time = Number(id.slice(-4));
   return time > 0 && idOnDay(base, day, time) === id ? time : null;
 }
+
+// The same turn as it was noted first, whatever became of it since. The id itself for any other id.
+export const firstOfTurn = (id: string): string => {
+  const time = Number(id.slice(-4));
+  return isWorkedOut(id) && isTurn(turnOf(time)) ? `${id.slice(0, -4)}${String(turnOf(time)).padStart(4, "0")}` : id;
+};

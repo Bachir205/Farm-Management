@@ -3,11 +3,13 @@
 // row becomes when the server gives its own.
 import type { DatabaseCalls, SqlValue } from "../db/local-database";
 
+import { accountOn } from "../db/account.ts";
 import { attempted, acknowledge, eventsOfChecks, unanswered, type Attempt } from "./attempts.ts";
 import { careColumns } from "./care-answers.ts";
 import { isFollowing } from "./following.ts";
 import { afterReading, afterReply, conflict, effectOf, has, type LocalChanges, type Reading, type Sent, type ServerRow } from "./merge.ts";
 import { serverTimeInMilliseconds } from "./server-time.ts";
+import { sharedIn } from "./shared-work.ts";
 import { syncedTables, type SyncedTable } from "./tables.ts";
 
 export { has, sameValue, type LocalChanges, type ServerRow } from "./merge.ts";
@@ -267,6 +269,7 @@ export async function takeServerRow(
     before: readChanges(phoneRow.local_changes, table),
     madeHere: isMadeHere(table, phoneRow) && !isFollowing(tableName, phoneRow.id),
     revision: phoneRow.local_revision,
+    me: sharedIn(tableName) ? await accountOn(transaction) : null,
   };
   const { changes, values, refusal } = sent
     ? afterReply(meeting, sent)

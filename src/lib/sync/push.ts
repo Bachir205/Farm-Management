@@ -16,7 +16,10 @@ import { attempted, remember, acknowledge, eventsOfChecks, forget, unanswered, t
 import { answerIn } from "./care-answers.ts";
 import { isFollowing } from "./following.ts";
 import { belongsTo, ownsFarm } from "../db/account.ts";
+import { isWorkedOut } from "../db/shared-ids.ts";
+import { makesRoomFor, waitsForRoom } from "./making-room.ts";
 import { decidedWith, saleFirst, saysNoSale, sentColumns, type Sent } from "./merge.ts";
+import { settledBy } from "./payments.ts";
 import { isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
 import { holdsMoney, pushedTables, readingMarks, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
@@ -86,6 +89,15 @@ const givenUp = /^(?:40(?!003)[0-9A-Z]{3}|53[0-9A-Z]{3}|55P03|57014|PGRST003)$/;
 // or corrected the same care since, and that would have gone with it.
 const careReported = ["someone else recorded this care", "the event was corrected since", "a newer completion needs review"];
 
+// Why the server keeps a payment as it is, although this phone said what it was after its
+// sale was taken back (0032_payments_settled_once.sql).
+const paymentStands: Record<string, string> = {
+  "the payment was settled": "paymentSettled",
+  "the sale of the payment stands": "saleStands",
+  "the payment is for no sale that stands": "noSale",
+  "the payment was corrected since": "paymentCorrected",
+};
+
 // What a request that failed means, from the status of its answer and the
 // code that came with it.
 //   * No answer at all (status 0): no connection.
@@ -115,10 +127,14 @@ export function answerOfFailure(status: number, error: { code?: unknown; message
   if (code === "23514" && careReported.includes(message)) {
     return { ok: false, refused: { code: "careReported", message } };
   }
+  if (code === "23514" && paymentStands[message]) {
+    return { ok: false, refused: { code: paymentStands[message], message } };
+  }
   return { ok: false, refused: { code, message } };
 }
 
-type WaitingRow = ServerRow & { place: number; local_state: string; local_revision: number; local_changes: string | null };
+// `arrival` is the number that SQLite gives a row as it comes: a name that no table uses (a line of a round has its own `place`).
+type WaitingRow = ServerRow & { arrival: number; local_state: string; local_revision: number; local_changes: string | null };
 
 // How one request about a row ended: the server gives the row as it now is,
 // it gives no row, it refuses, or nothing can be said yet.
@@ -269,7 +285,8 @@ async function sendChangedColumns(
 // that a checklist gave waits in the same way for that of its task: the server
 // refuses it while the task is there. What something cost is nothing without it:
 // it waits for as long as the farm has not taken that very thing, also when the
-// farm refused it, and leaves the phone with it when the person gives it up.
+// farm refused it, and leaves the phone with it when the person gives it up. And
+// a corrected birth waits for what makes room for it (see making-room.ts).
 async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: WaitingRow, orderedSheep?: Set<number>) {
   const dependencies: [SyncedTableName, SqlValue][] = [];
   if (row.farm_id && table !== "farm_members") dependencies.push(["farms", row.farm_id]);
@@ -283,8 +300,10 @@ async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: 
   if (row.item_id) dependencies.push(["upkeep_items", row.item_id]);
   for (const [parent, id] of dependencies) {
     const unknown = parent === "sheep" || parent === "farm_tasks" ? "" : "and updated_at is null";
-    if (await tx.first(`select 1 from ${parent} where id=? ${unknown} and local_state='pending'`, [id])) return true;
+    if (!(await tx.first(`select 1 from ${parent} where id=? ${unknown} and local_state='pending'`, [id]))) continue;
+    if (parent !== "sheep" || !(await makesRoomFor(tx, table, row, id))) return true;
   }
+  if (table === "sheep" && (await waitsForRoom(tx, row.id))) return true;
   if (table === "finance_entries") {
     for (const [paidFor, id] of [
       ["sheep", row.sheep_id],
@@ -293,6 +312,15 @@ async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: 
       ["upkeep_items", row.upkeep_item_id],
     ] as const) {
       if (id && (await tx.first(`select 1 from ${paidFor} where id=? and updated_at is null and local_state <> 'synced'`, [id]))) return true;
+    }
+    // What a payment is goes after the payment itself, as it was corrected last.
+    if (
+      settledBy(row) !== null &&
+      (await tx.first("select 1 from finance_entries where id=? and local_state <> 'synced' and (updated_at is null or local_state='pending')", [
+        row.replaces_id,
+      ]))
+    ) {
+      return true;
     }
   }
   if (table === "sheep_health_records" && row.deleted_at) {
@@ -304,11 +332,11 @@ async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: 
     if (task) return true;
   }
   if (orderedSheep && (row.sire_id || row.dam_id)) {
-    const added = await tx.all<{ place: number }>("select rowid as place from sheep where id in (?,?) and local_state='pending' and updated_at is null", [
+    const added = await tx.all<{ arrival: number }>("select rowid as arrival from sheep where id in (?,?) and local_state='pending' and updated_at is null", [
       row.sire_id,
       row.dam_id,
     ]);
-    return added.some((parent) => !orderedSheep.has(parent.place));
+    return added.some((parent) => !orderedSheep.has(parent.arrival));
   }
   return false;
 }
@@ -317,8 +345,8 @@ async function waitingForParent(tx: DatabaseCalls, table: SyncedTableName, row: 
 // A bounded topological walk also handles a chain of offline births. Leave
 // genuinely circular proposals for the database to refuse, never spin.
 async function parentOrder(calls: DatabaseCalls) {
-  const pending = await calls.all<{ place: number; id: string; sire_id: string | null; dam_id: string | null }>(
-    `select rowid as place,id,sire_id,dam_id from sheep where local_state <> 'synced' and local_state='pending' order by rowid`,
+  const pending = await calls.all<{ arrival: number; id: string; sire_id: string | null; dam_id: string | null }>(
+    `select rowid as arrival,id,sire_id,dam_id from sheep where local_state <> 'synced' and local_state='pending' order by rowid`,
   );
   const incoming = new Map(pending.map((animal) => [animal.id, animal]));
   const order: number[] = [];
@@ -329,7 +357,7 @@ async function parentOrder(calls: DatabaseCalls) {
     incoming.delete(id);
     visit(row.sire_id);
     visit(row.dam_id);
-    order.push(row.place);
+    order.push(row.arrival);
   };
   for (const row of pending) visit(row.id);
   return order;
@@ -351,13 +379,14 @@ async function parentOrder(calls: DatabaseCalls) {
 //
 // Health events that had to wait for another row (see waitingForParent) get a
 // second turn when every table has had its own: care that is removed together
-// with its task goes in the same run, after it.
+// with its task goes in the same run, after it. So does a birth that waited for
+// what makes room for it, and all that waited for that animal in its turn.
 //
 // The network is never waited for inside a transaction: the screens read and
 // write the phone's database while a request is on its way.
 export async function pushChanges(database: LocalDatabase, sendChange: SendChange, userId: string): Promise<PushResult> {
   const turns = [...pushedTables];
-  for (const tableName of turns) {
+  for (const [turn, tableName] of turns.entries()) {
     const table: SyncedTable = syncedTables[tableName];
 
     // Runs the work if the phone's database is still this account's: null when it is not.
@@ -378,21 +407,21 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
     // The rows that were read and go once more, for the version the server
     // has: each as the phone showed it before.
     const merged = new Map<number, ServerRow>();
-    let lastPlace = 0;
+    let lastArrival = 0;
     for (let position = 0; !animals || position < animals.length; position++) {
       // "<> 'synced'" says nothing more than "= 'pending'": those are the
       // words of the index on the rows that wait, which SQLite then uses
       // instead of reading a whole table of animals or weights.
       const next = await whileMine(async (transaction) => {
         const row = await transaction.first<WaitingRow>(
-          `select rowid as place, ${table.columns.join(", ")}, local_state, local_revision, local_changes
+          `select rowid as arrival, ${table.columns.join(", ")}, local_state, local_revision, local_changes
            from ${tableName} ${animals ? "indexed by sheep_waiting_idx" : ""} where local_state <> 'synced' and local_state = 'pending' and rowid ${animals ? "=" : ">"} ?
            ${tableName === "sheep_health_records" ? `and not exists (select 1 from ${eventsOfChecks} e where e.event_id = sheep_health_records.id)` : ""}
            order by rowid limit 1`,
-          [animals?.[position] ?? lastPlace],
+          [animals?.[position] ?? lastArrival],
         );
         if (!row) return null;
-        if (await waitingForParent(transaction, tableName, row, orderedSheep)) return { defer: row.place };
+        if (await waitingForParent(transaction, tableName, row, orderedSheep)) return { defer: row.arrival };
         const forbidden = holdsMoney(tableName) && !(await ownsFarm(transaction, String(row.farm_id)));
         const key = keyOf(table, row);
         const previous = await attempted(transaction, tableName, key);
@@ -412,7 +441,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         // The same for a change of the event it takes back: whether the farm has
         // it says which care the undo is of.
         if (check?.removed && !retry && (await attempted(transaction, "sheep_health_records", [check.removed]))?.version) {
-          return { unsettled: check.removed, before: row.place };
+          return { unsettled: check.removed, before: row.arrival };
         }
         // The answer to a question about the care of an event goes first
         // and alone, as the one value it is (see care-answers.ts). The day
@@ -429,7 +458,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           awaited ||
           (tableName === "farm_tasks" &&
             row.updated_at !== null &&
-            !merged.has(row.place) &&
+            !merged.has(row.arrival) &&
             (await transaction.first(
               `select 1 from farm_task_animals a where a.task_id = ? and (a.updated_at > ?
              or exists (select 1 from sync_attempts t where t.table_name = 'farm_task_animals' and t.row_key = json_array(a.id)))`,
@@ -483,11 +512,13 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       }
       if (next.result.defer !== undefined) {
         if (tableName === "sheep_health_records" && turns.length === pushedTables.length) turns.push(tableName);
-        lastPlace = next.result.defer;
+        // A lamb can wait itself: a few rounds are enough for any family that is corrected at once.
+        if (tableName === "sheep" && turns.lastIndexOf(tableName) === turn && turns.length < 4 * pushedTables.length) turns.push(...pushedTables);
+        lastArrival = next.result.defer;
         continue;
       }
       if (next.result.unheard !== undefined) {
-        const { id, place } = next.result.unheard;
+        const { id, arrival } = next.result.unheard;
         const stands = await readCheck(sendChange, id, next.result.removed);
         if ("error" in stands) return { ok: false, error: stands.error };
         const heard = await write(async (transaction) => {
@@ -496,7 +527,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         });
         if (!heard) return stopped;
         // The same row again: nothing about it is without an answer now.
-        lastPlace = place - 1;
+        lastArrival = arrival - 1;
         continue;
       }
       if (next.result.unsettled !== undefined) {
@@ -510,11 +541,11 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           return true;
         });
         if (!heard) return stopped;
-        lastPlace = before - 1;
+        lastArrival = before - 1;
         continue;
       }
       const { row, previous, again, changed, check } = next.result;
-      lastPlace = row.place;
+      lastArrival = row.arrival;
 
       const key = keyOf(table, row);
       const revision = row.local_revision;
@@ -592,14 +623,20 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
           // waits for the server's row, which a reading brings.
           continue;
         }
-        outcome = next.result.outdated ? await readNewer(ask) : await sendChangedColumns(ask, tableName, table, row, changed, previous, merged.get(row.place));
+        outcome = next.result.outdated
+          ? await readNewer(ask)
+          : await sendChangedColumns(ask, tableName, table, row, changed, previous, merged.get(row.arrival));
       }
       if ("error" in outcome) {
         return { ok: false, error: outcome.error };
       }
 
       const settled = outcome;
-      let onceMore = "newer" in settled && (!madeHere || next.result.outdated);
+      // A feeding that somebody else noted too, under the same id, or that they had taken back: what is
+      // left to say of it goes at once. The farm may count it on another row, and the reading after
+      // this brings that one: until the next run the phone would show the feeding twice.
+      const isShared = tableName === "feed_movements" && isWorkedOut(String(row.id));
+      let onceMore = "newer" in settled && (!madeHere || next.result.outdated || isShared);
       const noted = await write(async (transaction) => {
         if ("newer" in settled) {
           return takeServerRow(transaction, tableName, table, settled.newer, undefined, "found");
@@ -635,9 +672,9 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       }
       if (onceMore) {
         // The same row again, if something of it still waits.
-        merged.set(row.place, row);
+        merged.set(row.arrival, row);
         if (animals) position -= 1;
-        else lastPlace = row.place - 1;
+        else lastArrival = row.arrival - 1;
       }
     }
   }

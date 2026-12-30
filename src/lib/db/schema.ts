@@ -737,4 +737,41 @@ export const localSchema: readonly string[] = [
   update sync_cursors set updated_at = '2026-12-28T00:00:00+00:00', row_id = null
     where table_name in ('feed_items', 'feed_movements') and updated_at > '2026-12-28T00:00:00+00:00';
   `,
+  // Version 21: what two people say of one thing. The payment that an entry of the money
+  // takes the place of, once the owner has said what it is. Of a feeding, and of a task that
+  // is done, the note it is credited to, and the others who noted the same; of a feeding also
+  // those that were noted with it. "my_word" is for the server alone, while a row waits: that
+  // this person noted the same as someone else, or takes back what they noted themselves
+  // (see shared-work.ts). And of a washing, the list of sheep that it was before.
+  //
+  // And the payments that came without the sale they are for: they are looked at again
+  // before the owner is asked about them.
+  //
+  // As before, a phone can have read rows that had some of it with an app that did not know
+  // it. No server had it before 29 December 2026: what changed since is read again.
+  `
+  alter table finance_entries add column replaces_id text;
+  create index finance_entries_replaces_idx on finance_entries (replaces_id) where replaces_id is not null;
+  -- What waits to be sent since before this may be such an entry, which did not say so: the
+  -- farm looks at it as it does at what an app of before sends (see settledBy).
+  update finance_entries set replaces_id = '00000000-0000-0000-0000-000000000000'
+    where updated_at is null and local_state <> 'synced' and kind = 'income' and sheep_id is not null
+      and health_record_id is null and upkeep_record_id is null and upkeep_item_id is null;
+  alter table feed_movements add column note_id text;
+  alter table feed_movements add column also_noted text;
+  alter table feed_movements add column noted_with text;
+  alter table feed_movements add column my_word text;
+  alter table farm_tasks add column note_id text;
+  alter table farm_tasks add column also_noted text;
+  alter table farm_tasks add column my_word text;
+  alter table upkeep_items add column from_task_id text;
+
+  create table payments_to_check (
+    id text primary key not null,
+    farm_id text not null
+  ) strict;
+
+  update sync_cursors set updated_at = '2026-12-29T00:00:00+00:00', row_id = null
+    where table_name in ('finance_entries', 'feed_movements', 'farm_tasks', 'upkeep_items') and updated_at > '2026-12-29T00:00:00+00:00';
+  `,
 ];

@@ -4,7 +4,41 @@ import type { DatabaseCalls, LocalDatabase } from "../db/local-database";
 import { acknowledge } from "./attempts.ts";
 import { dropChangesIn, tryAgainIn } from "./local-changes.ts";
 import { saleFirst } from "./merge.ts";
+import { settledBy } from "./payments.ts";
+import { has, readChanges, type ServerRow } from "./rows.ts";
+import { saleIn } from "./sale-facts.ts";
+import { syncedTables } from "./tables.ts";
 import { dropCheckIn, releaseCare, reportedCare } from "./task-checks.ts";
+
+// What one side says, fact by fact, for the person who compares them. A fact that is not
+// there is not in question.
+export type Version = {
+  // An entry that this side took back says nothing else.
+  isRemoved?: true;
+  // What a payment is whose sale was taken back: another income of the farm, for the sale
+  // the animal has now, or money that was given back.
+  answer?: "income" | "sale" | "givenBack";
+  // Null when nobody has said one.
+  amount?: number | null;
+  // Of a sale: what was received on its day, null when that was the whole price; who bought
+  // the animal; by which day the rest is to be paid; and the day of the sale, null for
+  // another sale than the one the animal has now.
+  received?: number | null;
+  buyer?: string | null;
+  due?: string | null;
+  soldOn?: string | null;
+  // What the animal was bought for.
+  bought?: number | null;
+  category?: string;
+  day?: string | null;
+  // Whom an entry is for: the tag number of an animal, a species, or the whole farm when both are null.
+  sheep?: string | null;
+  species?: string | null;
+  notes?: string | null;
+};
+
+// Why the farm keeps a payment as it is (see answerOfFailure).
+const paymentReasons = ["paymentSettled", "saleStands", "noSale", "paymentCorrected"] as const;
 
 export type Conflict = {
   type: "check" | "price" | "feed" | "entry" | "weight" | "health" | "mating" | "wash" | "task";
@@ -25,6 +59,11 @@ export type Conflict = {
   serverDue?: string | null;
   // Another phone wrote an amount there too: the person says which one is right.
   choice?: number;
+  // What this phone says, and what the farm has: null when it has nothing there.
+  mine?: Version;
+  farm?: Version | null;
+  // The farm keeps the payment as it is, for a reason of its own.
+  reason?: (typeof paymentReasons)[number];
   // An entry of the money of the farm. Its label is what it is about, when it
   // has one: the category is the app's word. With what the farm has instead.
   entry?: { kind: string; category: string; day: string | null; farmCategory: string; farmDay: string | null };
@@ -89,7 +128,7 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
       from sheep_prices p join sheep s on s.id=p.sheep_id where p.farm_id=? and p.local_state='refused'`);
     if (price) {
       const { due, serverDue, ...conflict } = price;
-      return { ...conflict, ...(due === serverDue ? {} : { due, serverDue }) };
+      return { ...conflict, ...(due === serverDue ? {} : { due, serverDue }), ...(await pricesOf(db, price)) };
     }
     // A cost that was taken off is no amount, on either side.
     const cost = await first(`select 'feed' as type,c.movement_id as id,i.name||' · '||m.recorded_on as label,c.local_revision as revision,
@@ -100,7 +139,9 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
       json_extract(c.local_error,'$.code')='conflict' as choice
       from feed_purchase_costs c join feed_movements m on m.id=c.movement_id
       join feed_items i on i.id=m.feed_item_id where c.farm_id=? and c.local_state='refused'`);
-    if (cost) return cost;
+    if (cost) {
+      return { ...cost, mine: { amount: cost.amount ?? null }, farm: { amount: cost.serverAmount ?? null } };
+    }
     // An entry, or what something else than feed cost. What the farm would not take of that thing itself comes with it.
     const farmHas = (column: string) =>
       `case when json_type(f.local_changes,'$.${column}') is not null then json_extract(f.local_changes,'$.${column}') else f.${column} end`;
@@ -120,7 +161,7 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
     );
     if (entry) {
       const { kind, category, day, farmCategory, farmDay, ...conflict } = entry;
-      return { ...conflict, entry: { kind, category, day, farmCategory, farmDay } };
+      return { ...conflict, entry: { kind, category, day, farmCategory, farmDay }, ...(await entriesOf(db, entry.id, { day, farmDay })) };
     }
   }
   return (
@@ -136,6 +177,72 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
       and not exists(select 1 from upkeep_items i where i.id=w.item_id and i.local_state='refused')`)) ??
     (await first(`select 'task' as type,id,title as label,local_revision as revision from farm_tasks where farm_id=? and local_state='refused'`))
   );
+}
+
+// Both sides of the amounts of an animal: its sale, what it was bought for, or both.
+async function pricesOf(db: DatabaseCalls, { id, saleChanged }: Conflict): Promise<Pick<Conflict, "mine" | "farm">> {
+  const row = await db.first<ServerRow & { local_changes: string | null; current_sale: string | null; sale_date: string | null }>(
+    "select p.*, s.sale_id as current_sale, s.sale_date from sheep_prices p join sheep s on s.id = p.sheep_id where p.sheep_id = ?",
+    [id],
+  );
+  if (!row) return {};
+  const before = readChanges(row.local_changes, syncedTables.sheep_prices);
+  const farms: ServerRow = { ...row, ...before };
+  // A row that the farm has put away holds a sale that is over.
+  const farmsSale =
+    farms.deleted_at === null && (!saleChanged || farms.sale_id === row.current_sale) ? farms : { ...farms, sale_price: null, sale_terms: null };
+  const isNew = row.updated_at === null;
+  const ofSale = Boolean(saleChanged) || (isNew ? row.sale_price !== null : (has(before, "sale_price") || has(before, "sale_terms")) && row.sale_id !== null);
+  const ofPurchase = isNew ? row.purchase_price !== null : has(before, "purchase_price");
+  const amount = (value: unknown) => (typeof value === "number" ? value : null);
+  const version = (said: ServerRow, sale: ServerRow): Version => {
+    const { price, ...others } = saleIn(sale);
+    return {
+      ...(ofSale ? { amount: price, ...others } : {}),
+      ...(saleChanged ? { soldOn: said.sale_id === row.current_sale ? row.sale_date : null } : {}),
+      ...(ofPurchase || !ofSale ? { bought: amount(said.purchase_price) } : {}),
+    };
+  };
+  const farm = isNew && !saleChanged ? null : version(farms, farmsSale);
+  return { mine: version(row, row), farm: farm && saleChanged ? { ...farm, soldOn: row.sale_date } : farm };
+}
+
+// Both sides of an entry of the money. The day of a cost is that of what it was paid for.
+async function entriesOf(
+  db: DatabaseCalls,
+  id: string,
+  days: { day: string | null; farmDay: string | null },
+): Promise<Pick<Conflict, "mine" | "farm" | "reason">> {
+  type Entry = ServerRow & { local_changes: string | null; local_error: string | null };
+  const row = await db.first<Entry>("select * from finance_entries where id = ?", [id]);
+  if (!row) return {};
+  const isLinked = [row.health_record_id, row.upkeep_record_id, row.upkeep_item_id].some((link) => link !== null);
+  const version = async (said: ServerRow, day: string | null): Promise<Version> => {
+    if (said.deleted_at !== null && settledBy(said) === null) {
+      return { isRemoved: true };
+    }
+    const sheep = await db.first<{ tag_number: string }>("select tag_number from sheep where id = ?", [said.sheep_id]);
+    return {
+      ...(settledBy(said) === null ? {} : { answer: said.deleted_at !== null ? "givenBack" : said.sale_terms_id === null ? "income" : "sale" }),
+      amount: Number(said.amount),
+      ...(settledBy(said) === null && said.sale_terms_id === null ? { category: String(said.category) } : {}),
+      day,
+      ...(isLinked ? {} : { sheep: sheep?.tag_number ?? null, species: said.species as string | null }),
+      notes: said.notes as string | null,
+    };
+  };
+  // An answer that was refused as a new one: the farm may have another one to the same payment.
+  const other =
+    row.updated_at === null && settledBy(row) !== null
+      ? await db.first<ServerRow>("select * from finance_entries where replaces_id = ? and id <> ? and updated_at is not null", [settledBy(row), id])
+      : null;
+  const farms = row.updated_at === null ? other : { ...row, ...readChanges(row.local_changes, syncedTables.finance_entries) };
+  const reason = paymentReasons.find((one) => row.local_error?.includes(`"code":"${one}"`));
+  return {
+    mine: await version(row, days.day),
+    farm: farms && (await version(farms, other ? (other.entered_on as string | null) : days.farmDay)),
+    ...(reason ? { reason } : {}),
+  };
 }
 
 // The conflict is still the one the person saw.

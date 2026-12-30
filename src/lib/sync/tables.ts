@@ -167,11 +167,29 @@ export const syncedTables = {
     changeable: ["name", "unit", "pack_unit", "pack_size", "species", "low_stock_days", "notes", "stopped_on", "deleted_at"],
   },
   feed_movements: {
-    columns: ["id", "farm_id", "feed_item_id", "kind", "quantity", "recorded_on", "species", "notes", "done_by", "created_at", "updated_at", "deleted_at"],
+    columns: [
+      "id",
+      "farm_id",
+      "feed_item_id",
+      "kind",
+      "quantity",
+      "recorded_on",
+      "species",
+      "notes",
+      // Who noted it, and who else noted the same: the server's word (see shared-work.ts).
+      "done_by",
+      "note_id",
+      "also_noted",
+      "noted_with",
+      "my_word",
+      "created_at",
+      "updated_at",
+      "deleted_at",
+    ],
     key: ["id"],
-    creatable: ["id", "farm_id", "feed_item_id", "kind", "quantity", "recorded_on", "species", "notes", "deleted_at"],
+    creatable: ["id", "farm_id", "feed_item_id", "kind", "quantity", "recorded_on", "species", "notes", "note_id", "noted_with", "my_word", "deleted_at"],
     // A movement noted by mistake is corrected or removed. It stays with its item and keeps its kind.
-    changeable: ["quantity", "recorded_on", "species", "notes", "deleted_at"],
+    changeable: ["quantity", "recorded_on", "species", "notes", "note_id", "noted_with", "my_word", "deleted_at"],
   },
   feed_purchase_costs: {
     columns: ["movement_id", "farm_id", "total_cost", "created_at", "updated_at", "deleted_at"],
@@ -277,6 +295,10 @@ export const syncedTables = {
       // The server alone says who did what, and who gave it to whom (see 0024_washing.sql): never sent.
       "completed_by",
       "assigned_by",
+      // Who else said that it is done (see shared-work.ts).
+      "note_id",
+      "also_noted",
+      "my_word",
       "created_at",
       "updated_at",
       "deleted_at",
@@ -300,6 +322,8 @@ export const syncedTables = {
       "repeat_days",
       "important",
       "assigned_to",
+      "note_id",
+      "my_word",
       "deleted_at",
     ],
     // A task is corrected, done, and removed when it was entered by mistake.
@@ -319,6 +343,8 @@ export const syncedTables = {
       "repeat_days",
       "important",
       "assigned_to",
+      "note_id",
+      "my_word",
       "deleted_at",
     ],
     booleans: ["important"],
@@ -345,6 +371,8 @@ export const syncedTables = {
       "essential",
       "notes",
       "stopped_on",
+      // The list of sheep to wash once that it was before (see makeRegular): said as it is entered, and never again.
+      "from_task_id",
       "created_at",
       "updated_at",
       "deleted_at",
@@ -365,6 +393,7 @@ export const syncedTables = {
       "essential",
       "notes",
       "stopped_on",
+      "from_task_id",
       "deleted_at",
     ],
     // Everything said of it can be corrected. A tool never becomes a cleaning.
@@ -410,12 +439,14 @@ export const syncedTables = {
       "upkeep_record_id",
       "upkeep_item_id",
       "sale_terms_id",
+      "replaces_id",
       "notes",
       "created_at",
       "updated_at",
       "deleted_at",
     ],
     // What something cost is under the id of that very thing: two phones of the owner that both set it make one row.
+    // So is what the owner says of a payment whose sale was taken back (see answerId).
     key: ["id"],
     creatable: [
       "id",
@@ -430,11 +461,13 @@ export const syncedTables = {
       "upkeep_record_id",
       "upkeep_item_id",
       "sale_terms_id",
+      "replaces_id",
       "notes",
       "deleted_at",
     ],
     // An entry is corrected or removed. An expense never becomes an income, and a cost stays with what it paid for.
-    changeable: ["category", "amount", "entered_on", "species", "sheep_id", "notes", "deleted_at"],
+    // For which sale the money is changes only where two people answered that question (see settlePayment).
+    changeable: ["category", "amount", "entered_on", "species", "sheep_id", "sale_terms_id", "notes", "deleted_at"],
   },
   notification_preferences: {
     columns: ["farm_id", "user_id", ...preferences, "created_at", "updated_at"],
@@ -529,8 +562,10 @@ export type Feed = {
   // in one request has the same updated_at). With the column of the scope it
   // holds the whole key of the table, so no two rows share a place.
   orderedBy: string;
-  // The table of the entries that the rows belong to (see FarmFeed).
+  // The table of the entries that the rows belong to, and the column by which they are
+  // read and put on the phone together with them (see FarmFeed).
   of?: SyncedTableName;
+  together?: string;
 };
 
 // The farms this person belongs to, or has belonged to: a membership that the
@@ -551,20 +586,35 @@ export const membershipsOf = (userId: string): Feed => ({
 // pullEntries in pull.ts). What a purchase cost comes before the purchases, so
 // that none is shown without its cost.
 //
+// `together` is for the feeds that say something only together: that an animal was
+// sold, for how much and on which terms, and what its buyer paid since. It names the
+// column of the sale: a row without one has no part in this. They are read as they
+// stood at one moment, and put on the phone in one go (see holdTogether in pull.ts).
+//
 // `ownRows` names the column that holds a person when the table has rows of
 // the person's own that outlive the farm on their phone: their membership,
 // which says that it has ended. `ownerOnly` is for what only the owner of the
 // farm may have: money (the prices of the animals, what the feed cost, what the
 // farm spends and gets). A worker's phone never asks for those rows and never
 // holds one (the server would not give them either).
-export type FarmFeed = { table: SyncedTableName; scopeColumn: string; orderedBy: string; of?: SyncedTableName; ownRows?: string; ownerOnly?: true };
+export type FarmFeed = {
+  table: SyncedTableName;
+  scopeColumn: string;
+  orderedBy: string;
+  of?: SyncedTableName;
+  together?: string;
+  ownRows?: string;
+  ownerOnly?: true;
+};
 
 export const farmFeeds: readonly FarmFeed[] = [
   { table: "farms", scopeColumn: "id", orderedBy: "id" },
   { table: "farm_members", scopeColumn: "farm_id", orderedBy: "user_id", ownRows: "user_id" },
-  { table: "sheep", scopeColumn: "farm_id", orderedBy: "id" },
+  { table: "sheep", scopeColumn: "farm_id", orderedBy: "id", together: "sale_id" },
+  { table: "sheep_prices", scopeColumn: "farm_id", orderedBy: "sheep_id", of: "sheep", together: "sale_id", ownerOnly: true },
+  // Before the supplies too: a purchase that is there without its cost is one the owner is asked for.
+  { table: "finance_entries", scopeColumn: "farm_id", orderedBy: "id", of: "sheep", together: "sale_terms_id", ownerOnly: true },
   { table: "sheep_weight_records", scopeColumn: "farm_id", orderedBy: "id", of: "sheep" },
-  { table: "sheep_prices", scopeColumn: "farm_id", orderedBy: "sheep_id", of: "sheep", ownerOnly: true },
   { table: "sheep_health_records", scopeColumn: "farm_id", orderedBy: "id", of: "sheep" },
   { table: "sheep_matings", scopeColumn: "farm_id", orderedBy: "id", of: "sheep" },
   // After the animals and their care, which the rows of a checklist name.
@@ -576,8 +626,6 @@ export const farmFeeds: readonly FarmFeed[] = [
   // After the feeds that their lines name.
   { table: "feed_rounds", scopeColumn: "farm_id", orderedBy: "id" },
   { table: "feed_round_items", scopeColumn: "farm_id", orderedBy: "id", of: "feed_rounds" },
-  // Before the supplies: a purchase that is there without its cost is one the owner is asked for.
-  { table: "finance_entries", scopeColumn: "farm_id", orderedBy: "id", ownerOnly: true },
   { table: "upkeep_items", scopeColumn: "farm_id", orderedBy: "id" },
   { table: "upkeep_item_animals", scopeColumn: "farm_id", orderedBy: "id", of: "upkeep_items" },
   // As they are sent: a washing that is over never comes before those that were washed for it.
@@ -601,4 +649,5 @@ export const feedsOfFarm = (farmId: string, isOwner: boolean): Feed[] =>
       scope: { column: feed.scopeColumn, value: farmId },
       orderedBy: feed.orderedBy,
       ...(feed.of ? { of: feed.of } : {}),
+      ...(feed.together ? { together: feed.together } : {}),
     }));

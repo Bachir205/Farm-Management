@@ -13,6 +13,7 @@
 import type { DatabaseCalls, LocalDatabase } from "../db/local-database";
 
 import { belongsTo, claimFor } from "../db/account.ts";
+import { notePayment, paymentsAreChecked } from "./payments.ts";
 import { keyOf, takeServerRow, toRow, writeRowSql, type ServerRow } from "./rows.ts";
 import { momentBefore } from "./server-time.ts";
 import { farmFeeds, feedsOfFarm, membershipsOf, syncedTables, type Feed, type SyncedTable } from "./tables.ts";
@@ -91,16 +92,22 @@ type Page = { rows: ServerRow[]; lastPlace: { updatedAt: string; id: string } | 
 
 const stopped: PullResult = { ok: false, error: "stopped" };
 
-// Asks for one feed from the place this phone kept in it, and hands over each
-// page as it comes. `take` says whether to go on: no longer once the phone's
-// database is not this person's any more.
-async function askFor({ database, fetchPage, options }: Reading, feed: Feed, take: (page: Page) => Promise<boolean>): Promise<PullResult> {
+// Asks for one feed from the place this phone kept in it, or from `place`, and hands
+// over each page as it comes. `take` says whether to go on: no longer once the
+// phone's database is not this person's any more.
+async function askFor(
+  { database, fetchPage, options }: Reading,
+  feed: Feed,
+  take: (page: Page) => Promise<boolean>,
+  place: string | null = null,
+): Promise<PullResult> {
   const table: SyncedTable = syncedTables[feed.table];
   const pageSize = options.pageSize ?? usualPageSize;
 
-  const place = await database.first<{ updated_at: string | null }>(`select updated_at from sync_cursors where ${ofFeed}`, feedValues(feed));
+  const from =
+    place ?? (await database.first<{ updated_at: string | null }>(`select updated_at from sync_cursors where ${ofFeed}`, feedValues(feed)))?.updated_at ?? null;
   // A place that cannot be read as a moment: everything is asked again, which is always right.
-  const moment = place?.updated_at ? momentBefore(place.updated_at, secondsReadAgain) : null;
+  const moment = from ? momentBefore(from, secondsReadAgain) : null;
   let start: PageStart = moment ? { from: "moment", updatedAt: moment } : { from: "beginning" };
 
   for (let page = 0; page < mostPages; page += 1) {
@@ -157,14 +164,14 @@ function writePage({ database, userId, options }: Reading, feed: Feed, { rows, l
     );
     let changedRows = 0;
     for (const row of rows) {
-      if (withChanges.has(keyOf(table, row).join(" "))) {
-        changedRows += (await takeServerRow(transaction, feed.table, table, row)) ? 1 : 0;
-      } else {
-        changedRows += await transaction.run(
-          writeRow,
-          table.columns.map((column) => row[column]),
-        );
-      }
+      const isNew = withChanges.has(keyOf(table, row).join(" "))
+        ? await takeServerRow(transaction, feed.table, table, row)
+        : (await transaction.run(
+            writeRow,
+            table.columns.map((column) => row[column]),
+          )) > 0;
+      changedRows += isNew ? 1 : 0;
+      if (isNew && feed.table === "finance_entries") await notePayment(transaction, row);
     }
     const known = await wasPulled(transaction, feed);
     if (lastPlace) {
@@ -198,23 +205,69 @@ const pullFeed = (reading: Reading, feed: Feed): Promise<PullResult> => askFor(r
 // Asks for one feed in the same way, and keeps what comes in hand: it is on the
 // phone once `write` has put it there. False when the database is no longer
 // this person's. What is never written is asked for again the next time.
-async function holdFeed(reading: Reading, feed: Feed): Promise<{ asked: PullResult; write: () => Promise<boolean> }> {
-  const pages: Page[] = [];
-  const asked = await askFor(reading, feed, (page) => {
-    pages.push(page);
-    // Nothing more is asked for someone who has signed out in the meantime.
-    return belongsTo(reading.database, reading.userId);
-  });
+type Held = { asked: PullResult; write: () => Promise<boolean> };
+const holdFeed = (reading: Reading, feed: Feed): Promise<Held> => holdTogether(reading, [feed]);
+
+// How many requests in all such feeds are asked with, before a phone goes on with what it has.
+const mostAsked = 12;
+
+// Asks for some feeds whose rows say something only together: that an animal was sold,
+// for how much, and what its buyer paid. Each is read at a moment of its own. Another
+// phone can write in between, and this one would then hold a price of before beside a
+// payment of after: a debt that the farm never had. So a feed is asked for once more as
+// long as another one has brought something new since. When it says the same as before, it
+// said so all the while. Once there is a moment at which all of them said what is in
+// hand, that is how the farm stood then (`isWhole`).
+async function holdTogether(reading: Reading, feeds: readonly Feed[]): Promise<Held & { isWhole: boolean }> {
+  const { database, userId } = reading;
+  // `since` and `until`: from which asking to which one a feed said what is in hand of it. What the phone has is of before the first.
+  const held = feeds.map((feed) => ({ feed, pages: [] as Page[], place: null as string | null, seen: new Map<string, unknown>(), since: 0, until: 0 }));
+  // One that said what is in hand of it before another one said something new: it may say something else since.
+  const next = () => held.find(({ until }) => until < Math.max(1, ...held.map(({ since }) => since)));
+  let asked: PullResult = { ok: true };
+  for (let asking = 1, one = next(); one && asked.ok && asking <= mostAsked; asking += 1, one = next()) {
+    const { feed, pages, seen } = one;
+    const place = one.place;
+    let last = place;
+    let isNew = false;
+    asked = await askFor(
+      reading,
+      feed,
+      async ({ rows, lastPlace }) => {
+        const more = rows.filter((row) => seen.get(String(row[feed.orderedBy])) !== row.updated_at);
+        for (const row of more) seen.set(String(row[feed.orderedBy]), row.updated_at);
+        pages.push({ rows: more, lastPlace });
+        last = lastPlace?.updatedAt ?? last;
+        isNew ||= held.length > 1 && more.length > 0 && (await bringNews(database, feed, more));
+        // Nothing more is asked for someone who has signed out in the meantime.
+        return belongsTo(database, userId);
+      },
+      place,
+    );
+    Object.assign(one, { place: last, since: isNew ? asking : one.since, until: asking });
+  }
   const write = async () => {
-    for (const page of pages) {
-      if (!(await writePage(reading, feed, page))) {
-        return false;
+    // What says something of another row is there before that row: nobody is shown to owe what they paid.
+    for (const { feed, pages } of held.toReversed()) {
+      for (const page of pages) {
+        if (!(await writePage(reading, feed, page))) {
+          return false;
+        }
       }
     }
     return true;
   };
-  return { asked, write };
+  return { asked, write, isWhole: !next() };
 }
+
+// Whether the phone lacks one of these rows, or has another version of it, among those that have a part in the others (see `together`).
+const bringNews = async (database: LocalDatabase, { table, orderedBy, together }: Feed, rows: readonly ServerRow[]): Promise<boolean> =>
+  together !== undefined &&
+  (await database.first(
+    `select 1 as found from json_each(?) given left join ${table} here on here.${orderedBy} = json_extract(given.value, '$[0]')
+     where here.updated_at is not json_extract(given.value, '$[1]') and (json_extract(given.value, '$[2]') is not null or here.${together} is not null) limit 1`,
+    [JSON.stringify(rows.map((row) => [row[orderedBy], row.updated_at, row[together]]))],
+  )) !== null;
 
 // A farm this person belongs to, and whether they are its owner.
 type MyFarm = { id: string; isOwner: boolean };
@@ -292,21 +345,31 @@ async function keepMyFarmsOnly(database: LocalDatabase, userId: string): Promise
 // belongs to it is there. It is asked for first all the same: another phone
 // sends an entry and then what belongs to it, and one that was sent in between
 // would come alone if the entries were asked for last.
+//
+// Some parts say nothing without each other (`together`): they are kept back too, and
+// put on the phone right before their entries. So a sale is never here without what
+// was paid of it, wherever the connection drops.
 async function pullEntries(reading: Reading, feed: Feed, parts: readonly Feed[]): Promise<PullResult> {
   if (parts.length === 0) {
     return pullFeed(reading, feed);
   }
-  const entries = await holdFeed(reading, feed);
+  const entries = await holdTogether(reading, [feed, ...parts.filter((part) => part.together)]);
   if (!entries.asked.ok) {
     return entries.asked;
   }
-  for (const part of parts) {
+  for (const part of parts.filter((one) => !one.together)) {
     const pulled = await pullFeed(reading, part);
     if (!pulled.ok) {
       return pulled;
     }
   }
-  return (await entries.write()) ? { ok: true } : stopped;
+  if (!(await entries.write())) {
+    return stopped;
+  }
+  if (entries.isWhole && parts.some((part) => part.table === "finance_entries")) {
+    await paymentsAreChecked(reading.database, feed.scope.value);
+  }
+  return { ok: true };
 }
 
 // One farm, brought up to date.

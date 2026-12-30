@@ -289,6 +289,26 @@ export async function countWaiting(database: LocalDatabase, userId: string): Pro
   });
 }
 
+// Some rows of a table: all of a farm, or those that `that` picks, in SQL, with its values.
+export type SomeRows = { table: SyncedTableName; that?: string; values?: readonly SqlValue[] };
+
+// The same of some rows of one farm only: those that something is worked out from, such as a report.
+export async function countUnsettled(calls: Pick<DatabaseCalls, "all">, farmId: string, some: readonly SomeRows[]): Promise<Waiting> {
+  const counts: Waiting = { waiting: 0, refused: 0 };
+  const hasTicks = some.some(({ table }) => table === "farm_task_animals");
+  for (const { table, that, values = [] } of some) {
+    const states = await calls.all<{ local_state: string; rows: number }>(
+      `select local_state, count(*) as rows from ${table} where local_state <> 'synced' and farm_id = ? ${that ? `and (${that})` : ""}
+       ${table === "sheep_health_records" && hasTicks ? `and not ${countedWithItsTick}` : ""} group by local_state`,
+      [farmId, ...values],
+    );
+    for (const state of states) {
+      counts[state.local_state === "refused" ? "refused" : "waiting"] += state.rows;
+    }
+  }
+  return counts;
+}
+
 // Caller holds the write transaction. A read error aborts the whole decision.
 export async function allSent(transaction: DatabaseCalls): Promise<boolean> {
   if (await transaction.first("select 1 from pending_photo_uploads limit 1")) return false;

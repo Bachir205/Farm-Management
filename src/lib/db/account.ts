@@ -7,11 +7,13 @@ import type { DatabaseCalls, LocalDatabase } from "./local-database";
 // The row of local_meta that names the account.
 const accountKey = "account";
 
-// True while the data in the database is this account's.
-export async function belongsTo(calls: DatabaseCalls, userId: string): Promise<boolean> {
-  const account = await calls.first<{ value: string }>("select value from local_meta where key = ?", [accountKey]);
-  return account?.value === userId;
+// Whose data the database holds. Null when it is nobody's.
+export async function accountOn(calls: DatabaseCalls): Promise<string | null> {
+  return (await calls.first<{ value: string }>("select value from local_meta where key = ?", [accountKey]))?.value ?? null;
 }
+
+// True while the data in the database is this account's.
+export const belongsTo = async (calls: DatabaseCalls, userId: string): Promise<boolean> => (await accountOn(calls)) === userId;
 
 // Check the account on this connection, not the role captured when a form
 // opened. A person can own one farm and work on the next.
