@@ -70,7 +70,7 @@ export async function farmAtRandom(server, today, random) {
     // Some are about to be a year old, or have just been.
     const birth = one([null, dayFrom(today, -365 + below(4) - 2), dayFrom(today, -700), dayFrom(today, -90)]);
     const id = await addSheep(server, userA, farmId, { tag_number: `S${index}`, sex, birth_date: birth });
-    herd.push({ id, sex });
+    herd.push({ id, sex, birth });
   }
   for (const animal of herd) {
     // Several of one product on one day, too: the one noted last counts.
@@ -113,7 +113,8 @@ export async function farmAtRandom(server, today, random) {
     if (animal.sex === "female" && chance(2)) {
       const expected = near(10, 20);
       const values = { mated_on: dayFrom(expected, -150), expected_lambing_on: expected, status: one(["mated", "pregnant", "failed"]) };
-      await addMating(server, userA, farmId, animal.id, values);
+      // The farm takes no mating of a ewe that was not born yet (0034).
+      if (animal.birth === null || animal.birth <= values.mated_on) await addMating(server, userA, farmId, animal.id, values);
     }
   }
   for (let index = 0; index < 4; index += 1) {

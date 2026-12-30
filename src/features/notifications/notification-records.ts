@@ -11,6 +11,7 @@ import type { LocalDatabase } from "@/lib/db/local-database";
 import { dayAfter, dayOf } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
 import { changeRowIn } from "../../lib/sync/local-changes.ts";
+import { debtsOf, readSales } from "../farm/finance/finance-records.ts";
 import { tasksToDo, type Board } from "../tasks/task-records.ts";
 import { tagOf } from "./notification-names.ts";
 import { itemKinds, reminderItems, type ItemDetails } from "./reminder-items.ts";
@@ -88,12 +89,43 @@ export function isSettledHere({ kind, item_key, details }: Pick<NoticeRow, "kind
   return (itemKinds as readonly string[]).includes(kind) && !standing.items.has(item_key);
 }
 
-// What is to see to in the farm: the things by their keys, and the tasks by their ids.
-export type Standing = { items: ReadonlySet<string>; tasks: ReadonlySet<string> };
-export const standingOf = (board: Board): Standing => ({
+// What is to see to in the farm: the things by their keys, and the tasks by their ids. And
+// what buyers owe, on a phone that was told of it.
+export type Standing = { items: ReadonlySet<string>; tasks: ReadonlySet<string>; owed?: Owed };
+export const standingOf = (board: Board, owed: Owed | null = null): Standing => ({
   items: new Set(reminderItems(board).map((item) => item.key)),
   tasks: new Set(tasksToDo(board).map((task) => task.id)),
+  ...(owed === null ? {} : { owed }),
 });
+
+// By what a payment is told again: the first day on which something of it is to be paid, and
+// how far that day has come. Each under the key that the server gives it (private.money_owed).
+export type Owed = ReadonlyMap<string, Pick<Notice, "day" | "stage" | "priority">>;
+// The tables that what is owed depends on.
+export const owedTables = ["sheep", "sheep_prices", "finance_entries"] as const;
+// Nobody said by when: a month after the sale, as the server has it.
+const usualDays = 30;
+
+// What the money of the farm says of the payments that this person was told of. The owner
+// corrects a day, or notes what was paid, and the bell goes by that at once, like their
+// money, although the server says so only with the next sync. Null when there is none.
+export async function readOwed(database: Pick<LocalDatabase, "all" | "first">, farmId: string, userId: string, today: string): Promise<Owed | null> {
+  const isTold = await database.first(
+    "select 1 as found from notifications where farm_id = ? and user_id = ? and kind = 'payment' and resolved_at is null limit 1",
+    [farmId, userId],
+  );
+  if (!isTold) {
+    return null;
+  }
+  const { sales } = await readSales(database, farmId);
+  return new Map(
+    debtsOf(sales).map((debt) => {
+      const [day] = debt.sales.map((sale) => sale.due ?? dayAfter(sale.day, usualDays) ?? sale.day).sort();
+      const stage = day > today ? "soon" : day === today ? "today" : "late";
+      return [`payment:${debt.key}`, { day, stage, priority: stage === "late" ? "high" : "normal" }];
+    }),
+  );
+}
 
 const isPriority = (text: string): text is Priority => (priorities as readonly string[]).includes(text);
 const isCategory = (text: string): text is Category => (categories as readonly string[]).includes(text);
@@ -110,19 +142,24 @@ export async function readNotices(database: Pick<LocalDatabase, "all">, farmId: 
      order by created_at desc, case priority when 'critical' then 0 when 'high' then 1 else 2 end, day, item_key, id limit ${mostListed}`,
     [farmId, userId],
   );
-  return rows.map((row) => ({
-    id: row.id,
-    kind: row.kind,
-    category: isCategory(row.category) ? row.category : "tasks",
-    priority: isPriority(row.priority) ? row.priority : "normal",
-    stage: row.stage,
-    key: row.item_key,
-    day: row.day,
-    details: detailsIn(row.details),
-    at: row.created_at,
-    isRead: row.read_at !== null || row.opened_at !== null,
-    isOver: row.resolved_at !== null || (standing !== null && isSettledHere(row, standing)),
-  }));
+  return rows.map((row) => {
+    const owed = row.kind === "payment" && row.resolved_at === null ? standing?.owed : undefined;
+    const now = owed?.get(row.item_key.toLocaleLowerCase());
+    return {
+      id: row.id,
+      kind: row.kind,
+      category: isCategory(row.category) ? row.category : "tasks",
+      priority: isPriority(row.priority) ? row.priority : "normal",
+      stage: row.stage,
+      key: row.item_key,
+      day: row.day,
+      ...now,
+      details: detailsIn(row.details),
+      at: row.created_at,
+      isRead: row.read_at !== null || row.opened_at !== null,
+      isOver: row.resolved_at !== null || (owed !== undefined && now === undefined) || (standing !== null && isSettledHere(row, standing)),
+    };
+  });
 }
 
 // One that the phone still shows in its own list, by its name there (see tagOf).

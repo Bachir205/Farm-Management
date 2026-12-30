@@ -184,7 +184,16 @@ export async function plannedSummaries(
           continue;
         }
         const day = dayOf(new Date(moment));
-        const about = slot === "evening" ? (dayAfter(day, 1) ?? day) : day;
+        // One that waits for the end of the night is of the day that has come by then: that of an
+        // evening says what its morning does, and goes only where no other one does. The server
+        // looks at it in the same way before it goes (private.check_again).
+        const shownOn = dayOf(new Date(at));
+        const wanted = slot === "evening" ? (dayAfter(day, 1) ?? day) : day;
+        const about = wanted > shownOn ? wanted : shownOn;
+        const isAhead = slot === "evening" && about > shownOn;
+        if (slot === "evening" && !isAhead && morning) {
+          continue;
+        }
         if (!read.has(about) && !(await goOn())) {
           return null;
         }
@@ -193,7 +202,7 @@ export async function plannedSummaries(
           continue;
         }
         const key = `summary:${slot}:${day}:${hour ?? "usual"}`;
-        const said = words.sum(farm.name, { slot, count: things.length, lines: things }, dayOf(new Date(at)));
+        const said = words.sum(farm.name, { slot: isAhead ? "evening" : "morning", count: things.length, lines: things }, shownOn);
         ofFarm.push({
           kind: "summary",
           tag: tagOf(farm.id, key),

@@ -7,7 +7,7 @@ import { dayOf } from "@/lib/calendar-date";
 import { useDatabase } from "@/lib/db/database-context";
 import { useCalendarRefresh } from "@/lib/navigation";
 
-import { isUnread, noticeTables, readNotices, standingOf, type Notice, type Standing } from "./notification-records";
+import { isUnread, noticeTables, owedTables, readNotices, readOwed, standingOf, type Notice, type Standing } from "./notification-records";
 import { isPhone, loadPush, tidyShown } from "./phone-side";
 import type { Word } from "./tapped";
 
@@ -35,6 +35,9 @@ type Notices = {
 };
 
 const NoticesContext = createContext<Notices | null>(null);
+
+// What the board and what buyers owe depend on.
+const standingTables = [...new Set<string>([...taskTables, ...owedTables])];
 
 // How long the board waits after the last change before it is read again: a sync writes
 // many tables one after the other, and one reading serves them all.
@@ -71,14 +74,14 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
     };
     const look = async () => {
       const board = await readBoard(database, farmId, today);
-      standing = standingOf(board);
+      standing = standingOf(board, await readOwed(database, farmId, userId, today));
       toDo = countToDo(board);
       await show();
     };
     // What it says is not worth a failure of the whole app: it keeps what it had.
     const quietly = (work: () => Promise<void>) => void work().catch(() => undefined);
     quietly(look);
-    const stopBoard = database.onChange(taskTables, () => {
+    const stopBoard = database.onChange(standingTables, () => {
       if (timer !== null) {
         clearTimeout(timer);
       }

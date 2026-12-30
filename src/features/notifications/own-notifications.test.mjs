@@ -423,6 +423,58 @@ describe("the summaries while the server cannot reach the phone", () => {
     });
   }
 
+  test("one that waits for the end of the night says what is true in the morning, like that of the server", async () => {
+    onTheClockOf("Africa/Dakar");
+    const today = "2026-12-15";
+    const server = await newServer();
+    const farmId = await farmAtRandom(server, today, numbers(411));
+    const { prefer, phone: register } = await notifiedFarm({ server });
+    await register(worker, { device: "other", farmId, time_zone: "Africa/Dakar", language: "fr" });
+    const phone = await phoneOf(server, worker, today);
+    const night = { quiet_from: "20:00", quiet_until: "06:30", time_zone: "Africa/Dakar", urgent: false };
+    // The evening alone, a morning alone that is late at night, and both: then the morning says it once.
+    for (const [chosen, slots] of [
+      [{ ...night, morning: false, morning_at: null, evening_at: "20:30" }, ["evening"]],
+      [{ ...night, morning: true, morning_at: "23:15", evening_at: null }, ["morning"]],
+      [{ ...night, morning: true, morning_at: "06:00", evening_at: "20:30" }, ["morning"]],
+    ]) {
+      await prefer(worker, chosen, farmId);
+      await phone.upToDate();
+      const now = new Date(`${today}T10:00:00Z`);
+      const planned = await plannedSummaries(phone.database, {
+        ...{ person: worker, farms: [{ id: farmId, name: "Baobab Farm" }], now },
+        words: noticeWordsIn(texts, "fr"),
+      });
+      assert.deepEqual([...new Set(planned.map(({ key }) => key.split(":")[1]))], slots);
+      assert.ok(planned.length >= 5);
+      await server.query("delete from public.notifications");
+      await server.query("update private.notification_people set looked_at = $1, next_at = $1, slot = null", [now.toISOString()]);
+      const theirs = [];
+      for (let moment = now.getTime(); moment <= planned.at(-1).at; moment += 15 * 60000) {
+        const time = new Date(moment).toISOString();
+        await server.query("select private.notifications_tick($1::timestamptz, '1 hour')", [time]);
+        const { rows } = await server.query("select kind, item_key as key, details, today::text as today from public.claim_notification_deliveries(500, $1)", [
+          time,
+        ]);
+        for (const { key, details, today: day } of rows.filter(({ kind }) => kind === "summary")) {
+          const said = say({ kind: "summary", stage: "sent", day, details: JSON.parse(details) }, "Baobab Farm", day, "fr");
+          theirs.push(`${written(moment)} ${key}\n${said.title}\n${said.text}`);
+        }
+        await server.query("update private.notification_deliveries set status = 'passed_on' where status = 'sending'");
+      }
+      assert.deepEqual(
+        planned.map(({ title, body, key, at: moment }) => `${written(moment)} ${key}\n${title}\n${body}`),
+        theirs,
+      );
+      assert.equal(
+        planned.some(({ title }) => title.includes("demain")),
+        false,
+        "nothing is for tomorrow once it is there",
+      );
+    }
+    await server.close();
+  });
+
   test("there are none for someone who wants none, and nothing is said of a day with nothing to see to", async () => {
     onTheClockOf("Africa/Dakar");
     const { server, farm } = await notifiedFarm();

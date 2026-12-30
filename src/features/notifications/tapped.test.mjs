@@ -74,7 +74,7 @@ const pageOf = (href) => {
 // A farm with one of everything that people can be told of, and what is sent of it.
 async function farmWithEverything() {
   const found = await notifiedFarm({ from: "2026-12-31T08:00:00Z" });
-  const { server, farm, as, prefer, phone, startAt, tick, claim } = found;
+  const { server, farm, as, all, prefer, phone, startAt, tick } = found;
   const ewes = [];
   for (const tag of ["SN-001", "SN-002", "SN-003", "SN-004"]) ewes.push(await addSheep(server, owner, farm, { tag_number: tag }));
   const ram = await addSheep(server, owner, farm, { tag_number: "SN-090", sex: "male" });
@@ -115,11 +115,20 @@ async function farmWithEverything() {
     await addHealthRecord(server, worker, farm, ewes[3], { kind: "treatment", title, recorded_on: day, emergency: "open" });
   }
   await tick(`${day}T08:00:00Z`);
-  // What a push carries, for each row that was written down, sent by itself.
+  // What a push carries, for each row that was written down, sent by itself: also what a
+  // summary says, and what is over by now. An old notification stays on a phone until somebody
+  // presses on it. The columns are those of claim_notification_deliveries.
   await server.query("delete from private.notification_deliveries");
   await server.query("update public.notifications set read_at = null, resolved_at = null");
-  await server.query(`select private.send_out(id, '${day}T08:00:00Z') from public.notifications`);
-  const jobs = await claim(`${day}T08:00:00Z`);
+  const [{ jobs }] = await all(
+    `select json_agg(job) as jobs from (
+       select row_number() over () as delivery, t.token, t.app_level, t.platform, t.language, t.sound, t.vibration, n.id as notification, n.farm_id as farm,
+         n.user_id as person, f.name as farm_name, n.kind, n.priority, n.item_key, n.stage, n.day, $1::date as today, n.details, false as money_details,
+         null::numeric as owed, $2::timestamptz as expires_at
+       from public.notifications n join public.farms f on f.id = n.farm_id
+         join public.push_tokens t on t.farm_id = n.farm_id and t.user_id = n.user_id) job`,
+    [day, `${day}T12:00:00Z`],
+  );
   const pushes = jobs.map((job) => ({ person: job.person, data: messageOf(job, Date.parse(`${day}T08:00:00Z`)).data }));
   // Across the network it is a text.
   const sent = (person) => pushes.filter((push) => push.person === person).map((push) => JSON.parse(JSON.stringify(push.data)));

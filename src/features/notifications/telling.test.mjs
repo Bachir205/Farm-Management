@@ -260,9 +260,13 @@ describe("what is urgent", () => {
     }
     const broken = await addUpkeepRecord(server, worker, farm, pump, { kind: "problem", done_on: day });
     await tick(at("10:00"));
-    assert.deepEqual(await goesOut(at("10:00")), [], "both had a hand in the supplies, and the pump can wait");
+    assert.deepEqual(await goesOut(at("10:00")), ["owner critical supply empty"], "the worker used the last of it, and the pump can wait");
     assert.deepEqual(
       (await told(owner)).map((row) => [row.words, row.details.name]),
+      [["critical supply empty", "Diesel"]],
+    );
+    assert.deepEqual(
+      (await told(worker)).map((row) => [row.words, row.details.name]),
       [["critical supply empty, read", "Diesel"]],
     );
     await done(await as(worker, "update public.upkeep_records set urgent = true where id = $1", [broken]));
