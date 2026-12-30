@@ -24,6 +24,7 @@ import {
   removeUpkeepRecord,
   resumeUpkeepItem,
   stopUpkeepItem,
+  takeBackUpkeep,
   undoUpkeepDone,
   undoUpkeepItemChange,
   undoUpkeepRecordChange,
@@ -98,11 +99,13 @@ export function useUpkeepWriter() {
   const { farm } = useFarm();
   const { syncAfterChange } = useSync();
 
-  const written = async (write: (farmId: string, userId: string) => Promise<UpkeepResult>): Promise<UpkeepResult> => {
+  const written = async <Result extends UpkeepResult>(
+    write: (farmId: string, userId: string) => Promise<Result>,
+  ): Promise<Result | Extract<UpkeepResult, { ok: false }>> => {
     if (!farm || !user) {
       return { ok: false, error: "notHere" };
     }
-    let result: UpkeepResult;
+    let result: Result;
     try {
       result = await write(farm.id, user.id);
     } catch {
@@ -135,9 +138,10 @@ export function useUpkeepWriter() {
     // Notes a service, a cleaning, a problem, a repair, a purchase or a usage, under an id made here.
     record: (itemId: string, act: UpkeepAct, values: UpkeepRecordValues & { cost?: Cost }) =>
       written((farmId, userId) => recordUpkeep(database, { ...values, id: newId(), farmId, itemId, act, userId })),
-    // The same in one press, for today: done, or repaired. The record it makes has the `id` that is given.
-    markDone: ({ id, itemId, need }: { id: string; itemId: string; need: "done" | "repair" }) =>
-      written((farmId, userId) => markUpkeepDone(database, { id, farmId, itemId, userId, need, day: dayOf(new Date()) })),
+    // The same in one press: done, or repaired. The record it makes has the `id` that is given. Then that press, taken back.
+    markDone: ({ id, itemId, need, day }: { id: string; itemId: string; need: "done" | "repair"; day: string }) =>
+      written((farmId, userId) => markUpkeepDone(database, { id, farmId, itemId, userId, need, day })),
+    takeBack: (noted: { id: string; day: string }) => written((farmId) => takeBackUpkeep(database, farmId, noted)),
     // Takes that back, from the list of what was done.
     toDoAgain: ({ itemId, act, day }: Pick<UpkeepDone, "itemId" | "act" | "day">) =>
       written((farmId) => undoUpkeepDone(database, { farmId, itemId, act, day })),
@@ -152,14 +156,14 @@ export function useUpkeepWriter() {
 // back: the record of this press alone, not what somebody else noted that day.
 export function useFinishUpkeep() {
   const { t } = useTranslation("upkeep");
-  const { markDone, removeRecord } = useUpkeepWriter();
+  const { markDone, takeBack } = useUpkeepWriter();
   const sayDone = useSayDone();
 
   return async ({ itemId, need, name }: { itemId: string; need: "done" | "repair"; name: string }): Promise<UpkeepResult> => {
-    const id = newId();
-    const result = await markDone({ id, itemId, need });
+    const noted = { id: newId(), day: dayOf(new Date()) };
+    const result = await markDone({ ...noted, itemId, need });
     if (result.ok) {
-      sayDone(t(need === "repair" ? "saidRepaired" : "saidDone", { name }), () => removeRecord(id));
+      sayDone(t(need === "repair" ? "saidRepaired" : "saidDone", { name }), () => takeBack(noted));
     }
     return result;
   };

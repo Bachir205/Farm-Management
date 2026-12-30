@@ -15,7 +15,7 @@ import { AboveKeyboard, AppText, BackHeader, Banner, Button, Card, DateField, Em
 import { amountOf, type AmountProblem } from "./feed-amounts";
 import { largestQuantity, quantityAsTyped, quantityToType, toHundredths } from "./feed-quantities";
 import type { FeedOverview } from "./feed-records";
-import { timesGiven, type Fed, type Portion, type RoundLine } from "./feed-rounds";
+import { timesGiven, turnIn, type Fed, type Portion, type RoundLine } from "./feed-rounds";
 import { useFeedWords } from "./feed-words";
 import { TooMuchQuestion, type TooMuch } from "./too-much";
 import { useFedOn, useFeedOverview, useFeedRound, useFeedWriter, useYesterday } from "./use-feed";
@@ -116,12 +116,10 @@ function GiveForm({ name, lines: read, notes, today, overview, fedToday, onDone 
   const chosenDay = isEmptyDate(day) ? null : dayFromParts(day);
   const thatDay = useFedOn(chosenDay ?? today);
   const fed = thatDay ?? ((chosenDay ?? today) === today ? fedToday : []);
-  const given = timesGiven(
-    lines.map((line) => line.base),
-    fed,
-    chosenDay ?? today,
-  );
+  const given = timesGiven(lines.map(turnIn), fed, chosenDay ?? today);
   const by = given.by === null ? null : byWords([given.by]);
+  // Somebody gave it, and some of what they gave has not reached this phone.
+  const partlyBy = given.partly?.by ? byWords([given.partly.by]) : null;
 
   // A feed can be on two lines, as yesterday had it twice: what is left goes from one to the next.
   const stockOf = (itemId: string) => [...overview.stocks, ...overview.stopped].find((stock) => stock.item.id === itemId)?.stock ?? null;
@@ -168,7 +166,7 @@ function GiveForm({ name, lines: read, notes, today, overview, fedToday, onDone 
     inFlight.current = true;
     setSaving(true);
     const result = await give(
-      kept.map(({ line, quantity }) => ({ base: line.base, itemId: line.itemId, quantity, species: line.species })),
+      kept.map(({ line: { base, turn, itemId, species }, quantity }) => ({ base, turn, itemId, quantity, species })),
       chosenDay,
     );
     inFlight.current = false;
@@ -178,15 +176,16 @@ function GiveForm({ name, lines: read, notes, today, overview, fedToday, onDone 
       setFormProblem("unknown");
       return;
     }
-    const { ids } = result;
-    sayDone(t("roundNoted", { name, count: ids.length }), () => takeBack(ids));
+    sayDone(t("roundNoted", { name, count: result.ids.length }), () => takeBack(result));
     onDone();
   };
 
   return (
     <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
       <AboveKeyboard className="gap-3">
-        {given.times > 0 ? (
+        {given.partly ? (
+          <Banner tone="warn" icon="clock" text={partlyBy ? t("giving.partlyBy", { by: partlyBy }) : t("giving.partly")} />
+        ) : given.times > 0 ? (
           <Banner tone="warn" icon="alert" text={by ? t("giving.alreadyBy", { by }) : t("giving.already")} />
         ) : (
           <AppText variant="description" color="muted">

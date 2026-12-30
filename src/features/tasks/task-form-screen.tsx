@@ -75,7 +75,7 @@ type Problems = {
   healthNextDueOn?: "nextInvalid";
   healthWithdrawalUntil?: "withdrawalInvalid";
   repeat?: EveryProblem;
-  form?: "unknown" | "changed";
+  form?: "unknown" | "changed" | "begun";
 };
 
 type Group = "lambs" | "ewes" | "rams";
@@ -394,7 +394,7 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
     if (!result.ok) {
       Keyboard.dismiss();
       onLeaving(false);
-      setProblems({ form: result.error === "changed" ? "changed" : "unknown" });
+      setProblems({ form: result.error === "notHere" ? "unknown" : result.error });
       return;
     }
     if (editing && !isRegular) {

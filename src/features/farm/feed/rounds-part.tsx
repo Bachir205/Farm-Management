@@ -4,7 +4,7 @@ import { Pressable, View } from "react-native";
 import { AppText, Badge, Button, Card, Chip, GivingWay, IconButton, SectionTitle, usePressScale } from "@/lib/ui";
 
 import type { RefusedFeed } from "./feed-records";
-import { timesGiven, type Fed, type FeedRound, type Portion, type RoundLine } from "./feed-rounds";
+import { timesGiven, turnIn, type Fed, type FeedRound, type Given, type Portion, type RoundLine } from "./feed-rounds";
 import { useFeedWords } from "./feed-words";
 
 type RoundsPartProps = {
@@ -40,18 +40,7 @@ export function RoundsPart({ rounds, yesterday, fed, today, onAdd, onGive, onRep
         </AppText>
       ) : null}
       {yesterday.length > 0 ? (
-        <RoundCard
-          name={t("rounds.yesterday")}
-          what={inWords(yesterday)}
-          times={
-            timesGiven(
-              yesterday.map((portion) => portion.base),
-              fed,
-              today,
-            ).times
-          }
-          onGive={onRepeat}
-        />
+        <RoundCard name={t("rounds.yesterday")} what={inWords(yesterday)} given={timesGiven(yesterday.map(turnIn), fed, today)} onGive={onRepeat} />
       ) : null}
       {rounds.map((round) =>
         round.refused ? (
@@ -61,13 +50,11 @@ export function RoundsPart({ rounds, yesterday, fed, today, onAdd, onGive, onRep
             key={round.id}
             name={round.name}
             what={inWords(round.lines)}
-            times={
-              timesGiven(
-                round.lines.map((line) => line.id),
-                fed,
-                today,
-              ).times
-            }
+            given={timesGiven(
+              round.lines.map((line) => line.id),
+              fed,
+              today,
+            )}
             onGive={round.lines.length > 0 ? () => onGive(round.id) : undefined}
             onEdit={() => onEdit(round.id)}
           />
@@ -81,14 +68,14 @@ type RoundCardProps = {
   name: string;
   // "Hay 23 kg · Grain 6 kg".
   what: string;
-  // How many times it was given today.
-  times: number;
+  // How many times it was given today, and whether a part of it is still on its way here.
+  given: Given;
   // Without it nothing of the round can be given: its feeds are no longer in use.
   onGive?: () => void;
   onEdit?: () => void;
 };
 
-function RoundCard({ name, what, times, onGive, onEdit }: RoundCardProps) {
+function RoundCard({ name, what, given: { times, partly }, onGive, onEdit }: RoundCardProps) {
   const { t } = useTranslation("feed");
   const press = usePressScale();
   const title = (
@@ -99,7 +86,12 @@ function RoundCard({ name, what, times, onGive, onEdit }: RoundCardProps) {
           {what || t("rounds.noFeed")}
         </AppText>
       </View>
-      {times > 0 ? <Chip tone="ok" icon="check-circle" label={times === 1 ? t("rounds.given") : t("rounds.givenTimes", { count: times })} /> : null}
+      {partly ? (
+        // Never green: nobody knows yet whether all of it was given.
+        <Chip tone="warn" icon="clock" label={t("rounds.partly")} />
+      ) : times > 0 ? (
+        <Chip tone="ok" icon="check-circle" label={times === 1 ? t("rounds.given") : t("rounds.givenTimes", { count: times })} />
+      ) : null}
     </View>
   );
 
@@ -118,7 +110,7 @@ function RoundCard({ name, what, times, onGive, onEdit }: RoundCardProps) {
           {onGive ? (
             <Button
               // Given already: it can be given again, and is no longer the thing to do.
-              variant={times > 0 ? "ghost" : "soft"}
+              variant={times > 0 || partly ? "ghost" : "soft"}
               size="small"
               icon="check"
               label={t("rounds.open")}

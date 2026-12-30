@@ -10,17 +10,20 @@
 import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayAfter } from "../../../lib/calendar-date.ts";
-import { idOfBoth, idOnDay, timeOnDay } from "../../../lib/db/shared-ids.ts";
+import { accountOn } from "../../../lib/db/account.ts";
+import { firstOfTurn, idOfBoth, idOnDay, isTurn, timeOf, timeOnDay, turnOf } from "../../../lib/db/shared-ids.ts";
 import { farmsRows } from "../../../lib/sync/farms-rows.ts";
 import { addRow, changeRowIn, dropChangesIn, ownAnswers, tryAgainIn } from "../../../lib/sync/local-changes.ts";
 import { isMadeHere } from "../../../lib/sync/rows.ts";
 import { syncedTables } from "../../../lib/sync/tables.ts";
+import { holdsNote, takeBackElsewhereIn, takeBackIn } from "../../../lib/sync/take-back.ts";
 import type { FeedPack } from "./feed-packs.ts";
 import {
   addMovementIn,
   compareNames,
   isQuantity,
   longestFeedNotes,
+  notedBy,
   packOf,
   speciesOf,
   stillTheirs,
@@ -141,7 +144,14 @@ export type Fed = {
   species: FeedSpecies | null;
   // Whoever gave it, by their account. Null for what was noted before the app knew.
   doneBy: string | null;
+  // How many of the feedings that were noted with it have not reached this phone: the round
+  // that it is of was not given whole, or the rest of it is still on its way.
+  awaits: number;
 };
+
+// Those that were noted in one press with a feeding, and that the farm has not, as far as this phone knows.
+const awaited = `(select count(*) from json_each('["' || replace(m.noted_with, ' ', '","') || '"]') noted
+  where not exists (select 1 from feed_movements x where x.id = noted.value and (x.local_state <> 'refused' or x.updated_at is not null)))`;
 
 // The feedings of a day, the one noted last first, each with whoever gave it, so that nobody
 // feeds the same animals twice. They are those that the farm has: where the server refused
@@ -155,8 +165,9 @@ export async function readFedOn(database: LocalDatabase, farmId: string, day: st
     quantity: number;
     species: string | null;
     done_by: string | null;
+    awaits: number;
   }>(
-    `select m.id, m.feed_item_id, i.name, i.unit, m.quantity, m.species, m.done_by
+    `select m.id, m.feed_item_id, i.name, i.unit, m.quantity, m.species, ${notedBy("m")} as done_by, ${awaited} as awaits
      from ${farmsRows("feed_movements")} m join feed_items i on i.id = m.feed_item_id
      where m.farm_id = ? and m.recorded_on = ? and m.kind = 'usage' and m.deleted_at is null and i.deleted_at is null
      order by m.created_at desc, m.id desc`,
@@ -170,15 +181,25 @@ export async function readFedOn(database: LocalDatabase, farmId: string, day: st
     quantity: row.quantity,
     species: speciesOf(row.species),
     doneBy: row.done_by,
+    awaits: row.awaits,
   }));
 }
 
 // What a page to give feed from is filled in with: the lines of a round, or what yesterday had.
-// `base` is the id that those of the feedings follow from.
-export type Portion = { base: string; itemId: string; quantity: number; species: FeedSpecies | null };
+// `base` is the id that those of the feedings follow from, and tells one portion from another.
+//
+// Yesterday can have had one line of a round several times. `turn` says it then: the line,
+// which of its feedings this is, and how many there were. They are the first feeding of that
+// line today, the second, and so on: the round itself, given by somebody else, is the same.
+export type Portion = { base: string; itemId: string; quantity: number; species: FeedSpecies | null; turn?: Turn };
+export type Turn = { line: string; nth: number; every: number };
+
+// What the feedings of a portion are of. The portions of a round are the first of one, each time that it is given.
+export const turnIn = ({ base, turn }: Pick<Portion, "base" | "turn">): Turn => turn ?? { line: base, nth: 1, every: 1 };
 
 // What was given yesterday of the feeds the farm still uses, to be given again. What a round
-// gave is that round again: whoever gives the round itself today has given it too.
+// gave is that round again: whoever gives the round itself today has given it too, whatever
+// was taken back and noted anew yesterday.
 export async function readYesterday(
   database: LocalDatabase,
   farmId: string,
@@ -193,14 +214,36 @@ export async function readYesterday(
     ).map((item) => [item.id, item]),
   );
   const yesterday = dayAfter(today, -1) ?? today;
-  const lines = await database.all<{ id: string }>("select id from feed_round_items where farm_id = ?", [farmId]);
-  const lineOf = new Map(lines.map(({ id }) => [idOnDay(id, yesterday, 1), id]));
-  return (await readFedOn(database, farmId, yesterday)).reverse().flatMap((movement) => {
+  const given = (await readFedOn(database, farmId, yesterday)).reverse();
+  // Those of one line, in the order of their turns.
+  const ofLine = new Map<string, string[]>();
+  for (const { id: line } of await database.all<{ id: string }>("select id from feed_round_items where farm_id = ?", [farmId])) {
+    const times = given.flatMap(({ id }) => {
+      const time = timeOnDay(id, line, yesterday);
+      return time === null ? [] : [{ id, turn: turnOf(time) }];
+    });
+    if (times.length > 0) {
+      ofLine.set(
+        line,
+        times.sort((one, other) => one.turn - other.turn).map(({ id }) => id),
+      );
+    }
+  }
+  const identityOf = (id: string): Pick<Portion, "base" | "turn"> => {
+    for (const [line, ids] of ofLine) {
+      const place = ids.indexOf(id);
+      if (place >= 0) {
+        return { base: place === 0 ? line : id, ...(ids.length > 1 ? { turn: { line, nth: place + 1, every: ids.length } } : {}) };
+      }
+    }
+    return { base: firstOfTurn(id) };
+  };
+  return given.flatMap((movement) => {
     const item = inUse.get(movement.itemId);
     return item
       ? [
           {
-            base: lineOf.get(movement.id) ?? movement.id,
+            ...identityOf(movement.id),
             itemId: item.id,
             itemName: item.name,
             unit: item.unit,
@@ -213,15 +256,34 @@ export async function readYesterday(
   });
 }
 
-// How many times these portions were given on a day, as far as this phone knows, and who gave
-// them last. A round counts as given when one of its lines was.
-export function timesGiven(bases: readonly string[], fed: readonly Pick<Fed, "id" | "doneBy">[], day: string): { times: number; by: string | null } {
-  const given = new Map<number, string | null>();
-  for (const { id, doneBy } of fed) {
-    const time = bases.map((base) => timeOnDay(id, base, day)).find((found) => found !== null);
-    if (time != null) given.set(time, doneBy);
+// How often these portions were given on a day, as far as this phone knows, and who gave
+// them last. They count as given when one of them was, for as long as all that was noted
+// with it is here: somebody can leave a feed out, and says so. Until then nobody knows
+// whether the rest was given: `partly` says so, and it does not count.
+export type Given = { times: number; by: string | null; partly?: { by: string | null } };
+
+export function timesGiven(portions: readonly (string | Turn)[], fed: readonly (Pick<Fed, "id" | "doneBy"> & { awaits?: number })[], day: string): Given {
+  const lines = new Map(
+    portions.map((portion) => (typeof portion === "string" ? { line: portion, every: 1 } : portion)).map(({ line, every }) => [line, every]),
+  );
+  const given = new Map<number, { by: string | null; isWhole: boolean }>();
+  for (const { id, doneBy, awaits = 0 } of fed) {
+    for (const [line, every] of lines) {
+      const time = timeOnDay(id, line, day);
+      if (time !== null) {
+        const round = Math.floor((turnOf(time) - 1) / every);
+        given.set(round, { by: doneBy, isWhole: awaits === 0 && given.get(round)?.isWhole !== false });
+        break;
+      }
+    }
   }
-  return { times: given.size, by: given.get(Math.max(...given.keys())) ?? null };
+  const last = (isWhole: boolean) => Math.max(...[...given].filter(([, round]) => round.isWhole === isWhole).map(([place]) => place));
+  const times = [...given.values()].filter((round) => round.isWhole).length;
+  return {
+    times,
+    by: given.get(last(true))?.by ?? null,
+    ...(times < given.size ? { partly: { by: given.get(last(false))?.by ?? null } } : {}),
+  };
 }
 
 export type NewPortions = {
@@ -230,9 +292,14 @@ export type NewPortions = {
   userId: string;
   day: string;
   portions: readonly Portion[];
+  // The id of the press that notes them, by which all of them can be taken back.
+  noteId?: string;
   // The moment by the phone's clock.
   at?: string;
 };
+
+// The longest list of ids that goes with a feeding: a round of more than two hundred feeds is not told whole from partly.
+const longestNotedWith = 8000;
 
 // Notes all that was given in a round, or again as yesterday, on the phone: every feeding, or
 // none. The ids are given back, to take it back at once.
@@ -252,46 +319,92 @@ export async function givePortions(database: LocalDatabase, given: NewPortions):
     if (given.portions.some((portion) => !items.some((item) => item.id === portion.itemId))) {
       return { ok: false, error: "notHere" };
     }
-    // The first time of the day that this phone knows nothing of, for all the lines alike.
-    // A feeding that was removed keeps its id: it is not given again under it.
-    let time = 1;
-    const isTaken = async (id: string) => (await transaction.first("select 1 as found from feed_movements where id = ?", [id])) !== null;
-    const anyTaken = async () => {
-      for (const portion of given.portions) {
-        if (await isTaken(idOnDay(portion.base, given.day, time))) return true;
-      }
-      return false;
-    };
-    while (await anyTaken()) time += 1;
+    // The first turn of the day of which nothing stands on this phone, for all the lines
+    // alike. One that was taken back is free again: it is noted anew under another id.
+    const standing = await transaction.all<{ id: string }>(
+      "select id from feed_movements where farm_id = ? and recorded_on = ? and kind = 'usage' and (deleted_at is null or local_state = 'refused')",
+      [given.farmId, given.day],
+    );
+    const turns = given.portions.map(turnIn);
+    const taken = new Set(
+      [...new Set(turns.map(({ line }) => line))].flatMap((line) =>
+        standing.flatMap(({ id }) => {
+          const time = timeOnDay(id, line, given.day);
+          return time === null ? [] : [`${line} ${turnOf(time)}`];
+        }),
+      ),
+    );
+    let round = 0;
+    const turnNow = ({ nth, every }: Turn) => round * every + nth;
+    while (turns.some((turn) => taken.has(`${turn.line} ${turnNow(turn)}`))) round += 1;
+    if (!turns.every((turn) => isTurn(turnNow(turn)))) {
+      throw new Error("A feed is given fewer than a hundred times a day.");
+    }
+    const isUsed = async (id: string) => (await transaction.first("select 1 as found from feed_movements where id = ?", [id])) !== null;
     const ids: string[] = [];
-    for (const { base, itemId, quantity, species } of given.portions) {
-      const id = idOnDay(base, given.day, time);
+    for (const turn of turns) {
+      let again = 0;
+      while (await isUsed(idOnDay(turn.line, given.day, timeOf(turnNow(turn), again)))) again += 1;
+      ids.push(idOnDay(turn.line, given.day, timeOf(turnNow(turn), again)));
+    }
+    const all = ids.join(" ");
+    const notedWith = ids.length > 1 && all.length <= longestNotedWith ? all : null;
+    for (const [place, { itemId, quantity, species }] of given.portions.entries()) {
       await addMovementIn(transaction, {
-        ...{ id, farmId: given.farmId, userId: given.userId, itemId, kind: "usage", quantity, day: given.day, species, notes: null },
-        at,
+        ...{ id: ids[place], farmId: given.farmId, userId: given.userId, itemId, kind: "usage", quantity, day: given.day, species, notes: null },
+        ...{ noteId: given.noteId, notedWith, at },
       });
-      ids.push(id);
     }
     return { ok: true, ids };
   });
 }
 
-// Takes back several feedings that were just noted: all of them, or none.
+// What one press noted: the id of that press, how much of each it was, the day and the words.
+// Without them it is what this person noted of these feedings, whatever they say by now.
+export type Pressed = { note?: string; quantities?: readonly number[]; day?: string; notes?: string | null; at?: string };
+
+// Takes back what was just noted, all of it or nothing: this person's own word on it. A
+// feeding that somebody else noted as well stays, as theirs, and whoever names the press that
+// they take back is told so (`stays`). One that somebody has corrected since is not taken
+// away with their correction.
 export async function removeFeedings(
   database: LocalDatabase,
   farmId: string,
   ids: readonly string[],
-  at: string = new Date().toISOString(),
-): Promise<FeedResult> {
-  return database.inOneTransaction(async (transaction): Promise<FeedResult> => {
-    for (const id of ids) {
-      const there = await transaction.first("select 1 as found from feed_movements where id = ? and farm_id = ? and deleted_at is null", [id, farmId]);
-      if (there) {
-        await changeRowIn(transaction, "feed_movements", { id }, { deleted_at: at });
+  { note, quantities, day, notes = null, at = new Date().toISOString() }: Pressed = {},
+): Promise<FeedResult & { stays?: true }> {
+  const changed = new Error("Corrected since.");
+  try {
+    return await database.inOneTransaction(async (transaction): Promise<FeedResult & { stays?: true }> => {
+      const me = await accountOn(transaction);
+      let stays = false;
+      for (const [place, id] of ids.entries()) {
+        // The feeding itself, or the row of the same turn that the farm keeps in its place, when it was noted under two ids.
+        const [there] = await transaction.all<{ id: string }>(
+          `select id from feed_movements where farm_id = ? and deleted_at is null
+             and (id = ? or (substr(?, 15, 1) = '8' and substr(id, 1, 32) = substr(?, 1, 32) and substr(id, 35) = substr(?, 35)
+               and exists (select 1 from feed_movements own where own.id = ? and own.deleted_at is not null and own.updated_at is not null)))
+           order by id = ? desc limit 1`,
+          [farmId, id, id, id, id, id, id],
+        );
+        if (me === null) break;
+        const quantity = quantities?.[place];
+        const noted = { ...(quantity === undefined ? {} : { quantity }), ...(day === undefined ? {} : { recorded_on: day, notes }) };
+        // That row need not have reached this phone yet, or not with this note on it: the farm is told by way of the feeding's own then.
+        const isHere = there && (there.id === id || note === undefined || (await holdsNote(transaction, "feed_movements", there.id, { person: me, id: note })));
+        const became = isHere
+          ? await takeBackIn(transaction, "feed_movements", there.id, { me, note, at, noted })
+          : note !== undefined && (await takeBackElsewhereIn(transaction, id, note));
+        if (became === "changed") throw changed;
+        if (became === "stays") stays = true;
       }
-    }
-    return { ok: true };
-  });
+      return { ok: true, ...(stays && note !== undefined ? { stays } : {}) };
+    });
+  } catch (problem) {
+    // Nothing of it was written.
+    if (problem === changed) return { ok: false, error: "changed" };
+    throw problem;
+  }
 }
 
 // --- What a person enters ------------------------------------------------------------------------

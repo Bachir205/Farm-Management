@@ -23,7 +23,7 @@ import {
   phoneRows,
   serverRows,
 } from "../../../lib/sync/testing/phone-and-server.mjs";
-import { completeTask, correctTask, readBoard, readTaskEntry, readTasks } from "../../tasks/task-records.ts";
+import { completeTask, correctTask, readBoard, readTaskEntry, readTasks, tickAnimals, undoTaskChange, untickAnimal } from "../../tasks/task-records.ts";
 import { cleaningFor, cleaningTables, createCleaning, firstToClean, isWashing, makeRegular, readCleaning } from "./cleaning-records.ts";
 import { correctUpkeepItem, markUpkeepDone, stopUpkeepItem } from "./upkeep-records.ts";
 import { finishWashing, readWashing, washAllOn } from "./washing-records.ts";
@@ -226,6 +226,72 @@ describe("a cleaning that was to do once, done regularly from now on", () => {
     assert.deepEqual((await listed(database)).regular, []);
     assert.equal((await taskNow(database, id)).title, "Clean the big barn", "the task is still there");
   });
+
+  // A list of the ewe and the ram, as its form shows it. The way to make it regular from there,
+  // and the rows of its animals.
+  async function aList() {
+    const { database, ewe, ram } = await phoneWithFlock();
+    const id = await taskFromServer(database, { title: "Wash the show sheep" });
+    const rowOf = (sheepId, values = {}) =>
+      insert(database, "farm_task_animals", { id: nextId(), farm_id: baobab, task_id: id, sheep_id: sheepId, created_at: noon, updated_at: noon, ...values });
+    const rows = [await rowOf(ewe), await rowOf(ram)];
+    const opened = await readTaskEntry(database, baobab, id);
+    const values = sheep({ flockGroup: "picked", name: opened.title, everyDays: 30, picked: opened.list.map((animal) => animal.sheepId) });
+    const tick = (...rowIds) => ok(tickAnimals(database, { farmId: baobab, taskId: id, rowIds, userId: awa, today, newId: nextId, at: noon }));
+    const entry = () => readTaskEntry(database, baobab, id);
+    return { database, id, ewe, ram, rows, rowOf, opened, tick, entry, convert: (form = opened) => makeRegular(database, hand(), form, values) };
+  }
+
+  test("a list with an animal ticked stays a list, also when that came while the form was open", async () => {
+    const { database, rows, tick, entry, convert } = await aList();
+    await tick(rows[0]);
+    assert.deepEqual(await convert(), { ok: false, error: "begun" });
+    assert.deepEqual(await convert(await entry()), { ok: false, error: "begun" }, "nor from a form that shows it");
+    assert.deepEqual(await listed(database), { ...nothing, once: [`Wash the show sheep ${today}`] });
+    assert.deepEqual((await entry()).animals, { total: 2, done: 1 });
+    // Unticked, nothing of it is lost any more.
+    await ok(untickAnimal(database, baobab, rows[0]));
+    await ok(convert());
+    assert.deepEqual((await listed(database)).regular, [`wash Wash the show sheep ${today}`]);
+  });
+
+  test("a tick that the server refused counts as well: somebody has washed that sheep", async () => {
+    const { database, rows, entry, convert } = await aList();
+    const refused = { done_at: null, health_record_id: null };
+    await database.run(
+      "update farm_task_animals set done_at = ?, local_state = 'refused', local_changes = ?, local_error = '23514: the animal has left the flock' where id = ?",
+      [noon, JSON.stringify(refused), rows[0]],
+    );
+    assert.deepEqual((await entry()).animals, { total: 2, done: 0 }, "the farm has it to do");
+    assert.deepEqual(await convert(), { ok: false, error: "begun" });
+    assert.deepEqual((await listed(database)).regular, []);
+  });
+
+  test("a list whose animals are no longer those of the form is looked at again", async () => {
+    for (const change of ["one more", "one less", "another one"]) {
+      const { database, rows, rowOf, convert, entry } = await aList();
+      if (change !== "one less") {
+        const lamb = await insert(database, "sheep", {
+          ...{ id: nextId(), farm_id: baobab, tag_number: "0301", sex: "female", status: "alive", created_at: noon, updated_at: noon },
+        });
+        await rowOf(lamb);
+      }
+      if (change !== "one more") await database.run("update farm_task_animals set deleted_at = ? where id = ?", [noon, rows[1]]);
+      assert.deepEqual(await convert(), { ok: false, error: "changed" }, change);
+      assert.deepEqual(await listed(database), { ...nothing, once: [`Wash the show sheep ${today}`] }, change);
+      assert.equal((await entry()).animals.total, change === "one more" ? 3 : change === "one less" ? 1 : 2);
+    }
+  });
+
+  test("a list that is done stays among what was done, with who washed, beside the washing", async () => {
+    const { database, rows, tick, entry, convert } = await aList();
+    await tick(...rows);
+    await ok(convert(await entry()));
+    const now = await listed(database);
+    assert.deepEqual([now.once, now.regular, now.done], [[], [`wash Wash the show sheep ${today}`], ["Wash the show sheep 2026-12-13"]]);
+    assert.deepEqual([(await entry()).animals, (await entry()).people], [{ total: 2, done: 2 }, [awa]]);
+    assert.equal((await database.first("select from_task_id from upkeep_items")).from_task_id, null, "it takes nothing over from it");
+  });
 });
 
 describe("the cleaning on two phones", () => {
@@ -294,4 +360,176 @@ describe("the cleaning on two phones", () => {
       await server.close();
     });
   }
+});
+
+describe("a list made regular on one phone while somebody ticks an animal of it on another", () => {
+  // The owner's phone and the worker's, without a connection until they sync, with a list of two sheep on both.
+  async function twoPhones() {
+    const server = await newServer();
+    const farmId = await createFarm(server, userA, "Baobab Farm");
+    await join(server, userA, farmId, userB, "Moussa");
+    const animals = [];
+    for (const tag of ["0101", "0102"]) animals.push(await addSheep(server, userA, farmId, { tag_number: tag }));
+    const list = await addTask(server, userA, farmId, { title: "Wash two", due_on: today });
+    const rows = [];
+    for (const sheepId of animals) rows.push(await addTaskAnimal(server, userA, farmId, list, sheepId));
+    const phone = async (userId) => {
+      const database = await openPhone();
+      const send = changesFor(server, userId);
+      const sync = (sendChange = send) => syncAccount(database, { fetchPage: pagesFor(server, userId), sendChange }, userId);
+      const connect = async () => assert.deepEqual(await sync(), { ok: true });
+      await connect();
+      return { database, userId, send, sync, connect, hand: () => hand({ farmId, userId }), now: () => listed(database, farmId) };
+    };
+    const [owner, worker] = [await phone(userA), await phone(userB)];
+    const convert = async () => {
+      const opened = await readTaskEntry(owner.database, farmId, list);
+      const values = sheep({ flockGroup: "picked", name: opened.title, everyDays: 14, picked: animals });
+      await ok(makeRegular(owner.database, owner.hand(), opened, values));
+    };
+    const tick = (...rowIds) =>
+      ok(tickAnimals(worker.database, { farmId, taskId: list, rowIds, userId: userB, today, newId: nextId, at: `${today}T10:00:00.000Z` }));
+    // The one washing there is on that phone, with the sheep that are washed and by whom.
+    const washing = async (one) => {
+      const { regular } = await readCleaning(one.database, farmId, today);
+      assert.equal(regular.length, 1);
+      const { list: sheepOf, washed, total, dueOn } = await readWashing(one.database, farmId, regular[0].id, today);
+      return { washed, total, dueOn, by: sheepOf.map(({ sheepId, wash }) => [animals.indexOf(sheepId), wash && [wash.day, wash.by]]) };
+    };
+    const inStep = async () => {
+      for (const one of [owner, worker, owner, worker]) await one.connect();
+      for (const one of [owner, worker]) {
+        for (const table of ["farm_tasks", "farm_task_animals", "upkeep_items", "upkeep_item_animals", "sheep_washes"]) {
+          assert.deepEqual(await phoneRows(one.database, table), await serverRows(server, table), table);
+        }
+        assert.deepEqual(await countWaiting(one.database, one.userId), { waiting: 0, refused: 0 });
+      }
+      assert.deepEqual(await owner.now(), await worker.now());
+    };
+    return { server, farmId, animals, list, rows, owner, worker, convert, tick, washing, inStep };
+  }
+  // Sends what waits, and loses the answer to the last change of that table.
+  const losesTheReply = async (one, table) => {
+    let isLost = false;
+    const outcome = await one.sync(async (request) => {
+      if (isLost) return { ok: false, error: "offline" };
+      const answer = await one.send(request);
+      isLost = request.table === table && request.action !== "read";
+      return isLost ? { ok: false, error: "offline" } : answer;
+    });
+    assert.deepEqual(outcome, { ok: false, error: "offline" });
+  };
+
+  test("ticked first: the farm keeps the list with its tick, and says why on the phone that made it regular", async () => {
+    for (const lost of [null, "upkeep_items", "farm_tasks"]) {
+      const found = await twoPhones();
+      const { owner, worker, farmId, list, rows, convert, tick } = found;
+      await convert();
+      await tick(rows[0]);
+      await worker.connect();
+      if (lost) await losesTheReply(owner, lost);
+      await owner.connect();
+      await worker.connect();
+      // Nothing of what the worker did is gone, for either of them.
+      assert.deepEqual((await worker.now()).once, [`Wash two ${today}`]);
+      assert.deepEqual((await readTaskEntry(worker.database, farmId, list)).animals, { total: 2, done: 1 });
+      const [stored] = await serverRows(found.server, "farm_tasks");
+      assert.deepEqual([stored.deleted_at, stored.my_word ?? null], [null, null]);
+      assert.deepEqual(await serverRows(found.server, "sheep_washes"), []);
+      // The owner reads that it stayed, and settles it.
+      const refused = (await readTasks(owner.database, farmId)).find((task) => task.id === list);
+      assert.deepEqual(refused.refused, { isNew: false, removal: true, begun: true }, `lost: ${lost}`);
+      assert.deepEqual([refused.farms.id, refused.farms.animals], [list, { total: 2, done: 1 }]);
+      assert.deepEqual(await countWaiting(owner.database, owner.userId), { waiting: 0, refused: 1 });
+      assert.equal(await undoTaskChange(owner.database, list), true);
+      await found.inStep();
+      assert.deepEqual((await owner.now()).once, [`Wash two ${today}`]);
+      assert.deepEqual((await readTaskEntry(owner.database, farmId, list)).animals, { total: 2, done: 1 });
+      await found.server.close();
+    }
+  });
+
+  test("made regular first: a tick that comes after it is a wash of the new washing, by whoever ticked", async () => {
+    for (const lost of [null, "farm_task_animals"]) {
+      const found = await twoPhones();
+      const { owner, worker, rows, convert, tick } = found;
+      await tick(rows[0]);
+      await convert();
+      await owner.connect();
+      if (lost) await losesTheReply(worker, lost);
+      await found.inStep();
+      for (const one of [owner, worker]) {
+        assert.deepEqual((await one.now()).once, []);
+        assert.deepEqual(await found.washing(one), {
+          washed: 1,
+          total: 2,
+          dueOn: today,
+          by: [
+            [0, [today, userB]],
+            [1, null],
+          ],
+        });
+      }
+      assert.equal((await serverRows(found.server, "sheep_washes")).length, 1);
+      await found.server.close();
+    }
+  });
+
+  test("a tick between the two halves of it counts, whichever half is there", async () => {
+    // The washing is there and the list still is: the list stays.
+    const half = await twoPhones();
+    await half.convert();
+    let sent = false;
+    await half.owner.sync(async (request) => {
+      if (request.table === "farm_tasks" && !sent) {
+        sent = true;
+        await half.tick(half.rows[1]);
+        await half.worker.connect();
+      }
+      return half.owner.send(request);
+    });
+    assert.ok(sent);
+    assert.deepEqual((await half.worker.now()).once, [`Wash two ${today}`]);
+    assert.deepEqual(await serverRows(half.server, "sheep_washes"), []);
+    await half.server.close();
+
+    // The list is gone and the washing is not there yet: the wash comes with it.
+    const other = await twoPhones();
+    const { server, farmId, list, rows, animals } = other;
+    await other.convert();
+    await server.query("update farm_tasks set deleted_at = now(), my_word = 'unbegun' where id = $1", [list]);
+    await other.tick(rows[0], rows[1]);
+    await other.worker.connect();
+    assert.deepEqual(await serverRows(server, "sheep_washes"), []);
+    await other.inStep();
+    const washes = await serverRows(server, "sheep_washes");
+    assert.deepEqual(
+      washes.map((wash) => [wash.sheep_id, wash.washed_on, wash.done_by, wash.farm_id]).sort(),
+      animals.map((id) => [id, today, userB, farmId]).sort(),
+    );
+    // Both were washed: it is over for this time, and due again after its days.
+    assert.equal((await other.washing(other.owner)).washed, 2);
+    await server.close();
+  });
+
+  test("made regular by a phone that has seen a tick go: nothing stands in the way, and nobody counts as washed", async () => {
+    const found = await twoPhones();
+    const { owner, worker, rows, convert, tick, farmId } = found;
+    await tick(rows[0]);
+    await found.inStep();
+    await ok(untickAnimal(worker.database, farmId, rows[0]));
+    await found.inStep();
+    await convert();
+    await found.inStep();
+    assert.deepEqual(await found.washing(owner), {
+      washed: 0,
+      total: 2,
+      dueOn: today,
+      by: [
+        [0, null],
+        [1, null],
+      ],
+    });
+    await found.server.close();
+  });
 });

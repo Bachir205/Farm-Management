@@ -15,6 +15,7 @@ import {
   readBoard,
   readTaskEntry,
   removeTask,
+  reopenTask,
   taskTables,
   tickAnimals,
   undoTaskChange,
@@ -71,11 +72,13 @@ export function useTaskWriter() {
   const { farm } = useFarm();
   const { syncAfterChange } = useSync();
 
-  const written = async (write: (farmId: string, userId: string) => Promise<TaskResult>): Promise<TaskResult> => {
+  const written = async <Result extends TaskResult>(
+    write: (farmId: string, userId: string) => Promise<Result>,
+  ): Promise<Result | Extract<TaskResult, { ok: false }>> => {
     if (!farm || !user) {
       return { ok: false, error: "notHere" };
     }
-    let result: TaskResult;
+    let result: Result;
     try {
       result = await write(farm.id, user.id);
     } catch {
@@ -100,8 +103,11 @@ export function useTaskWriter() {
     correct: (taskId: string, values: TaskValues & { opened?: Task }) => written((farmId) => correctTask(database, farmId, taskId, values)),
     // Removes a task that was entered by mistake, or is no longer wanted.
     remove: (taskId: string) => written((farmId) => removeTask(database, farmId, taskId)),
-    // Marks one thing to do done, or to do again.
-    complete: (taskId: string, done: boolean) => written((farmId) => completeTask(database, farmId, taskId, done)),
+    // Marks one thing to do done. `note` is the id of the press, made here, by which it is taken back.
+    finish: (taskId: string, note: string) => written((farmId) => completeTask(database, farmId, taskId, true, undefined, note)),
+    takeBack: (taskId: string, note: string) => written((farmId) => completeTask(database, farmId, taskId, false, undefined, note)),
+    // Puts it among those to do again, from the list of what is done, whoever did it.
+    reopen: (taskId: string) => written((farmId) => reopenTask(database, farmId, taskId)),
     // Ticks animals of a task, dated `today`, each with the health event the task says.
     tick: (taskId: string, rowIds: readonly string[], today: string) =>
       written((farmId, userId) => tickAnimals(database, { farmId, taskId, rowIds, userId, today, newId })),
@@ -110,16 +116,18 @@ export function useTaskWriter() {
   };
 }
 
-// Marks one thing to do done from a list, in one press, and offers to take that back.
+// Marks one thing to do done from a list, in one press, and offers to take that press back:
+// a task that somebody else has done too is theirs then, and stays done.
 export function useFinishTask() {
   const { t } = useTranslation("tasks");
-  const { complete } = useTaskWriter();
+  const { finish, takeBack } = useTaskWriter();
   const sayDone = useSayDone();
 
   return async ({ id, title }: Pick<Task, "id" | "title">): Promise<TaskResult> => {
-    const result = await complete(id, true);
+    const note = newId();
+    const result = await finish(id, note);
     if (result.ok) {
-      sayDone(t("saidDone", { title }), () => complete(id, false));
+      sayDone(t("saidDone", { title }), () => takeBack(id, note));
     }
     return result;
   };

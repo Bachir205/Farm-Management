@@ -9,16 +9,18 @@
 // "...-records.ts" file, this one is run by the tests in Node on a real SQLite:
 // it imports types with "import type", and values from files named by their
 // path with the ".ts" at the end.
-import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
+import type { DatabaseCalls, LocalDatabase, SqlValue } from "@/lib/db/local-database";
 
 import { dayAfter, dayFromParts, dayOf, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
-import { belongsTo } from "../../lib/db/account.ts";
+import { accountOn, belongsTo } from "../../lib/db/account.ts";
 import { farmsRows } from "../../lib/sync/farms-rows.ts";
 import { dropExpectedAfter, followingDay, followingId } from "../../lib/sync/following.ts";
 import { addExpectedRow, addRow, changeRow, changeRowIn, dropChangesIn, tryAgainIn } from "../../lib/sync/local-changes.ts";
 import { isMadeHere, readChanges } from "../../lib/sync/rows.ts";
 import { momentInOrderSql } from "../../lib/sync/server-time.ts";
+import { written } from "../../lib/sync/shared-work.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
+import { endIn, hasPartIn, isSaidHere, takeBackIn } from "../../lib/sync/take-back.ts";
 import { removedCareOf, tickedAgain, undoTick, type ChecklistRow } from "../../lib/sync/task-checks.ts";
 import { readFeedOverview, stocksToWarnOf, type FeedSpecies } from "../farm/feed/feed-records.ts";
 import { readUpkeepDone, readUpkeepDue, upkeepTables, type UpkeepDone, type UpkeepDue } from "../farm/upkeep/upkeep-records.ts";
@@ -71,6 +73,8 @@ export const mostRemindBefore = 7 * 24 * 60;
 export type RefusedTask = {
   isNew: boolean;
   removal: boolean;
+  // It was to become a washing that comes back, and somebody had ticked an animal of it: the list stays.
+  begun?: true;
 };
 
 // What a task writes on the health card of each animal when it is ticked.
@@ -150,6 +154,7 @@ type TaskRow = {
   deleted_at: string | null;
   local_state: string;
   local_changes: string | null;
+  begun: number;
   animals_total: number;
   assigned: number;
   last_tick: string | null;
@@ -174,7 +179,7 @@ const lines = farmsRows("farm_task_animals", { table: "farm_tasks", by: "task_id
 const taskSelect = `select t.id,t.created_at, t.title, t.kind, t.species, t.due_on, t.completed_at, t.health_kind, t.health_title, t.health_next_due_on,
     t.health_withdrawal_until, t.notes, t.due_at, t.remind_before, t.repeat_days, t.important,
     ${doer("t.assigned_to")} as assigned_to, ${doer("json_extract(t.local_changes, '$.assigned_to')")} as farms_doer,
-    t.updated_at, t.deleted_at, t.local_state, t.local_changes,
+    t.updated_at, t.deleted_at, t.local_state, t.local_changes, coalesce(t.local_error like '%the task was begun%', 0) as begun,
     (select count(*) from ${lines} a where a.task_id=t.id and a.deleted_at is null) as assigned,
     (select max(a.done_at) from ${lines} a where a.task_id=t.id and a.deleted_at is null) as last_tick,
     (select count(*) from ${lines} a join ${farmsRows("sheep")} s on s.id=a.sheep_id and s.farm_id=t.farm_id where a.task_id=t.id and a.deleted_at is null and ${eligible}) as animals_total,
@@ -226,7 +231,10 @@ const taskOf = (row: TaskRow): Task => ({
   isImportant: row.important !== 0,
   assignedTo: row.assigned_to,
   animals: { total: row.animals_total, done: row.animals_done },
-  refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.farm_tasks, row), removal: row.deleted_at !== null } : null,
+  refused:
+    row.local_state === "refused"
+      ? { isNew: isMadeHere(syncedTables.farm_tasks, row), removal: row.deleted_at !== null, ...(row.begun ? { begun: true as const } : {}) }
+      : null,
   ...(acceptedOf(row) ? { accepted: acceptedOf(row) } : {}),
   ...(row.local_state === "refused" ? { farms: farmsTask(row) } : {}),
 });
@@ -313,7 +321,7 @@ type TaskAnimalRow = {
   in_flock: number;
 };
 
-export async function readTaskEntry(database: LocalDatabase, farmId: string, taskId: string): Promise<TaskEntry | null> {
+export async function readTaskEntry(database: Pick<DatabaseCalls, "all" | "first">, farmId: string, taskId: string): Promise<TaskEntry | null> {
   const row = await database.first<TaskRow>(`${taskSelect} where t.id = ? and t.farm_id = ? and t.deleted_at is null`, [taskId, farmId]);
   if (!row) {
     return null;
@@ -843,6 +851,11 @@ export async function isAsOpened(calls: DatabaseCalls, farmId: string, opened: T
   return inViewOf(opened) === inViewOf(now) && (opened.completedAt === null) === (now.completedAt === null);
 }
 
+// Whether anything was done of a task for several animals that is still to do, also what the
+// server refused of this phone: somebody has to settle that first.
+export const isBegun = async (calls: DatabaseCalls, taskId: string): Promise<boolean> =>
+  (await calls.first("select 1 as found from farm_task_animals where task_id = ? and deleted_at is null and done_at is not null", [taskId])) !== null;
+
 // Corrects a task that was entered. Its animals stay as they are. `opened` is
 // the task as the form showed it: a version that came since is not written over.
 export async function correctTask(
@@ -879,22 +892,65 @@ export async function removeTask(database: LocalDatabase, farmId: string, taskId
 
 // Marks a task done, or to do again. A task for several animals is done
 // through its animals: this is for one thing to do.
+//
+// `note` is the id of the press that says it is done, by which that press can be taken back
+// (see shared-work.ts). To do again is first what this person said themselves: when somebody
+// else has done it too, the task is theirs then, and stays done (`stays`). Somebody who
+// never said that it was done looked at it, and it is to do again whoever did it.
 export async function completeTask(
   database: LocalDatabase,
   farmId: string,
   taskId: string,
   done: boolean,
   at: string = new Date().toISOString(),
-): Promise<TaskResult> {
+  note?: string,
+): Promise<TaskResult & { stays?: true }> {
+  return database.inOneTransaction(async (transaction): Promise<TaskResult & { stays?: true }> => {
+    const found = await transaction.first<Following & { completed_at: string | null }>(
+      `select ${followingColumns}, completed_at from farm_tasks where id = ? and farm_id = ? and deleted_at is null`,
+      [taskId, farmId],
+    );
+    const me = await accountOn(transaction);
+    if (!found || me === null) {
+      return { ok: false, error: "notHere" };
+    }
+    // What the next one takes from this one is not that it is done.
+    const { completed_at: doneAt, ...task } = found;
+    if (!done) {
+      if (doneAt !== null) {
+        // One press is taken back, or all that this person said, and never what somebody else did.
+        const isOwn = note !== undefined || (await hasPartIn(transaction, "farm_tasks", taskId, me));
+        const became = isOwn && (await takeBackIn(transaction, "farm_tasks", taskId, { me, note, at }));
+        if (became === "stays" || became === "changed") return { ok: true, stays: true };
+        if (!became) await endIn(transaction, "farm_tasks", taskId, { me, at });
+      }
+      await expectNext(transaction, task, null);
+      return { ok: true };
+    }
+    // The farm has it done already: that arrived a moment before the press, from somebody else
+    // or from another phone of this person, who says the same now.
+    const isDoneAlready = doneAt !== null && !(await isSaidHere(transaction, "farm_tasks", taskId));
+    const word: Record<string, SqlValue> = isDoneAlready
+      ? { my_word: written({ asks: "also", note: note ?? null }) }
+      : { completed_at: at, note_id: note ?? null, my_word: null };
+    await changeRowIn(transaction, "farm_tasks", { id: taskId }, word);
+    if (!isDoneAlready) await expectNext(transaction, task, at);
+    return { ok: true };
+  });
+}
+
+// Puts a task among those to do, whoever says that it is done: a person looked at it.
+export async function reopenTask(database: LocalDatabase, farmId: string, taskId: string, at: string = new Date().toISOString()): Promise<TaskResult> {
   return database.inOneTransaction(async (transaction): Promise<TaskResult> => {
     const found = await transaction.first<Following>(`select ${followingColumns} from farm_tasks where id = ? and farm_id = ? and deleted_at is null`, [
       taskId,
       farmId,
     ]);
-    if (!found || !(await changeRowIn(transaction, "farm_tasks", { id: taskId }, { completed_at: done ? at : null }))) {
+    const me = await accountOn(transaction);
+    if (!found || me === null) {
       return { ok: false, error: "notHere" };
     }
-    await expectNext(transaction, found, done ? at : null);
+    if (await endIn(transaction, "farm_tasks", taskId, { me, at })) await expectNext(transaction, found, null);
     return { ok: true };
   });
 }

@@ -187,8 +187,8 @@ export function useFeedMovementEntry(movementId: string | null) {
   ).data;
 }
 
-// What was noted, by the ids it can be taken back with.
-type Noted = { ok: true; ids: string[] };
+// What one press noted: its own id, the feedings, how much of each it was, the day and the words. It is taken back by those.
+export type Noted = { ok: true; note: string; ids: string[]; quantities: number[]; day: string; notes: string | null };
 
 export type OpeningStock = { quantity: number; day: string; cost?: number | null };
 
@@ -245,13 +245,20 @@ export function useFeedWriter() {
     // Records a purchase, or what was given on a day, under an id made here, which is given back to take it away again.
     record: (itemId: string, kind: MovementKind, values: MovementValues) =>
       written<Noted>(async (farmId, userId) => {
-        const id = newId();
-        const result = await recordMovement(database, { ...values, cost: costOf(values.cost), id, farmId, itemId, kind, userId });
-        return result.ok ? { ok: true, ids: [id] } : result;
+        const [id, note] = [newId(), newId()];
+        const result = await recordMovement(database, { ...values, cost: costOf(values.cost), id, farmId, itemId, kind, userId, noteId: note });
+        return result.ok ? { ok: true, note, ids: [id], quantities: [values.quantity], day: values.day, notes: values.notes?.trim() || null } : result;
       }),
     // Records all that is given together: every feeding, or none. Their ids are given back too.
-    give: (portions: readonly Portion[], day: string) => written<Noted>((farmId, userId) => givePortions(database, { farmId, userId, day, portions })),
-    takeBack: (ids: readonly string[]) => written((farmId) => removeFeedings(database, farmId, ids)),
+    give: (portions: readonly Portion[], day: string) =>
+      written<Noted>(async (farmId, userId) => {
+        const note = newId();
+        const result = await givePortions(database, { farmId, userId, day, portions, noteId: note });
+        return result.ok ? { ...result, note, quantities: portions.map(({ quantity }) => quantity), day, notes: null } : result;
+      }),
+    // Takes back what one of these two noted, and only that: what somebody else noted as well stays.
+    takeBack: ({ ids, note, quantities, day, notes }: Omit<Noted, "ok">) =>
+      written((farmId) => removeFeedings(database, farmId, ids, { note, quantities, day, notes })),
     correctMovement: (movementId: string, values: MovementValues & { opened: MovementValues }) =>
       written((farmId) => correctMovement(database, farmId, movementId, { ...values, cost: costOf(values.cost) })),
     removeMovement: (movementId: string) => written((farmId) => removeMovement(database, farmId, movementId)),

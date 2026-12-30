@@ -13,7 +13,8 @@ import type { LocalDatabase } from "@/lib/db/local-database";
 
 import { dayOf, daysBetween } from "../../../lib/calendar-date.ts";
 import { changeRowIn } from "../../../lib/sync/local-changes.ts";
-import { createTask, isAsOpened, readTasks, taskTables, type Task, type TaskPlan } from "../../tasks/task-records.ts";
+import { written } from "../../../lib/sync/shared-work.ts";
+import { createTask, isAsOpened, isBegun, readTaskEntry, readTasks, taskTables, type Task, type TaskAnimal, type TaskPlan } from "../../tasks/task-records.ts";
 import { inSpecies, type FeedFilter, type FeedSpecies } from "../feed/feed-records.ts";
 import { byUrgency, createUpkeepItem, createUpkeepItemIn, readUpkeepOverview, type FlockGroup, type NewUpkeep, type Upkeep } from "./upkeep-records.ts";
 import { isOver, readWashings, type Hand, type Washing } from "./washing-records.ts";
@@ -110,7 +111,10 @@ export type CleaningValues = {
   notes: string | null;
 };
 
-export type CleaningResult = { ok: true } | { ok: false; error: "notHere" | "changed" };
+// notHere  the phone has no such task (any more), or is no longer this person's
+// changed  the task, or the animals of its list, are no longer what the form showed
+// begun    somebody has ticked an animal of its list: that would be lost
+export type CleaningResult = { ok: true } | { ok: false; error: "notHere" | "changed" | "begun" };
 
 const entryOf = (hand: Hand, values: CleaningValues): NewUpkeep => ({
   id: hand.newId(),
@@ -155,7 +159,16 @@ export async function createCleaning(database: LocalDatabase, hand: Hand, values
 // of a task that is still to do, in one piece of work: never both, never
 // neither. A task that is done stays among what was done. `opened` is the task
 // as the form showed it: one that someone changed since is looked at again.
-export async function makeRegular(database: LocalDatabase, hand: Hand, opened: Task, values: CleaningValues): Promise<CleaningResult> {
+//
+// A list of sheep that is half done stays a list: the washing would begin with nobody
+// washed. That is asked of what the phone has now, not of what the form showed, and the
+// farm asks it once more, for what no sync has brought here (0033_work_noted_twice.sql).
+export async function makeRegular(
+  database: LocalDatabase,
+  hand: Hand,
+  opened: Task & { list?: readonly TaskAnimal[] },
+  values: CleaningValues,
+): Promise<CleaningResult> {
   if (values.everyDays === null) {
     throw new Error("Something that is done regularly is due again after some days.");
   }
@@ -164,12 +177,27 @@ export async function makeRegular(database: LocalDatabase, hand: Hand, opened: T
     if (isSame !== true) {
       return { ok: false, error: isSame === null ? "notHere" : "changed" };
     }
-    const made = await createUpkeepItemIn(transaction, entryOf(hand, values));
+    const isToDo = opened.completedAt === null;
+    if (isToDo && (await isBegun(transaction, opened.id))) {
+      return { ok: false, error: "begun" };
+    }
+    // The sheep that are washed from then on are those of the list as it is by now.
+    const now = await readTaskEntry(transaction, hand.farmId, opened.id);
+    const sheepOf = (list: readonly TaskAnimal[] = []) =>
+      list
+        .map((animal) => animal.sheepId)
+        .sort()
+        .join();
+    if (opened.list && sheepOf(opened.list) !== sheepOf(now?.list)) {
+      return { ok: false, error: "changed" };
+    }
+    const made = await createUpkeepItemIn(transaction, { ...entryOf(hand, values), ...(isToDo ? { fromTaskId: opened.id } : {}) });
     if (!made.ok) {
       return { ok: false, error: "notHere" };
     }
-    if (opened.completedAt === null) {
-      await changeRowIn(transaction, "farm_tasks", { id: opened.id }, { deleted_at: hand.at ?? new Date().toISOString() });
+    if (isToDo) {
+      const at = hand.at ?? new Date().toISOString();
+      await changeRowIn(transaction, "farm_tasks", { id: opened.id }, { deleted_at: at, my_word: written({ asks: "unbegun" }) });
     }
     return { ok: true };
   });

@@ -322,7 +322,7 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, editing,
       return;
     }
     if (noted?.ok) {
-      sayDone(t("noted", { name: chosenItem?.name ?? "", quantity: words.quantity(quantity, unitWords) }), () => takeBack(noted.ids));
+      sayDone(t("noted", { name: chosenItem?.name ?? "", quantity: words.quantity(quantity, unitWords) }), () => takeBack(noted));
     }
     onDone();
   };

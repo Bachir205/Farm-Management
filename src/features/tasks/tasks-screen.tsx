@@ -42,7 +42,7 @@ export function TasksScreen() {
   const { refreshControl } = usePullToSync();
   const [today, setToday] = useState(() => dayOf(new Date()));
   const { board, giveUp } = useBoard(today);
-  const { complete } = useTaskWriter();
+  const { reopen } = useTaskWriter();
   const finish = useFinishTask();
   const [list, setList] = useState<List>("toDo");
 
@@ -130,7 +130,7 @@ export function TasksScreen() {
             board={shown}
             today={today}
             onOpenTask={openTask}
-            onToDoAgain={(task) => void complete(task.id, false)}
+            onToDoAgain={(task) => void reopen(task.id)}
             onOpenUpkeep={openUpkeep}
             onOpenWashing={openWashing}
           />
@@ -592,7 +592,7 @@ function RefusedTaskCard({ task, onCorrect, onGiveUp }: { task: Task; onCorrect:
         <View className="flex-1">
           <AppText variant="strong">{task.title}</AppText>
           <AppText variant="description" color="danger">
-            {t(accepted === "removed" ? "refused.removedByFarm" : refused.removal ? "refused.removal" : "refused.notSaved")}
+            {t(accepted === "removed" ? "refused.removedByFarm" : refused.begun ? "refused.begun" : refused.removal ? "refused.removal" : "refused.notSaved")}
           </AppText>
         </View>
       </View>

@@ -9,11 +9,12 @@
 import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
 import { dayAfter, dayFromParts, daysBetween, partsOfDay } from "../../../lib/calendar-date.ts";
-import { belongsTo, ownsFarm } from "../../../lib/db/account.ts";
+import { accountOn, belongsTo, ownsFarm } from "../../../lib/db/account.ts";
 import { farmsRows } from "../../../lib/sync/farms-rows.ts";
 import { addRow, changeRow, changeRowIn, dropChangesIn, ownAnswers } from "../../../lib/sync/local-changes.ts";
 import { isMadeHere, readChanges } from "../../../lib/sync/rows.ts";
 import { syncedTables } from "../../../lib/sync/tables.ts";
+import { endIn } from "../../../lib/sync/take-back.ts";
 import { packWordOf, type FeedPack } from "./feed-packs.ts";
 import { largestQuantity, toHundredths } from "./feed-quantities.ts";
 
@@ -243,7 +244,7 @@ export async function readFeedOverview(database: LocalDatabase, farmId: string, 
       .map((column) => `i.${column}`)
       .join(", ")},
             coalesce(moved.stock, 0) as stock, moved.stock is not null as was_there, moved.first_usage_day, coalesce(moved.used, 0) as used, coalesce(moved.fed_today, 0) as fed_today,
-            (select coalesce(sum(c.total_cost), 0) from feed_purchase_costs c join feed_movements m on m.id = c.movement_id
+            (select coalesce(sum(c.total_cost), 0) from ${farmsRows("feed_purchase_costs")} c join ${farmsRows("feed_movements")} m on m.id = c.movement_id
              where m.feed_item_id = i.id and m.deleted_at is null and c.deleted_at is null
                and m.kind = 'purchase' and m.recorded_on >= ? and m.recorded_on < ?) as cost_this_month
      from feed_items i left join (
@@ -312,7 +313,7 @@ export async function readLastPrices(database: LocalDatabase, farmId: string): P
     `select feed_item_id, quantity, total_cost from (
        select m.feed_item_id, m.quantity, c.total_cost,
          row_number() over (partition by m.feed_item_id order by m.recorded_on desc, m.created_at desc, m.id desc) as place
-       from feed_purchase_costs c join feed_movements m on m.id = c.movement_id
+       from ${farmsRows("feed_purchase_costs")} c join ${farmsRows("feed_movements")} m on m.id = c.movement_id
        where c.farm_id = ? and c.deleted_at is null and c.total_cost > 0 and m.kind = 'purchase' and m.deleted_at is null)
      where place = 1`,
     [farmId],
@@ -674,14 +675,31 @@ type MovementRow = {
   local_state: string;
   local_changes: string | null;
   total_cost: number | null;
+  same_quantity: number | null;
+  same_by: string | null;
 };
 
-const movementSelect = `select m.id, m.feed_item_id, i.name as item_name, i.unit, m.kind, m.quantity, m.recorded_on, m.species, m.notes, m.done_by,
-         m.updated_at, m.deleted_at, m.local_state, m.local_changes,
+// The same feeding as the farm has it, where it was refused as a new one: somebody noted it with
+// another quantity under an id of theirs, as one of the two had taken theirs back before (see idOnDay).
+const sameFeeding = (column: string) => `case when m.local_state = 'refused' and substr(m.id, 15, 1) = '8'
+      and (m.updated_at is null or json_type(m.local_changes, '$.deleted_at') = 'text') then (
+    select x.${column} from feed_movements x where substr(x.id, 1, 32) = substr(m.id, 1, 32) and substr(x.id, 35) = substr(m.id, 35)
+      and x.id <> m.id and x.updated_at is not null and x.deleted_at is null limit 1) end`;
+
+// Whoever noted a feeding. One that is noted anew on this phone, after somebody else took
+// theirs back, is this person's, also before the farm says so.
+export const notedBy = (row: string) =>
+  `case when json_type(${row}.local_changes, '$.note_id') is not null then (select value from local_meta where key = 'account') else ${row}.done_by end`;
+
+const movementSelect = `select m.id, m.feed_item_id, i.name as item_name, i.unit, m.kind, m.quantity, m.recorded_on, m.species, m.notes, ${notedBy("m")} as done_by,
+         m.updated_at, m.deleted_at, m.local_state, m.local_changes, ${sameFeeding("quantity")} as same_quantity, ${sameFeeding("done_by")} as same_by,
          (select c.total_cost from feed_purchase_costs c where c.movement_id = m.id and c.deleted_at is null) as total_cost
   from feed_movements m join feed_items i on i.id = m.feed_item_id`;
 
 function farmHas(row: MovementRow): number | null {
+  if (row.same_quantity !== null) {
+    return row.same_quantity;
+  }
   const farms = { ...row, ...readChanges(row.local_changes, syncedTables.feed_movements) };
   return row.updated_at === null || farms.deleted_at !== null ? null : farms.quantity;
 }
@@ -697,7 +715,7 @@ const movementOf = (row: MovementRow): FeedMovement => ({
   species: speciesOf(row.species),
   notes: row.notes,
   cost: row.kind === "purchase" ? row.total_cost : null,
-  doneBy: row.done_by,
+  doneBy: row.same_quantity === null ? row.done_by : row.same_by,
   refused: row.local_state === "refused" ? { isNew: isMadeHere(syncedTables.feed_movements, row), removal: row.deleted_at !== null } : null,
   ...(row.local_state === "refused" ? { farmHas: farmHas(row) } : {}),
 });
@@ -750,6 +768,10 @@ export type NewMovement = MovementValues & {
   kind: MovementKind;
   // Who notes it: nothing is written when the phone is no longer theirs.
   userId: string;
+  // The id of the press that notes it, by which it can be taken back (see shared-work.ts), and
+  // the ids of all that it notes when there are several.
+  noteId?: string;
+  notedWith?: string | null;
   // The moment by the phone's clock.
   at?: string;
 };
@@ -769,6 +791,8 @@ export async function addMovementIn(transaction: DatabaseCalls, movement: NewMov
     notes: movement.notes,
     // Until it is sent: the server writes who it was, from the account.
     done_by: movement.userId,
+    note_id: movement.noteId ?? null,
+    noted_with: movement.notedWith ?? null,
     created_at: movement.at,
     deleted_at: null,
   });
@@ -866,10 +890,11 @@ export async function correctMovement(
 // it. One this phone made and has not sent yet goes the same way: its sending
 // may be on its way.
 export async function removeMovement(database: LocalDatabase, farmId: string, movementId: string, at: string = new Date().toISOString()): Promise<FeedResult> {
-  if ((await database.first("select 1 as found from feed_movements where id = ? and farm_id = ? and deleted_at is null", [movementId, farmId])) === null) {
-    return { ok: false, error: "notHere" };
-  }
-  return (await changeRow(database, "feed_movements", { id: movementId }, { deleted_at: at })) ? { ok: true } : { ok: false, error: "notHere" };
+  return database.inOneTransaction(async (transaction): Promise<FeedResult> => {
+    const me = await accountOn(transaction);
+    const found = await transaction.first("select 1 as found from feed_movements where id = ? and farm_id = ? and deleted_at is null", [movementId, farmId]);
+    return found && me !== null && (await endIn(transaction, "feed_movements", movementId, { me, at })) ? { ok: true } : { ok: false, error: "notHere" };
+  });
 }
 
 // Gives up what the server has not accepted about an item: it is again as
@@ -897,16 +922,29 @@ export async function undoFeedItemChange(database: LocalDatabase, itemId: string
 }
 
 // The same for a movement. A purchase the server never had takes its cost
-// with it.
+// with it. What was noted with it in one press no longer waits for it.
 export async function undoMovementChange(database: LocalDatabase, movementId: string): Promise<boolean> {
   return database.inOneTransaction(async (transaction) => {
-    const movement = await transaction.first<{ updated_at: string | null; local_state: string }>(
-      "select updated_at, local_state from feed_movements where id = ?",
+    const movement = await transaction.first<{ updated_at: string | null; local_state: string; noted_with: string | null }>(
+      "select updated_at, local_state, noted_with from feed_movements where id = ?",
       [movementId],
     );
     if (movement && isMadeHere(syncedTables.feed_movements, movement)) {
       if ((await transaction.run("delete from feed_purchase_costs where movement_id = ? and updated_at is null", [movementId])) > 0) {
         transaction.changed(["feed_purchase_costs"]);
+      }
+      // It is not to be waited for: the feedings that were noted with it no longer name it.
+      const without = (ids: string | null | undefined) => (ids ?? "").split(" ").filter((id) => id !== "" && id !== movementId);
+      for (const id of without(movement.noted_with)) {
+        const other = await transaction.first<{ noted_with: string | null; local_state: string; local_error: string | null }>(
+          "select noted_with, local_state, local_error from feed_movements where id = ?",
+          [id],
+        );
+        await changeRowIn(transaction, "feed_movements", { id }, { noted_with: without(other?.noted_with).join(" ") || null });
+        // One that was refused as well still waits for the person: it does not go on its way again by itself.
+        if (other?.local_state === "refused") {
+          await transaction.run("update feed_movements set local_state = 'refused', local_error = ? where id = ?", [other.local_error, id]);
+        }
       }
     }
     return dropChangesIn(transaction, "feed_movements", { id: movementId });

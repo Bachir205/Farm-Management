@@ -515,6 +515,21 @@ describe("the feed as the Feed screen shows it", () => {
     assert.equal(Math.round(prices[grain]), 333);
   });
 
+  test("what a feed cost is what the farm has: a refused cost, a refused correction and a refused purchase change none of it", async () => {
+    const database = await phoneWithFarm();
+    const refused = { local_state: "refused", local_error: JSON.stringify({ code: "conflict" }) };
+    const hay = await itemFromServer(database, { name: "Hay" });
+    const corrected = await movementFromServer(database, hay, { kind: "purchase", quantity: 100, recorded_on: "2026-12-03" });
+    await costFromServer(database, corrected, 90000, { ...refused, local_changes: JSON.stringify({ total_cost: 20000 }) });
+    const costed = await movementFromServer(database, hay, { kind: "purchase", quantity: 10, recorded_on: "2026-12-05" });
+    await costFromServer(database, costed, 70000, { ...refused, updated_at: null });
+    const unknown = await movementFromServer(database, hay, { kind: "purchase", quantity: 10, recorded_on: "2026-12-06", ...refused, updated_at: null });
+    await costFromServer(database, unknown, 60000, { local_state: "pending", updated_at: null });
+    const [stock] = (await readFeedOverview(database, baobab, today)).stocks;
+    assert.equal(stock.costThisMonth, 20000);
+    assert.deepEqual(await readLastPrices(database, baobab), { [hay]: 200 });
+  });
+
   test("gives no cost per sheep without a flock, and none at all on a phone without costs", async () => {
     const database = await phoneWithFarm();
     const hay = await itemFromServer(database, { name: "Hay" });
