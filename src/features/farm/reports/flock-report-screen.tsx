@@ -28,7 +28,7 @@ export function FlockReportScreen() {
   const month = typeof asked === "string" && /^\d{4}-\d{2}$/.test(asked) && asked < thisMonth ? asked : thisMonth;
   const report = useFlockReport(month, today);
   const about = useAbout();
-  const file = useReportFile(month);
+  const file = useReportFile(month, report);
   const show = (chosen: string) => router.setParams({ month: chosen });
   // A farm that has sold every animal still has its months.
   const canMake = report ? hasFlock(report) || report.first < thisMonth : false;
@@ -38,6 +38,7 @@ export function FlockReportScreen() {
       title={t("flock.title")}
       above="/farm/reports"
       report={file}
+      unsettled={report?.unsettled}
       onPdf={
         report && canMake
           ? () => {

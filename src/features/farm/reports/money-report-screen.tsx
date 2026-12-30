@@ -43,7 +43,7 @@ function MoneyReportPage() {
   const year = isYear(period);
   const report = useMoneyReport(period, today);
   const about = useAbout();
-  const file = useReportFile(period);
+  const file = useReportFile(period, report);
   const show = (chosen: string) => router.setParams({ period: chosen });
 
   const first = year ? report?.first.slice(0, 4) : report?.first;
@@ -59,6 +59,7 @@ function MoneyReportPage() {
       title={t("money.title")}
       above="/farm/reports"
       report={file}
+      unsettled={report?.unsettled}
       onPdf={
         report && canMake
           ? () => {

@@ -7,8 +7,9 @@ import type { i18n, TFunction } from "i18next";
 import { dayOf } from "../../../lib/calendar-date.ts";
 import type { Workbook } from "../../../lib/files/workbook.ts";
 import { fileNameOf } from "../../../lib/files/texts.ts";
-import { html, type Html } from "../../../lib/files/page.ts";
+import { html, noteOf, type Html } from "../../../lib/files/page.ts";
 import { formatCalendarDay, formatNumber, formatTime } from "../../../lib/i18n/format.ts";
+import type { Waiting } from "../../../lib/sync/local-changes.ts";
 import { periodTitle } from "../finance/finance-words.ts";
 
 export type Words = {
@@ -53,14 +54,26 @@ export function periodWords({ at, words }: About, period: string): string {
 
 export const nameFor = ({ farm }: About, parts: readonly string[], extension: "pdf" | "xlsx") => fileNameOf([farm, ...parts], extension);
 
-// When it was made and, when it matters, until when the other phones were heard.
-export function madeWords({ at, heard, words: { language, t } }: About): string[] {
+// When it was made and, when it matters, until when the other phones were heard, and how
+// much of it they do not have yet.
+export function madeWords({ at, heard, words: { language, t } }: About, { waiting }: Waiting): string[] {
   const moment = (date: Date) => ({ date: formatCalendarDay(dayOf(date), language), time: formatTime(date.toISOString(), language) });
-  return [t("page.made", moment(at)), ...(heard === null ? [] : [t("page.heard", moment(new Date(heard)))])];
+  return [
+    t("page.made", moment(at)),
+    ...(heard === null ? [] : [t("page.heard", moment(new Date(heard)))]),
+    ...(waiting === 0 ? [] : [t("page.waiting", { count: waiting })]),
+  ];
+}
+
+// What was refused of this phone's word is not in the report, which says so at its top.
+export const refusedWords = ({ refused }: Waiting, { t }: Words): string | null => (refused === 0 ? null : t("page.refused", { count: refused }));
+export function refusedNote(unsettled: Waiting, words: Words): Html | null {
+  const said = refusedWords(unsettled, words);
+  return said === null ? null : noteOf("danger", said);
 }
 
 // The head of the first page.
-export const headOf = (about: About, title: string, period: string, made: readonly string[] = madeWords(about)): Html => html`
+export const headOf = (about: About, title: string, period: string, made: readonly string[]): Html => html`
   <header>
     <div>
       <p class="farm">${about.farm}</p>
@@ -72,13 +85,17 @@ export const headOf = (about: About, title: string, period: string, made: readon
 `;
 
 // The first rows of a workbook say the same.
-export const headRows = (about: About, title: string, period: string): Workbook["sheets"][number]["rows"] => [
-  { cells: [title], look: "title" },
-  { cells: [about.farm] },
-  { cells: [period] },
-  ...madeWords(about).map((line) => ({ cells: [line] })),
-  { cells: [] },
-];
+export function headRows(about: About, title: string, period: string, unsettled: Waiting): Workbook["sheets"][number]["rows"] {
+  const refused = refusedWords(unsettled, about.words);
+  return [
+    { cells: [title], look: "title" },
+    { cells: [about.farm] },
+    { cells: [period] },
+    ...madeWords(about, unsettled).map((line) => ({ cells: [line] })),
+    ...(refused === null ? [] : [{ cells: [refused], look: "strong" as const }]),
+    { cells: [] },
+  ];
+}
 
 // An amount in a table, whose column names the currency: "85,000".
 export const amountIn = (amount: number, language: string) => formatNumber(amount, language, 0);

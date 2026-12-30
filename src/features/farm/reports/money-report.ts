@@ -9,7 +9,19 @@ import { titleOf } from "../../sheep/sheep-words.ts";
 import { byCategory, monthOf, owedInAll, totalsOf, type MoneyKind, type MoneyLine, type MonthTotals } from "../finance/finance-records.ts";
 import { categoryWordsIn, detailsOfLine, inOneLine, missingWordsIn, partsOfLine, periodTitle } from "../finance/finance-words.ts";
 import type { MoneyReport } from "./report-records.ts";
-import { amountIn, headOf, headRows, nameFor, periodWords, type About, type ExcelContent, type PdfContent, type Words } from "./report-words.ts";
+import {
+  amountIn,
+  headOf,
+  headRows,
+  madeWords,
+  nameFor,
+  periodWords,
+  refusedNote,
+  type About,
+  type ExcelContent,
+  type PdfContent,
+  type Words,
+} from "./report-words.ts";
 
 // Whether there is anything to say: an amount, a debt, or something to complete.
 export const hasMoney = ({ lines, debts, missing }: MoneyReport) => lines.length > 0 || debts.length > 0 || missing.length > 0;
@@ -48,7 +60,7 @@ export function moneyPdf(report: MoneyReport, about: About): PdfContent {
   const { lines, totals, months, debts, missing } = report;
   const today = dayOf(about.at);
   const body = html`
-    ${headOf(about, t("money.title"), periodWords(about, report.period))}
+    ${headOf(about, t("money.title"), periodWords(about, report.period), madeWords(about, report.unsettled))} ${refusedNote(report.unsettled, words)}
     <section>
       ${figuresOf([
         {
@@ -183,7 +195,7 @@ export function moneyExcel(report: MoneyReport, about: About): ExcelContent {
     name: t("page.summary"),
     widths: [38, 18, 18, 18],
     rows: [
-      ...headRows(about, t("money.title"), periodWords(about, report.period)),
+      ...headRows(about, t("money.title"), periodWords(about, report.period), report.unsettled),
       { cells: [tFinance("income"), money(totals.income)] },
       { cells: [tFinance("expenses"), money(totals.expenses)] },
       { cells: [totals.result === 0 ? t("money.result") : tFinance(totals.result > 0 ? "profit" : "loss"), money(totals.result)], look: "strong" },

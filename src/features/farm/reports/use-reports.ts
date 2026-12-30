@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/features/auth/auth-context";
@@ -10,7 +10,7 @@ import { workbookOf } from "@/lib/files/workbook";
 import { lastSyncOf, lastSyncTables } from "@/lib/sync/sync";
 
 import { financeTables } from "../finance/finance-records";
-import { flockReportTables, readFlockReport, readMoneyReport, readSheepReport, sheepReportTables } from "./report-records";
+import { flockReportTables, isSameReport, readFlockReport, readMoneyReport, readSheepReport, sheepReportTables } from "./report-records";
 import { wordsIn, type About, type ExcelContent, type PdfContent } from "./report-words";
 
 // What a report will say, read from the phone's own database and kept up to
@@ -67,23 +67,29 @@ export function useAbout(): () => About {
 export const asPdf = ({ name, title, body }: PdfContent, { words }: About): FileContent => ({ kind: "pdf", name, title, body, language: words.language });
 export const asExcel = ({ name, ...workbook }: ExcelContent): FileContent => ({ kind: "xlsx", name, bytes: workbookOf(workbook) });
 
-type Making = {
+type Making<Report> = {
   // What the file is about: the month, or the animal and its reader.
   about: string;
+  // What the report said when the file was made, and so does the file.
+  said: Report | null | undefined;
   making: FileKind | null;
   failed: boolean;
   file: MadeFile | null;
 };
 
 // The file of a screen: whether it is being made, and the one that is ready.
-// `about` names what is on the screen: a file about something else is let go.
-export function useReportFile(about: string) {
-  const nothing: Making = { about, making: null, failed: false, file: null };
+// `about` names what is on the screen: a file about something else is let go. So
+// is one that no longer says what the report says by now, as this phone or
+// another one has noted something since: nobody gives it away by mistake.
+export function useReportFile<Report>(about: string, report: Report | null | undefined) {
+  const nothing: Making<Report> = { about, said: null, making: null, failed: false, file: null };
   const [last, setLast] = useState(nothing);
-  const current = last.about === about ? last : nothing;
+  const { said, making, failed, file } = last.about === about ? last : nothing;
+  // While the report is being read again nothing is known of it.
+  const isOutdated = useMemo(() => file !== null && report != null && !isSameReport(said, report), [file, said, report]);
 
   const make = async (kind: FileKind, content: () => FileContent | Promise<FileContent>) => {
-    const ends = (end: Partial<Making>) => setLast((latest) => (latest.about === about ? { ...nothing, ...end } : latest));
+    const ends = (end: Partial<Making<Report>>) => setLast((latest) => (latest.about === about ? { ...nothing, said: report, ...end } : latest));
     setLast({ ...nothing, making: kind });
     // The button shows that it is busy first: a long report takes the phone a moment, in which it draws nothing.
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -94,5 +100,5 @@ export function useReportFile(about: string) {
     }
   };
 
-  return { making: current.making, failed: current.failed, file: current.file, make };
+  return { making, failed, file: isOutdated ? null : file, isOutdated, make };
 }

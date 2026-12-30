@@ -3,6 +3,7 @@
 // one sheep name no price on the owner's phone either, and that every file can
 // be read back, in both languages. Run with: npm run test:local
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { describe, test } from "node:test";
 
 import { createInstance } from "i18next";
@@ -15,12 +16,14 @@ import { workbookOf } from "../../../lib/files/workbook.ts";
 import { formatCalendarDay, formatMoney } from "../../../lib/i18n/format.ts";
 import { en } from "../../../lib/i18n/locales/en.ts";
 import { fr } from "../../../lib/i18n/locales/fr.ts";
-import { openPhone } from "../../../lib/sync/testing/phone-and-server.mjs";
-import { readFlock } from "../../sheep/sheep-records.ts";
-import { daysOf, monthOf, readMissing, readMoney, readSales, totalsOf } from "../finance/finance-records.ts";
+import { countWaiting } from "../../../lib/sync/local-changes.ts";
+import { syncAccount } from "../../../lib/sync/sync.ts";
+import { addSheep, changesFor, createFarm, newServer, openPhone, pagesFor } from "../../../lib/sync/testing/phone-and-server.mjs";
+import { createSheep, readFlock } from "../../sheep/sheep-records.ts";
+import { correctEntry, createEntry, daysOf, monthOf, readMissing, readMoney, readSales, totalsOf } from "../finance/finance-records.ts";
 import { flockExcel, flockPdf, happenedIn, hasFlock } from "./flock-report.ts";
 import { hasMoney, moneyExcel, moneyPdf } from "./money-report.ts";
-import { daysAhead, readFlockReport, readMoneyReport, readSheepReport } from "./report-records.ts";
+import { daysAhead, isSameReport, readFlockReport, readMoneyReport, readSheepReport } from "./report-records.ts";
 import { wordsIn } from "./report-words.ts";
 import { sheepPdf } from "./sheep-report.ts";
 
@@ -174,6 +177,20 @@ describe("the money report", () => {
     // A later year counts from January, also before anything was noted in it.
     await entry(database, { amount: 5, entered_on: "2025-06-01" });
     assert.equal((await readMoneyReport(database, baobab, "2026", today)).months.length, 12);
+  });
+
+  test("reaches back to a price that nobody has said, although no money is there: its month and its year name it", async () => {
+    const database = await phoneWithFarm();
+    await sheep(database, "E-1", { purchase_date: "2025-03-14" });
+    for (const period of ["2025-03", "2025"]) {
+      const report = await readMoneyReport(database, baobab, period, today);
+      assert.deepEqual([report.first, report.lines, hasMoney(report)], ["2025-03", [], true]);
+      const words = spaced(wordsOf(pageFrom(moneyPdf(report, about()), inEnglish)));
+      assert.ok(words.includes("#E-1 · Bought on Mar 14, 2025. At what price?"), words);
+    }
+    assert.equal((await readMoneyReport(database, baobab, "2026-12", today)).first, "2025-03", "the arrows of this month lead there");
+    // The months of the year begin with it.
+    assert.equal((await readMoneyReport(database, baobab, "2025", today)).months[0].month, "2025-03");
   });
 
   test("what a phone with a wrong clock noted for a month to come is in the year, and in its month", async () => {
@@ -782,6 +799,280 @@ describe("the page of one sheep", () => {
     for (const id of [other, mistake, nextId()]) {
       assert.equal(await readSheepReport(database, baobab, id, today), null);
     }
+  });
+});
+
+describe("what the farm did not take, and what no other phone has yet", () => {
+  // A row that this phone made, or that it says something else of than the farm.
+  const waiting = { local_state: "pending" };
+  const refused = { local_state: "refused", local_error: JSON.stringify({ code: "conflict" }) };
+  const isNew = { updated_at: null };
+  const farmHas = (values) => ({ local_changes: JSON.stringify(values) });
+  const kept = { waiting: 0, refused: 0 };
+  // What a report says at the top of the page, and in the first rows of the workbook.
+  const headOf = (words, content) => spaced(wordsOf(pageFrom(content, words)));
+
+  test("the money: a refused entry counts nowhere, a refused change leaves what the farm has, and what waits counts and is said", async () => {
+    const database = await phoneWithFarm();
+    await entry(database, { kind: "income", category: "milk", amount: 7000, entered_on: "2026-12-05", ...refused, ...farmHas({ amount: 5000 }) });
+    await entry(database, { kind: "income", category: "milk", amount: 99000, entered_on: "2026-12-06", ...refused, ...isNew });
+    await entry(database, { category: "rent", amount: 1000, entered_on: "2026-12-07" });
+    await entry(database, { category: "wages", amount: 1200, entered_on: "2026-12-08", ...waiting, ...isNew });
+    // Moved to another month on this phone, which the farm did not take.
+    await entry(database, { category: "fuel", amount: 300, entered_on: "2026-11-09", ...refused, ...farmHas({ entered_on: "2026-12-09" }) });
+    // Removed on this phone, which the farm did not take either.
+    await entry(database, { category: "transport", amount: 40, entered_on: "2026-12-10", deleted_at: noon, ...refused, ...farmHas({ deleted_at: null }) });
+    const report = await readMoneyReport(database, baobab, "2026-12", today);
+    assert.deepEqual(
+      report.lines.map((line) => [line.day, line.category, line.amount]),
+      [
+        ["2026-12-05", "milk", 5000],
+        ["2026-12-07", "rent", 1000],
+        ["2026-12-08", "wages", 1200],
+        ["2026-12-09", "fuel", 300],
+        ["2026-12-10", "transport", 40],
+      ],
+    );
+    assert.deepEqual(report.totals, { income: 5000, expenses: 2540, result: 2460 });
+    assert.deepEqual(report.unsettled, { waiting: 1, refused: 4 });
+    assert.equal(report.first, "2026-12", "the month that only a refused change names is none of the farm's");
+
+    for (const [words, said] of [
+      [
+        inEnglish,
+        [
+          "1 change noted on this phone is not sent yet: the other phones do not have it.",
+          "4 changes noted on this phone were refused. They are not in this report, which shows what the farm has.",
+        ],
+      ],
+      [
+        inFrench,
+        [
+          "1 modification notée sur ce téléphone n'est pas encore envoyée : les autres téléphones ne l'ont pas.",
+          "4 modifications notées sur ce téléphone ont été refusées. Elles ne sont pas dans ce rapport, qui montre ce que la ferme a.",
+        ],
+      ],
+    ]) {
+      const page = headOf(words, moneyPdf(report, about(words)));
+      const [summary, entries] = sheetsIn(workbookOf(moneyExcel(report, about(words))));
+      for (const line of said) {
+        assert.ok(page.includes(line), `${line}: ${page}`);
+        assert.ok(
+          summary.rows.slice(0, 6).some(([cell]) => cell === line),
+          `${line}: ${JSON.stringify(summary.rows.slice(0, 7))}`,
+        );
+      }
+      for (const amount of ["99,000", "99 000", "7,000", "7 000"]) {
+        assert.equal(page.includes(amount), false, `${amount} is on the page`);
+      }
+      assert.equal(entries.rows.length, 5 + 2, "a head, a line each, and the total");
+      assert.deepEqual(entries.rows.at(-1).slice(-2), [5000, 2540]);
+    }
+  });
+
+  test("the money: a sale, a payment and a price that the farm did not take are no income, and nobody owes them", async () => {
+    const database = await phoneWithFarm();
+    // Said to be sold on this phone, and refused: for the farm the animal is there, without a price.
+    const { id: ram } = await soldSheep(database, "0144", "2026-12-14", 95000, { received: 40000, buyer: "Fatou" });
+    await database.run("update sheep set local_state = 'refused', local_error = ?, local_changes = ? where id = ?", [
+      refused.local_error,
+      JSON.stringify({ status: "alive", sale_date: null, sale_id: null }),
+      ram,
+    ]);
+    await database.run("update sheep_prices set local_state = 'refused', local_error = ?, updated_at = null where sheep_id = ?", [refused.local_error, ram]);
+    // Another one was sold for all, and a payment of it was refused.
+    const { id: ewe, termsId } = await soldSheep(database, "0145", "2026-12-15", 60000, { received: 10000, buyer: "Awa" });
+    const payment = { kind: "income", category: "animals", species: "sheep", sheep_id: ewe, sale_terms_id: termsId, entered_on: "2026-12-20" };
+    await entry(database, { ...payment, amount: 20000 });
+    await entry(database, { ...payment, amount: 30000, ...refused, ...isNew });
+    const report = await readMoneyReport(database, baobab, "2026-12", today);
+    assert.deepEqual(report.totals, { income: 30000, expenses: 0, result: 30000 });
+    assert.deepEqual(
+      report.debts.map((debt) => [debt.buyer, debt.owed]),
+      [["Awa", 30000]],
+    );
+    assert.deepEqual(report.unsettled, { waiting: 0, refused: 3 });
+    const [, , debts] = sheetsIn(workbookOf(moneyExcel(report, about())));
+    assert.deepEqual(debts.rows.at(-1), ["Total", null, null, null, null, 30000]);
+  });
+
+  test("the money does not speak of what was refused elsewhere: a feeding, a weight, a treatment without a cost", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await sheep(database, "2");
+    const hay = await insert(database, "feed_items", { id: nextId(), name: "Hay", unit: "kg", low_stock_days: 14 });
+    const movement = (kind) => insert(database, "feed_movements", { id: nextId(), feed_item_id: hay, kind, quantity: 5, recorded_on: today, ...waiting });
+    await movement("usage");
+    await insert(database, "sheep_weight_records", { id: nextId(), sheep_id: ewe, weight_kg: 40, measured_on: today, ...refused, ...isNew });
+    await care(database, ewe, "treatment", "Oxytetracycline", today, { ...refused, ...isNew });
+    assert.deepEqual((await readMoneyReport(database, baobab, "2026-12", today)).unsettled, kept);
+    await movement("purchase");
+    assert.deepEqual((await readMoneyReport(database, baobab, "2026-12", today)).unsettled, { waiting: 1, refused: 0 });
+  });
+
+  test("the flock is the one the farm has, with its events, its matings and its care", async () => {
+    const database = await phoneWithFarm();
+    const ram = await sheep(database, "R", { sex: "male" });
+    const ewe = await sheep(database, "2", { name: "Awa", birth_date: "2024-01-01" });
+    // Entered on two phones under one number: the farm has the other one.
+    await sheep(database, "2", { birth_date: "2026-12-02", ...refused, ...isNew });
+    // Said to be sold, renumbered and removed on this phone: the farm took none of it.
+    await sheep(database, "3", {
+      status: "sold",
+      sale_date: "2026-12-03",
+      sale_id: nextId(),
+      ...refused,
+      ...farmHas({ status: "alive", sale_date: null, sale_id: null }),
+    });
+    await sheep(database, "44", { ...refused, ...farmHas({ tag_number: "4" }) });
+    await sheep(database, "5", { deleted_at: noon, ...refused, ...farmHas({ deleted_at: null }) });
+    // The farm removed one that this phone was still correcting.
+    await sheep(database, "6", { ...refused, ...farmHas({ deleted_at: noon, name: null }) });
+    const lamb = await sheep(database, "7", { birth_date: "2026-12-04", dam_id: ewe, ...waiting, ...isNew });
+    await care(database, ewe, "vaccination", "PPR", "2026-12-05", { ...refused, ...isNew, next_due_on: "2027-01-05" });
+    await care(database, ewe, "deworming", "Ivermectin", "2026-12-09", { ...refused, ...farmHas({ recorded_on: "2026-12-06", title: "Albendazole" }) });
+    await mating(database, ewe, { ram_id: ram, status: "pregnant", ...refused, ...farmHas({ status: "failed" }) });
+    await mating(database, ewe, { status: "lambed", lambed_on: "2026-12-04", stillborn_count: 2, ...refused, ...farmHas({ stillborn_count: 1 }) });
+    await task(database, { title: "Visit", due_on: "2027-02-01", ...refused, ...farmHas({ due_on: "2026-12-30" }) });
+    await task(database, { title: "Not taken", due_on: "2026-12-30", ...refused, ...isNew });
+    const report = await readFlockReport(database, baobab, "2026-12", today);
+    assert.deepEqual(named(report.flock), ["2", "3", "4", "5", "7", "R"]);
+    assert.deepEqual([report.counts.all, report.counts.pregnant, report.stillborn], [6, 0, 1]);
+    assert.deepEqual(
+      report.events.map((event) => [event.day, event.what, event.sheep.id, event.dam?.tag ?? null]),
+      [["2026-12-04", "born", lamb, "2"]],
+    );
+    assert.deepEqual(
+      report.care.map((line) => [line.day, line.title, line.toCheck]),
+      [["2026-12-06", "Albendazole", true]],
+    );
+    assert.deepEqual(
+      report.toCome.map((one) => [one.day, one.title]),
+      [["2026-12-30", "Visit"]],
+    );
+    assert.deepEqual(report.unsettled, { waiting: 1, refused: 11 });
+    for (const words of [inEnglish, inFrench]) {
+      const said = words.t("page.refused", { count: 11 });
+      assert.ok(headOf(words, flockPdf(report, about(words))).includes(said));
+      const [summary, all] = sheetsIn(workbookOf(flockExcel(report, about(words))));
+      assert.ok(summary.rows.some(([cell]) => cell === said));
+      assert.deepEqual(
+        all.rows.slice(1).map(([tag]) => tag),
+        ["2", "3", "4", "5", "7", "R"],
+      );
+    }
+  });
+
+  test("a treatment that the farm refused is no care it gave, and the animal is held back all the same", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await sheep(database, "2");
+    await care(database, ewe, "treatment", "Oxytetracycline", "2026-12-20", { withdrawal_until: "2027-01-05", ...refused, ...isNew });
+    const flock = await readFlockReport(database, baobab, "2026-12", today);
+    assert.deepEqual([flock.care, flock.flock[0].hold], [[], { until: "2027-01-05", toCheck: false }]);
+    const report = await readSheepReport(database, baobab, ewe, today);
+    assert.deepEqual([report.care, report.hold, report.unsettled], [[], { until: "2027-01-05", toCheck: false }, { waiting: 0, refused: 1 }]);
+    const page = headOf(inEnglish, sheepPdf(report, { ...about(), reader: "buyer", photo: null }));
+    assert.ok(page.includes("Do not sell before Jan 5, 2027"), page);
+    assert.ok(page.includes("1 change noted on this phone was refused. It is not in this report"), page);
+  });
+
+  test("the page of one sheep says what the farm has of it and of its parents", async () => {
+    const database = await phoneWithFarm();
+    const [first, second] = [await sheep(database, "0108", { sex: "male" }), await sheep(database, "0109", { sex: "male" })];
+    const ewe = await sheep(database, "9999", {
+      name: "Fatou",
+      breed: "Touabire",
+      sire_id: second,
+      ...refused,
+      ...farmHas({ tag_number: "0231", breed: "Ladoum", sire_id: first }),
+    });
+    await weighed(database, ewe, 40, "2026-12-01");
+    await insert(database, "sheep_weight_records", { id: nextId(), sheep_id: ewe, weight_kg: 90, measured_on: "2026-12-02", ...refused, ...isNew });
+    // Something of another animal is none of its business.
+    await weighed(database, second, 70, "2026-12-01");
+    await database.run("update sheep_weight_records set local_state = 'pending' where sheep_id = ?", [second]);
+    const report = await readSheepReport(database, baobab, ewe, today);
+    assert.deepEqual([report.tag, report.name, report.breed, report.ancestors.S?.tag, report.isRefused], ["0231", "Fatou", "Ladoum", "0108", false]);
+    assert.deepEqual(report.weights, [{ day: "2026-12-01", kilograms: 40 }]);
+    assert.deepEqual(report.unsettled, { waiting: 0, refused: 2 });
+  });
+
+  test("the page of a sheep that the farm did not take says so, whoever it is for", async () => {
+    const database = await phoneWithFarm();
+    await sheep(database, "0231");
+    const twin = await sheep(database, "0231", { name: "Awa", ...refused, ...isNew });
+    await weighed(database, twin, 40, "2026-12-01");
+    await database.run("update sheep_weight_records set local_state = 'pending', updated_at = null where sheep_id = ?", [twin]);
+    const report = await readSheepReport(database, baobab, twin, today);
+    assert.deepEqual([report.isRefused, report.weights.length], [true, 1]);
+    for (const words of [inEnglish, inFrench]) {
+      for (const reader of ["buyer", "vet"]) {
+        const page = headOf(words, sheepPdf(report, { ...about(words), reader, photo: null }));
+        assert.ok(page.includes(words.t("sheep.refused")), page);
+      }
+    }
+    assert.match(inEnglish.t("sheep.refused"), /Nothing said here is confirmed/);
+  });
+
+  test("a file is no longer the report once an amount, an animal or a day of it has changed, and only then", async () => {
+    const database = await phoneWithFarm();
+    const milk = await entry(database, { kind: "income", category: "milk", amount: 5000, entered_on: "2026-12-05", ...waiting, ...isNew });
+    const money = () => readMoneyReport(database, baobab, "2026-12", today);
+    const flock = () => readFlockReport(database, baobab, "2026-12", today);
+    const [made, madeFlock] = [await money(), await flock()];
+    assert.equal(isSameReport(made, await money()), true);
+    // It has been sent since: the file says the same as before.
+    await database.run("update finance_entries set local_state = 'synced', updated_at = ? where id = ?", [noon, milk]);
+    assert.deepEqual([(await money()).unsettled, isSameReport(made, await money())], [kept, true]);
+    // Another phone corrected it.
+    await database.run("update finance_entries set amount = 6000 where id = ?", [milk]);
+    assert.equal(isSameReport(made, await money()), false);
+    assert.equal(isSameReport(madeFlock, await flock()), true, "the flock says nothing of the money");
+    await sheep(database, "1");
+    assert.equal(isSameReport(madeFlock, await flock()), false);
+  });
+
+  test("two phones that enter the same animal and correct the same income differently: both report what the farm has", async () => {
+    const server = await newServer();
+    const owner = randomUUID();
+    await server.query("insert into auth.users(id) values ($1)", [owner]);
+    const farm = await createFarm(server, owner, "Keur Samba");
+    await addSheep(server, owner, farm, { tag_number: "E-1" });
+    const phones = [];
+    for (const name of ["Awa", "Binta"]) {
+      const db = await openPhone();
+      const connect = async () =>
+        assert.deepEqual(await syncAccount(db, { sendChange: changesFor(server, owner), fetchPage: pagesFor(server, owner) }, owner), { ok: true });
+      await connect();
+      phones.push({ db, name, connect });
+    }
+    const [first, second] = phones;
+    const income = randomUUID();
+    const milk = { category: "milk", amount: 5000, day: "2026-12-05", sheepId: null, species: null, notes: null };
+    assert.deepEqual(await createEntry(first.db, { ...milk, id: income, farmId: farm, userId: owner, kind: "income" }), { ok: true });
+    for (const { connect } of [first, second]) await connect();
+    for (const [index, { db, name }] of phones.entries()) {
+      assert.deepEqual(await createSheep(db, { id: randomUUID(), farmId: farm, userId: owner, tag: "E-2", sex: "female", name }), { ok: true });
+      assert.deepEqual(await correctEntry(db, farm, income, { ...milk, amount: 6000 + index * 1000, opened: milk }), { ok: true });
+    }
+    // Before anyone has a connection each phone reports its own work, and says that it is not sent.
+    const alone = await readMoneyReport(second.db, farm, "2026-12", today);
+    assert.deepEqual([alone.totals.income, alone.unsettled], [7000, { waiting: 1, refused: 0 }]);
+    for (const { connect } of [first, second, first, second]) await connect();
+    assert.deepEqual(await countWaiting(second.db, owner), { waiting: 0, refused: 2 });
+    for (const { db } of phones) {
+      const money = await readMoneyReport(db, farm, "2026-12", today);
+      assert.equal(money.totals.income, 6000);
+      const [, entries] = sheetsIn(workbookOf(moneyExcel(money, about())));
+      assert.deepEqual(entries.rows.at(-1).slice(-2), [6000, 0]);
+      const flock = await readFlockReport(db, farm, "2026-12", today);
+      assert.deepEqual([named(flock.flock), flock.flock.map((animal) => animal.name), flock.counts.all], [["E-1", "E-2"], [null, "Awa"], 2]);
+      assert.equal(sheetsIn(workbookOf(flockExcel(flock, about())))[1].rows.length, 1 + 2);
+      const isSecond = db === second.db;
+      assert.deepEqual([money.unsettled, flock.unsettled], Array(2).fill({ waiting: 0, refused: isSecond ? 1 : 0 }));
+      assert.equal(headOf(inEnglish, moneyPdf(money, about())).includes("was refused. It is not in this report"), isSecond);
+      assert.equal(headOf(inEnglish, flockPdf(flock, about())).includes("was refused. It is not in this report"), isSecond);
+    }
+    await server.close();
   });
 });
 

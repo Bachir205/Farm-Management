@@ -10,7 +10,7 @@ import { chartOf } from "../../../lib/ui/chart-geometry.ts";
 import { groupOf, type HealthGroup } from "../../sheep/health-records.ts";
 import { leftWordsIn, stageWordsIn, titleOf } from "../../sheep/sheep-words.ts";
 import type { CareLine, Hold, Reader, SheepReport } from "./report-records.ts";
-import { headOf, madeWords, nameFor, type About, type PdfContent, type Words } from "./report-words.ts";
+import { headOf, madeWords, nameFor, refusedNote, type About, type PdfContent, type Words } from "./report-words.ts";
 
 // How many weighings are listed beside their curve, the last ones.
 const weighingsListed = 8;
@@ -29,10 +29,11 @@ export function sheepPdf(sheep: SheepReport, { reader, photo, ...about }: SheepP
   // The age of an animal that died is the one it had then.
   const ageDay = sheep.status === "dead" && sheep.leftOn ? sheep.leftOn : today;
   // Its day stays on one line, however long the name of the farm.
-  const made = reader === "vet" ? madeWords(about) : [t("sheep.made", { farm, date: date(today).replaceAll(" ", "\u00a0") })];
+  const made = reader === "vet" ? madeWords(about, sheep.unsettled) : [t("sheep.made", { farm, date: date(today).replaceAll(" ", "\u00a0") })];
 
   const body = html`
     ${headOf(about, titleOf(sheep), [stageWordsIn(tSheep, sheep, ageDay), leftWordsIn(tSheep, sheep, language)].filter(Boolean).join(" · "), made)}
+    ${sheep.isRefused ? noteOf("danger", t("sheep.refused")) : refusedNote(sheep.unsettled, words)}
     ${sheep.hold && noteOf("danger", holdWords(sheep.hold, words))}
     <div class="who">
       ${photo && html`<img src="${photo}" alt="" />`}

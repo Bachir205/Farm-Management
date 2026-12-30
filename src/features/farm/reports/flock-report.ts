@@ -11,7 +11,7 @@ import { stageOf } from "../../sheep/sheep-records.ts";
 import { stageWordsIn, titleOf } from "../../sheep/sheep-words.ts";
 import { inOneLine, periodTitle } from "../finance/finance-words.ts";
 import { daysAhead, type CareLine, type CareToCome, type FlockEvent, type FlockLine, type FlockReport, type Named } from "./report-records.ts";
-import { headOf, headRows, nameFor, periodWords, type About, type ExcelContent, type PdfContent, type Words } from "./report-words.ts";
+import { headOf, headRows, madeWords, nameFor, periodWords, refusedNote, type About, type ExcelContent, type PdfContent, type Words } from "./report-words.ts";
 
 // Whether there is anything to say of this month or of today.
 export const hasFlock = ({ flock, events, care }: FlockReport) => flock.length > 0 || events.length > 0 || care.length > 0;
@@ -73,7 +73,7 @@ export function flockPdf(report: FlockReport, about: About): PdfContent {
   const none = (text: string) => html`<p class="muted">${text}</p>`;
 
   const body = html`
-    ${headOf(about, t("flock.title"), periodWords(about, month))}
+    ${headOf(about, t("flock.title"), periodWords(about, month), madeWords(about, report.unsettled))} ${refusedNote(report.unsettled, words)}
     <section>
       ${figuresOf([
         { label: t("flock.inFlock"), value: String(counts.all) },
@@ -204,7 +204,7 @@ export function flockExcel(report: FlockReport, about: About): ExcelContent {
         name: t("page.summary"),
         widths: [38, 14],
         rows: [
-          ...headRows(about, t("flock.title"), periodWords(about, month)),
+          ...headRows(about, t("flock.title"), periodWords(about, month), report.unsettled),
           { cells: [t("flock.inFlock"), counts.all], look: "strong" },
           ...(["ewes", "rams", "lambs", "pregnant"] as const).map((group) => ({ cells: [tSheep(`filters.${group}`), counts[group]] })),
           { cells: [] },

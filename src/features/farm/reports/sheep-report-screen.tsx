@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/features/auth/auth-context";
+import { RefusedChanges } from "@/features/farm/refused-changes";
 import { pictureInPage } from "@/features/sheep/photo-storage";
 import { SheepPicker } from "@/features/sheep/sheep-picker";
 import { titleOf, useLeftWords, useStageWords } from "@/features/sheep/sheep-words";
@@ -68,7 +69,7 @@ export function SheepReportScreen() {
   const [withoutPhoto, setWithoutPhoto] = useState(false);
   const photoOf = usePhotoOf();
   const about = useAbout();
-  const file = useReportFile(`${sheepId ?? "no animal"} ${reader}`);
+  const file = useReportFile(`${sheepId ?? "no animal"} ${reader}`, sheep);
 
   const makePage = (animal: SheepReport) => {
     void file.make("pdf", async () => {
@@ -85,6 +86,8 @@ export function SheepReportScreen() {
       above="/farm/reports/sheep"
       report={file}
       note={withoutPhoto ? t("sheep.photoMissing") : undefined}
+      // Of an animal that the farm does not have, more has to be said than that something was refused.
+      unsettled={sheep?.isRefused ? { ...sheep.unsettled, refused: 0 } : sheep?.unsettled}
       onPdf={sheep ? () => makePage(sheep) : undefined}>
       {sheep === undefined ? null : sheep === null ? (
         <EmptyState icon="sheep" title={tSheep("gone.title")} text={tSheep("gone.text")}>
@@ -92,6 +95,12 @@ export function SheepReportScreen() {
         </EmptyState>
       ) : (
         <>
+          {sheep.isRefused ? (
+            <>
+              <RefusedChanges />
+              <Banner tone="danger" icon="alert" text={t("sheep.refused")} />
+            </>
+          ) : null}
           <WhoseRow sheep={sheep} today={today} />
           {sheep.hold ? <HoldBanner hold={sheep.hold} /> : null}
           <FieldGroup label={t("sheep.reader")}>
