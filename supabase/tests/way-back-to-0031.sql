@@ -1,17 +1,17 @@
--- The way back from migrations 0032 to 0035: the database as 0031 left it.
+-- The way back from migrations 0032 to 0038: the database as 0031 left it.
 --
 -- Only as long as no phone has an app after version 0.7.0: that one asks for the columns that
 -- go here, and could not sync any more. Versions 0.5.0 to 0.7.0 work before and after.
 --
 -- No row is removed, and nothing that a person typed changes. What goes is what only the new
 -- app and the new server say of a row: which payment an entry of the money is the answer to,
--- who else noted the same feeding or the same task, what was noted together, and of which list
--- a washing was made.
+-- who else noted the same feeding or the same task, what was noted together, of which list a
+-- washing was made, and that a summary was put to a later hour.
 --
 -- With the owner's word, after a copy of the data, and in one go:
 --   psql "<address of the database>" -v ON_ERROR_STOP=1 -f supabase/tests/way-back-to-0031.sql
---   npx supabase migration repair --status reverted 0032 0033 0034 0035
--- To go forward again the four files are applied like any new migration.
+--   npx supabase migration repair --status reverted 0032 0033 0034 0035 0036 0037 0038
+-- To go forward again the seven files are applied like any new migration.
 --
 -- The tests of the migrations run this on a farm that has used them, and compare what is left
 -- with a database that never had them.
@@ -26,6 +26,9 @@ drop trigger born_first on public.farm_task_animals;
 drop trigger carry_washes on public.farm_task_animals;
 drop trigger carry_washes on public.upkeep_items;
 drop trigger settle_payment on public.finance_entries;
+drop trigger takes_the_place on public.upkeep_items;
+drop trigger sum_up_added on public.farm_task_animals;
+drop trigger sum_up_changed on public.farm_task_animals;
 
 -- The functions as 0031 has them, word for word.
 CREATE OR REPLACE FUNCTION private.alert(for_farm uuid, for_user uuid, ids uuid[], at timestamp with time zone)
@@ -377,17 +380,65 @@ begin
   order by array_position(array['critical', 'high', 'normal'], n.priority), c.delivery;
 end $function$;
 
+CREATE OR REPLACE FUNCTION private.reconcile_checklist()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare
+  target uuid;
+  finished timestamptz;
+  remaining boolean;
+begin
+  if tg_table_name = 'farm_tasks' then
+    select bool_or(a.done_at is null and s.status='alive' and s.deleted_at is null), max(a.done_at)
+      into remaining,finished from public.farm_task_animals a join public.sheep s on s.id=a.sheep_id
+      where a.task_id=new.id and a.deleted_at is null;
+    if remaining is not null then
+      new.completed_at := case when not remaining then coalesce(finished,old.completed_at,now()) end;
+    end if;
+    return new;
+  end if;
+  if tg_table_name='farm_task_animals' then
+    if tg_op='UPDATE' and (old.farm_id,old.task_id,old.sheep_id) is distinct from (new.farm_id,new.task_id,new.sheep_id) then
+      raise exception 'a checklist item cannot move' using errcode='23514';
+    end if;
+    if new.done_at is not null and new.deleted_at is null and
+       (tg_op='INSERT' or old.done_at is null or old.health_record_id is distinct from new.health_record_id) then
+      perform 1 from public.sheep where id=new.sheep_id and farm_id=new.farm_id and deleted_at is null and status='alive' for update;
+      if not found then raise exception 'not in the flock' using errcode='23514'; end if;
+    elsif tg_op='INSERT' then
+      perform 1 from public.sheep where id=new.sheep_id and farm_id=new.farm_id for share;
+    end if;
+    -- A separate statement after the row lock sees the last committed tick.
+    perform 1 from public.farm_tasks where id=new.task_id and farm_id=new.farm_id for update;
+    update public.farm_tasks set completed_at=completed_at where id=new.task_id and farm_id=new.farm_id;
+  else
+    for target in select a.task_id from public.farm_task_animals a where a.sheep_id=new.id and a.deleted_at is null order by a.task_id loop
+      perform 1 from public.farm_tasks where id=target for update;
+      update public.farm_tasks set completed_at=completed_at where id=target;
+    end loop;
+  end if;
+  return null;
+end $function$;
+
 -- What only the new ones needed.
 drop function private.are_standing_terms(terms uuid, for_farm uuid, for_sheep uuid);
+drop function private.call_off(notification uuid, another boolean, at timestamp with time zone);
 drop function private.carry_washes();
 drop function private.check_again(for_farm uuid, for_user uuid, at timestamp with time zone, loudly boolean, known jsonb);
 drop function private.check_birth();
 drop function private.check_noted_day();
+drop function private.comes_at(n notifications, morning boolean, morning_at text, evening_at text, zone text);
 drop function private.follow_tasks(for_farm uuid, at timestamp with time zone, for_user uuid);
+drop function private.is_out(notification uuid, at timestamp with time zone);
 drop function private.made_urgent(for_farm uuid, thing uuid);
 drop function private.notes_of(person uuid, note uuid, others text);
 drop function private.settle_payment();
+drop function private.sum_up_lists();
+drop function private.summary_moment(this_day date, hour text, zone text);
 drop function private.summary_of(this_slot text, things jsonb);
+drop function private.takes_the_place();
 drop function private.things_in(ids uuid[]);
 drop function private.turned_urgent(source text, before jsonb, after jsonb);
 drop function private.with_amounts(for_farm uuid, details text);
@@ -396,6 +447,8 @@ drop function private.with_note(person uuid, note uuid, others text, me uuid, sa
 drop function private.without_note(person uuid, note uuid, others text, me uuid, said text, OUT mine boolean, OUT stays boolean, OUT left_person uuid, OUT left_note uuid, OUT left_others text);
 drop function private.word_in(asked text, OUT word text, OUT said text);
 alter table private.farm_changes drop column urgent;
+alter table private.notification_people drop column evening_owed;
+alter table private.notification_people drop column morning_owed;
 alter table public.farm_tasks drop column also_noted;
 alter table public.farm_tasks drop column my_word;
 alter table public.farm_tasks drop column note_id;
