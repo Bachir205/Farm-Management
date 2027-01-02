@@ -7,7 +7,8 @@ import { accountOn } from "../db/account.ts";
 import { attempted, acknowledge, eventsOfChecks, unanswered, type Attempt } from "./attempts.ts";
 import { careColumns } from "./care-answers.ts";
 import { isFollowing } from "./following.ts";
-import { afterReading, afterReply, conflict, effectOf, has, type LocalChanges, type Reading, type Sent, type ServerRow } from "./merge.ts";
+import { afterReading, afterReply, conflict, effectOf, has, isOtherPlan, type LocalChanges, type Reading, type Sent, type ServerRow } from "./merge.ts";
+import { planApart } from "./planned.ts";
 import { serverTimeInMilliseconds } from "./server-time.ts";
 import { sharedIn } from "./shared-work.ts";
 import { syncedTables, type SyncedTable } from "./tables.ts";
@@ -259,6 +260,14 @@ export async function takeServerRow(
   // Every request without an answer was for an older version of the row: from
   // here on none of them can change it any more.
   await acknowledge(transaction, tableName, key);
+  if (!sent && isMadeHere(table, phoneRow) && isOtherPlan(tableName, phoneRow, serverRow)) {
+    await planApart(transaction, phoneRow);
+    await transaction.run(
+      writeRowSql(tableName, table),
+      table.columns.map((column) => serverRow[column]),
+    );
+    return true;
+  }
   if (flight && tableName === "sheep_health_records") await undoneAsSent(transaction, flight, serverRow);
 
   const meeting = {
@@ -267,7 +276,7 @@ export async function takeServerRow(
     mine: phoneRow,
     theirs: serverRow,
     before: readChanges(phoneRow.local_changes, table),
-    madeHere: isMadeHere(table, phoneRow) && !isFollowing(tableName, phoneRow.id),
+    madeHere: isMadeHere(table, phoneRow) && !isFollowing(tableName, phoneRow),
     revision: phoneRow.local_revision,
     me: sharedIn(tableName) ? await accountOn(transaction) : null,
   };

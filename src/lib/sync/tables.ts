@@ -173,9 +173,13 @@ export const syncedTables = {
       "feed_item_id",
       "kind",
       "quantity",
-      // Of what came in: it was counted there and not bought, once so much of it had been used that day.
+      // Of what came in: it was counted there and not bought. What somebody saw is on_hand. The first of these, like the
+      // quantity, is for the apps of before: the farm works both out (see 0041_counted_stays_counted.sql).
       "counted_after",
+      "on_hand",
       "recorded_on",
+      // Where in that day, when it is known (see stock-counts.ts).
+      "happened_at",
       "species",
       "notes",
       // Who noted it, and who else noted the same: the server's word (see shared-work.ts).
@@ -196,7 +200,9 @@ export const syncedTables = {
       "kind",
       "quantity",
       "counted_after",
+      "on_hand",
       "recorded_on",
+      "happened_at",
       "species",
       "notes",
       "note_id",
@@ -205,7 +211,7 @@ export const syncedTables = {
       "deleted_at",
     ],
     // A movement noted by mistake is corrected or removed. It stays with its item and keeps its kind.
-    changeable: ["quantity", "counted_after", "recorded_on", "species", "notes", "note_id", "noted_with", "my_word", "deleted_at"],
+    changeable: ["quantity", "counted_after", "on_hand", "recorded_on", "happened_at", "species", "notes", "note_id", "noted_with", "my_word", "deleted_at"],
   },
   feed_purchase_costs: {
     columns: ["movement_id", "farm_id", "total_cost", "created_at", "updated_at", "deleted_at"],
@@ -331,6 +337,11 @@ export const syncedTables = {
       "note_id",
       "also_noted",
       "my_word",
+      // The entry of the upkeep that it was planned from, which work of it, and which plan this is (see planned.ts): said as it
+      // is entered, and never again.
+      "planned_item_id",
+      "planned_act",
+      "plan_id",
       "created_at",
       "updated_at",
       "deleted_at",
@@ -356,6 +367,9 @@ export const syncedTables = {
       "assigned_to",
       "note_id",
       "my_word",
+      "planned_item_id",
+      "planned_act",
+      "plan_id",
       "deleted_at",
     ],
     // A task is corrected, done, and removed when it was entered by mistake.
@@ -454,8 +468,11 @@ export const syncedTables = {
       "item_id",
       "kind",
       "done_on",
+      // Of a supply (see feed_movements).
+      "happened_at",
       "quantity",
       "counted_after",
+      "on_hand",
       "urgent",
       "notes",
       "done_by",
@@ -466,9 +483,23 @@ export const syncedTables = {
     key: ["id"],
     // With the moment it was noted, as for the care: of a problem and a repair
     // of one day, the last one says whether the tool is broken.
-    creatable: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "counted_after", "urgent", "notes", "created_at", "deleted_at"],
+    creatable: [
+      "id",
+      "farm_id",
+      "item_id",
+      "kind",
+      "done_on",
+      "happened_at",
+      "quantity",
+      "counted_after",
+      "on_hand",
+      "urgent",
+      "notes",
+      "created_at",
+      "deleted_at",
+    ],
     // What was noted by mistake is corrected or removed. It stays with its entry.
-    changeable: ["kind", "done_on", "quantity", "counted_after", "urgent", "notes", "deleted_at"],
+    changeable: ["kind", "done_on", "happened_at", "quantity", "counted_after", "on_hand", "urgent", "notes", "deleted_at"],
     booleans: ["urgent"],
   },
   finance_entries: {
@@ -538,6 +569,8 @@ export const syncedTables = {
       "stage",
       "day",
       "details",
+      // For which animals, by their ids, where it is of some (see notice-outcomes.ts).
+      "animals",
       "read_at",
       "opened_at",
       "dismissed_at",

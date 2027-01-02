@@ -19,6 +19,7 @@ import { belongsTo, ownsFarm } from "../db/account.ts";
 import { isWorkedOut } from "../db/shared-ids.ts";
 import { forgetEntryIn, refusedEntries, taskStays } from "./made-regular.ts";
 import { makesRoomFor, waitsForRoom } from "./making-room.ts";
+import { isPlanned } from "./planned.ts";
 import { decidedWith, saleFirst, saysNoSale, sentColumns, type Sent } from "./merge.ts";
 import { settledBy } from "./payments.ts";
 import { isMadeHere, keyOf, readChanges, takeServerRow, toRow, whereKey, type ServerRow } from "./rows.ts";
@@ -457,7 +458,7 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
         // about one has no answer, the farm's version of the task is read
         // before anything is sent for the one the phone has. And the task after
         // one that comes back was made by the server as that one was done.
-        const awaited = isMadeHere(table, row) && isFollowing(tableName, row.id);
+        const awaited = isMadeHere(table, row) && isFollowing(tableName, row);
         const outdated =
           awaited ||
           (tableName === "farm_tasks" &&
@@ -638,8 +639,9 @@ export async function pushChanges(database: LocalDatabase, sendChange: SendChang
       const settled = outcome;
       // A feeding that somebody else noted too, under the same id, or that they had taken back: what is
       // left to say of it goes at once. The farm may count it on another row, and the reading after
-      // this brings that one: until the next run the phone would show the feeding twice.
-      const isShared = tableName === "feed_movements" && isWorkedOut(String(row.id));
+      // this brings that one: until the next run the phone would show the feeding twice. The same of
+      // what somebody else has planned as well.
+      const isShared = (tableName === "feed_movements" && isWorkedOut(String(row.id))) || isPlanned(tableName, row);
       let onceMore = "newer" in settled && (!madeHere || next.result.outdated || isShared);
       const noted = await write(async (transaction) => {
         if ("newer" in settled) {

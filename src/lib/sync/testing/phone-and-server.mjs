@@ -120,9 +120,13 @@ export async function setPrices(server, ownerId, farmId, sheepId, values) {
 // A kind of feed of the farm, entered by one of its people.
 export const addFeedItem = (server, userId, farmId, values) => addRowElsewhere(server, userId, "feed_items", { unit: "kg", ...values, farm_id: farmId });
 
-// A purchase of it, or what was given to the animals on a day.
-export const addFeedMovement = (server, userId, farmId, feedItemId, values) =>
-  addRowElsewhere(server, userId, "feed_movements", { kind: "usage", ...values, farm_id: farmId, feed_item_id: feedItemId });
+// A purchase of it, or what was given to the animals on a day. What is noted on that very day goes
+// with its moment, as the app sends it (see stock-counts.ts).
+export const addFeedMovement = (server, userId, farmId, feedItemId, values) => {
+  const now = new Date().toISOString();
+  const moment = values.recorded_on === now.slice(0, 10) ? { happened_at: now } : {};
+  return addRowElsewhere(server, userId, "feed_movements", { kind: "usage", ...moment, ...values, farm_id: farmId, feed_item_id: feedItemId });
+};
 
 // A round of the farm, with its lines as [feed, quantity], in the order in which they are given.
 export async function addFeedRound(server, userId, farmId, values, lines) {

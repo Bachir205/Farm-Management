@@ -16,7 +16,9 @@ export const followingId = (id: string): string =>
 // Whether a row is the task after another one: its id was worked out. As long as it has no
 // moment of the server, it is the server's to make, and this phone only expects it: what
 // a person says of it in the meantime is a change of that task, and not a task of its own.
-export const isFollowing = (tableName: string, id: unknown): boolean => tableName === "farm_tasks" && typeof id === "string" && isWorkedOut(id);
+// One that somebody planned has such an id too, and is a task of theirs (see planned.ts).
+export const isFollowing = (tableName: string, row: Readonly<Record<string, unknown>>): boolean =>
+  tableName === "farm_tasks" && typeof row.id === "string" && isWorkedOut(row.id) && row.planned_item_id == null;
 
 // So many days after the day of the one before, as often as it takes to be after the day
 // that one was done.

@@ -792,4 +792,53 @@ export const localSchema: readonly string[] = [
   update sync_cursors set updated_at = '2026-12-31T00:00:00+00:00', row_id = null
     where table_name in ('sheep_matings', 'feed_movements', 'upkeep_records') and updated_at > '2026-12-31T00:00:00+00:00';
   `,
+  // Version 23: what somebody counted of a stock, as they saw it (on_hand), and where in its day
+  // a movement belongs, when it is known (happened_at): what is left is the last count and what
+  // came in and was used after it (see stock-counts.ts). And of a notification, for which animals
+  // it was: it is only said to be done by the records of these (see notice-outcomes.ts). And of a
+  // task that was planned from an entry of the upkeep, which entry and which work of it: these say
+  // whether it is planned for a day already, and never its title (see planned.ts). Of a task from
+  // before this nobody can tell, and it stays a task like the others.
+  //
+  // What waits here to be sent was noted on this phone, and it knows when: of the day itself that
+  // is where it belongs. A count that waits says what was seen, where nothing is known to have
+  // been used before it. Where something is, also when it was taken back since, nobody can tell
+  // any more: that stock is counted once more. One that was given a cost since was bought.
+  //
+  // As before, a phone can have read rows that had some of it with an app that did not know
+  // it. No server had it before 31 December 2026: what changed since is read again.
+  `
+  alter table feed_movements add column on_hand real;
+  alter table feed_movements add column happened_at text;
+  alter table upkeep_records add column on_hand real;
+  alter table upkeep_records add column happened_at text;
+  create index feed_movements_counts_idx on feed_movements (feed_item_id) where counted_after is not null;
+  create index upkeep_records_counts_idx on upkeep_records (item_id) where counted_after is not null;
+  alter table notifications add column animals text;
+  alter table farm_tasks add column planned_item_id text;
+  alter table farm_tasks add column planned_act text;
+  alter table farm_tasks add column plan_id text;
+  create index farm_tasks_planned_idx on farm_tasks (planned_item_id, due_on) where planned_item_id is not null;
+
+  update feed_movements set counted_after = null where counted_after is not null and quantity > 0
+    and exists (select 1 from feed_purchase_costs c where c.movement_id = feed_movements.id and c.deleted_at is null);
+  update upkeep_records set counted_after = null where counted_after is not null and quantity > 0
+    and exists (select 1 from finance_entries f where f.upkeep_record_id = upkeep_records.id and f.deleted_at is null);
+  update feed_movements set happened_at = created_at where updated_at is null and substr(created_at, 1, 10) = recorded_on;
+  update upkeep_records set happened_at = created_at where updated_at is null and kind in ('purchase', 'usage') and substr(created_at, 1, 10) = done_on;
+  update feed_movements set on_hand = max(round(quantity - counted_after, 2), 0) where counted_after is not null and not exists (
+    select 1 from feed_movements u where u.feed_item_id = feed_movements.feed_item_id and u.kind = 'usage' and u.recorded_on < feed_movements.recorded_on);
+  update upkeep_records set on_hand = max(round(quantity - counted_after, 2), 0) where counted_after is not null and not exists (
+    select 1 from upkeep_records u where u.item_id = upkeep_records.item_id and u.kind = 'usage' and u.done_on < upkeep_records.done_on);
+  -- A correction of a count that still waits is one of what was seen.
+  update feed_movements set local_changes = json_set(json_remove(local_changes, '$.quantity', '$.counted_after'), '$.on_hand',
+      max(round(json_extract(local_changes, '$.quantity') - coalesce(json_extract(local_changes, '$.counted_after'), counted_after), 2), 0))
+    where on_hand is not null and updated_at is not null and json_type(local_changes, '$.quantity') is not null;
+  update upkeep_records set local_changes = json_set(json_remove(local_changes, '$.quantity', '$.counted_after'), '$.on_hand',
+      max(round(json_extract(local_changes, '$.quantity') - coalesce(json_extract(local_changes, '$.counted_after'), counted_after), 2), 0))
+    where on_hand is not null and updated_at is not null and json_type(local_changes, '$.quantity') is not null;
+
+  update sync_cursors set updated_at = '2026-12-31T00:00:00+00:00', row_id = null
+    where table_name in ('feed_movements', 'upkeep_records', 'notifications', 'farm_tasks') and updated_at > '2026-12-31T00:00:00+00:00';
+  `,
 ];

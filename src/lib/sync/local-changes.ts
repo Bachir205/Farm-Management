@@ -10,7 +10,8 @@ import type { DatabaseCalls, LocalDatabase, SqlValue } from "../db/local-databas
 import { belongsTo, emptyEveryTable } from "../db/account.ts";
 import { attempted, acknowledge, eventsOfChecks, unanswered } from "./attempts.ts";
 import { isFollowing } from "./following.ts";
-import { has, isMadeHere, keyOf, readChanges, whereKey, type ServerRow } from "./rows.ts";
+import { isPlanned } from "./planned.ts";
+import { has, isMadeHere, keyOf, readChanges, sameValue, whereKey, type ServerRow } from "./rows.ts";
 import { pushedTables, readingMarks, syncedTables, type SyncedTable, type SyncedTableName } from "./tables.ts";
 
 // Writes a row of the phone's own making, with the state the sync reads.
@@ -96,8 +97,9 @@ export async function changeRowIn(
     }
   }
 
+  const beside = ["updated_at", "local_state", "local_changes", ...(tableName === "farm_tasks" ? ["id", "planned_item_id"] : [])];
   const row = await transaction.first<ServerRow & { local_state: string; local_changes: string | null }>(
-    `select ${[...columns, "updated_at", "local_state", "local_changes"].join(", ")} from ${tableName} where ${whereKey(table)}`,
+    `select ${[...columns, ...beside].join(", ")} from ${tableName} where ${whereKey(table)}`,
     keyOf(table, key),
   );
   if (!row) {
@@ -107,20 +109,22 @@ export async function changeRowIn(
   if (different.length === 0) {
     return true;
   }
-  if (isMadeHere(table, row) && !isFollowing(tableName, key.id)) {
-    // On a shared companion key keep evidence of an explicit clear, even
-    // before the first insert has been acknowledged.
-    const clears = readChanges(row.local_changes, table);
-    if (tableName === "sheep_prices") {
-      for (const column of different) {
-        if (values[column] === null) clears[column] = row[column];
+  if (isMadeHere(table, row) && !isFollowing(tableName, row)) {
+    // Where another phone can have made the row as well, keep evidence of what
+    // this person said themselves, even before the first insert has been
+    // acknowledged: of the amounts of an animal that they cleared one, and of
+    // what they planned each thing that they changed since, with what it was.
+    const said = readChanges(row.local_changes, table);
+    for (const column of different) {
+      if (tableName === "sheep_prices" ? values[column] === null : isPlanned(tableName, row) && !has(said, column)) {
+        said[column] = row[column];
       }
     }
     await transaction.run(
       `update ${tableName} set ${different.map((column) => `${column} = ?`).join(", ")},
          local_state = 'pending', local_error = null, local_revision = local_revision + 1,local_changes=?
        where ${whereKey(table)}`,
-      [...different.map((column) => values[column]), Object.keys(clears).length ? JSON.stringify(clears) : null, ...keyOf(table, key)],
+      [...different.map((column) => values[column]), Object.keys(said).length ? JSON.stringify(said) : null, ...keyOf(table, key)],
     );
     transaction.changed([tableName]);
     return true;
@@ -169,8 +173,10 @@ export function ownAnswers<Values extends Record<string, SqlValue>>(
   if (!opened) {
     return values;
   }
-  const mine = Object.keys(values).filter((column) => values[column] !== opened[column] && values[column] !== current[column]);
-  const theirs = Object.keys(opened).filter((column) => current[column] !== opened[column]);
+  // The farm writes a moment otherwise than the phone that noted it: it is the same one.
+  const differs = (column: string, one: unknown, other: unknown) => !sameValue(column, one as SqlValue, other as SqlValue);
+  const mine = Object.keys(values).filter((column) => differs(column, values[column], opened[column]) && differs(column, values[column], current[column]));
+  const theirs = Object.keys(opened).filter((column) => differs(column, current[column], opened[column]));
   const answeredTwice = mine.some((column) => theirs.includes(column));
   const answeredApart = together.some((group) => group.some((column) => mine.includes(column)) && group.some((column) => theirs.includes(column)));
   return answeredTwice || answeredApart ? null : (Object.fromEntries(mine.map((column) => [column, values[column]])) as Partial<Values>);

@@ -8,7 +8,9 @@ import type { SqlValue } from "../db/local-database";
 import { unanswered, type Attempt } from "./attempts.ts";
 import { answerIn, careColumns, confirmedIn, saysUndone } from "./care-answers.ts";
 import { settledBy } from "./payments.ts";
+import { isPlannedTwice, notesOfBoth } from "./planned.ts";
 import { bothRowsSay } from "./sale-facts.ts";
+import { momentInOrder } from "./server-time.ts";
 import { hasNote, isDone, noteColumns, notesOf, sharedIn, wordIn, written, type Word as Asked } from "./shared-work.ts";
 import { isWorkedOut } from "../db/shared-ids.ts";
 import type { Refusal } from "./push.ts";
@@ -36,6 +38,9 @@ const wholeEntry: readonly string[] = ["category", "amount", "entered_on", "spec
 // A pack is a word and what one holds: a bag of 50 is not a bale of 50.
 const wholePack: readonly string[] = ["pack_unit", "pack_size"];
 
+// Where in its day something belongs is said of that day alone (see stock-counts.ts).
+const itsMoment: Record<string, readonly string[]> = { feed_movements: ["recorded_on", "happened_at"], upkeep_records: ["done_on", "happened_at"] };
+
 // The columns that hold only together with these ones. Two people who each
 // changed some of them made two decisions: a person chooses between them, no
 // merge does. A note on an event says nothing of its care, but needs the event.
@@ -49,6 +54,9 @@ export function decidedWith(table: string, fields: readonly string[]): readonly 
   }
   if (table === "feed_items") {
     return fields.some((field) => wholePack.includes(field)) ? wholePack : [];
+  }
+  if (has(itsMoment, table)) {
+    return fields.some((field) => itsMoment[table].includes(field)) ? itsMoment[table] : [];
   }
   return table === "farm_tasks" && fields.some((field) => plannedCare.includes(field)) ? plannedCare : [];
 }
@@ -199,9 +207,17 @@ export function effectOf(values: ServerRow): ServerRow {
 // What this phone asks of a row beside its values, as long as the server has not heard it.
 const askedIn = ({ mine, before, madeHere }: Meeting): Asked | null => (madeHere || has(before, "my_word") ? wordIn(mine.my_word) : null);
 
+// What a row of a stock says for the apps of before, where somebody counted what there was: the farm
+// works that out from all that it has (0041_counted_stays_counted.sql), and what was seen says the rest.
+const ofACount: readonly string[] = ["quantity", "counted_after"];
+const isCounted = (row: ServerRow) => row.on_hand != null;
+
 // The columns that no two sides have to settle: who noted what is worked out by itself, and
 // so is whether the work ends when a person takes back only what they noted.
 const isSettledWithNotes = (meeting: Meeting, column: string): boolean => {
+  if (ofACount.includes(column) && isCounted(meeting.mine) && isCounted(meeting.theirs)) {
+    return true;
+  }
   const shared = sharedIn(meeting.tableName);
   return shared !== null && (noteColumns.includes(column) || (column === shared.ends && askedIn(meeting)?.asks === "back"));
 };
@@ -437,20 +453,55 @@ function amountUnderSharedKey(tableName: string, row: ServerRow): string | null 
     return "total_cost";
   }
   if (tableName === "feed_movements" || tableName === "feed_round_items" || tableName === "upkeep_records") {
-    return isWorkedOut(String(row.id)) ? "quantity" : null;
+    return !isWorkedOut(String(row.id)) ? null : isCounted(row) ? "on_hand" : "quantity";
   }
   return tableName === "finance_entries" && [row.health_record_id, row.upkeep_record_id, row.upkeep_item_id].some((id) => id != null) ? "amount" : null;
 }
 
-// Two people who saw the same of a stock on one day have counted it once, whatever each of them knew of what had been
-// used that day: the farm keeps its own word on that.
-const isSameCount = (mine: ServerRow, theirs: ServerRow): boolean => {
-  const seenIn = ({ quantity, counted_after: after }: ServerRow) => (after == null ? null : Math.round((Number(quantity) - Number(after)) * 100));
-  return seenIn(mine) !== null && seenIn(mine) === seenIn(theirs) && mine.recorded_on === theirs.recorded_on && mine.done_on === theirs.done_on;
-};
+const ofOneDay = (mine: ServerRow, theirs: ServerRow) => mine.recorded_on === theirs.recorded_on && mine.done_on === theirs.done_on;
+// Two people who saw the same of a stock on one day have counted it once, whatever each of them knew of what had been used.
+const isSameCount = (mine: ServerRow, theirs: ServerRow): boolean =>
+  isCounted(mine) && isCounted(theirs) && Math.round(Number(mine.on_hand) * 100) === Math.round(Number(theirs.on_hand) * 100) && ofOneDay(mine, theirs);
+
+// The moment in its day of what two people noted alike, each on their own phone. A feeding was given before
+// either of them noted it: the first one is nearer. A count holds since the later one, who saw as much
+// again. One that has none is of the end of the day. Nobody is asked about that.
+function momentOfBoth(mine: ServerRow, theirs: ServerRow): Word {
+  const [ours, others] = [mine.happened_at, theirs.happened_at].map((moment) => (typeof moment === "string" ? momentInOrder(moment) : null));
+  if (isCounted(mine)) {
+    return others !== null && (ours === null || ours > others) ? "mine" : "theirs";
+  }
+  return ours !== null && (others === null || ours < others) ? "mine" : "theirs";
+}
 
 // Something that is done regularly and was made of a task: only then does it have an id that was worked out.
 const isMadeRegular = (tableName: string, row: ServerRow) => tableName === "upkeep_items" && isWorkedOut(String(row.id));
+
+// What was planned here and somewhere else under one id, while the farm has put the first one off
+// or removed it since: they are two, and the one of this phone takes another id (see planned.ts).
+export const isOtherPlan = (tableName: string, mine: ServerRow, theirs: ServerRow): boolean =>
+  isPlannedTwice(tableName, mine, theirs) && mine.deleted_at === null && (theirs.deleted_at !== null || theirs.due_on !== mine.due_on);
+
+// The same work, planned for the same day on two phones: one task, in the words of whoever was
+// there first. What this person changed of theirs since they planned it goes on, unless the farm's
+// was changed there too. Once one of the two has done it, it is done. And the notes are both kept.
+function wordOnPlan({ mine, theirs, before }: Meeting, column: string): Word {
+  if (column === "completed_at") {
+    return mine.completed_at === null ? "theirs" : "mine";
+  }
+  if (column === "notes") {
+    if (mine.notes === null || theirs.notes === null) {
+      return mine.notes === null ? "theirs" : "mine";
+    }
+    const both = notesOfBoth(String(theirs.notes), String(mine.notes));
+    return both === null ? "conflict" : both === theirs.notes ? "theirs" : "mine";
+  }
+  if (!has(before, column)) {
+    return "theirs";
+  }
+  const isUntouched = sameValue("created_at", theirs.created_at, theirs.updated_at) || sameValue(column, theirs[column], before[column]);
+  return isUntouched ? "mine" : "conflict";
+}
 
 // The same for a row this phone made: the server has it from a request whose
 // answer was lost. What the person changed since goes on, unless someone else
@@ -539,6 +590,11 @@ export function afterReading(reading: Reading): Verdict {
   if (invitedAgain || answeredThenRemoved) {
     return nothingLeft();
   }
+  // The same work was planned on another phone. What was taken back here before it was ever sent was this phone's alone.
+  const isSamePlan = madeHere && isPlannedTwice(tableName, mine, theirs);
+  if (isSamePlan && mine.deleted_at !== null) {
+    return nothingLeft();
+  }
   if (bothRemoved(reading)) {
     return wordPassedOn(reading) ?? nothingLeft();
   }
@@ -579,6 +635,15 @@ export function afterReading(reading: Reading): Verdict {
     if (given && madeHere) {
       return mine[column] === given[column] ? "theirs" : "mine";
     }
+    if (isSamePlan) {
+      return wordOnPlan(reading, column);
+    }
+    if (madeHere && column === "happened_at" && isWorkedOut(String(mine.id)) && ofOneDay(mine, theirs)) {
+      // Where one of the two has taken it away, the moment goes with whatever becomes of that.
+      if (mine.deleted_at !== null) return "theirs";
+      if (theirs.deleted_at !== null) return weighNew(reading, asked, ["deleted_at"]) === "mine" ? "mine" : "theirs";
+      return momentOfBoth(mine, theirs);
+    }
     return madeHere ? weighNew(reading, asked, group) : weigh(reading, asked, group);
   };
 
@@ -605,7 +670,8 @@ export function afterReading(reading: Reading): Verdict {
       if (mine[column] !== theirs[column]) changes[column] = theirs[column];
     }
   }
-  return withNotes(reading, { changes, values: {}, refusal }, asked);
+  const both = isSamePlan && has(changes, "notes") && theirs.notes !== null ? notesOfBoth(String(theirs.notes), String(mine.notes)) : null;
+  return withNotes(reading, { changes, values: both === null ? {} : { notes: both }, refusal }, asked);
 }
 
 const purchaseHalf: readonly string[] = ["purchase_price"];
