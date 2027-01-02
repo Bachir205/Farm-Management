@@ -240,10 +240,10 @@ All the rest is worked out from what was there. No row of a farm is changed, and
 
 ### Putting it there
 
-This is for all that the five reviews of 0.7.0 brought. Nothing of it was done yet: each step needs the owner's word.
+This is for all that the five reviews of 0.7.0 brought. Nothing of it is on the hosted project yet: each step there needs the owner's word. The sixteen migrations went over a copy of its farms on 2027-01-02 ([what was checked](#tried-on-a-copy-of-the-farms-on-2027-01-02)).
 
-1. **A copy of the data**, as before each migration, and the sixteen migrations over that copy first.
-2. **What a farm has already that contradicts itself.** [`contradictions-preflight.sql`](../supabase/tests/contradictions-preflight.sql) on the copy lists it, and only reads. The migrations change nothing of it: the owner decides.
+1. **A copy of the data**, as before each migration, and the sixteen migrations over that copy first. Over the one of 2027-01-02 they went without a change to any row; a new one is made on the day itself.
+2. **What a farm has already that contradicts itself.** [`contradictions-preflight.sql`](../supabase/tests/contradictions-preflight.sql) on the copy lists it, and only reads. The migrations change nothing of it: the owner decides. Of the copy of 2027-01-02 it lists nothing.
 3. **The function** `send-reminders`, of which one file changed (`words.ts`). It goes first: it works with the server as it is, while the one of before says of a payment that is due today all that the buyer owes, as soon as 0040 is there, and puts what is late of several days beside the first of them.
 4. **Migrations 0032 to 0047** on the hosted project, after a dry run that names these sixteen alone. They add columns, triggers and functions. No row goes, and none says less than before: 0041 fills its two new columns in the counts that are there, and what an app of before counted and gave a cost to since is a purchase from then on. 0045 to 0047 leave every row as it is. Versions 0.5.0 to 0.7.0 go on as they did.
 5. `npm run db:types`, the security advisor, and `notification_health()` after a few minutes.
@@ -255,6 +255,26 @@ This is for all that the five reviews of 0.7.0 brought. Nothing of it was done y
 - **Once a phone has the new app** the columns and the functions stay. The rule on the births can be taken off alone (`drop trigger born_first on` each of its six tables), and so can that on what a task becomes (`drop trigger takes_the_place on public.upkeep_items`) and that on what is planned for a day (`drop trigger to_do_once on public.farm_tasks`, with the index `farm_tasks_planned_once`). Without `end_plan` and `end_plan_or_not` on `public.upkeep_records` and `was_done` and `not_done` on `public.farm_tasks`, a task that was done by somebody who had not heard of it stays to do until somebody says so. What people are told can go back to the daily summary ([how](NOTIFICATIONS.md#the-way-back)).
 - **The function** of before is in Git (`d44d398`), and goes back with the database.
 - **The app**: a phone only takes 0.7.0 again once the new one was removed from it. The farm comes back from the server, but what was not sent goes with the app: sync first.
+
+### Tried on a copy of the farms, on 2027-01-02
+
+With the owner's word the hosted project was read, and nothing was written there. The copy went into a PostgreSQL of this computer with the version of the hosted one (17.12), its 31 migrations and its structure. Nothing could leave it: the accounts were ids alone, each phone had a made-up token, the scheduler was off, and the address and the key of the sender were not there. It was removed afterwards.
+
+| What was checked | What was found |
+| --- | --- |
+| Every row, after each of the sixteen | As it was. The new columns are there, and empty |
+| What contradicts itself | Nothing, before and after |
+| What each farm is reminded of, and what goes out in the next minutes and on the next two mornings | The same before, after, and after each of the sixteen |
+| What the sender writes, the one of 0.7.0 and the new one | The same, before the migrations and after them |
+| The structure, the rules and the functions after 0047 | Those of the database that the tests use |
+| Version 0.7.0 on a phone of each person | It goes on after each of the sixteen, also if the update stops half way: nothing is refused, and the phone has what the farm has |
+| That phone with the new app, and a new phone | What the farm has, the same reminders and the same left of each stock |
+| Each row, saved once more by its owner | None is refused |
+| A day of work on each farm, with 0.7.0 on one phone and the new app on the other | Both phones and the farm have the same, and nothing waits or is refused |
+| The way back, and forward again | The rows, the structure and the functions of today, and then the same as the first time |
+| The time | A few seconds for all sixteen. On the hosted project the way to it takes longer: five of them took 44 seconds on 2026-12-28 |
+
+**What it cannot say.** Some kinds of rows are not on these farms yet: payments, matings, washings and rounds, and nobody could count a stock before. What the migrations do with those is played on made-up farms alone (`migrations`, `upgrade`).
 
 ### To be seen on a phone
 
