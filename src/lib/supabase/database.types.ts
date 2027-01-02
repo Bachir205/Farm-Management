@@ -169,6 +169,7 @@ export type Database = {
       }
       farm_tasks: {
         Row: {
+          also_noted: string | null
           assigned_by: string | null
           assigned_to: string | null
           completed_at: string | null
@@ -185,7 +186,14 @@ export type Database = {
           id: string
           important: boolean
           kind: string
+          my_word: string | null
+          note_id: string | null
           notes: string | null
+          notes_by: string | null
+          plan_id: string | null
+          planned_act: string | null
+          planned_after: string | null
+          planned_item_id: string | null
           remind_before: number | null
           repeat_days: number | null
           species: string | null
@@ -194,6 +202,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          also_noted?: string | null
           assigned_by?: string | null
           assigned_to?: string | null
           completed_at?: string | null
@@ -210,7 +219,14 @@ export type Database = {
           id?: string
           important?: boolean
           kind: string
+          my_word?: string | null
+          note_id?: string | null
           notes?: string | null
+          notes_by?: string | null
+          plan_id?: string | null
+          planned_act?: string | null
+          planned_after?: string | null
+          planned_item_id?: string | null
           remind_before?: number | null
           repeat_days?: number | null
           species?: string | null
@@ -218,6 +234,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          also_noted?: string | null
           assigned_by?: string | null
           assigned_to?: string | null
           completed_at?: string | null
@@ -234,7 +251,14 @@ export type Database = {
           id?: string
           important?: boolean
           kind?: string
+          my_word?: string | null
+          note_id?: string | null
           notes?: string | null
+          notes_by?: string | null
+          plan_id?: string | null
+          planned_act?: string | null
+          planned_after?: string | null
+          planned_item_id?: string | null
           remind_before?: number | null
           repeat_days?: number | null
           species?: string | null
@@ -345,14 +369,21 @@ export type Database = {
       }
       feed_movements: {
         Row: {
+          also_noted: string | null
+          counted_after: number | null
           created_at: string
           deleted_at: string | null
           done_by: string | null
           farm_id: string
           feed_item_id: string
+          happened_at: string | null
           id: string
           kind: string
+          my_word: string | null
+          note_id: string | null
+          noted_with: string | null
           notes: string | null
+          on_hand: number | null
           quantity: number
           recorded_on: string
           species: string | null
@@ -360,28 +391,42 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          also_noted?: string | null
+          counted_after?: number | null
           created_at?: string
           deleted_at?: string | null
           done_by?: string | null
           farm_id: string
           feed_item_id: string
+          happened_at?: string | null
           id?: string
           kind: string
+          my_word?: string | null
+          note_id?: string | null
+          noted_with?: string | null
           notes?: string | null
+          on_hand?: number | null
           quantity: number
           recorded_on?: string
           species?: string | null
           updated_at?: string
         }
         Update: {
+          also_noted?: string | null
+          counted_after?: number | null
           created_at?: string
           deleted_at?: string | null
           done_by?: string | null
           farm_id?: string
           feed_item_id?: string
+          happened_at?: string | null
           id?: string
           kind?: string
+          my_word?: string | null
+          note_id?: string | null
+          noted_with?: string | null
           notes?: string | null
+          on_hand?: number | null
           quantity?: number
           recorded_on?: string
           species?: string | null
@@ -560,6 +605,7 @@ export type Database = {
           id: string
           kind: string
           notes: string | null
+          replaces_id: string | null
           sale_terms_id: string | null
           sheep_id: string | null
           species: string | null
@@ -579,6 +625,7 @@ export type Database = {
           id?: string
           kind: string
           notes?: string | null
+          replaces_id?: string | null
           sale_terms_id?: string | null
           sheep_id?: string | null
           species?: string | null
@@ -597,6 +644,7 @@ export type Database = {
           id?: string
           kind?: string
           notes?: string | null
+          replaces_id?: string | null
           sale_terms_id?: string | null
           sheep_id?: string | null
           species?: string | null
@@ -617,6 +665,13 @@ export type Database = {
             columns: ["health_record_id", "farm_id"]
             isOneToOne: false
             referencedRelation: "sheep_health_records"
+            referencedColumns: ["id", "farm_id"]
+          },
+          {
+            foreignKeyName: "finance_entries_replaces_fkey"
+            columns: ["replaces_id", "farm_id"]
+            isOneToOne: false
+            referencedRelation: "finance_entries"
             referencedColumns: ["id", "farm_id"]
           },
           {
@@ -749,6 +804,8 @@ export type Database = {
       }
       notifications: {
         Row: {
+          animals: string | null
+          asked_by: string | null
           category: string
           created_at: string
           day: string | null
@@ -768,6 +825,8 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          animals?: string | null
+          asked_by?: string | null
           category: string
           created_at?: string
           day?: string | null
@@ -786,6 +845,8 @@ export type Database = {
           user_id: string
         }
         Update: {
+          animals?: string | null
+          asked_by?: string | null
           category?: string
           created_at?: string
           day?: string | null
@@ -1054,6 +1115,7 @@ export type Database = {
           id: string
           lambed_on: string | null
           mated_on: string
+          mated_on_estimated: boolean | null
           notes: string | null
           ram_id: string | null
           status: string
@@ -1070,6 +1132,7 @@ export type Database = {
           id?: string
           lambed_on?: string | null
           mated_on?: string
+          mated_on_estimated?: boolean | null
           notes?: string | null
           ram_id?: string | null
           status?: string
@@ -1085,6 +1148,7 @@ export type Database = {
           id?: string
           lambed_on?: string | null
           mated_on?: string
+          mated_on_estimated?: boolean | null
           notes?: string | null
           ram_id?: string | null
           status?: string
@@ -1343,6 +1407,7 @@ export type Database = {
           farm_id: string
           first_due_on: string
           flock_group: string | null
+          from_task_id: string | null
           id: string
           kind: string
           low_stock: number | null
@@ -1362,6 +1427,7 @@ export type Database = {
           farm_id: string
           first_due_on?: string
           flock_group?: string | null
+          from_task_id?: string | null
           id?: string
           kind: string
           low_stock?: number | null
@@ -1380,6 +1446,7 @@ export type Database = {
           farm_id?: string
           first_due_on?: string
           flock_group?: string | null
+          from_task_id?: string | null
           id?: string
           kind?: string
           low_stock?: number | null
@@ -1402,44 +1469,53 @@ export type Database = {
       }
       upkeep_records: {
         Row: {
+          counted_after: number | null
           created_at: string
           deleted_at: string | null
           done_by: string | null
           done_on: string
           farm_id: string
+          happened_at: string | null
           id: string
           item_id: string
           kind: string
           notes: string | null
+          on_hand: number | null
           quantity: number | null
           updated_at: string
           urgent: boolean
         }
         ComputedFields: never
         Insert: {
+          counted_after?: number | null
           created_at?: string
           deleted_at?: string | null
           done_by?: string | null
           done_on?: string
           farm_id: string
+          happened_at?: string | null
           id?: string
           item_id: string
           kind: string
           notes?: string | null
+          on_hand?: number | null
           quantity?: number | null
           updated_at?: string
           urgent?: boolean
         }
         Update: {
+          counted_after?: number | null
           created_at?: string
           deleted_at?: string | null
           done_by?: string | null
           done_on?: string
           farm_id?: string
+          happened_at?: string | null
           id?: string
           item_id?: string
           kind?: string
           notes?: string | null
+          on_hand?: number | null
           quantity?: number | null
           updated_at?: string
           urgent?: boolean
