@@ -194,6 +194,11 @@ function CardNotice({ task, animal, today, onOpen }: { task: TaskEntry; animal: 
     return <Banner tone="danger" icon="alert" text={t("batch.care.refused")} onPress={() => router.push("/")} />;
   }
   const other = otherWithdrawalOf(task, animal, today);
+  // The card names another care: whoever knows what was given looks at it. Where the days differ as well, both are named under this.
+  if (animal.otherCare && other === null) {
+    const { kind, title } = animal.otherCare;
+    return <Banner tone="warn" icon="alert" text={t("batch.care.otherOnCard", { care: careWords(kind, title) })} onPress={onOpen} />;
+  }
   if (other === null) {
     return task.health && (animal.care === "missing" || animal.care === "notHere") ? (
       <Banner
@@ -282,13 +287,13 @@ function Progress({ task, today }: { task: TaskEntry; today: string }) {
 }
 
 // "Care recorded for 1 of 2 animals", then what is left to do, or that every card has it, which is
-// only said when it is so; and each thing that waits, by itself.
+// only said when the farm has it so of each of them; and each thing that keeps it from that, by itself.
 function useCareProgressWords() {
   const { t } = useTranslation("tasks");
 
   return (care: CareProgress): { progress: string; lines: string[] } => {
-    const { total, left, onCards, others } = care;
-    const isWhole = onCards === total;
+    const { total, left, onCards, others, recorded } = care;
+    const isWhole = total > 0 && onCards === total;
     const ticked = total - left;
     const exceptions = (["waits", "review", "missing", "notHere"] as const).flatMap((state) =>
       care[state] > 0 ? [t(`batch.care.${state}`, { count: care[state] })] : [],
@@ -297,7 +302,7 @@ function useCareProgressWords() {
       progress: total === 1 ? t(isWhole ? "batch.care.onlyOne.done" : "batch.care.onlyOne.toDo") : t("batch.care.onCards", { count: onCards, total }),
       lines: [
         ...(ticked === 0 ? [t("batch.care.start")] : left > 0 ? [t("batch.care.left", { count: left })] : []),
-        ...(isWhole && others === 0 ? [t("batch.care.all", { count: total })] : []),
+        ...(isWhole && recorded === total ? [t("batch.care.all", { count: total })] : []),
         ...(others > 0 ? [t("batch.care.others", { count: others })] : []),
         ...exceptions,
       ],

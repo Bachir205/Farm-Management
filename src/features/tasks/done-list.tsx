@@ -48,8 +48,9 @@ export function DoneList({ board, today, onOpenTask, onOpenUpkeep, onOpenWashing
 
   const openAgain = async (task: Task) => {
     setReopening(null);
-    const { ok } = await reopen(task.id);
-    say(ok ? { text: t("reopen.said", { title: task.title }) } : { text: t("reopen.failed"), tone: "problem" });
+    const result = await reopen(task.id);
+    const failed = !result.ok && result.error === "planned" ? "reopen.planned" : "reopen.failed";
+    say(result.ok ? { text: t("reopen.said", { title: task.title }) } : { text: t(failed), tone: "problem" });
   };
   // Of what others did, or what has made the next task already, a person is asked first.
   const askToReopen = (task: Task) => {

@@ -2792,6 +2792,7 @@ export const en = {
       next: "The next one, planned when it was done, goes away unless someone has begun it.",
       keep: "Keep it done",
       said: "Reopened: {{title}}",
+      planned: "This work is already planned for that day. This task stays done.",
       failed: "The task could not be reopened. Try again.",
     },
     again: {
@@ -2885,6 +2886,8 @@ export const en = {
       // It was made regular on this phone while somebody ticked an animal of it, or did it.
       begun: "Someone had already ticked an animal of this list, so it stays as it was. Finish it, then make it regular.",
       doneMeanwhile: "Someone had already done this task, so it stays among what was done. You can make it regular from there.",
+      // Planned from a cleaning or a service, for a day on which the farm has it already with another hour, person or note.
+      planned: "This work is already planned for that day, and not in the same way. Choose another day, or open the one that is there.",
       // Beside the farm's version, when it has one.
       removedByFarm: "This task was removed on another phone.",
       thisPhone: "This phone",
@@ -2928,6 +2931,8 @@ export const en = {
         // Under one animal.
         refused: "The farm did not accept this. Review it on Home.",
         unwritten: "Ticked, with no care from this task on its card.",
+        // The task was changed after the tick. What was given is a matter of record: nobody is told to give it once more.
+        otherOnCard: "Its card has another care: {{care}}. Open it to check.",
         onItsWay: "Its care has not reached this phone yet.",
         // On the buttons.
         logAll_one: "Log care",
@@ -3038,6 +3043,7 @@ export const en = {
         titleRequired: "Say what is to do.",
         dayRequired: "Enter the day.",
         dayInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
+        dayPlanned: "This work is already planned for that day.",
         healthTitleRequired: "Say which vaccine or product.",
         nextInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
         withdrawalInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",

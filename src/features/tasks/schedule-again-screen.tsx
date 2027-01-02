@@ -29,14 +29,16 @@ import {
 } from "@/lib/ui";
 
 import { longestTaskNotes, tasksToDo } from "./task-records";
-import { upkeepTitle } from "./task-words";
+import { kindIcons, upkeepTitle } from "./task-words";
 import { useBoard, useTaskWriter } from "./use-tasks";
 
-type Problems = { day?: "dayRequired" | "dayInvalid" | "dayInPast" | "dayPlanned"; form?: "unknown" };
+// `task` is the one that is there for that day already. Without one the entry comes back by itself then.
+type Problems = { day?: "dayRequired" | "dayInvalid" | "dayInPast" | "dayPlanned"; task?: string | null; form?: "unknown" };
 
 // A cleaning or a service that was done, planned for another day (`item`, and the `day` it was
 // done on, in the address). What was noted of that day stays. One that comes back by itself has
 // its next day already: the screen says so and leads there, and makes no second reminder of it.
+// Nor of what somebody has planned like this for that day, in whatever language: it leads there too.
 export function ScheduleAgainScreen() {
   const { t } = useTranslation("tasks");
   const { t: tUpkeep } = useTranslation("upkeep");
@@ -77,47 +79,51 @@ function ScheduleAgain({ entry, doneOn, today, onDone }: { entry: UpkeepEntry; d
   const date = (value: string) => formatNearDay(value, i18n.language, today);
   const title = t(upkeepTitle({ kind: entry.kind, need: "done" }), { name: entry.name });
   const kept = entry.records.filter((record) => record.act === "done" && record.day === doneOn && record.refused === null).length;
-  // The next time that comes by itself, and what somebody has planned like this already.
+  // The next time that comes by itself, and what somebody has planned of this very work already.
   const { dueOn, everyDays } = entry;
-  const alike = board ? tasksToDo(board).filter((task) => task.title === title) : [];
-  const planned = new Set([dueOn, ...alike.map((task) => task.dueOn)]);
+  const alike = board ? tasksToDo(board).filter(({ planned }) => planned?.item === entry.id && planned.act === "done") : [];
 
   const save = async () => {
     if (inFlight.current) {
       return;
     }
     const chosen = isEmptyDate(day) ? null : dayFromParts(day);
+    const there = alike.find((task) => task.dueOn === chosen);
     const problem = isEmptyDate(day)
       ? "dayRequired"
       : chosen === null
         ? "dayInvalid"
         : chosen < dayOf(new Date())
           ? "dayInPast"
-          : planned.has(chosen)
+          : there || chosen === dueOn
             ? "dayPlanned"
             : undefined;
     if (problem || chosen === null) {
       Keyboard.dismiss();
-      setProblems({ day: problem });
+      setProblems({ day: problem, task: there?.id });
       return;
     }
     setProblems({});
     inFlight.current = true;
     setSaving(true);
+    const kind = entry.kind === "cleaning" ? "cleaning" : "maintenance";
     const result = await create(
-      { title, kind: entry.kind === "cleaning" ? "cleaning" : "maintenance", species: entry.species, dueOn: chosen, health: null, notes: notes.trim() || null },
+      { title, kind, species: entry.species, dueOn: chosen, health: null, notes: notes.trim() || null, planned: { item: entry.id, act: "done" } },
       [],
     );
     inFlight.current = false;
     setSaving(false);
     if (!result.ok) {
       Keyboard.dismiss();
-      setProblems({ form: "unknown" });
+      // Somebody can have planned it since the board was read, or in the same moment.
+      setProblems(result.error === "planned" ? { day: "dayPlanned", task: result.task } : { form: "unknown" });
       return;
     }
     say({ text: t("again.said", { title, date: date(chosen) }) });
     onDone();
   };
+
+  const already = alike.find((task) => task.id === problems.task);
 
   return (
     <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
@@ -144,6 +150,17 @@ function ScheduleAgain({ entry, doneOn, today, onDone }: { entry: UpkeepEntry; d
             }}
             error={problems.day ? t(`again.errors.${problems.day}`) : undefined}
           />
+          {already ? (
+            <View testID="planned-already">
+              <Row
+                leading={<Badge tone="neutral" icon={kindIcons[already.kind]} />}
+                title={already.title}
+                description={[date(already.dueOn), already.notes].filter(Boolean).join(" · ")}
+                trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+                onPress={() => router.push({ pathname: "/tasks/edit", params: { id: already.id } })}
+              />
+            </View>
+          ) : null}
         </BroughtIntoView>
         <TextField label={t("form.notes")} optional value={notes} onChangeText={setNotes} maxLength={longestTaskNotes} multiline autoCapitalize="sentences" />
         {problems.form ? <Banner tone="danger" icon="alert" text={t("again.errors.unknown")} /> : null}

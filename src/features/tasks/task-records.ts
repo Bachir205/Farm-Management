@@ -17,13 +17,14 @@ import { farmsRows } from "../../lib/sync/farms-rows.ts";
 import { dropExpectedAfter, followingDay, followingId } from "../../lib/sync/following.ts";
 import { addExpectedRow, addRow, changeRow, changeRowIn, dropChangesIn, tryAgainIn } from "../../lib/sync/local-changes.ts";
 import { isMadeHere, readChanges } from "../../lib/sync/rows.ts";
+import { freePlanId } from "../../lib/sync/planned.ts";
 import { momentInOrderSql } from "../../lib/sync/server-time.ts";
 import { written } from "../../lib/sync/shared-work.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 import { endIn, hasPartIn, isSaidHere, sayAgainIn, takeBackIn } from "../../lib/sync/take-back.ts";
 import { removedCareOf, tickedAgain, undoTick, type ChecklistRow } from "../../lib/sync/task-checks.ts";
 import { readFeedOverview, stocksToCount, stocksToWarnOf, type FeedSpecies } from "../farm/feed/feed-records.ts";
-import { readUpkeepDone, readUpkeepDue, upkeepTables, type UpkeepDone, type UpkeepDue } from "../farm/upkeep/upkeep-records.ts";
+import { nextByItself, readUpkeepDone, readUpkeepDue, upkeepTables, type UpkeepDone, type UpkeepDue } from "../farm/upkeep/upkeep-records.ts";
 import { readWashingBoard, type WashingDone, type WashingDue } from "../farm/upkeep/washing-records.ts";
 import { lambingSoonDays, readExpectedLambings, type Carrying } from "../sheep/breeding-records.ts";
 import {
@@ -75,6 +76,8 @@ export type RefusedTask = {
   removal: boolean;
   // It was to be made regular, and somebody had ticked an animal of it, or done it: it stays, and nothing is in its place.
   begun?: true;
+  // The same work is to do on that day already, and the two do not say the same of it.
+  planned?: true;
 };
 
 // What a task writes on the health card of each animal when it is ticked.
@@ -100,6 +103,10 @@ export type TaskPlan = {
   // The account of whoever does it. Nobody in particular when it is null.
   assignedTo: string | null;
 };
+
+// What was planned from an entry of the upkeep: which entry, and which work of it. With its day
+// that says whether the same is planned already, in any language (see planned.ts).
+export type PlannedFrom = { item: string; act: UpkeepDone["act"] };
 export const noPlan: TaskPlan = { dueAt: null, remindBefore: null, repeatDays: null, isImportant: false, assignedTo: null };
 export const samePlan = (one: TaskPlan, other: TaskPlan) => (Object.keys(noPlan) as (keyof TaskPlan)[]).every((part) => one[part] === other[part]);
 
@@ -118,6 +125,8 @@ export type Task = TaskPlan & {
   people: string[];
   health: TaskHealth | null;
   notes: string | null;
+  // Null for one that somebody typed.
+  planned: PlannedFrom | null;
   // The animals of a task for several animals: how many, and how many are ticked.
   animals: { total: number; done: number };
   noEligibleAnimals?: boolean;
@@ -150,11 +159,14 @@ type TaskRow = {
   assigned_to: string | null;
   // The same in the farm's version, where this phone gave it to someone else.
   farms_doer: string | null;
+  planned_item_id: string | null;
+  planned_act: string | null;
   updated_at: string | null;
   deleted_at: string | null;
   local_state: string;
   local_changes: string | null;
   begun: number;
+  taken: number;
   animals_total: number;
   assigned: number;
   last_tick: string | null;
@@ -177,9 +189,10 @@ const eligible = "(a.done_at is not null or (s.status='alive' and s.deleted_at i
 // How far a task is, as the farm has it: a tick that the server refused leaves it to do.
 const lines = farmsRows("farm_task_animals", { table: "farm_tasks", by: "task_id" });
 const taskSelect = `select t.id,t.created_at, t.title, t.kind, t.species, t.due_on, t.completed_at, t.health_kind, t.health_title, t.health_next_due_on,
-    t.health_withdrawal_until, t.notes, t.due_at, t.remind_before, t.repeat_days, t.important,
+    t.health_withdrawal_until, t.notes, t.due_at, t.remind_before, t.repeat_days, t.important, t.planned_item_id, t.planned_act,
     ${doer("t.assigned_to")} as assigned_to, ${doer("json_extract(t.local_changes, '$.assigned_to')")} as farms_doer,
     t.updated_at, t.deleted_at, t.local_state, t.local_changes, coalesce(t.local_error like '%the task was begun%', 0) as begun,
+    coalesce(t.local_error like '%the work is planned for that day%', 0) as taken,
     (select count(*) from ${lines} a where a.task_id=t.id and a.deleted_at is null) as assigned,
     (select max(a.done_at) from ${lines} a where a.task_id=t.id and a.deleted_at is null) as last_tick,
     (select count(*) from ${lines} a join ${farmsRows("sheep")} s on s.id=a.sheep_id and s.farm_id=t.farm_id where a.task_id=t.id and a.deleted_at is null and ${eligible}) as animals_total,
@@ -195,6 +208,9 @@ const healthIn = (row: Planned): TaskHealth | null =>
   row.health_kind !== null && row.health_title !== null
     ? { kind: row.health_kind as HealthKind, title: row.health_title, nextDueOn: row.health_next_due_on, withdrawalUntil: row.health_withdrawal_until }
     : null;
+
+const plannedIn = (row: Pick<TaskRow, "planned_item_id" | "planned_act">): PlannedFrom | null =>
+  row.planned_item_id === null ? null : { item: row.planned_item_id, act: row.planned_act === "repair" ? "repair" : "done" };
 
 // The farm's version of a task, kept beside what this phone said of it.
 function acceptedOf(row: TaskRow): Task["accepted"] {
@@ -225,6 +241,7 @@ const taskOf = (row: TaskRow): Task => ({
   ...(row.assigned && row.animals_total === 0 ? { noEligibleAnimals: true } : {}),
   health: healthIn(row),
   notes: row.notes,
+  planned: plannedIn(row),
   dueAt: row.due_at,
   remindBefore: row.remind_before,
   repeatDays: row.repeat_days,
@@ -233,7 +250,11 @@ const taskOf = (row: TaskRow): Task => ({
   animals: { total: row.animals_total, done: row.animals_done },
   refused:
     row.local_state === "refused"
-      ? { isNew: isMadeHere(syncedTables.farm_tasks, row), removal: row.deleted_at !== null, ...(row.begun ? { begun: true as const } : {}) }
+      ? {
+          ...{ isNew: isMadeHere(syncedTables.farm_tasks, row), removal: row.deleted_at !== null },
+          ...(row.begun ? { begun: true as const } : {}),
+          ...(row.taken ? { planned: true as const } : {}),
+        }
       : null,
   ...(acceptedOf(row) ? { accepted: acceptedOf(row) } : {}),
   ...(row.local_state === "refused" ? { farms: farmsTask(row) } : {}),
@@ -304,16 +325,20 @@ export type TaskAnimal = {
   onCard?: CardCare | null;
   // What is known of the care that its tick stands for. Not there for an animal still to do.
   care?: CareState;
+  // What its card has instead of what the task says by now.
+  otherCare?: Pick<TaskHealth, "kind" | "title">;
 };
 
-// Whether the care of a tick is on the health card of its animal: the very event that the tick
-// wrote, and not that the animal is ticked, nor that the task plans a care.
+// Whether the care that the task plans is on the health card of a ticked animal: the very event
+// that the tick wrote, of that kind and that product, and not that the animal is ticked, nor that
+// the task plans a care. An animal that has left the flock since keeps its card, and its state here.
 //   recorded  it is there, and the farm has it
 //   waits     it is there, and still to be sent
+//   other     another care is there: the task was changed to this one after the tick
 //   review    somebody has to decide: it is disputed, or the server refused the tick or the care
 //   missing   the tick wrote nothing there, or what it wrote was removed since
 //   notHere   it has not reached this phone yet
-export type CareState = "recorded" | "waits" | "review" | "missing" | "notHere";
+export type CareState = "recorded" | "waits" | "other" | "review" | "missing" | "notHere";
 
 type CardCare = Pick<HealthRecord, "kind" | "title" | "day"> & { until: string | null };
 
@@ -381,7 +406,7 @@ export async function readTaskEntry(database: Pick<DatabaseCalls, "all" | "first
           healthRecordId: animal.health_record_id,
           ...(event?.review ? { reviewDates: true } : {}),
           ...(onCard !== undefined ? { onCard } : {}),
-          ...careStateOf(animal, event),
+          ...careStateOf(animal, event, task.health),
         };
       })
       .sort((first, second) => compareTags(first.tag, second.tag)),
@@ -389,8 +414,8 @@ export async function readTaskEntry(database: Pick<DatabaseCalls, "all" | "first
 }
 
 // What became of the care of a tick (see CareState). An undo that the server refused is one
-// more thing to decide: the farm keeps that animal ticked.
-function careStateOf(animal: TaskAnimalRow, event: HealthRecord | undefined): Pick<TaskAnimal, "care"> {
+// more thing to decide: the farm keeps that animal ticked. `planned` is what the task says by now.
+function careStateOf(animal: TaskAnimalRow, event: HealthRecord | undefined, planned: TaskHealth | null): Pick<TaskAnimal, "care" | "otherCare"> {
   if (animal.local_state === "refused") {
     return { care: "review" };
   }
@@ -403,16 +428,22 @@ function careStateOf(animal: TaskAnimalRow, event: HealthRecord | undefined): Pi
   if (animal.health_record_id === null || (animal.event_here && !animal.event_stands)) {
     return { care: "missing" };
   }
-  if (!animal.event_here) {
+  if (!animal.event_here || !event) {
     return { care: "notHere" };
+  }
+  if (planned !== null && careKey(event) !== careKey(planned)) {
+    return { care: "other", otherCare: { kind: event.kind, title: event.title } };
   }
   return { care: animal.local_state === "pending" || animal.event_state === "pending" ? "waits" : "recorded" };
 }
 
 // How far the care of a checklist is, counted on the health cards. Null for a task that writes
 // none: it never says that it did.
-export type CareProgress = Record<CareState, number> & {
-  // The animals it is for, those still to tick, and those that have the care on their card, sent or not.
+//
+// All of it is of one set, the animals of the list: those of the flock, and those that were ticked
+// before they left it. Each is still to tick, or in one of the states.
+export type CareProgress = Record<Exclude<CareState, "other">, number> & {
+  // The animals it is for, those still to tick, and those that have this very care on their card, sent or not.
   total: number;
   left: number;
   onCards: number;
@@ -432,7 +463,7 @@ export function careProgressOf(task: Pick<TaskEntry, "health" | "list">): CarePr
     total: list.length,
     left: list.filter((animal) => animal.doneAt === null && animal.care === undefined).length,
     onCards: states.recorded + states.waits,
-    others: list.filter(({ care, onCard }) => (care === "recorded" || care === "waits") && onCard && careKey(onCard) !== careKey(health)).length,
+    others: count("other"),
   };
 }
 
@@ -825,7 +856,10 @@ export const lastDayOfWeek = (today: string): string => dayAfter(today, weekDays
 // notHere         the phone's database is no longer this person's, they are no
 //                 longer in this farm, or the phone has no such task or animal
 // changed  the task is no longer what the form was opened with
-export type TaskResult = { ok: true } | { ok: false; error: "notHere" | "changed" };
+// planned  the same work is to do on that day already: `task` is the one that says so, null where
+//          the entry comes back by itself on that day
+export type TaskResult = { ok: true } | { ok: false; error: "notHere" | "changed" } | AlreadyPlanned;
+type AlreadyPlanned = { ok: false; error: "planned"; task: string | null };
 
 export type TaskValues = {
   title: string;
@@ -912,15 +946,35 @@ export type NewTask = TaskValues & {
   farmId: string;
   // Who enters it: nothing is written when the phone is no longer theirs.
   userId: string;
+  // The entry of the upkeep that it is planned from. Then its id is worked out, and the one above says which plan it is.
+  planned?: PlannedFrom;
   // The animals it is for, each row under an id made on the phone. None for one thing to do.
   animals: readonly { id: string; sheepId: string }[];
   // The moment by the phone's clock.
   at?: string;
 };
 
+// The task that says that this work is to do on that day, another one than `except`. Null when there is none.
+async function plannedOn(calls: Pick<DatabaseCalls, "first">, farmId: string, planned: PlannedFrom, day: string, except = ""): Promise<string | null> {
+  const found = await calls.first<{ id: string }>(
+    `select id from farm_tasks where planned_item_id = ? and due_on = ? and planned_act = ? and farm_id = ?
+       and completed_at is null and deleted_at is null and id <> ? order by id limit 1`,
+    [planned.item, day, planned.act, farmId, except],
+  );
+  return found?.id ?? null;
+}
+
+// Whether it is to do on that day already, by such a task or by itself.
+async function alreadyPlanned(calls: Pick<DatabaseCalls, "first">, farmId: string, planned: PlannedFrom, day: string, except?: string) {
+  const task = await plannedOn(calls, farmId, planned, day, except);
+  const isThere = task !== null || (planned.act === "done" && (await nextByItself(calls, farmId, planned.item, day)) === day);
+  return isThere ? ({ ok: false, error: "planned", task } satisfies AlreadyPlanned) : null;
+}
+
 // Enters a task, with its animals, on the phone: it shows at once, with or
 // without a connection, and the sync sends it when it can. An animal that is
-// not in the flock is left out.
+// not in the flock is left out. What is planned from an entry of the upkeep is
+// entered once for a day, however often and in whatever language it is asked for.
 export async function createTask(database: LocalDatabase, task: NewTask): Promise<TaskResult> {
   checkedTask(task);
   const at = task.at ?? new Date().toISOString();
@@ -929,7 +983,19 @@ export async function createTask(database: LocalDatabase, task: NewTask): Promis
     if (!(await stillTheirs(transaction, task.farmId, task.userId))) {
       return { ok: false, error: "notHere" };
     }
-    await addRow(transaction, "farm_tasks", { id: task.id, farm_id: task.farmId, ...columnsOf(task), completed_at: null, created_at: at, deleted_at: null });
+    const { planned } = task;
+    if (planned) {
+      if (!(await transaction.first("select 1 as found from upkeep_items where id = ? and farm_id = ? and deleted_at is null", [planned.item, task.farmId]))) {
+        return { ok: false, error: "notHere" };
+      }
+      const already = await alreadyPlanned(transaction, task.farmId, planned, task.dueOn);
+      if (already) {
+        return already;
+      }
+    }
+    const id = planned ? await freePlanId(transaction, planned.item, planned.act, task.dueOn) : task.id;
+    const from: Record<string, SqlValue> = planned ? { planned_item_id: planned.item, planned_act: planned.act, plan_id: task.id } : {};
+    await addRow(transaction, "farm_tasks", { id, farm_id: task.farmId, ...columnsOf(task), ...from, completed_at: null, created_at: at, deleted_at: null });
     const seen = new Set<string>();
     for (const animal of task.animals) {
       if (seen.has(animal.sheepId)) {
@@ -945,7 +1011,7 @@ export async function createTask(database: LocalDatabase, task: NewTask): Promis
       }
       await addRow(transaction, "farm_task_animals", {
         id: animal.id,
-        task_id: task.id,
+        task_id: id,
         sheep_id: animal.sheepId,
         farm_id: task.farmId,
         done_at: null,
@@ -980,6 +1046,7 @@ export const isBegun = async (calls: DatabaseCalls, taskId: string): Promise<boo
 
 // Corrects a task that was entered. Its animals stay as they are. `opened` is
 // the task as the form showed it: a version that came since is not written over.
+// What was planned from an entry is not put off to a day on which it is to do already.
 export async function correctTask(
   database: LocalDatabase,
   farmId: string,
@@ -994,6 +1061,12 @@ export async function correctTask(
     }
     if (opened && inViewOf(opened) !== inViewOf(taskOf(found))) {
       return { ok: false, error: "changed" };
+    }
+    const planned = plannedIn(found);
+    const already =
+      planned && found.completed_at === null && values.dueOn !== found.due_on ? await alreadyPlanned(transaction, farmId, planned, values.dueOn, taskId) : null;
+    if (already) {
+      return already;
     }
     if (!(await changeRowIn(transaction, "farm_tasks", { id: taskId }, columnsOf(values)))) {
       return { ok: false, error: "notHere" };
@@ -1068,16 +1141,23 @@ export async function completeTask(
   });
 }
 
-// Puts a task among those to do, whoever says that it is done: a person looked at it.
+// Puts a task among those to do, whoever says that it is done: a person looked at it. Not beside
+// another one that says the same work for that day.
 export async function reopenTask(database: LocalDatabase, farmId: string, taskId: string, at: string = new Date().toISOString()): Promise<TaskResult> {
   return database.inOneTransaction(async (transaction): Promise<TaskResult> => {
-    const found = await transaction.first<Following>(`select ${followingColumns} from farm_tasks where id = ? and farm_id = ? and deleted_at is null`, [
-      taskId,
-      farmId,
-    ]);
+    const row = await transaction.first<Following & Pick<TaskRow, "planned_item_id" | "planned_act">>(
+      `select ${followingColumns}, planned_item_id, planned_act from farm_tasks where id = ? and farm_id = ? and deleted_at is null`,
+      [taskId, farmId],
+    );
     const me = await accountOn(transaction);
-    if (!found || me === null) {
+    if (!row || me === null) {
       return { ok: false, error: "notHere" };
+    }
+    const { planned_item_id, planned_act, ...found } = row;
+    const planned = plannedIn({ planned_item_id, planned_act });
+    const task = planned && (await plannedOn(transaction, farmId, planned, found.due_on, taskId));
+    if (task) {
+      return { ok: false, error: "planned", task };
     }
     if (await endIn(transaction, "farm_tasks", taskId, { me, at })) await expectNext(transaction, found, null);
     return { ok: true };

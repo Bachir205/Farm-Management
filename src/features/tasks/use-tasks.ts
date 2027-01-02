@@ -94,7 +94,8 @@ export function useTaskWriter() {
 
   return {
     // Enters a task, for the animals given, under ids made here that they keep on the server.
-    create: (values: TaskValues, sheepIds: readonly string[]) =>
+    // What is planned from an entry of the upkeep has the id of that work and that day.
+    create: (values: TaskValues & Pick<NewTask, "planned">, sheepIds: readonly string[]) =>
       written((farmId, userId) => {
         const task: NewTask = { ...values, id: newId(), farmId, userId, animals: sheepIds.map((sheepId) => ({ id: newId(), sheepId })) };
         return createTask(database, task);

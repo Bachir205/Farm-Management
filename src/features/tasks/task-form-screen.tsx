@@ -72,7 +72,7 @@ type Typed = {
 type Problems = {
   title?: "titleRequired" | "nameTooLong";
   every?: EveryProblem;
-  dueOn?: "dayRequired" | "dayInvalid";
+  dueOn?: "dayRequired" | "dayInvalid" | "dayPlanned";
   healthTitle?: "healthTitleRequired";
   healthNextDueOn?: "nextInvalid";
   healthWithdrawalUntil?: "withdrawalInvalid";
@@ -401,7 +401,7 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
     if (!result.ok) {
       Keyboard.dismiss();
       onLeaving(false);
-      setProblems({ form: result.error === "notHere" ? "unknown" : result.error });
+      setProblems(result.error === "planned" ? { dueOn: "dayPlanned" } : { form: result.error === "notHere" ? "unknown" : result.error });
       return;
     }
     if (editing && !isRegular) {

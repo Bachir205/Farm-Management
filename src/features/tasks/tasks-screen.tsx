@@ -589,9 +589,11 @@ function RefusedTaskCard({ task, onCorrect, onGiveUp }: { task: Task; onCorrect:
                   ? farms?.completedAt
                     ? "refused.doneMeanwhile"
                     : "refused.begun"
-                  : refused.removal
-                    ? "refused.removal"
-                    : "refused.notSaved",
+                  : refused.planned
+                    ? "refused.planned"
+                    : refused.removal
+                      ? "refused.removal"
+                      : "refused.notSaved",
             )}
           </AppText>
         </View>
