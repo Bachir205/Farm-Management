@@ -17,10 +17,11 @@ import { readMatingEntry, recordBirth, recordMating } from "../../features/sheep
 import { correctHealth, readHealth, readHealthEntry, undoHealthChange } from "../../features/sheep/health-records.ts";
 import { correctSheep, readSheepEntry, readSheepProfile, putBackInFlock, recordLeaving as recordExit } from "../../features/sheep/sheep-records.ts";
 import { restoreConflict, reviewConflict } from "./conflicts.ts";
-import { completeTask, readTaskEntry, tickAnimals, untickAnimal } from "../../features/tasks/task-records.ts";
+import { completeTask, createTask, readTaskEntry, tickAnimals, untickAnimal } from "../../features/tasks/task-records.ts";
 import { createLocalDatabase } from "../db/local-database.ts";
 import { migrate, readSchemaVersion } from "../db/migrate.ts";
 import { localSchema } from "../db/schema.ts";
+import { countId } from "../db/shared-ids.ts";
 import { openNodeDatabase } from "../db/testing/node-sqlite.mjs";
 import { changeRow, countWaiting, dropChanges } from "./local-changes.ts";
 import { syncAccount } from "./sync.ts";
@@ -373,9 +374,9 @@ test("a care question asked before 0016: named by the upgrade, and an older colu
   const short = "2026-12-22";
   const long = "2027-01-05";
   const step = files.findIndex((file) => path.basename(file).startsWith("0016_"));
-  // The phones run the app of today, which reads the column of 0021 and what 0023 to 0028, 0031 to 0033 and 0039 add: a server without them cannot answer their reading.
-  const readByTheApp = files.filter((file) => /^(0021|0023|0024|0025|0026|0027|0028|0031|0032|0033|0039)_/.test(path.basename(file)));
-  assert.equal(readByTheApp.length, 11);
+  // The phones run the app of today, which reads the column of 0021 and what 0023 to 0028, 0031 to 0033 and 0039 to 0044 add (that of 0042 with what 0035 made): a server without them cannot answer their reading.
+  const readByTheApp = files.filter((file) => /^(0021|0023|0024|0025|0026|0027|0028|0031|0032|0033|0035|0039|004[0-4])_/.test(path.basename(file)));
+  assert.equal(readByTheApp.length, 17);
   const server = await createDatabase([...files.slice(0, step), ...readByTheApp], projectDefaults.current);
   t.after(() => server.close());
   const farm = await createFarm(server, userA, "Asked before");
@@ -901,8 +902,19 @@ test("0.7.0 beside counts and days that were worked out: it goes on with them, a
   await newSync();
   const counted = (await serverRows(server, "feed_movements", `id = '${count.id}'`))[0];
   assert.deepEqual([counted.quantity, counted.notes, counted.counted_after], [42, "Weighed again", 0], "what was counted stays a count");
-  assert.equal((await feed.readFeedMovement(fresh, farm, count.id)).onHand, 42, "of so much as they say, and the 5 were given after it");
-  assert.deepEqual([await stockOn(feed, fresh, straw), await stockOn(beforeNotes, old, straw)], [37, 37]);
+  assert.equal((await feed.readFeedMovement(fresh, farm, count.id)).onHand, 42, "of so much as they say");
+  // It gave 5 on the day of the count and does not say when: that is asked, and what was counted stands until somebody says.
+  const strawNow = async () => {
+    const { stock, unplaced } = (await feed.readFeedOverview(fresh, farm, day)).stocks.find((one) => one.item.id === straw);
+    return [stock, unplaced, await stockOn(beforeNotes, old, straw)];
+  };
+  assert.deepEqual(await strawNow(), [42, 1, 37]);
+  const [toPlace, ...noMore] = (await feed.readFeedMovements(fresh, farm)).filter((movement) => movement.place === "unknown");
+  assert.deepEqual([toPlace.quantity, noMore], [5, []]);
+  assert.deepEqual(await feed.correctMovement(fresh, farm, toPlace.id, { ...toPlace, order: "after", opened: toPlace }), { ok: true });
+  await newSync();
+  await oldSync();
+  assert.deepEqual(await strawNow(), [37, 0, 37], "they were given after it");
   const matingOn = async (id) => (await serverRows(server, "sheep_matings", `id = '${id}'`))[0];
   assert.deepEqual([(await matingOn(first.id)).mated_on, (await matingOn(first.id)).mated_on_estimated], ["2026-07-18", 1]);
 
@@ -1331,4 +1343,327 @@ test("0.3.0 on a server that knows what buyers owe keeps it, and its update brin
     assert.deepEqual(await countWaiting(phone, userA), { waiting: 0, refused: 0 });
     for (const table of ["sheep_prices", "finance_entries"]) assert.deepEqual(await phoneRows(phone, table), await serverRows(server, table));
   }
+});
+
+// Every column that a server has of a table, whatever the app of today reads of it.
+const allOf = async (server, table) =>
+  (await server.query(`select coalesce(json_agg(found), '[]'::json) as rows from (select * from public.${table} order by 1) found`)).rows[0].rows;
+
+// A farm as the step before the last one left it: what 0041 to 0044 and version 23 of the phone make of
+// it. Nobody has an app of that step: its rows are written here as it wrote them. A count says what
+// was seen and all that was known to have been used before it, and what had been used that day.
+async function farmOf0040(t) {
+  const step = files.findIndex((file) => path.basename(file).startsWith("0041_"));
+  const server = await createDatabase(files.slice(0, step), projectDefaults.current);
+  t.after(() => server.close());
+  const farm = await createFarm(server, userA, "Baobab");
+  await join(server, userA, farm, userB, "Moussa");
+  const as = async (sql, values) => {
+    const outcome = await asUser(server, userA, () => server.query(sql, values));
+    assert.ok(outcome.ok, outcome.error);
+    return outcome.result;
+  };
+  const moves = async (table, column, item, on, kind, quantity, countedAfter = null, id = randomUUID()) => {
+    const dayColumn = table === "feed_movements" ? "recorded_on" : "done_on";
+    await as(`insert into public.${table} (id, farm_id, ${column}, kind, ${dayColumn}, quantity, counted_after) values ($1, $2, $3, $4, $5, $6, $7)`, [
+      ...[id, farm, item, kind, on, quantity, countedAfter],
+    ]);
+    // It was noted on that day.
+    await server.query(`update public.${table} set created_at = ($2 || 'T10:00:00Z')::timestamptz where id = $1`, [id, on]);
+    return id;
+  };
+  const feeds = {};
+  for (const name of ["Hay", "Straw", "Bran", "Salt", "Bought after"]) feeds[name] = await addFeedItem(server, userA, farm, { name, low_stock_days: 3 });
+  const fuel = {};
+  for (const name of ["Diesel", "Oil"])
+    fuel[name] = await addUpkeep(server, userA, farm, { kind: "supply", name, unit: "L", low_stock: 2, essential: true, every_days: null });
+  const ids = {};
+  for (const [table, column, items] of [
+    ["feed_movements", "feed_item_id", { clear: feeds.Hay, unclear: feeds.Straw }],
+    ["upkeep_records", "item_id", { clear: fuel.Diesel, unclear: fuel.Oil }],
+  ]) {
+    // 20.5 were seen on the 10th, once 3 had been used, and 16 were used on the 12th.
+    await moves(table, column, items.clear, "2026-12-10", "usage", 3);
+    ids[items.clear] = await moves(table, column, items.clear, "2026-12-10", "purchase", 23.5, 3, countId(items.clear));
+    await moves(table, column, items.clear, "2026-12-12", "usage", 16);
+    // 40 were used on the 14th. The count of the 15th says 40, with or without them: nobody can tell any more.
+    await moves(table, column, items.unclear, "2026-12-14", "usage", 40);
+    ids[items.unclear] = await moves(table, column, items.unclear, day, "purchase", 40, 0, countId(items.unclear));
+  }
+  ids[feeds.Bran] = await moves("feed_movements", "feed_item_id", feeds.Bran, "2026-12-09", "purchase", 0, 0, countId(feeds.Bran));
+  await moves("feed_movements", "feed_item_id", feeds.Salt, "2026-12-01", "purchase", 50);
+  const bought = await moves("feed_movements", "feed_item_id", feeds["Bought after"], "2026-12-01", "purchase", 60, 0, countId(feeds["Bought after"]));
+  await as("insert into public.feed_purchase_costs (movement_id, farm_id, total_cost) values ($1, $2, 12000)", [bought, farm]);
+  // A cleaning that was planned for the 17th by its name, twice, and a care that two people were told of.
+  const shelter = await addUpkeep(server, userA, farm, { name: "Shelter A", every_days: 7, first_due_on: "2026-12-08" });
+  for (const title of ["Clean: Shelter A", "Nettoyer : Shelter A"]) await addTask(server, userA, farm, { title, kind: "cleaning", due_on: "2026-12-17" });
+  const samba = await addSheep(server, userA, farm, { tag_number: "014" });
+  await addHealthRecord(server, userA, farm, samba, { title: "PPR", recorded_on: "2026-06-15", next_due_on: day });
+  await server.query("select private.notifications_tick($1::timestamptz, '1 hour')", [`${day}T07:00:00Z`]);
+  await server.query(
+    `insert into public.notifications (farm_id, user_id, kind, category, priority, item_key, stage, day, details, created_at)
+     values ($1, $2, 'care', 'health', 'high', $3, 'today', $4, $5, $6)`,
+    [
+      farm,
+      userA,
+      `care:vaccination:${day}:ppr`,
+      day,
+      JSON.stringify({ care: "vaccination", title: "PPR", count: 1, sheep: samba, tag: "014" }),
+      `${day}T07:00:00Z`,
+    ],
+  );
+  // Two of the days on which a buyer was to pay are over.
+  for (const [tag, due, price] of [
+    ["R-1", "2026-12-01", 20000],
+    ["R-2", "2026-12-14", 50000],
+  ]) {
+    const ram = await addSheep(server, userA, farm, { tag_number: tag, sex: "male" });
+    await as("update public.sheep set status = 'sold', sale_date = '2026-11-15' where id = $1", [ram]);
+    const [{ sale_id: sale }] = (await server.query("select sale_id from public.sheep where id = $1", [ram])).rows;
+    await setPrices(server, userA, farm, ram, {
+      sale_price: price,
+      sale_terms: JSON.stringify({ id: randomUUID(), sale, received: 0, buyer: "Ousmane", due }),
+    });
+  }
+  const goesOn = async () => {
+    for (const migration of files.slice(step)) await applyMigration(server, migration);
+  };
+  return { server, farm, feeds, fuel, ids, bought, shelter, samba, moves, goesOn };
+}
+
+test("a farm of 0040 goes on to 0044: what was seen stays where it can be told, and nobody claims the rest", async (t) => {
+  const { server, farm, feeds, fuel, ids, bought, goesOn } = await farmOf0040(t);
+  const tables = ["feed_movements", "upkeep_records", "farm_tasks", "notifications", "sheep_prices", "sheep_health_records"];
+  const before = Object.fromEntries(await Promise.all(tables.map(async (table) => [table, await allOf(server, table)])));
+  await goesOn();
+
+  const added = {
+    feed_movements: ["on_hand", "happened_at"],
+    upkeep_records: ["on_hand", "happened_at"],
+    farm_tasks: ["planned_item_id", "planned_act", "plan_id"],
+    notifications: ["animals"],
+  };
+  for (const table of tables) {
+    const now = (await allOf(server, table)).map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => !added[table]?.includes(column))));
+    const said = before[table].map((row) => (row.id === bought ? { ...row, counted_after: null } : row));
+    const plain = (rows) => rows.map(({ updated_at: _moment, ...row }) => row);
+    assert.deepEqual(plain(now), plain(said), `${table}: every row is there, with its id and what it said`);
+  }
+  const rowsOf = async (table) => Object.fromEntries((await serverRows(server, table)).map((row) => [row.id, row]));
+  const [movements, records] = [await rowsOf("feed_movements"), await rowsOf("upkeep_records")];
+  assert.deepEqual(
+    [
+      movements[ids[feeds.Hay]],
+      records[ids[fuel.Diesel]],
+      movements[ids[feeds.Bran]],
+      movements[ids[feeds.Straw]],
+      records[ids[fuel.Oil]],
+      movements[bought],
+    ].map((row) => row.on_hand),
+    [20.5, 20.5, 0, null, null, null],
+  );
+  const left = async (id) => {
+    const [row] = (await server.query("select left_now::float8 as left, unplaced::int as unplaced from private.stock_left($1)", [id])).rows;
+    return [row.left, row.unplaced];
+  };
+  assert.deepEqual(
+    [await left(feeds.Hay), await left(fuel.Diesel)],
+    [
+      [4.5, 0],
+      [4.5, 0],
+    ],
+  );
+  assert.deepEqual(
+    [await left(feeds.Straw), await left(fuel.Oil)],
+    [
+      [null, 0],
+      [null, 0],
+    ],
+    "to count again: neither 40 nor nothing",
+  );
+  assert.deepEqual(
+    [await left(feeds.Bran), await left(feeds.Salt), await left(feeds["Bought after"])],
+    [
+      [0, 0],
+      [50, 0],
+      [60, 0],
+    ],
+  );
+  const { rows: candidates } = await server.query(
+    "select kind, state, details ->> 'name' as name from private.reminder_items($1, $2::date) where kind in ('feed', 'supply') order by name",
+    [farm, day],
+  );
+  assert.deepEqual(
+    candidates.map((one) => `${one.name} ${one.state}`),
+    ["Bran empty", "Hay low"],
+    "what is known to be out, or nearly, is still told, and what nobody can tell alarms nobody",
+  );
+
+  assert.deepEqual(
+    (await serverRows(server, "farm_tasks")).map((task) => [task.planned_item_id, task.planned_act, task.plan_id]),
+    [
+      [null, null, null],
+      [null, null, null],
+    ],
+    "a name says nothing of what a task was planned from",
+  );
+  assert.deepEqual([...new Set((await serverRows(server, "notifications")).map((notice) => notice.animals))], [null]);
+  const { rows: owed } = await server.query("select amounts from private.money_owed($1, $2)", [farm, day]);
+  assert.deepEqual(owed, [{ amounts: { late: 70000, since: "2026-12-01", lateDays: 2, total: 70000 } }]);
+});
+
+test("a phone of the step before, with counts, uses, a correction and a planned cleaning that wait, keeps each as it was meant", async (t) => {
+  const { server, farm, feeds, fuel, ids, shelter, goesOn } = await farmOf0040(t);
+  const database = createLocalDatabase(openNodeDatabase().driver);
+  await migrate(database, localSchema.slice(0, 22));
+  // As a sync of that step left it: the rows of the farm, in the columns that it had.
+  const readFeeds = async () => {
+    for (const table of [
+      "farms",
+      "farm_members",
+      "feed_items",
+      "feed_movements",
+      "upkeep_items",
+      "upkeep_records",
+      "farm_tasks",
+      "sheep",
+      "sheep_health_records",
+      "notifications",
+    ]) {
+      const columns = (await database.all("select name from pragma_table_info(?)", [table]))
+        .map((column) => column.name)
+        .filter((name) => !name.startsWith("local_"));
+      for (const row of await allOf(server, table)) {
+        const values = columns.map((column) => (typeof row[column] === "boolean" ? Number(row[column]) : (row[column] ?? null)));
+        await database.run(`insert into ${table} (${columns.join(", ")}) values (${columns.map(() => "?").join(", ")})`, values);
+      }
+    }
+  };
+  await database.run("insert into local_meta (key, value) values ('account', ?)", [userB]);
+  await readFeeds();
+  await goesOn();
+
+  // What it noted on the 15th without a connection, as it wrote it: a new feed that was counted first and used
+  // then, more use of the hay, a correction of what was counted of the hay, and a cleaning planned by its name.
+  const at = `${day}T09:00:00.000Z`;
+  const later = `${day}T16:00:00.000Z`;
+  const maize = randomUUID();
+  const waits = async (table, row, changes = null) => {
+    const columns = Object.keys(row);
+    await database.run(
+      `insert into ${table} (${columns.join(", ")}, local_state, local_revision, local_changes) values (${columns.map(() => "?").join(", ")}, 'pending', 1, ?)`,
+      [...Object.values(row), changes && JSON.stringify(changes)],
+    );
+  };
+  await waits("feed_items", { id: maize, farm_id: farm, name: "Maize", unit: "kg", low_stock_days: 3, created_at: at });
+  const movement = (feedItemId, kind, quantity, moment, values = {}) =>
+    waits("feed_movements", { id: randomUUID(), farm_id: farm, feed_item_id: feedItemId, kind, quantity, recorded_on: day, created_at: moment, ...values });
+  await movement(maize, "purchase", 30, at, { id: countId(maize), counted_after: 0 });
+  await movement(maize, "usage", 12, later);
+  await movement(feeds.Hay, "usage", 2, later);
+  await database.run("update feed_movements set quantity = 24.5, local_state = 'pending', local_revision = 1, local_changes = ? where id = ?", [
+    JSON.stringify({ quantity: 23.5, counted_after: 3 }),
+    ids[feeds.Hay],
+  ]);
+  await waits("farm_tasks", { id: randomUUID(), farm_id: farm, title: "Nettoyer : Shelter A", kind: "cleaning", due_on: "2026-12-20", created_at: at });
+  const waited = await countWaiting(database, userB);
+  assert.deepEqual(waited, { waiting: 6, refused: 0 });
+
+  assert.deepEqual(await migrate(database, localSchema), { from: 22, to: localSchema.length });
+  assert.deepEqual(await countWaiting(database, userB), waited, "what waited is still there");
+  const stocks = async (phone) => {
+    const seen = (await feed.readFeedOverview(phone, farm, day)).stocks.map((one) => [one.item.name, one.stock, one.state.status]);
+    return Object.fromEntries(seen.map(([name, stock, status]) => [name, [stock, status]]));
+  };
+  const itself = await stocks(database);
+  assert.deepEqual([itself.Maize[0], itself.Hay[0]], [18, 3.5], "30 less 12, and 21.5 less 16 and 2: the correction is of what was seen");
+  // Before it has heard anything of the farm as well: what nobody can tell is not known, and nothing is guessed.
+  assert.deepEqual(
+    [itself.Straw, itself.Bran],
+    [
+      [null, "unknown"],
+      [0, "empty"],
+    ],
+  );
+  const supplyLeft = async (id) => (await readUpkeepEntry(database, farm, id, day)).stock;
+  assert.deepEqual([await supplyLeft(fuel.Oil), await supplyLeft(fuel.Diesel)], [null, 4.5]);
+
+  const owner = createLocalDatabase(openNodeDatabase().driver);
+  await migrate(owner, localSchema);
+  const syncOf = (phone, user) => async () =>
+    assert.deepEqual(await syncAccount(phone, { sendChange: changesFor(server, user), fetchPage: pagesFor(server, user) }, user), { ok: true });
+  const [theirs, mine] = [syncOf(database, userB), syncOf(owner, userA)];
+  for (const sync of [mine, theirs, mine, theirs]) await sync();
+  for (const [phone, user] of [
+    [database, userB],
+    [owner, userA],
+  ]) {
+    assert.deepEqual(await countWaiting(phone, user), { waiting: 0, refused: 0 });
+    const seen = await stocks(phone);
+    assert.deepEqual([seen.Maize[0], seen.Hay[0], seen.Bran[0], seen.Straw[0], seen.Salt[0]], [18, 3.5, 0, null, 50]);
+    assert.deepEqual([seen.Bran[1], seen.Straw[1]], ["empty", "unknown"]);
+    for (const table of ["feed_movements", "upkeep_records", "farm_tasks"])
+      assert.deepEqual(await phoneRows(phone, table), await serverRows(server, table), table);
+    // A day that somebody planned by the name alone is free for the work itself: nothing is taken for it, nor merged.
+    assert.deepEqual((await readUpkeepEntry(phone, farm, fuel.Diesel, day)).stock, 4.5);
+  }
+  assert.equal((await feed.readFeedMovement(owner, farm, ids[feeds.Hay])).onHand, 21.5);
+  const planned = { item: shelter, act: "done" };
+  const again = {
+    ...{ id: randomUUID(), farmId: farm, userId: userA, animals: [], title: "Clean: Shelter A", kind: "cleaning" },
+    species: null,
+    dueOn: "2026-12-17",
+    health: null,
+    notes: null,
+    planned,
+  };
+  assert.deepEqual(await createTask(owner, again), { ok: true });
+  assert.equal((await createTask(owner, { ...again, title: "Nettoyer : Shelter A" })).error, "planned");
+  await mine();
+  assert.equal((await serverRows(server, "farm_tasks", "deleted_at is null")).length, 4);
+});
+
+test("0.7.0 beside a cleaning that is planned from its entry: a task like the others, and its update knows which one it is", async (t) => {
+  const { server, farm, old, fresh, oldSync, newSync, update } = await besideTheLastVersion(t);
+  const today = new Date().toISOString().slice(0, 10);
+  const inDays = (days) => new Date(Date.parse(`${today}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+  const shelter = await addUpkeep(server, userA, farm, { name: "Shelter A", every_days: 7, first_due_on: today });
+  await newSync();
+  const plans = (database, user, title, dueOn) =>
+    createTask(database, {
+      ...{ id: randomUUID(), farmId: farm, userId: user, animals: [], title, kind: "cleaning", species: null, dueOn, health: null, notes: null },
+      planned: { item: shelter, act: "done" },
+    });
+  assert.deepEqual(await plans(fresh, userA, "Clean: Shelter A", inDays(2)), { ok: true });
+  assert.deepEqual(await plans(fresh, userA, "Clean: Shelter A", inDays(4)), { ok: true });
+  await newSync();
+  await oldSync();
+  const [first, second] = await beforeNotes.readTasks(old, farm);
+  assert.deepEqual([first.title, first.dueOn, second.dueOn], ["Clean: Shelter A", inDays(2), inDays(4)]);
+
+  // It puts the second one off to the day of the first: the farm keeps one, and the old app is left with that one.
+  assert.deepEqual(await beforeNotes.correctTask(old, farm, second.id, { ...second, dueOn: inDays(2), notes: "Bring lime", opened: second }), { ok: true });
+  for (const sync of [oldSync, newSync, oldSync]) await sync();
+  assert.deepEqual(await beforeNotes.countWaiting(old, userB), { waiting: 0, refused: 0 });
+  assert.deepEqual(
+    (await beforeNotes.readTasks(old, farm)).map((task) => [task.id, task.dueOn, task.notes]),
+    [[first.id, inDays(2), "Bring lime"]],
+  );
+
+  // It does the one that is left, and takes that back: neither is lost, and there is one again.
+  assert.deepEqual(await beforeNotes.completeTask(old, farm, first.id, true), { ok: true });
+  await oldSync();
+  await newSync();
+  assert.deepEqual(await plans(fresh, userA, "Clean: Shelter A", inDays(2)), { ok: true }, "done, it can be planned once more");
+  assert.deepEqual(await beforeNotes.completeTask(old, farm, first.id, false), { ok: true });
+  for (const sync of [newSync, oldSync, newSync, oldSync]) await sync();
+  const open = await serverRows(server, "farm_tasks", "deleted_at is null and completed_at is null");
+  assert.equal(open.length, 1);
+  assert.deepEqual(await beforeNotes.countWaiting(old, userB), { waiting: 0, refused: 0 });
+
+  // What it had read says from which entry it is once the app is updated, though nothing of it has changed since.
+  const { database, sync } = await update();
+  await sync();
+  assert.deepEqual(await phoneRows(database, "farm_tasks"), await serverRows(server, "farm_tasks"));
+  assert.deepEqual(await plans(database, userB, "Nettoyer : Shelter A", inDays(2)), { ok: false, error: "planned", task: open[0].id });
 });

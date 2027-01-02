@@ -26,6 +26,8 @@ import {
   createFeedItem,
   readFeedItem,
   readFeedMovement,
+  correctCount,
+  readFeedOverview,
   recordMovement,
   removeFeedItem,
   stopFeedItem,
@@ -104,11 +106,12 @@ import {
   readBoard,
   readTaskEntry,
   removeTask,
+  reopenTask,
   tickAnimals,
   untickAnimal,
 } from "../../src/features/tasks/task-records.ts";
 import { dayAfter } from "../../src/lib/calendar-date.ts";
-import { countId } from "../../src/lib/db/shared-ids.ts";
+import { countId, plannedId } from "../../src/lib/db/shared-ids.ts";
 import { restoreConflict, reviewConflict } from "../../src/lib/sync/conflicts.ts";
 import { followingId } from "../../src/lib/sync/following.ts";
 import { countWaiting } from "../../src/lib/sync/local-changes.ts";
@@ -299,6 +302,19 @@ async function openTheirPhone(farm, letter, user) {
       farm.names.set(countId(itemId), "the count");
       return did(countSupply(db, { farmId, userId, itemId, onHand, day }));
     },
+    // Counted once more, whatever is known of it.
+    countsAgain: (name, itemId, onHand) => did(countFeed(db, { farmId, userId, id: farm.newId(name), itemId, onHand, day })),
+    async editCount(movementId, change) {
+      const opened = await readFeedMovement(db, farmId, movementId);
+      await did(correctCount(db, farmId, { opened, onHand: opened.onHand, day: opened.day, ...change }));
+    },
+    uses: (name, itemId, quantity, on = day) =>
+      did(recordMovement(db, { farmId, userId, id: farm.newId(name), itemId, kind: "usage", quantity, day: on, species: null, notes: null })),
+    // What is left of a feed on that day, by what this phone shows.
+    async showsLeft(itemId) {
+      const { stocks } = await readFeedOverview(db, farmId, day);
+      return stocks.find((stock) => stock.item.id === itemId)?.stock;
+    },
     async editPurchase(movementId, change) {
       const opened = await readFeedMovement(db, farmId, movementId);
       await did(correctMovement(db, farmId, movementId, { ...opened, ...change, opened }));
@@ -440,6 +456,18 @@ async function openTheirPhone(farm, letter, user) {
     removeNote: (recordId) => did(removeUpkeepRecord(db, farmId, recordId)),
     // What its screens say of an entry, and of what was done.
     showsUpkeep: (itemId) => readUpkeepEntry(db, farmId, itemId, day),
+    // A cleaning that was done is planned for one more day: the first phone writes English, and the other one French.
+    plansAgain(itemId, on, change = {}) {
+      const title = `${letter === "A" ? "Clean:" : "Nettoyer :"} Shelter A`;
+      for (const [time, name] of [`the plan for ${on}`, `the second plan for ${on}`].entries()) farm.names.set(plannedId(itemId, "done", on, time + 1), name);
+      const values = { title, kind: "cleaning", species: null, dueOn: on, health: null, notes: null, ...change };
+      return did(createTask(db, { farmId, userId, id: randomUUID(), ...values, animals: [], planned: { item: itemId, act: "done" } }));
+    },
+    async editPlan(name, change) {
+      const opened = await readTaskEntry(db, farmId, farm.idOf(name));
+      await did(correctTask(db, farmId, opened.id, { ...opened, ...change, opened }));
+    },
+    reopens: (name) => did(reopenTask(db, farmId, farm.idOf(name))),
     showsDone: () => readUpkeepDone(db, farmId, day),
 
     // The list of the farm, done regularly from now on: a washing of its sheep.
@@ -498,7 +526,9 @@ async function openTheirPhone(farm, letter, user) {
 const byKey = (one, other) => (one.key < other.key ? -1 : one.key > other.key ? 1 : 0);
 async function theServerRemindsOf(farm) {
   const { rows } = await server.query(
-    `select kind, item_key as key, day::text as day, state, pressing, person, details from private.reminder_items('${farm.id}', '${day}')`,
+    `select kind, item_key as key, day::text as day, state, pressing, person, details,
+       case when kind in ('care', 'lambing') then (select array_agg(a.id::text order by a.id) from unnest(animals) a(id)) end as animals
+     from private.reminder_items('${farm.id}', '${day}')`,
   );
   return rows.sort(byKey);
 }
@@ -736,6 +766,24 @@ function show(name, first, outcome, refused) {
     }
   }
 }
+
+// A shelter that both know, and what was planned of it: each task with its day, what it says and what is noted beside it.
+const laterOn = "2026-12-20";
+async function hasAShelter(farm) {
+  await farm.a.looksAfter("the shelter", { kind: "cleaning", name: "Shelter A", everyDays: 30 });
+  farm.shelter = farm.idOf("the shelter");
+  await farm.a.marksDone("the cleaning", farm.shelter);
+  await farm.share();
+}
+const plansOf = ({ farm_tasks }) =>
+  alive(farm_tasks)
+    .sort((one, other) => (one.due_on < other.due_on ? -1 : 1))
+    .map(({ id, due_on, due_at, title, notes, completed_at }) =>
+      [id, due_at === null ? due_on : `${due_on} ${due_at}`, title, notes, completed_at && "done"].filter(Boolean).join(", "),
+    );
+// What whoever plans that work for that day waits for (private.planned_once).
+const theDayOf = (farm, on) =>
+  `select pg_advisory_xact_lock(hashtextextended(concat_ws(' ', '${farm.id}'::uuid, '${farm.shelter}'::uuid, 'done', '${on}'::date), 0))`;
 
 // --- A birth, and what is noted of the animal -------------------------------------------------
 // Neither phone knows what the other one writes. The farm holds one against the other
@@ -1298,6 +1346,11 @@ describe("feed", () => {
     await farm.share();
   };
   const inShort = (rows) => alive(rows).map(({ id, quantity, counted_after: after }) => `${id}: ${quantity}${after === null ? "" : " counted"}`);
+  // Here two phones can note something in the same millisecond, and nobody could say which was first.
+  const aMomentLater = () => sleep(5);
+  const bothHaveLeft = async (farm, quantity) => {
+    for (const phone of farm.phones) assert.equal(await phone.showsLeft(farm.hay), quantity, `what is left on phone ${phone.letter}`);
+  };
   situation("both count the same feed, and find the same", {
     farm,
     prepare: nobodyKnows,
@@ -1324,9 +1377,12 @@ describe("feed", () => {
     farm,
     prepare: nobodyKnows,
     a: (phone, farm) => phone.countsFeed(farm.hay, 40),
-    b: (phone, farm) => phone.buys("the purchase", farm.hay, 100, 9000),
+    async b(phone, farm) {
+      await aMomentLater();
+      await phone.buys("the purchase", farm.hay, 100, 9000);
+    },
     held: theHay,
-    expected({ refused, feed_movements, feed_purchase_costs }) {
+    async expected({ farm, refused, feed_movements, feed_purchase_costs }) {
       assert.deepEqual(refused, nothingRefused);
       assert.deepEqual(inShort(feed_movements).sort(), ["the count: 40 counted", "the purchase: 100"]);
       assert.deepEqual(
@@ -1334,6 +1390,80 @@ describe("feed", () => {
         [9000],
         "what was counted cost nothing",
       );
+      await bothHaveLeft(farm, 140);
+    },
+  });
+
+  // What was counted stays what was seen, whatever else of the stock arrives, and when it does.
+  const isCounted = async (farm) => {
+    await nobodyKnows(farm);
+    await farm.a.countsFeed(farm.hay, 40);
+    farm.count = farm.idOf("the count");
+    await farm.share();
+  };
+  const seenIn = ({ feed_movements }) => alive(feed_movements).flatMap(({ id, on_hand: seen }) => (seen === null ? [] : [`${id}: ${seen}`]));
+  situation("a feed is counted while somebody notes what was used the day before", {
+    farm,
+    prepare: nobodyKnows,
+    a: (phone, farm) => phone.countsFeed(farm.hay, 40),
+    b: (phone, farm) => phone.uses("the usage", farm.hay, 40, "2026-12-14"),
+    held: theHay,
+    anyOrder: true,
+    async expected({ farm, refused, ...records }) {
+      assert.deepEqual([refused, seenIn(records)], [nothingRefused, ["the count: 40"]]);
+      await bothHaveLeft(farm, 40);
+    },
+  });
+  situation("a feed is counted, and some of it is used right after that on another phone", {
+    farm,
+    prepare: nobodyKnows,
+    a: (phone, farm) => phone.countsFeed(farm.hay, 40),
+    async b(phone, farm) {
+      await aMomentLater();
+      await phone.uses("the usage", farm.hay, 5.5);
+    },
+    held: theHay,
+    anyOrder: true,
+    async expected({ farm, refused, ...records }) {
+      assert.deepEqual([refused, seenIn(records)], [nothingRefused, ["the count: 40"]]);
+      await bothHaveLeft(farm, 34.5);
+    },
+  });
+  situation("a feed is counted once more by both, one after the other", {
+    farm,
+    prepare: isCounted,
+    a: (phone, farm) => phone.countsAgain("the count of A", farm.hay, 30),
+    async b(phone, farm) {
+      await aMomentLater();
+      await phone.countsAgain("the count of B", farm.hay, 28.5);
+    },
+    held: theHay,
+    anyOrder: true,
+    async expected({ farm, refused, ...records }) {
+      assert.deepEqual([refused, seenIn(records).sort()], [nothingRefused, ["the count of A: 30", "the count of B: 28.5", "the count: 40"]]);
+      // B counted last, whoever was heard first.
+      await bothHaveLeft(farm, 28.5);
+    },
+  });
+  situation("what was counted is corrected while more of it is used", {
+    farm,
+    prepare: isCounted,
+    a: (phone, farm) => phone.editCount(farm.count, { onHand: 50 }),
+    b: (phone, farm) => phone.uses("the usage", farm.hay, 5),
+    async expected({ farm, refused, ...records }) {
+      assert.deepEqual([refused, seenIn(records)], [nothingRefused, ["the count: 50"]]);
+      await bothHaveLeft(farm, 45);
+    },
+  });
+  situation("what was counted is corrected in two ways", {
+    farm,
+    prepare: isCounted,
+    a: (phone, farm) => phone.editCount(farm.count, { onHand: 50 }),
+    b: (phone, farm) => phone.editCount(farm.count, { onHand: 45 }),
+    held: (farm) => theRow("feed_movements", farm.count),
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, refusedToTheSecond(first, "feed_movements conflict"));
+      assert.deepEqual(seenIn(records), [`the count: ${first === "a" ? 50 : 45}`]);
     },
   });
 
@@ -1907,6 +2037,18 @@ describe("the upkeep", () => {
       assert.deepEqual(refused, refusedToTheSecond(first, "upkeep_records conflict"));
       assert.deepEqual(theNotes(records), [`the count: purchase ${first === "a" ? 60 : 55.5}`]);
       assert.equal(Number(records.upkeep_records[0].counted_after), 0);
+    },
+  });
+
+  situation("a supply is counted while some of it is used", {
+    prepare: hasFuel,
+    a: (phone, farm) => phone.notes("the usage", farm.fuel, "usage", 30, { day: "2026-12-14" }),
+    b: (phone, farm) => did(countSupply(phone.db, { farmId: farm.id, userId: phone.user, id: farm.newId("the count"), itemId: farm.fuel, onHand: 62, day })),
+    held: theFuel,
+    anyOrder: true,
+    async expected({ farm, refused, upkeep_records }) {
+      assert.deepEqual([refused, named(upkeep_records, "the count").on_hand], [nothingRefused, 62]);
+      await bothShow(farm, farm.fuel, isLeft(62));
     },
   });
 
@@ -3137,6 +3279,53 @@ describe("a bad connection", () => {
     held: theFuel,
     expected: isBoughtOnce(100),
   });
+  const countsHay = (phone, farm) => phone.countsAgain("the count", farm.idOf("the hay"), 40);
+  const seenOnce = (onHand) => (records) =>
+    assert.deepEqual(
+      records.feed_movements.map((movement) => movement.on_hand),
+      [onHand],
+    );
+  const isCounted = {
+    async prepare(farm) {
+      await farm.a.stocks("the hay");
+      await farm.share();
+    },
+    act: countsHay,
+    held: (farm) => theRow("feed_items", farm.idOf("the hay")),
+  };
+  requestsMeet("a count of feed", { ...isCounted, expected: seenOnce(40) });
+  requestsMeet("a count of feed that is corrected in the meantime", {
+    ...isCounted,
+    then: (phone, farm) => phone.editCount(farm.idOf("the count"), { onHand: 42.5 }),
+    expected: seenOnce(42.5),
+  });
+
+  // Planned once, and it stays one when somebody says more of it before the phone has heard that it arrived.
+  const isPlannedAgain = {
+    prepare: hasAShelter,
+    act: (phone, farm) => phone.plansAgain(farm.shelter, laterOn, { notes: "Bring lime" }),
+    held: (farm) => theDayOf(farm, laterOn),
+  };
+  const theTaskSays =
+    (...lines) =>
+    (records) =>
+      assert.deepEqual(plansOf(records), lines);
+  requestsMeet("a cleaning that is planned for one more day", {
+    ...isPlannedAgain,
+    expected: theTaskSays(`the plan for ${laterOn}, ${laterOn}, Clean: Shelter A, Bring lime`),
+  });
+  requestsMeet("a cleaning that is planned for one more day, and gets another note in the meantime", {
+    ...isPlannedAgain,
+    then: (phone) => phone.editPlan(`the plan for ${laterOn}`, { notes: "Bring lime and gloves" }),
+    expected: theTaskSays(`the plan for ${laterOn}, ${laterOn}, Clean: Shelter A, Bring lime and gloves`),
+  });
+  requestsMeet("a cleaning that is planned for one more day, and put off in the meantime", {
+    ...isPlannedAgain,
+    then: (phone) => phone.editPlan(`the plan for ${laterOn}`, { dueOn: "2026-12-22" }),
+    held: theFarm,
+    expected: theTaskSays(`the plan for ${laterOn}, 2026-12-22, Clean: Shelter A, Bring lime`),
+  });
+
   requestsMeet("a purchase of fuel that is corrected in the meantime", {
     prepare: hasFuel,
     act: buysFuel,
@@ -3393,6 +3582,151 @@ describe("a task that comes back", () => {
         ],
       );
     },
+  });
+});
+
+// --- What is planned for one more day ------------------------------------------------------------------------------
+// A cleaning that was done is planned from its entry for another day. On that day it is to do once, whoever planned it,
+// in whatever language, and also when something that was planned for another day comes to be of that one
+// (0044_planned_once.sql).
+describe("a cleaning that is planned for one more day", () => {
+  const isPlannedFor = (on, change) => async (farm) => {
+    await hasAShelter(farm);
+    await farm.a.plansAgain(farm.shelter, on, change);
+    await farm.share();
+  };
+  const theDay = (farm) => theDayOf(farm, laterOn);
+  const plan = (on) => `the plan for ${on}`;
+  const titles = { a: "Clean: Shelter A", b: "Nettoyer : Shelter A" };
+
+  situation("both plan it for the same day, each in their own language", {
+    prepare: hasAShelter,
+    a: (phone, farm) => phone.plansAgain(farm.shelter, laterOn, { notes: "Bring lime" }),
+    b: (phone, farm) => phone.plansAgain(farm.shelter, laterOn, { notes: "Demander à Awa" }),
+    held: theDay,
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      const notes = first === "a" ? "Bring lime\nDemander à Awa" : "Demander à Awa\nBring lime";
+      assert.deepEqual(plansOf(records), [`${plan(laterOn)}, ${laterOn}, ${titles[first]}, ${notes}`]);
+    },
+  });
+
+  situation("both plan it, each for a day of their own", {
+    prepare: hasAShelter,
+    a: (phone, farm) => phone.plansAgain(farm.shelter, laterOn),
+    b: (phone, farm) => phone.plansAgain(farm.shelter, "2026-12-21"),
+    expected({ refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(plansOf(records), [`${plan(laterOn)}, ${laterOn}, ${titles.a}`, `${plan("2026-12-21")}, 2026-12-21, ${titles.b}`]);
+    },
+  });
+
+  situation("one was planned for another day, and is put off to the day that the other one plans", {
+    prepare: isPlannedFor("2026-12-18", { notes: "Bring lime" }),
+    a: (phone) => phone.editPlan(plan("2026-12-18"), { dueOn: laterOn }),
+    b: (phone, farm) => phone.plansAgain(farm.shelter, laterOn, { notes: "Demander à Awa" }),
+    held: theDay,
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(
+        plansOf(records),
+        first === "a"
+          ? [`${plan("2026-12-18")}, ${laterOn}, ${titles.a}, Bring lime\nDemander à Awa`]
+          : [`${plan(laterOn)}, ${laterOn}, ${titles.b}, Demander à Awa\nBring lime`],
+      );
+    },
+  });
+
+  // What says more than the one that is there is not taken, and whoever planned it decides.
+  situation("one is put off to the day that the other one plans, with an hour of its own", {
+    prepare: isPlannedFor("2026-12-18"),
+    a: (phone) => phone.editPlan(plan("2026-12-18"), { dueOn: laterOn, plan: { ...noPlan, dueAt: "06:30" } }),
+    b: (phone, farm) => phone.plansAgain(farm.shelter, laterOn),
+    held: theDay,
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, first === "a" ? nothingRefused : { a: ["farm_tasks 23514"], b: [] });
+      const moved = `${plan("2026-12-18")}, ${laterOn} 06:30, ${titles.a}`;
+      const both = [`${plan("2026-12-18")}, 2026-12-18, ${titles.a}`, `${plan(laterOn)}, ${laterOn}, ${titles.b}`];
+      assert.deepEqual(plansOf(records), first === "a" ? [moved] : both);
+    },
+  });
+
+  situation("one that was done is to do again, while the other one plans it for that day", {
+    async prepare(farm) {
+      await isPlannedFor(laterOn, { notes: "Bring lime" })(farm);
+      await farm.a.completes(plan(laterOn));
+      await farm.share();
+    },
+    a: (phone) => phone.reopens(plan(laterOn)),
+    b: (phone, farm) => phone.plansAgain(farm.shelter, laterOn),
+    held: theDay,
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      const which = first === "a" ? [plan(laterOn), titles.a] : [`the second plan for ${laterOn}`, titles.b];
+      assert.deepEqual(plansOf(records), [`${which[0]}, ${laterOn}, ${which[1]}, Bring lime`]);
+    },
+  });
+
+  situation("one plans it and has done it, while the other one plans it", {
+    prepare: hasAShelter,
+    async a(phone, farm) {
+      await phone.plansAgain(farm.shelter, laterOn);
+      await phone.completes(plan(laterOn));
+    },
+    b: (phone, farm) => phone.plansAgain(farm.shelter, laterOn, { notes: "Demander à Awa" }),
+    held: (farm) => theRow("farms", farm.id),
+    anyOrder: true,
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(plansOf(records), [`${plan(laterOn)}, ${laterOn}, ${titles[first]}, Demander à Awa, done`]);
+    },
+  });
+
+  situation("two of them are put off to one day", {
+    async prepare(farm) {
+      await isPlannedFor("2026-12-18", { notes: "Bring lime" })(farm);
+      await farm.a.plansAgain(farm.shelter, laterOn);
+      await farm.share();
+    },
+    a: (phone) => phone.editPlan(plan("2026-12-18"), { dueOn: "2026-12-21" }),
+    b: (phone) => phone.editPlan(plan(laterOn), { dueOn: "2026-12-21", notes: "Demander à Awa" }),
+    held: (farm) => theDayOf(farm, "2026-12-21"),
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      const which = first === "a" ? plan("2026-12-18") : plan(laterOn);
+      const notes = first === "a" ? "Bring lime\nDemander à Awa" : "Demander à Awa\nBring lime";
+      assert.deepEqual(plansOf(records), [`${which}, 2026-12-21, ${titles.a}, ${notes}`]);
+    },
+  });
+
+  // Each of the two moves waits for the task that the other one has in its hands. The server gives up one of them, which
+  // goes again at the next sync.
+  test(`two that change places at the same moment are neither lost nor to do twice, ${rounds} times`, async (t) => {
+    let givenUp = 0;
+    const early = "2026-12-18";
+    for (let round = 0; round < rounds; round += 1) {
+      const farm = await newFarm({});
+      await isPlannedFor(early, { notes: "Bring lime" })(farm);
+      await farm.a.plansAgain(farm.shelter, laterOn, { notes: "Demander à Awa" });
+      await farm.share();
+      // A phone puts none of them off to a day that has one: each has the other one out of the way first.
+      await farm.a.editPlan(plan(laterOn), { dueOn: "2026-12-28" });
+      await farm.a.editPlan(plan(early), { dueOn: laterOn });
+      await farm.b.editPlan(plan(early), { dueOn: "2026-12-29" });
+      await farm.b.editPlan(plan(laterOn), { dueOn: early });
+      const answers = await Promise.all([farm.a.sync(), sleep(round).then(farm.b.sync)]);
+      for (const answer of answers.filter(({ ok }) => !ok)) {
+        assert.deepEqual(answer, { ok: false, error: "unknown" });
+        givenUp += 1;
+      }
+      const outcome = await settle(farm);
+      const open = alive(outcome.farm_tasks).map((task) => task.due_on);
+      assert.equal(new Set(open).size, open.length, "it is to do once on each day");
+      const isTold = outcome.refusedA.length + outcome.refusedB.length > 0;
+      const isNoted = alive(outcome.farm_tasks).some((task) => ["Bring lime", "Demander à Awa"].every((note) => task.notes?.includes(note)));
+      assert.ok(open.length === 2 || isTold || isNoted, "and nothing went without a word");
+    }
+    t.diagnostic(`${givenUp} syncs were given up and went again`);
   });
 });
 
