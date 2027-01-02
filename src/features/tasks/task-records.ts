@@ -14,9 +14,10 @@ import type { DatabaseCalls, LocalDatabase, SqlValue } from "@/lib/db/local-data
 import { dayAfter, dayFromParts, dayOf, daysBetween, partsOfDay } from "../../lib/calendar-date.ts";
 import { accountOn, belongsTo } from "../../lib/db/account.ts";
 import { farmsRows } from "../../lib/sync/farms-rows.ts";
-import { dropExpectedAfter, followingDay, followingId } from "../../lib/sync/following.ts";
-import { addExpectedRow, addRow, changeRow, changeRowIn, dropChangesIn, tryAgainIn } from "../../lib/sync/local-changes.ts";
+import { dropExpectedAfter, followingId } from "../../lib/sync/following.ts";
+import { addRow, changeRow, changeRowIn, dropChangesIn, tryAgainIn } from "../../lib/sync/local-changes.ts";
 import { isMadeHere, readChanges } from "../../lib/sync/rows.ts";
+import { notesApart } from "../../lib/sync/merge.ts";
 import { freePlanId } from "../../lib/sync/planned.ts";
 import { momentInOrderSql } from "../../lib/sync/server-time.ts";
 import { written } from "../../lib/sync/shared-work.ts";
@@ -24,7 +25,8 @@ import { syncedTables } from "../../lib/sync/tables.ts";
 import { endIn, hasPartIn, isSaidHere, sayAgainIn, takeBackIn } from "../../lib/sync/take-back.ts";
 import { removedCareOf, tickedAgain, undoTick, type ChecklistRow } from "../../lib/sync/task-checks.ts";
 import { readFeedOverview, stocksToCount, stocksToWarnOf, type FeedSpecies } from "../farm/feed/feed-records.ts";
-import { nextByItself, readUpkeepDone, readUpkeepDue, upkeepTables, type UpkeepDone, type UpkeepDue } from "../farm/upkeep/upkeep-records.ts";
+import { isRecordOf, noteAgainIn, planNotes, pressesOn, recordTurnIn, takeOffRecordsIn, type PlanNotes } from "../farm/upkeep/planned-work.ts";
+import { notedRecords, readTurn, readUpkeepDone, readUpkeepDue, upkeepTables, type UpkeepDone, type UpkeepDue } from "../farm/upkeep/upkeep-records.ts";
 import { readWashingBoard, type WashingDone, type WashingDue } from "../farm/upkeep/washing-records.ts";
 import { lambingSoonDays, readExpectedLambings, type Carrying } from "../sheep/breeding-records.ts";
 import {
@@ -40,11 +42,11 @@ import {
   type HealthRow,
 } from "../sheep/health-records.ts";
 import { compareTags, type SheepSex } from "../sheep/sheep-records.ts";
+import { expectNext, followingColumns, type Following } from "./finish-task.ts";
 
 // The tables the tasks depend on: read them again when one changes. The
 // reminders come from the animals, their health, their matings, the feed and the upkeep.
 export const taskTables = [
-  "farm_tasks",
   "farm_task_animals",
   "sheep",
   "sheep_health_records",
@@ -52,6 +54,7 @@ export const taskTables = [
   "feed_items",
   "feed_movements",
   "feed_purchase_costs",
+  // With the tasks themselves.
   ...upkeepTables,
   "sheep_washes",
 ] as const;
@@ -78,6 +81,8 @@ export type RefusedTask = {
   begun?: true;
   // The same work is to do on that day already, and the two do not say the same of it.
   planned?: true;
+  // Or what both wrote beside it is too long for one task.
+  notes?: true;
 };
 
 // What a task writes on the health card of each animal when it is ticked.
@@ -107,35 +112,41 @@ export type TaskPlan = {
 // What was planned from an entry of the upkeep: which entry, and which work of it. With its day
 // that says whether the same is planned already, in any language (see planned.ts).
 export type PlannedFrom = { item: string; act: UpkeepDone["act"] };
+// The cleaning or the service whose own turn it is, where it was planned for the day on which that comes back by itself.
+export type OwnTurn = Pick<UpkeepDue, "itemId" | "kind" | "name" | "everyDays">;
 export const noPlan: TaskPlan = { dueAt: null, remindBefore: null, repeatDays: null, isImportant: false, assignedTo: null };
 export const samePlan = (one: TaskPlan, other: TaskPlan) => (Object.keys(noPlan) as (keyof TaskPlan)[]).every((part) => one[part] === other[part]);
 
-export type Task = TaskPlan & {
-  id: string;
-  title: string;
-  kind: TaskKind;
-  // Null for the whole farm.
-  species: TaskSpecies | null;
-  // In the server's words ("2026-12-20").
-  dueOn: string;
-  // The moment it was done, or null while it waits.
-  completedAt: string | null;
-  // The accounts of those who did it: of a task for several animals, everyone
-  // who ticked one, in that order. None when nobody knows.
-  people: string[];
-  health: TaskHealth | null;
-  notes: string | null;
-  // Null for one that somebody typed.
-  planned: PlannedFrom | null;
-  // The animals of a task for several animals: how many, and how many are ticked.
-  animals: { total: number; done: number };
-  noEligibleAnimals?: boolean;
-  refused: RefusedTask | null;
-  // What the farm has of a task whose correction or removal was refused.
-  accepted?: Pick<Task, "title" | "dueOn" | "health"> | "removed";
-  // Then the whole task as the farm has it. Null when it has none (any more).
-  farms?: Task | null;
-};
+export type Task = TaskPlan &
+  PlanNotes & {
+    id: string;
+    title: string;
+    kind: TaskKind;
+    // Null for the whole farm.
+    species: TaskSpecies | null;
+    // In the server's words ("2026-12-20").
+    dueOn: string;
+    // The moment it was done, or null while it waits.
+    completedAt: string | null;
+    // The accounts of those who did it: of a task for several animals, everyone
+    // who ticked one, in that order. None when nobody knows.
+    people: string[];
+    health: TaskHealth | null;
+    // Null for one that somebody typed.
+    planned: PlannedFrom | null;
+    // It stands for that as well, as long as the two are of one day: there is one thing to do (see planned-work.ts).
+    turn?: OwnTurn;
+    // What its entry has of it, once it is done: the records of the presses that ended it, in the same order on every phone.
+    records?: readonly string[];
+    // The animals of a task for several animals: how many, and how many are ticked.
+    animals: { total: number; done: number };
+    noEligibleAnimals?: boolean;
+    refused: RefusedTask | null;
+    // What the farm has of a task whose correction or removal was refused.
+    accepted?: Pick<Task, "title" | "dueOn" | "health"> | "removed";
+    // Then the whole task as the farm has it. Null when it has none (any more).
+    farms?: Task | null;
+  };
 
 // Whether it is for several animals, ticked one by one, also when none of them is left.
 export const isChecklist = (task: Task) => task.noEligibleAnimals === true || task.animals.total > 0;
@@ -161,12 +172,14 @@ type TaskRow = {
   farms_doer: string | null;
   planned_item_id: string | null;
   planned_act: string | null;
+  notes_by: string | null;
   updated_at: string | null;
   deleted_at: string | null;
   local_state: string;
   local_changes: string | null;
   begun: number;
   taken: number;
+  apart: number;
   animals_total: number;
   assigned: number;
   last_tick: string | null;
@@ -174,6 +187,7 @@ type TaskRow = {
   animals_done: number;
   done_by: string | null;
   ticked_by: string | null;
+  records: string | null;
 };
 
 // Who did it: the server says so of what it has. What was done on this phone
@@ -189,10 +203,10 @@ const eligible = "(a.done_at is not null or (s.status='alive' and s.deleted_at i
 // How far a task is, as the farm has it: a tick that the server refused leaves it to do.
 const lines = farmsRows("farm_task_animals", { table: "farm_tasks", by: "task_id" });
 const taskSelect = `select t.id,t.created_at, t.title, t.kind, t.species, t.due_on, t.completed_at, t.health_kind, t.health_title, t.health_next_due_on,
-    t.health_withdrawal_until, t.notes, t.due_at, t.remind_before, t.repeat_days, t.important, t.planned_item_id, t.planned_act,
+    t.health_withdrawal_until, t.notes, t.due_at, t.remind_before, t.repeat_days, t.important, t.planned_item_id, t.planned_act, t.notes_by,
     ${doer("t.assigned_to")} as assigned_to, ${doer("json_extract(t.local_changes, '$.assigned_to')")} as farms_doer,
     t.updated_at, t.deleted_at, t.local_state, t.local_changes, coalesce(t.local_error like '%the task was begun%', 0) as begun,
-    coalesce(t.local_error like '%the work is planned for that day%', 0) as taken,
+    coalesce(t.local_error like '%the work is planned for that day%', 0) as taken, coalesce(t.local_error like '%"${notesApart.code}"%', 0) as apart,
     (select count(*) from ${lines} a where a.task_id=t.id and a.deleted_at is null) as assigned,
     (select max(a.done_at) from ${lines} a where a.task_id=t.id and a.deleted_at is null) as last_tick,
     (select count(*) from ${lines} a join ${farmsRows("sheep")} s on s.id=a.sheep_id and s.farm_id=t.farm_id where a.task_id=t.id and a.deleted_at is null and ${eligible}) as animals_total,
@@ -200,7 +214,8 @@ const taskSelect = `select t.id,t.created_at, t.title, t.kind, t.species, t.due_
     ${doneBy("t", "completed_at", "completed_by")} as done_by,
     (select group_concat(person, ' ') from (
       select ${doneBy("a", "done_at", "done_by")} as person from ${lines} a
-      where a.task_id = t.id and a.deleted_at is null and a.done_at is not null order by a.done_at, a.id)) as ticked_by
+      where a.task_id = t.id and a.deleted_at is null and a.done_at is not null order by a.done_at, a.id)) as ticked_by,
+    case when t.planned_act = 'done' and t.completed_at is not null then (select group_concat(r.id, ' ') from ${notedRecords} r where ${isRecordOf("r", "t")}) end as records
   from farm_tasks t`;
 
 type Planned = Pick<TaskRow, "health_kind" | "health_title" | "health_next_due_on" | "health_withdrawal_until">;
@@ -209,7 +224,8 @@ const healthIn = (row: Planned): TaskHealth | null =>
     ? { kind: row.health_kind as HealthKind, title: row.health_title, nextDueOn: row.health_next_due_on, withdrawalUntil: row.health_withdrawal_until }
     : null;
 
-const plannedIn = (row: Pick<TaskRow, "planned_item_id" | "planned_act">): PlannedFrom | null =>
+type PlannedRow = Pick<TaskRow, "planned_item_id" | "planned_act">;
+const plannedIn = (row: PlannedRow): PlannedFrom | null =>
   row.planned_item_id === null ? null : { item: row.planned_item_id, act: row.planned_act === "repair" ? "repair" : "done" };
 
 // The farm's version of a task, kept beside what this phone said of it.
@@ -240,8 +256,9 @@ const taskOf = (row: TaskRow): Task => ({
   people: [...new Set((row.assigned ? row.ticked_by : row.completed_at !== null ? row.done_by : null)?.split(" ") ?? [])],
   ...(row.assigned && row.animals_total === 0 ? { noEligibleAnimals: true } : {}),
   health: healthIn(row),
-  notes: row.notes,
+  ...planNotes(row.notes, row.notes_by),
   planned: plannedIn(row),
+  ...(row.records === null ? {} : { records: row.records.split(" ").sort() }),
   dueAt: row.due_at,
   remindBefore: row.remind_before,
   repeatDays: row.repeat_days,
@@ -254,6 +271,7 @@ const taskOf = (row: TaskRow): Task => ({
           ...{ isNew: isMadeHere(syncedTables.farm_tasks, row), removal: row.deleted_at !== null },
           ...(row.begun ? { begun: true as const } : {}),
           ...(row.taken ? { planned: true as const } : {}),
+          ...(row.apart ? { notes: true as const } : {}),
         }
       : null,
   ...(acceptedOf(row) ? { accepted: acceptedOf(row) } : {}),
@@ -389,6 +407,7 @@ export async function readTaskEntry(database: Pick<DatabaseCalls, "all" | "first
   const task = taskOf(row);
   return {
     ...task,
+    ...(await ownTurnOf(database, farmId, task)),
     list: animals
       .map((animal): TaskAnimal => {
         const card = cards.get(animal.sheep_id) ?? [];
@@ -411,6 +430,12 @@ export async function readTaskEntry(database: Pick<DatabaseCalls, "all" | "first
       })
       .sort((first, second) => compareTags(first.tag, second.tag)),
   };
+}
+
+// The turn of its entry that a planned task stands for, where its day is that one.
+async function ownTurnOf(database: Pick<DatabaseCalls, "first">, farmId: string, { id, planned, completedAt }: Task): Promise<Pick<Task, "turn">> {
+  const entry = planned?.act === "done" && completedAt === null ? await readTurn(database, farmId, planned.item) : null;
+  return entry?.plan?.taskId === id ? { turn: { itemId: entry.id, kind: entry.kind, name: entry.name, everyDays: entry.everyDays } } : {};
 }
 
 // What became of the care of a tick (see CareState). An undo that the server refused is one
@@ -617,7 +642,10 @@ async function readHealthReminders(database: LocalDatabase, farmId: string): Pro
       const group = groups.get(key) ?? { source: "health", care: record.kind, title, day: record.nextDueOn, animals: [] };
       // Of the ways it was written, the same one on every phone and on the server.
       group.title = title < group.title ? title : group.title;
-      group.animals.push({ id: sheepId, tag: animal.tag, name: animal.name });
+      // Two of its events can ask for one day, where somebody still has to check the later one: it is one animal.
+      if (!group.animals.some(({ id }) => id === sheepId)) {
+        group.animals.push({ id: sheepId, tag: animal.tag, name: animal.name });
+      }
       groups.set(key, group);
     }
   }
@@ -755,19 +783,38 @@ const inFilter = (species: TaskSpecies | null, filter: TaskFilter) => filter ===
 const speciesOf = (item: BoardItem): TaskSpecies | null =>
   item.source === "task" ? item.task.species : item.source === "feed" || item.source === "count" || item.source === "upkeep" ? item.species : "sheep";
 
+// What somebody planned for the very day on which its entry comes back by itself is one thing to do: the task, which says
+// then whose turn it is, and not what the app reminds of beside it. Of a task that the server refused something of, that is
+// the one the farm has.
+function asOneWork(tasks: readonly Task[], reminders: readonly Reminder[]): { tasks: Task[]; reminders: Reminder[] } {
+  const turns = new Map<string, OwnTurn>();
+  const others = reminders.filter((reminder) => {
+    if (reminder.source !== "upkeep" || reminder.need !== "done" || !reminder.plan) {
+      return true;
+    }
+    const { itemId, kind, name, everyDays } = reminder;
+    turns.set(reminder.plan.taskId, { itemId, kind, name, everyDays });
+    return false;
+  });
+  const withTurn = (task: Task): Task => {
+    const turn = turns.get(task.id);
+    return turn ? { ...task, turn } : task;
+  };
+  return { tasks: tasks.map((task) => (task.refused === null ? withTurn(task) : { ...task, farms: task.farms && withTurn(task.farms) })), reminders: others };
+}
+
 // The board of the farm on `today`: the tasks to do and the reminders in
 // their four parts, the tasks done, and those the server refused.
 export async function readBoard(database: LocalDatabase, farmId: string, today: string): Promise<Board> {
-  const tasks = await readTasks(database, farmId);
   const washings = await readWashingBoard(database, farmId, today);
-  const reminders = [
+  const { tasks, reminders } = asOneWork(await readTasks(database, farmId), [
     ...(await readEmergencies(database, farmId, today)),
     ...(await readHealthReminders(database, farmId)),
     ...(await readLambingReminders(database, farmId, today)),
     ...(await readFeedReminders(database, farmId, today)),
     ...(await readUpkeepReminders(database, farmId, today)),
     ...washings.due.map((due): Reminder => ({ source: "washing", ...due })),
-  ];
+  ]);
   const isUrgent = (item: { source: "task" } | Reminder) => item.source === "emergency" || (item.source === "upkeep" && item.problem?.isUrgent === true);
   // Each is where its day puts it, and nowhere else: also the next time of what was done today, which can be tomorrow.
   const placed = (item: { source: "task"; task: Task } | Reminder, day: string): BoardItem => ({
@@ -829,15 +876,24 @@ export function boardFor(board: Board, filter: TaskFilter): Board {
   };
 }
 
-// What was done, as one list, the latest day first: the tasks, the upkeep, and the washings.
-export type DoneItem = { source: "task"; task: Task; day: string; at: string } | ({ source: "upkeep" } & UpkeepDone) | ({ source: "washing" } & WashingDone);
+// What was done, as one list, the latest day first: the tasks, the upkeep, and the washings. A cleaning or a service
+// that was done as somebody had planned it is there once, with the tasks that it ended.
+export type DoneItem =
+  { source: "task"; task: Task; day: string; at: string } | ({ source: "upkeep"; plans?: Task[] } & UpkeepDone) | ({ source: "washing" } & WashingDone);
 
 export function doneOf(board: Board): DoneItem[] {
-  const tasks = board.done.map((task): DoneItem => {
-    const at = task.completedAt ?? "";
-    return { source: "task", task, day: at === "" ? task.dueOn : dayOf(new Date(at)), at };
+  const isDoneWith = (task: Task, { entries }: UpkeepDone) => entries.some(({ id }) => task.records?.includes(id));
+  const ended = board.done.filter((task) => board.upkeepDone.some((done) => isDoneWith(task, done)));
+  const tasks = board.done
+    .filter((task) => !ended.includes(task))
+    .map((task): DoneItem => {
+      const at = task.completedAt ?? "";
+      return { source: "task", task, day: at === "" ? task.dueOn : dayOf(new Date(at)), at };
+    });
+  const upkeep = board.upkeepDone.map((done): DoneItem => {
+    const plans = ended.filter((task) => isDoneWith(task, done));
+    return { source: "upkeep", ...done, ...(plans.length > 0 ? { plans } : {}) };
   });
-  const upkeep = board.upkeepDone.map((done): DoneItem => ({ source: "upkeep", ...done }));
   const washings = board.washingDone.map((done): DoneItem => ({ source: "washing", ...done }));
   // Of one day, what was noted last. Moments are written by the phone and by the server: they compare as moments.
   return [...tasks, ...upkeep, ...washings].sort((first, second) => second.day.localeCompare(first.day) || Date.parse(second.at) - Date.parse(first.at));
@@ -967,7 +1023,7 @@ async function plannedOn(calls: Pick<DatabaseCalls, "first">, farmId: string, pl
 // Whether it is to do on that day already, by such a task or by itself.
 async function alreadyPlanned(calls: Pick<DatabaseCalls, "first">, farmId: string, planned: PlannedFrom, day: string, except?: string) {
   const task = await plannedOn(calls, farmId, planned, day, except);
-  const isThere = task !== null || (planned.act === "done" && (await nextByItself(calls, farmId, planned.item, day)) === day);
+  const isThere = task !== null || (planned.act === "done" && (await readTurn(calls, farmId, planned.item))?.dueOn === day);
   return isThere ? ({ ok: false, error: "planned", task } satisfies AlreadyPlanned) : null;
 }
 
@@ -984,6 +1040,7 @@ export async function createTask(database: LocalDatabase, task: NewTask): Promis
       return { ok: false, error: "notHere" };
     }
     const { planned } = task;
+    let from: Record<string, SqlValue> = {};
     if (planned) {
       if (!(await transaction.first("select 1 as found from upkeep_items where id = ? and farm_id = ? and deleted_at is null", [planned.item, task.farmId]))) {
         return { ok: false, error: "notHere" };
@@ -992,9 +1049,12 @@ export async function createTask(database: LocalDatabase, task: NewTask): Promis
       if (already) {
         return already;
       }
+      // With the last day on which it was done: where somebody did it since, and this phone has not heard of that, the farm
+      // knows that the task is done (see 0046_one_work_a_day.sql). Planned once more after it was done, it is to do.
+      const turn = planned.act === "done" ? await readTurn(transaction, task.farmId, planned.item) : null;
+      from = { planned_item_id: planned.item, planned_act: planned.act, plan_id: task.id, planned_after: turn?.lastDoneOn ?? null };
     }
     const id = planned ? await freePlanId(transaction, planned.item, planned.act, task.dueOn) : task.id;
-    const from: Record<string, SqlValue> = planned ? { planned_item_id: planned.item, planned_act: planned.act, plan_id: task.id } : {};
     await addRow(transaction, "farm_tasks", { id, farm_id: task.farmId, ...columnsOf(task), ...from, completed_at: null, created_at: at, deleted_at: null });
     const seen = new Set<string>();
     for (const animal of task.animals) {
@@ -1095,6 +1155,9 @@ export async function removeTask(database: LocalDatabase, farmId: string, taskId
 //
 // The answer has a `note` where another press than this one stands for them: one that they took
 // back, and say again before the farm has heard of that. An Undo is of that one then.
+//
+// One that was planned for the day on which its entry comes back by itself is that turn of the entry: the press notes it
+// there as well, and takes it back with it (see planned-work.ts).
 export async function completeTask(
   database: LocalDatabase,
   farmId: string,
@@ -1104,23 +1167,30 @@ export async function completeTask(
   note?: string,
 ): Promise<TaskResult & { stays?: true; note?: string }> {
   return database.inOneTransaction(async (transaction): Promise<TaskResult & { stays?: true; note?: string }> => {
-    const found = await transaction.first<Following & { completed_at: string | null }>(
-      `select ${followingColumns}, completed_at from farm_tasks where id = ? and farm_id = ? and deleted_at is null`,
+    const found = await transaction.first<Following & PlannedRow & { completed_at: string | null }>(
+      `select ${followingColumns}, planned_item_id, planned_act, completed_at from farm_tasks where id = ? and farm_id = ? and deleted_at is null`,
       [taskId, farmId],
     );
     const me = await accountOn(transaction);
     if (!found || me === null) {
       return { ok: false, error: "notHere" };
     }
-    // What the next one takes from this one is not that it is done.
-    const { completed_at: doneAt, ...task } = found;
+    // What the next one takes from this one is not that it is done, nor what it was planned from.
+    const { completed_at: doneAt, planned_item_id, planned_act, ...task } = found;
     if (!done) {
       if (doneAt !== null) {
         // One press is taken back, or all that this person said, and never what somebody else did.
+        const presses = await pressesOn(transaction, taskId, me);
         const isOwn = note !== undefined || (await hasPartIn(transaction, "farm_tasks", taskId, me));
         const became = isOwn && (await takeBackIn(transaction, "farm_tasks", taskId, { me, note, at }));
-        if (became === "stays" || became === "changed") return { ok: true, stays: true };
+        if (became === "changed") return { ok: true, stays: true };
+        if (became === "stays") {
+          const own = presses.filter((press) => press.isMine && (note === undefined || press.id === note));
+          await takeOffRecordsIn(transaction, own, at);
+          return { ok: true, stays: true };
+        }
         if (!became) await endIn(transaction, "farm_tasks", taskId, { me, at });
+        await takeOffRecordsIn(transaction, presses, at);
       }
       await expectNext(transaction, task, null);
       return { ok: true };
@@ -1130,13 +1200,19 @@ export async function completeTask(
     const isDoneAlready = doneAt !== null && !(await isSaidHere(transaction, "farm_tasks", taskId));
     const again = isDoneAlready ? await sayAgainIn(transaction, "farm_tasks", taskId) : null;
     if (again !== null) {
+      await noteAgainIn(transaction, again);
       return { ok: true, note: again };
     }
     const word: Record<string, SqlValue> = isDoneAlready
       ? { my_word: written({ asks: "also", note: note ?? null }) }
       : { completed_at: at, note_id: note ?? null, my_word: null };
+    const planned = plannedIn({ planned_item_id, planned_act });
+    const turn = planned?.act === "done" && !isDoneAlready ? await readTurn(transaction, farmId, planned.item) : null;
     await changeRowIn(transaction, "farm_tasks", { id: taskId }, word);
     if (!isDoneAlready) await expectNext(transaction, task, at);
+    if (planned && note !== undefined && turn?.plan?.taskId === taskId) {
+      await recordTurnIn(transaction, { farmId, itemId: planned.item, lastDoneOn: turn.lastDoneOn }, { me, note, at });
+    }
     return { ok: true };
   });
 }
@@ -1145,7 +1221,7 @@ export async function completeTask(
 // another one that says the same work for that day.
 export async function reopenTask(database: LocalDatabase, farmId: string, taskId: string, at: string = new Date().toISOString()): Promise<TaskResult> {
   return database.inOneTransaction(async (transaction): Promise<TaskResult> => {
-    const row = await transaction.first<Following & Pick<TaskRow, "planned_item_id" | "planned_act">>(
+    const row = await transaction.first<Following & PlannedRow>(
       `select ${followingColumns}, planned_item_id, planned_act from farm_tasks where id = ? and farm_id = ? and deleted_at is null`,
       [taskId, farmId],
     );
@@ -1159,44 +1235,12 @@ export async function reopenTask(database: LocalDatabase, farmId: string, taskId
     if (task) {
       return { ok: false, error: "planned", task };
     }
-    if (await endIn(transaction, "farm_tasks", taskId, { me, at })) await expectNext(transaction, found, null);
+    const presses = await pressesOn(transaction, taskId, me);
+    if (await endIn(transaction, "farm_tasks", taskId, { me, at })) {
+      await takeOffRecordsIn(transaction, presses, at);
+      await expectNext(transaction, found, null);
+    }
     return { ok: true };
-  });
-}
-
-type Following = Record<"id" | "farm_id" | "title" | "kind" | "due_on", string> &
-  Record<"species" | "notes" | "due_at" | "assigned_to" | "assigned_by" | "health_kind", string | null> &
-  Record<"remind_before" | "repeat_days", number | null> & { important: number };
-const followingColumns =
-  "id, farm_id, title, kind, species, due_on, notes, due_at, remind_before, repeat_days, important, assigned_to, assigned_by, health_kind";
-
-// A task that comes back has a next one as soon as it is done. The server makes it
-// (0029_tasks_that_come_back.sql): the phone writes down the one it expects, so that it is
-// there without a connection, and the server's own takes its place. Taken back, what is only
-// expected goes; what the server has made is the server's to take away. The next one of a
-// task for several animals comes with the connection.
-async function expectNext(transaction: DatabaseCalls, task: Following, doneAt: string | null): Promise<void> {
-  const next = { id: followingId(task.id) };
-  // One that was expected before.
-  if ((await dropExpectedAfter(transaction, task.id)) > 0) {
-    transaction.changed(["farm_tasks"]);
-  }
-  if (doneAt === null || task.repeat_days === null || task.health_kind !== null) {
-    return;
-  }
-  const isKnown =
-    (await transaction.first("select 1 as found from farm_tasks where id = ?", [next.id])) ??
-    (await transaction.first("select 1 as found from farm_task_animals where task_id = ? and deleted_at is null", [task.id]));
-  if (isKnown) {
-    return;
-  }
-  const { due_on: dueOn, repeat_days: everyDays, health_kind: _health, ...same } = task;
-  await addExpectedRow(transaction, "farm_tasks", {
-    ...same,
-    ...next,
-    repeat_days: everyDays,
-    due_on: followingDay(dueOn, everyDays, dayOf(new Date(doneAt))),
-    created_at: doneAt,
   });
 }
 

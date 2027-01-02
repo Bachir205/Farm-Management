@@ -5,7 +5,9 @@
 // Nothing is kept twice. A place to clean once is a task of the Tasks tab, as it
 // always was; a place that is cleaned regularly is an entry of the upkeep (see
 // upkeep-records.ts); and the sheep are washed once or regularly, sheep by sheep
-// (see washing-records.ts). Both screens show all of them. Like every
+// (see washing-records.ts). Both screens show all of them. What somebody planned for
+// the very day on which a place comes back by itself is that one (see planned-work.ts):
+// here it is on the line of the place, and among the tasks it is the task. Like every
 // "...-records.ts" file, this one is run by the tests in Node on a real SQLite:
 // it imports types with "import type", and values from files named by their
 // path with the ".ts" at the end.
@@ -48,7 +50,8 @@ export type CleaningOverview = {
 export async function readCleaning(database: LocalDatabase, farmId: string, today: string): Promise<CleaningOverview> {
   const places = await readUpkeepOverview(database, farmId, "cleaning", today);
   const washings = await readWashings(database, farmId, today);
-  const tasks = (await readTasks(database, farmId)).filter((task) => task.kind === "cleaning" && task.refused === null);
+  const isOfAPlace = (task: Task) => places.inUse.some((place) => place.refused === null && place.plan?.taskId === task.id) || task.records !== undefined;
+  const tasks = (await readTasks(database, farmId)).filter((task) => task.kind === "cleaning" && task.refused === null && !isOfAPlace(task));
   const isSettled = (washing: Washing) => washing.refused === null && washing.toReview === 0;
   const isStopped = (washing: Washing) => washing.stoppedOn !== null && isSettled(washing);
   const isDone = (washing: Washing) => isOver(washing) && isSettled(washing);

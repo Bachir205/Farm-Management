@@ -1049,6 +1049,8 @@ export const en = {
     usedLately: "Used in the last {{days}} days",
     history: "History",
     noHistory: "Nothing noted yet.",
+    // A task for the very day on which the cleaning or the service comes back by itself; and what it said, once that is done.
+    planned: { title: "Planned for that day", open: "Open the task", notes: "Planned: {{notes}}" },
     // At the bottom of the page: what can be noted.
     noteService: "Record a service",
     noteProblem: "Report a fault",
@@ -2845,6 +2847,8 @@ export const en = {
       said_other: "{{count}} entries undone",
       changed: "An entry changed meanwhile. Nothing was removed: look at them again.",
     },
+    // One of several notes beside a task, with whoever wrote it: "Moussa: move the mats".
+    noteOf: "{{name}}: {{notes}}",
     // Said for a moment once a task is done in one press.
     saidDone: "Done: {{title}}",
     // The reminders the app reads from what it knows.
@@ -2899,6 +2903,11 @@ export const en = {
       doneMeanwhile: "Someone had already done this task, so it stays among what was done. You can make it regular from there.",
       // Planned from a cleaning or a service, for a day on which the farm has it already with another hour, person or note.
       planned: "This work is already planned for that day, and not in the same way. Choose another day, or open the one that is there.",
+      // Two people wrote notes beside the same work, and the two are too long for one task.
+      notesApart:
+        "Someone else wrote notes for this work too. Together they are too long for one task, and nothing was cut off: tap Correct and write what should stand.",
+      withNotes: "Notes: {{notes}}",
+      noNotes: "No notes",
       // Beside the farm's version, when it has one.
       removedByFarm: "This task was removed on another phone.",
       thisPhone: "This phone",
@@ -3020,6 +3029,14 @@ export const en = {
       healthWithdrawalUntil: "Do not sell through (inclusive)",
       notes: "Notes",
       notesPlaceholder: "Where, with what, who",
+      // Over the field of the notes, where several people wrote some for this task, each without a connection.
+      separate: {
+        title_one: "{{count}} separate note for this task",
+        title_other: "{{count}} separate notes for this task",
+        text: "Each was written without seeing the other. If they do not agree, settle it together and rewrite the notes below.",
+      },
+      // The same where the two are too long for one task: that of this phone and that of the farm.
+      apart: { title: "Two notes, too long for one task", text: "Nothing was cut off. Write below what should stand." },
       markDone: "Mark done",
       // What most tasks do without: a closed part of the form.
       plan: {
@@ -3048,6 +3065,12 @@ export const en = {
         everyHint: "Once it is done, the next one is there by itself.",
         important: "Important",
         importantText: "It is told first when it is due, and when it is late.",
+      },
+      // Planned for the day on which its cleaning or its service comes back by itself.
+      turn: {
+        cleaning: "Also the regular cleaning of {{name}}",
+        service: "Also the regular service of {{name}}",
+        stays: "If you move or remove this task, that one stays on {{date}}",
       },
       save: "Save",
       errors: {

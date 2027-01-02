@@ -5,7 +5,7 @@ import { Keyboard, View } from "react-native";
 
 import { CleaningForm, isTooLong, OftenField, type Often } from "@/features/farm/upkeep/cleaning-form";
 import { daysFrom, EveryField, type EveryProblem } from "@/features/farm/upkeep/every-field";
-import { oncePaths, type OpenedFrom } from "@/features/farm/upkeep/upkeep-paths";
+import { oncePaths, upkeepIcons, upkeepPaths, type OpenedFrom } from "@/features/farm/upkeep/upkeep-paths";
 import { longestUpkeepName } from "@/features/farm/upkeep/upkeep-records";
 import { useWashingWriter } from "@/features/farm/upkeep/use-washing";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
@@ -15,12 +15,14 @@ import { useFlock } from "@/features/sheep/use-flock";
 import { healthKinds, longestHealthTitle, type HealthKind } from "@/features/sheep/health-records";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayAfter, dayFromParts, dayOf, emptyDate, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
-import { formatCalendarDay } from "@/lib/i18n/format";
+import { formatCalendarDay, formatNearDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
+import colors from "@/lib/theme/colors.json";
 import {
   AboveKeyboard,
   AppText,
   BackHeader,
+  Badge,
   Banner,
   BroughtIntoView,
   Button,
@@ -30,6 +32,8 @@ import {
   FieldGroup,
   FilterChips,
   FormScrollView,
+  Icon,
+  Row,
   Screen,
   ScreenPage,
   SegmentedControl,
@@ -50,6 +54,8 @@ import {
   type TaskSpecies,
   type TaskValues,
 } from "./task-records";
+import { SeparateNotes } from "./separate-notes";
+import { useNoteWords } from "./task-words";
 import { useBoard, useFinishTask, useTaskEntry, useTaskWriter } from "./use-tasks";
 
 type Typed = {
@@ -200,8 +206,10 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
   const { t: tSheep } = useTranslation("sheep");
   const { t: tSpecies } = useTranslation("species");
   const { t: tUpkeep } = useTranslation("upkeep");
+  const router = useRouter();
   const { create, correct, remove } = useTaskWriter();
   const finish = useFinishTask();
+  const { nameOf } = useNoteWords();
   const { makeRegular } = useWashingWriter();
   // The task as this form was opened with it: what the person has in view.
   const [opened] = useState(editing);
@@ -262,12 +270,14 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
   // Not while its list is half ticked: what was done of it would be done again.
   const isHalfTicked = !isDone && (opened?.animals.done ?? 0) > 0;
   const isSettled = opened !== undefined && opened.refused === null;
-  const canComeBack = isSettled && typed.kind === "cleaning" && !isHalfTicked && (!isForSheep || itsSheep.length > 0);
+  // Planned for the day on which its entry comes back by itself: that is where it is said how often.
+  const { turn } = opened ?? {};
+  const canComeBack = isSettled && !turn && typed.kind === "cleaning" && !isHalfTicked && (!isForSheep || itsSheep.length > 0);
   const isRegular = canComeBack && often === "regularly";
   // A notification opens the task here: it is done from here too, as long as nothing was typed that would be lost.
   const canBeDone = isSettled && !isDone && !isForSheep && typed === asOpened && often === "once";
   // What is written on the health cards says itself when it is due again.
-  const canRepeat = typed.kind !== "cleaning" && !(typed.kind === "health" && typed.writesHealth);
+  const canRepeat = typed.kind !== "cleaning" && !(typed.kind === "health" && typed.writesHealth) && !(turn && opened?.repeatDays === null);
   const regularWords = isForSheep ? "washing.form" : "cleaning.form";
   // Of one that is done the next time follows its days, until the person says otherwise.
   const lastDay = opened?.completedAt ? dayOf(new Date(opened.completedAt)) : null;
@@ -412,6 +422,24 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
     }
   };
 
+  // What several people wrote beside it stays in view, each note by itself, while somebody puts them together.
+  const { notesBy, farms } = opened ?? {};
+  const separate = notesBy
+    ? {
+        title: t("form.separate.title", { count: notesBy.length }),
+        notes: notesBy.map(({ by, text }) => ({ name: nameOf(by), text })),
+        hint: t("form.separate.text"),
+      }
+    : opened?.refused?.notes
+      ? {
+          title: t("form.apart.title"),
+          notes: [
+            { name: t("refused.thisPhone"), text: opened.notes ?? "" },
+            { name: t("refused.farm"), text: farms?.notes ?? "" },
+          ],
+          hint: t("form.apart.text"),
+        }
+      : null;
   const animalsSaid = typed.animals.length === 0 ? t("form.animalsNone") : t("form.animalsCount", { count: typed.animals.length });
   const healthSaid = !typed.writesHealth
     ? t("form.healthOff")
@@ -441,6 +469,17 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
                   }
                 }}
               />
+            ) : null}
+            {turn && opened ? (
+              <View testID="own-turn">
+                <Row
+                  leading={<Badge tone="neutral" icon={upkeepIcons[turn.kind]} />}
+                  title={t(turn.kind === "cleaning" ? "form.turn.cleaning" : "form.turn.service", { name: turn.name })}
+                  description={`${t("reminders.every", { count: turn.everyDays ?? 0 })} · ${t("form.turn.stays", { date: formatNearDay(opened.dueOn, i18n.language, today) })}`}
+                  trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+                  onPress={() => router.push({ pathname: upkeepPaths[turn.kind].item, params: { id: turn.itemId } }, { withAnchor: true })}
+                />
+              </View>
             ) : null}
             <KindField value={typed.kind} onChange={chooseKind} />
             {/* A cleaning is also asked how often, and then the days: the form stays where the choice was pressed. */}
@@ -592,6 +631,7 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
                 problem={problems.repeat}
               />
             )}
+            {separate ? <SeparateNotes {...separate} /> : null}
             <TextField
               label={t("form.notes")}
               optional

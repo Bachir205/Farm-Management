@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
+import { usePlanWords } from "@/features/tasks/task-words";
 import { formatNearDay } from "@/lib/i18n/format";
 import colors from "@/lib/theme/colors.json";
 import { AppText, Badge, Button, Chip, Icon, Row } from "@/lib/ui";
@@ -29,8 +30,9 @@ type EntryRowProps = {
 
 // One entry of the upkeep in its list: where it stands, and how often it is due
 // or what is left of it. A place to clean is noted for today in one press, until it
-// was; the others have their state in a chip. One the server refused has its
-// card, to be put right.
+// was; the others have their state in a chip. What somebody planned for the very day on
+// which it comes back is on this line, with its hour, whoever does it and the notes: there
+// is one thing to do, and one press for it. One the server refused has its card, to be put right.
 export function EntryRow({ entry, today, onOpen, onCorrect }: EntryRowProps) {
   const { t } = useTranslation("upkeep");
   const stateOf = useUpkeepState();
@@ -38,6 +40,7 @@ export function EntryRow({ entry, today, onOpen, onCorrect }: EntryRowProps) {
   const titleOf = useEntryTitle();
   const { versionsOfItem } = useRefusedVersions();
   const { giveUpItem } = useUpkeepWriter();
+  const planWords = usePlanWords();
   const finish = useFinishUpkeep();
 
   if (entry.refused) {
@@ -57,13 +60,14 @@ export function EntryRow({ entry, today, onOpen, onCorrect }: EntryRowProps) {
   const toCheck = entry.toReview > 0;
   const tone = toCheck ? "danger" : chip.tone === "danger" || chip.tone === "warn" ? chip.tone : "neutral";
   const asksForDone = entry.kind === "cleaning" && entry.lastDoneOn !== today && !toCheck;
+  const described = [line, ...(entry.plan && entry.stoppedOn === null ? planWords.ofTurn(entry.plan) : [])].join(" · ");
 
   return (
     <View testID="upkeep-row">
       <Row
         leading={<Badge tone={tone} icon={toCheck ? "alert" : upkeepIcons[entry.kind]} />}
         title={titleOf(entry)}
-        description={toCheck ? t("toCheck", { count: entry.toReview }) : line}
+        description={toCheck ? t("toCheck", { count: entry.toReview }) : described}
         beside={
           asksForDone ? (
             <Button

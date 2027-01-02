@@ -29,7 +29,7 @@ import {
 } from "@/lib/ui";
 
 import { longestTaskNotes, tasksToDo } from "./task-records";
-import { kindIcons, upkeepTitle } from "./task-words";
+import { kindIcons, upkeepTitle, useNoteWords } from "./task-words";
 import { useBoard, useTaskWriter } from "./use-tasks";
 
 // `task` is the one that is there for that day already. Without one the entry comes back by itself then.
@@ -69,6 +69,7 @@ function ScheduleAgain({ entry, doneOn, today, onDone }: { entry: UpkeepEntry; d
   const router = useRouter();
   const { board } = useBoard(today);
   const { create } = useTaskWriter();
+  const { notesOn } = useNoteWords();
   const say = useToast();
   const [day, setDay] = useState<DateParts>(() => partsOfDay(dayAfter(today, 1) ?? today));
   const [notes, setNotes] = useState("");
@@ -155,7 +156,7 @@ function ScheduleAgain({ entry, doneOn, today, onDone }: { entry: UpkeepEntry; d
               <Row
                 leading={<Badge tone="neutral" icon={kindIcons[already.kind]} />}
                 title={already.title}
-                description={[date(already.dueOn), already.notes].filter(Boolean).join(" · ")}
+                description={[date(already.dueOn), ...notesOn(already)].join(" · ")}
                 trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
                 onPress={() => router.push({ pathname: "/tasks/edit", params: { id: already.id } })}
               />

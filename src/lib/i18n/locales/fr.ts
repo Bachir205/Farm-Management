@@ -983,6 +983,7 @@ export const fr: Translations = {
     usedLately: "Utilisé ces {{days}} derniers jours",
     history: "Historique",
     noHistory: "Rien de noté pour l'instant.",
+    planned: { title: "Prévu pour ce jour-là", open: "Ouvrir la tâche", notes: "Prévu : {{notes}}" },
     noteService: "Noter un entretien",
     noteProblem: "Signaler une panne",
     noteRepair: "Noter une réparation",
@@ -2647,6 +2648,7 @@ export const fr: Translations = {
       said_other: "{{count}} saisies annulées",
       changed: "Une saisie a changé entre-temps. Rien n'a été retiré : regardez-les à nouveau.",
     },
+    noteOf: "{{name}} : {{notes}}",
     saidDone: "Fait : {{title}}",
     reminders: {
       emergency: "Urgence en cours · #{{tag}}",
@@ -2698,6 +2700,10 @@ export const fr: Translations = {
       begun: "Quelqu'un avait déjà coché un animal de cette liste : elle reste donc comme elle était. Terminez-la, puis rendez-la régulière.",
       doneMeanwhile: "Quelqu'un avait déjà fait cette tâche : elle reste donc parmi ce qui est fait. Vous pouvez la rendre régulière à partir de là.",
       planned: "Ce travail est déjà prévu ce jour-là, mais pas de la même façon. Choisissez un autre jour, ou ouvrez celui qui existe.",
+      notesApart:
+        "Quelqu'un d'autre a aussi écrit des notes pour ce travail. Ensemble, elles sont trop longues pour une seule tâche, et rien n'a été coupé : touchez Corriger et écrivez ce qui doit rester.",
+      withNotes: "Notes : {{notes}}",
+      noNotes: "Aucune note",
       removedByFarm: "Cette tâche a été retirée sur un autre téléphone.",
       thisPhone: "Ce téléphone",
       farm: "Ferme",
@@ -2805,6 +2811,12 @@ export const fr: Translations = {
       healthWithdrawalUntil: "Ne pas vendre jusqu'au (inclus)",
       notes: "Notes",
       notesPlaceholder: "Où, avec quoi, qui",
+      separate: {
+        title_one: "{{count}} note séparée pour cette tâche",
+        title_other: "{{count}} notes séparées pour cette tâche",
+        text: "Chacune a été écrite sans voir l'autre. Si elles se contredisent, mettez-vous d'accord et réécrivez les notes ci-dessous.",
+      },
+      apart: { title: "Deux notes, trop longues pour une seule tâche", text: "Rien n'a été coupé. Écrivez ci-dessous ce qui doit rester." },
       markDone: "Terminer la tâche",
       plan: {
         title: "Heure, rappel, qui la fait",
@@ -2831,6 +2843,11 @@ export const fr: Translations = {
         everyHint: "Une fois faite, la suivante est là d'elle-même.",
         important: "Importante",
         importantText: "Elle est dite en premier quand elle est à faire, ou en retard.",
+      },
+      turn: {
+        cleaning: "Aussi le nettoyage régulier : {{name}}",
+        service: "Aussi l'entretien régulier : {{name}}",
+        stays: "Si vous déplacez ou retirez cette tâche, il reste prévu le {{date}}",
       },
       save: "Enregistrer",
       errors: {

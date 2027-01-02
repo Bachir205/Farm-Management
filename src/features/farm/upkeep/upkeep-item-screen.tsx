@@ -8,6 +8,7 @@ import { usageWindowDays } from "@/features/farm/feed/feed-records";
 import { usePeopleWords } from "@/features/farm/members/use-people";
 import { useIsAlone } from "@/features/notifications/use-alert";
 import { SyncBanner } from "@/features/sync/sync-banner";
+import { useNoteWords, usePlanWords } from "@/features/tasks/task-words";
 import { dayOf } from "@/lib/calendar-date";
 import { formatNearDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
@@ -32,7 +33,8 @@ import {
 
 import { RefusedUpkeepCard } from "./refused-upkeep";
 import { StoppedCard } from "./stopped-card";
-import { upkeepIcons, upkeepPaths } from "./upkeep-paths";
+import type { TurnPlan } from "./planned-work";
+import { oncePaths, upkeepIcons, upkeepPaths } from "./upkeep-paths";
 import { supplyStateOf, usedLately, type UpkeepAct, type UpkeepEntry, type UpkeepRecord } from "./upkeep-records";
 import { actName, useQuantityWords, useRefusedVersions, useUpkeepState, type PageKind } from "./upkeep-words";
 import { useFinishUpkeep, useUpkeepEntry, useUpkeepWriter } from "./use-upkeep";
@@ -68,6 +70,11 @@ export function UpkeepItemScreen({ kind }: { kind: PageKind }) {
   const correct = () => router.push({ pathname: paths.form, params: { id: itemId ?? "" } });
   const note = (act: UpkeepAct) => router.push({ pathname: paths.record, params: { item: itemId ?? "", act } });
   const count = () => router.push({ pathname: upkeepPaths.supply.count, params: { id: itemId ?? "" } });
+  // A task is corrected among the tasks. The page of the cleaning has those that are to do once as well.
+  const openTask = (taskId: string) =>
+    kind === "cleaning"
+      ? router.push({ pathname: oncePaths.farm.form, params: { id: taskId } })
+      : router.push({ pathname: oncePaths.tasks.form, params: { id: taskId } }, { withAnchor: true });
   const settled = entry ? entry.refused === null && !entry.removed : false;
 
   return (
@@ -107,6 +114,7 @@ export function UpkeepItemScreen({ kind }: { kind: PageKind }) {
                 ) : null}
                 {entry.stoppedOn !== null && settled ? <StoppedCard entry={entry} today={today} /> : null}
                 {kind === "supply" ? <SupplyCard entry={entry} today={today} /> : <DueCard kind={kind} entry={entry} today={today} />}
+                {entry.plan && settled && entry.stoppedOn === null ? <PlannedRow plan={entry.plan} onOpen={openTask} /> : null}
                 {kind === "supply" && settled && entry.stoppedOn === null && supplyStateOf(entry) !== "unknown" ? (
                   <Button
                     className="self-start"
@@ -130,7 +138,7 @@ export function UpkeepItemScreen({ kind }: { kind: PageKind }) {
                   record={record}
                   by={nameOf(record.by)}
                   today={today}
-                  onOpen={() => router.push({ pathname: paths.record, params: { id: record.id } })}
+                  onOpen={() => (record.isTask ? openTask(record.id) : router.push({ pathname: paths.record, params: { id: record.id } }))}
                   onGiveUp={() => void giveUpRecord(record.id)}
                 />
               </View>
@@ -230,6 +238,26 @@ function DueCard({ kind, entry, today }: { kind: Exclude<PageKind, "supply">; en
   );
 }
 
+// What somebody planned for that very day: it is the same one cleaning, or the same service. A press leads to the task, where
+// it is put off or taken back.
+function PlannedRow({ plan, onOpen }: { plan: TurnPlan; onOpen: (taskId: string) => void }) {
+  const { t } = useTranslation("upkeep");
+  const planWords = usePlanWords();
+  const said = planWords.ofTurn(plan).join(" · ");
+
+  return (
+    <View testID="planned-for-its-day">
+      <Row
+        leading={<Badge tone="neutral" icon="calendar" />}
+        title={t("planned.title")}
+        description={said === "" ? t("planned.open") : said}
+        trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+        onPress={() => onOpen(plan.taskId)}
+      />
+    </View>
+  );
+}
+
 // What is left of a supply, what was used of it lately, and when the app
 // reminds to buy. Nobody is reminded of one that is no longer used.
 function SupplyCard({ entry, today }: { entry: UpkeepEntry; today: string }) {
@@ -306,6 +334,7 @@ function HistoryRow({
   const { t, i18n } = useTranslation("upkeep");
   const quantityWords = useQuantityWords();
   const { versionsOfRecord } = useRefusedVersions();
+  const { notesOn } = useNoteWords();
   const { t: tFeed } = useTranslation("feed");
   const name = record.isCount ? t(record.isFirst ? "acts.count" : "acts.countAgain") : t(`acts.${actName(kind, record.act)}`);
   // Of a count of an app of before nobody can always tell any more what was seen: it is to say again.
@@ -322,7 +351,16 @@ function HistoryRow({
     <Row
       leading={<Badge {...(isUnplaced ? { tone: "warn", icon: "info" } : record.isCount ? countBadge : actBadges[record.act])} />}
       title={title}
-      description={[isUnplaced ? tFeed("count.place.inHistory") : null, day, by, record.notes].filter((part) => part !== null).join(" · ")}
+      description={[
+        isUnplaced ? tFeed("count.place.inHistory") : null,
+        day,
+        by,
+        record.notes,
+        // What was planned is said as that: it is not what somebody noted of the work.
+        record.plan && record.plan.notes !== null ? t("planned.notes", { notes: notesOn(record.plan).join(" · ") }) : null,
+      ]
+        .filter((part) => part !== null)
+        .join(" · ")}
       trailing={<Icon name="edit" size={20} color={colors["ink-2"]} />}
       onPress={onOpen}
     />

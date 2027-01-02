@@ -39,7 +39,7 @@ import {
   type Standing,
   type Task,
 } from "./task-records";
-import { kindIcons, upkeepTitle, useDayChip, usePlanWords } from "./task-words";
+import { kindIcons, upkeepTitle, useDayChip, useNoteWords, usePlanWords } from "./task-words";
 import { useBoard, useFinishTask } from "./use-tasks";
 
 type List = "toDo" | "upcoming" | "done";
@@ -262,21 +262,28 @@ type TaskRowProps = {
 
 // A task that was entered: its kind, how far it is, and the way to do it. A
 // task for several animals opens its checklist; one thing to do is done in one press.
+// One that was planned for the day on which a cleaning or a service comes back by itself
+// is that one as well, and says how often it does.
 export function TaskRow({ item, task, today, amongItsKind = false, onOpen, onDone }: TaskRowProps) {
   const { t } = useTranslation("tasks");
   const dayChip = useDayChip();
   const planWords = usePlanWords();
+  const notes = useNoteWords().notesOn(task);
   const chip = dayChip(item, today);
   const plan = planWords.onRow(task);
+  const often = task.turn ? [t("reminders.every", { count: task.turn.everyDays ?? 0 })] : [];
   const batch = task.animals.total > 0;
   // A checklist says how far it is, with its day as a chip; one thing to do
   // says its day in words, so that its Done button has the room of the row.
   const [first, ...rest] = batch
-    ? [t("progress", { done: task.animals.done, total: task.animals.total }), task.health?.title ?? null, task.notes]
+    ? [t("progress", { done: task.animals.done, total: task.animals.total }), task.health?.title ?? null, ...notes]
     : amongItsKind
-      ? [chip.label, task.notes]
-      : [item.bucket === "today" ? null : chip.label, task.notes ?? (plan.before.length + plan.after.length > 0 ? null : t(`kinds.${task.kind}`))];
-  const described = [first, ...plan.before, ...plan.after, ...rest].filter((part) => part !== null);
+      ? [chip.label, ...notes]
+      : [
+          item.bucket === "today" ? null : chip.label,
+          ...(notes.length + plan.before.length + plan.after.length + often.length > 0 ? notes : [t(`kinds.${task.kind}`)]),
+        ];
+  const described = [first, ...plan.before, ...plan.after, ...often, ...rest].filter((part) => part !== null);
 
   return (
     <View testID="task-row">
@@ -567,12 +574,19 @@ function PlanVersion({ from, plan, others }: { from: string; plan: Pick<Task, "t
 function RefusedTaskCard({ task, onCorrect, onGiveUp }: { task: Task; onCorrect: () => void; onGiveUp: () => void }) {
   const { t } = useTranslation("tasks");
   const planWords = usePlanWords();
+  const { notesOn } = useNoteWords();
   const { refused, accepted, farms } = task;
   if (!refused) {
     return null;
   }
   const isSame = !farms || samePlan(task, farms);
-  const others = (version: Task | null | undefined) => (isSame || !version ? [] : planWords.whole(version));
+  // What is written beside it is there whole, on both sides, where they do not say the same: nothing else holds it.
+  const isNotedAlike = !farms || farms.notes === task.notes;
+  const noted = (version: Task) => (version.notes === null ? t("refused.noNotes") : t("refused.withNotes", { notes: notesOn(version).join(" · ") }));
+  const others = (version: Task | null | undefined) =>
+    !version ? [] : [...(isSame ? [] : planWords.whole(version)), ...(isNotedAlike ? [] : [noted(version)])];
+  // One that was planned for a day on which the farm has it has no other version: what it says is all there is of it.
+  const ofThisPhone = refused.planned && !accepted ? [...planWords.whole(task), ...(task.notes === null ? [] : [noted(task)])] : null;
   const giveUp = refused.isNew ? "refused.remove" : accepted === "removed" ? "refused.removeHere" : accepted ? "refused.useFarm" : "refused.undo";
 
   return (
@@ -589,15 +603,18 @@ function RefusedTaskCard({ task, onCorrect, onGiveUp }: { task: Task; onCorrect:
                   ? farms?.completedAt
                     ? "refused.doneMeanwhile"
                     : "refused.begun"
-                  : refused.planned
-                    ? "refused.planned"
-                    : refused.removal
-                      ? "refused.removal"
-                      : "refused.notSaved",
+                  : refused.notes
+                    ? "refused.notesApart"
+                    : refused.planned
+                      ? "refused.planned"
+                      : refused.removal
+                        ? "refused.removal"
+                        : "refused.notSaved",
             )}
           </AppText>
         </View>
       </View>
+      {ofThisPhone ? <PlanVersion from={t("refused.thisPhone")} plan={task} others={ofThisPhone} /> : null}
       {accepted ? (
         <View className="gap-2">
           {refused.removal ? null : <PlanVersion from={t("refused.thisPhone")} plan={task} others={others(task)} />}

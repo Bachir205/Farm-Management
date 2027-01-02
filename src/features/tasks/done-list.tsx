@@ -16,7 +16,7 @@ import colors from "@/lib/theme/colors.json";
 import { AppText, Badge, Banner, Button, CheckRow, Icon, Row, Sheet, useToast } from "@/lib/ui";
 
 import { doneOf, isChecklist, type Board, type DoneItem, type Task } from "./task-records";
-import { upkeepTitle, useDoneWords } from "./task-words";
+import { upkeepTitle, useDoneWords, useNoteWords } from "./task-words";
 import { useTaskWriter } from "./use-tasks";
 
 type DoneListProps = {
@@ -106,15 +106,19 @@ function UpkeepDoneRow({
   onAgain,
   onUndo,
 }: {
-  done: UpkeepDone;
+  done: Extract<DoneItem, { source: "upkeep" }>;
   says: string;
   onOpen: () => void;
   onAgain: () => void;
   onUndo: () => void;
 }) {
   const { t } = useTranslation("tasks");
+  const { t: tUpkeep } = useTranslation("upkeep");
   const count = done.entries.length;
   const title = t(upkeepTitle({ kind: done.kind, need: done.act }), { name: done.name });
+  // What somebody had planned of it, where it was done with a task.
+  const { notesOn } = useNoteWords();
+  const planned = (done.plans ?? []).flatMap((task) => (task.notes === null ? [] : [tUpkeep("planned.notes", { notes: notesOn(task).join(" · ") })]));
 
   return (
     <View testID="task-row">
@@ -122,7 +126,7 @@ function UpkeepDoneRow({
         done
         leading={<Badge tone="ok" icon="check" />}
         title={title}
-        description={count > 1 ? `${says} · ${t("entries", { count })}` : says}
+        description={[says, ...(count > 1 ? [t("entries", { count })] : []), ...planned].join(" · ")}
         beside={
           done.last ? (
             // Never wider than the row: the second button goes under the first where both have no room.

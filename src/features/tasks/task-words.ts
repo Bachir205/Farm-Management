@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/features/auth/auth-context";
 import { useMembers } from "@/features/farm/members/members-context";
+import type { PlanNotes } from "@/features/farm/upkeep/planned-work";
 import type { UpkeepDone, UpkeepDue } from "@/features/farm/upkeep/upkeep-records";
 import { formatClock, formatNearDay } from "@/lib/i18n/format";
 import type { ChipProps, IconName } from "@/lib/ui";
@@ -74,6 +75,23 @@ export function useReminderWords() {
   };
 }
 
+// What is written beside a task. What several people wrote, each without seeing the note of the others, is said of each of
+// them by name: nobody is to read two notes as one.
+export function useNoteWords() {
+  const { t } = useTranslation("tasks");
+  const { t: tPeople } = useTranslation("members");
+  const { user } = useAuth();
+  const { members } = useMembers();
+
+  const nameOf = (person: string | null): string => {
+    const member = members.find(({ userId }) => userId === person);
+    return !member ? t("undoEntries.someone") : member.userId === user?.id ? tPeople("people.you") : (member.name ?? tPeople(`people.${member.role}`));
+  };
+  const notesOn = ({ notes, notesBy }: PlanNotes): string[] =>
+    notesBy ? notesBy.map(({ by, text }) => t("noteOf", { name: nameOf(by), notes: text })) : notes === null ? [] : [notes];
+  return { nameOf, notesOn };
+}
+
 // What else is said of a task: that it matters, its hour, whom it is for, how often it comes back, its reminder.
 export function usePlanWords() {
   const { t, i18n } = useTranslation("tasks");
@@ -82,6 +100,7 @@ export function usePlanWords() {
   // They are all in the farm still: a task of someone who has left is everyone's.
   const { members } = useMembers();
   const reminderWords = useReminderWords();
+  const { notesOn } = useNoteWords();
   const kept = (parts: (string | null)[]) => parts.filter((part) => part !== null);
 
   const whoseOf = (person: string | null): string | null => {
@@ -106,6 +125,11 @@ export function usePlanWords() {
     whole: (plan: TaskPlan): string[] => {
       const { important, hour: at, whose, often, reminder } = partsOf(plan);
       return kept([at, reminder, whose, often, important]);
+    },
+    // Of one that was planned for the day on which a cleaning or a service comes back by itself, on the line of that one.
+    ofTurn: (plan: TaskPlan & PlanNotes): string[] => {
+      const { important, hour: at, whose } = partsOf(plan);
+      return [...kept([important, at, whose]), ...notesOn(plan)];
     },
   };
 }
