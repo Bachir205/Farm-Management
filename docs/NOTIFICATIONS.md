@@ -1,23 +1,24 @@
 # Notifications
 
-What people are told of, when, and how it reaches them. The database part is in migrations 0026 to 0030, 0035 and 0036, the part that sends in [`supabase/functions/send-reminders`](../supabase/functions/send-reminders), the part of the app in [`src/features/notifications`](../src/features/notifications).
+What people are told of, when, and how it reaches them. The database part is in migrations 0026 to 0030, 0035, 0036, 0039 and 0040, the part that sends in [`supabase/functions/send-reminders`](../supabase/functions/send-reminders), the part of the app in [`src/features/notifications`](../src/features/notifications).
 
 **The server part is on the hosted project since 2026-12-28, and the app that goes with it, version 0.6.0, was sent to the owner the same day.** A phone with version 0.5.0 gets the summary, and what is urgent at once, in the words it knows, and has neither the bell nor the choices. [How it was put there](#putting-it-on-the-hosted-project) and the [way back](#the-way-back) are at the end.
 
-**Migrations 0035 and 0036 are not on the hosted project yet**, nor is the function that goes with them. They are what this page says of a message that is looked at once more before it goes, of hours that are changed while it waits, of who knows of something urgent already, of a day that is corrected and of the amounts. Until they are there, the server does as it did on 2026-12-28 (what was wrong with that is in the [review](STABILIZATION.md), issues 55 to 58 and 63).
+**Migrations 0035, 0036, 0039 and 0040 are not on the hosted project yet**, nor is the function that goes with them. The first two are what this page says of a message that is looked at once more before it goes, of hours that are changed while it waits, of who knows of something urgent already and of a day that is corrected. The last two are what it says of a stock that nobody has counted, of a lambing that is only possible, and of a payment that is due beside one that is only owed. Until they are there, the server does as it did on 2026-12-28 (what was wrong with that is in the [review](STABILIZATION.md), issues 55 to 58 and 63, and [after the review of the screens](STABILIZATION.md#after-the-review-of-the-screens-on-2026-12-30)).
 
 ## What a person is told
 
 | Weight | What | When |
 | --- | --- | --- |
-| Urgent | An animal in danger (someone said so), an urgent breakdown, a feed with nothing left, a supply that the farm cannot do without with nothing left, a lambing more than 3 days late (for two weeks) | By itself, within a minute of reaching the server |
-| Important | A care due today or late, a lambing to come, a stock that runs low or is empty, a service or a repair, an important task due or late, a late payment | In the summary |
+| Urgent | An animal in danger (someone said so), an urgent breakdown, a feed that is known to have nothing left, a supply that the farm cannot do without and that is known to have nothing left, a lambing more than 3 days late (for two weeks) | By itself, within a minute of reaching the server |
+| Important | A care due today or late, a lambing to come, a stock that runs low or is empty, a service or a repair, an important task due or late, a payment whose agreed day has passed | In the summary |
 | Normal | What is still to come, the cleaning, the washing, the other tasks | In the summary |
 
 - **The summary** comes in the morning, at the hour each person has chosen. Whoever has chosen nothing gets it when it always came, at 07:00 universal time. A second one in the evening, for the day after, is there for those who want it. A day with nothing to see to has none.
 - **A task** can have a reminder of its own, so long before its hour; without an hour, before the hour of the morning summary. Whoever is given a task is told at once.
 - **The same is not said twice.** Something urgent that nobody has read or settled comes back after a day, three times in all. What is done, bought, repaired or removed is settled, and a push that is still waiting is taken back. Whoever made a thing urgent is not alerted of it: they know. Whoever only gave the hay another name, or fed from it while there was enough, is told like everybody else.
 - **What waits is looked at once more before it goes.** A message can wait for hours: for the end of the quiet hours, or to be tried again. Right before it leaves, the server looks at what the farm has to see to at that moment and at what this person wants by then. A summary is written anew, and goes nowhere when nothing of it is left. What was done, given to somebody else or turned off in the meantime is over, and stays so when it is turned on again. New quiet hours count for what waits already, and so do [new hours](#when-the-hours-are-changed). The evening speaks of the day after: when that day has come before it could go, the summary of the morning says it instead, or this one speaks of today for whoever has none in the morning.
+- **What is not known alarms nobody.** A feed or a supply that was neither counted nor bought is in no message: the app asks to count it, among the tasks. A ewe that was only mated has a lambing that is possible, and the words say so. A sale without a day that was agreed on is never due: 30 days after it a follow-up is suggested, once, in those words.
 - **What a person was told keeps up with the thing.** When the day of a task, a care or a payment is corrected, the line behind the bell has the new day, and its weight and words with it. It is not told a second time for that, unless it has become urgent.
 - **The rules are those of the app.** The server and the phone work out the same list from the same data: [`reminder-rules.test.mjs`](../src/features/notifications/reminder-rules.test.mjs) and [`own-notifications.test.mjs`](../src/features/notifications/own-notifications.test.mjs) hold the two against each other on farms made at random.
 
@@ -26,10 +27,10 @@ What people are told of, when, and how it reaches them. The database part is in 
 Farm, Settings, Notifications (or the wheel in the list behind the bell).
 
 - For **this phone**: whether it rings, with a sound, with a vibration (Android), and a test. On Android also whether what is urgent rings on Do Not Disturb: only the phone can change that, and the line leads to where it does. A reminder comes to its minute, and nobody is asked for that.
-- For **this farm, on all their phones**: everything on or off, what is urgent at once or with the rest, each subject, how many days before (0 to 14), the hours of the morning and of the evening, quiet hours and whether what is urgent may pass, how long the list is kept (30 days, 90 days, a year).
-- For **the owner alone**: payments to receive, off as long as they do not ask. A push says "Payment to receive" and nothing else. Names and amounts come on a locked phone only when the owner asks for that too ("Buyer One still owes you · 45,000 FCFA"), and so does a word on the money of each month. The amount is what is owed at the moment the message goes: it is looked up then, and written down nowhere. A worker is never told anything of the money: the server does not even read it for them.
+- For **this farm, on all their phones**: everything on or off, what is urgent at once or with the rest, each subject, with what is still told of it when it is off (a stock that is out, a breakdown that cannot wait and a late lambing are urgent, and stay on as long as the urgent alerts are), how many days before (0 to 14), the hours of the morning and of the evening, quiet hours, with the hours themselves and whether what is urgent is held too, how long the list is kept (30 days, 90 days, a year).
+- For **the owner alone**: payments to receive, off as long as they do not ask. A push says "Payment to receive" and nothing else. Names and amounts come on a locked phone only when the owner asks for that too ("Payment to receive: Ousmane", "Due today: 20,000 FCFA · Total outstanding: 70,000 FCFA"), and so does a word on the money of each month. What is due by a day is never said beside all that is owed as if they were one: each amount has its name. They are what is owed at the moment the message goes: they are looked up then, and written down nowhere. In the app itself, the list behind the bell has them on the owner's phone, which works them out from what it holds, whatever was chosen for the locked phone. A worker is never told anything of the money: the server does not even read it for them.
 
-The hours follow the clock of the phone last used, also when it changes for the summer.
+The hours follow the clock of the phone last used, also when it changes for the summer. The quiet hours are the app's own: the page says that sound and Do Not Disturb are set separately, on the phone, and promises neither that something rings nor that it does not.
 
 ### When the hours are changed
 
@@ -62,11 +63,13 @@ The server keeps one line per phone it writes to (`private.notification_deliveri
 | `failed`, `expired`, `cancelled`, `unknown` | It was refused for good, its time had passed, it was settled or no longer wanted, or Expo never said |
 | `opened_at` on the notification             | The person has pressed it                                                                            |
 
+The app says no more than this either. A form that asks for an alert says that one will be requested after sync and that it may not arrive; once the farm has the report, that it was requested; without a connection, or when the farm refused it, that it was not sent. When nobody else is in the farm there is nobody to alert, and it says that.
+
 A failure that can pass is tried again after 1, 2, 4... minutes, 8 times at most. A phone that Google or Apple no longer finds (`DeviceNotRegistered`) is forgotten. Receipts are asked for after a quarter of an hour. A summary is worth sending for 12 hours, a reminder for 3, the rest for a day.
 
 ## Without a connection
 
-- **The list behind the bell** is on the phone. Reading and putting away work, and are sent later.
+- **The list behind the bell** is on the phone. Reading and hiding work, and are sent later. Neither does anything to the work that a line speaks of. "Mark all as read" is of all of them; under a subject, or among the important ones, the button says how many it reads and of what, and leaves the others. A line that is over says what became of it only as far as the farm knows: "Done" or "Settled" where that was noted, and else that the notification is not active any more, with the word that the task is still open when it is.
 - **The reminders of tasks** are given to the phone itself, which shows them at their moment with the app closed, after a restart and after an update. An Android phone that was off at that moment shows them when it is on again, connection or not: for 12 hours, outside the quiet hours, and in the words of the day it is by then ([`plugins/missed-reminders`](../plugins/missed-reminders)). The phone tells the server which ones it has taken (`own_reminders`), and the server does not send those. The nearest 48 are planned: an iPhone holds 64.
 - **The summaries** are the phone's own for as long as the server cannot reach it: at the last sync there was no connection, or the phone has no push at all (no Google services). It plans the next 7 days from what it knows, without the money. They have the same name as those of the server: if both come, one is shown.
 
@@ -119,7 +122,7 @@ Android, then the same on an iPhone:
 
 1. Settings, Notifications, turn it on. The phone asks for permission. "Send a test": the page says that it is on its way, then that it has arrived.
 2. Android: press "Urgent alerts in Do Not Disturb" and turn on what the phone calls "Override Do Not Disturb". Back in the app the line is on. Then put the phone on Do Not Disturb for step 3: the emergency rings all the same. On an iPhone turn on a focus mode and try the same, without changing anything first.
-3. As the worker note an emergency on a sheep, from the + button. The owner's phone rings within about a minute, also when it is locked. A press opens the sheep. "It is over" on one phone: it is settled on the other after a sync.
+3. As the worker note an emergency on a sheep, from the + button. The owner's phone rings within about a minute, also when it is locked. A press opens the sheep. "Close emergency" on one phone asks first; once it is closed, it is settled on the other after a sync.
 4. A task for the worker, today, in ten minutes, with a reminder 5 minutes before. The worker is told at once that it is theirs. Then put the phone in flight mode: the reminder comes at its minute. Press it: the task opens. Mark it as done.
 5. The same with the app closed, then after the phone was started again. Then switch the phone off a minute before a reminder and on again after it: an Android phone shows it once it is unlocked. Write down what an iPhone does.
 6. Quiet hours over the next hour: an emergency still rings. Turn off "Let urgent alerts through": it no longer does.
@@ -127,7 +130,7 @@ Android, then the same on an iPhone:
 8. Sign out: nothing comes any more. Sign in as somebody else on that phone: only what is theirs.
 9. Say no to the permission in the settings of the phone, open the app, say yes again: it rings again without another choice.
 10. In French: the same words as in the app.
-11. As the owner turn on "Payments to receive", sell a sheep that is not paid whole, to be paid by today. The next summary has it on the owner's phone and not on the worker's, without the name or the amount. Then turn on "Show names and amounts": the one after that has both, on the owner's phone alone.
+11. As the owner turn on "Payments to receive", sell a sheep that is not paid whole, to be paid by today. The next summary has it on the owner's phone and not on the worker's, without the name or the amount. Then turn on "Show names and amounts": the one after that has both, on the owner's phone alone. With a second sale to the same buyer, for a later day: the amount of today and all that is owed are said apart.
 12. With migration 0035: quiet hours over the hour of the summary, and a vaccine that is due today. Note the vaccine before the quiet hours end: the summary that comes no longer asks for it, and none comes when there was nothing else.
 13. With migration 0036: quiet hours over the hour of the summary again, and something that stays to do. Once its hour has passed, put it to an hour after the quiet ones: it comes at that hour alone, and not at the end of the quiet hours. Another day turn the morning off while it waits: none comes, also when it is turned on again before the quiet hours end. The same with a summary in the evening.
 
@@ -142,11 +145,11 @@ Done on 2026-12-28, each step with the owner's word: how it went is in the [revi
 5. `npm run db:types`, the security advisor (one known notice more: `release_phone` can be called by anybody who is signed in, and only takes a phone away from somebody else), then `notification_health()` after a few minutes.
 6. **The app**, version 0.6.0. It needs the new columns: not before step 3. The app of today works with the new server.
 
-Migrations 0035 and 0036 and the function that names the amounts go there with 0032 to 0034, 0037 and 0038, once the owner says so: the steps are in the [review](STABILIZATION.md#putting-it-there).
+Migrations 0035, 0036, 0039 and 0040 and the function that names the amounts go there with 0032 to 0034, 0037 and 0038, once the owner says so, the function before 0040: the steps are in the [review](STABILIZATION.md#putting-it-there).
 
 ## The way back
 
-- **Without 0035 and 0036 again**: as long as no phone has the app that comes with them, [`way-back-to-0031.sql`](../supabase/tests/way-back-to-0031.sql) makes the server what it was before 0032 to 0038, and no row changes.
+- **Without 0035, 0036, 0039 and 0040 again**: as long as no phone has the app that comes with them, [`way-back-to-0031.sql`](../supabase/tests/way-back-to-0031.sql) makes the server what it was before 0032 to 0040. No row changes, but for a stock that was counted as nothing, which the server of before has no word for: that count goes, and the stock is again one of which nothing is known. The function goes back with it.
 - **Stop the new way of sending**, and go back to the daily summary:
 
   ```sql

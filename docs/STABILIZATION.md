@@ -1,6 +1,166 @@
 # Farm Management — offline data integrity review
 
-**Migrations 0012–0031 are on the hosted project, and version 0.7.0 of the app was sent to the owner on 2026-12-29. He had put 0.4.0 on his own phone on the 26th and said that it seems fine; nothing else was tried on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`; the first reading of a farm through `a19d6ad`; the room of words on a small phone in `628ccfb`; what the checks of the washing showed (issues 42 to 44) through `16b752e`, and those of the money (issue 45) through `cb41fe0`, all of them in version 0.4.0. Version 0.3.0 needs migrations 0012–0023 and SQLite v16; version 0.4.0, with the washing and the money, also needs 0024, 0025 and SQLite v18, and version 0.5.0, with the reports, needs nothing more. Version 0.6.0, with what people are told, needs 0026 to 0030 and SQLite v19, and version 0.7.0, with the feed in bags and rounds, 0031 and SQLite v20. The hosted project has 0012–0021 since 2026-12-22, 0022 and 0023 since 2026-12-24, 0024 and 0025 since 2026-12-26, 0026 to 0030 since 2026-12-28, and 0031 since 2026-12-29. **What two looks from outside found in version 0.7.0 is corrected in the repository alone**: migrations 0032 to 0038 and SQLite v21 wait for the owner's word ([what is left to do](#putting-it-there)). There are no new packages. Version 0.6.0 has the first native part of the project's own: `plugins/missed-reminders`, for Android.
+**Migrations 0012–0031 are on the hosted project, and version 0.7.0 of the app was sent to the owner on 2026-12-29. He had put 0.4.0 on his own phone on the 26th and said that it seems fine; nothing else was tried on a physical phone.** Baseline `08dbd44`; original stabilization through `37e80d1`; release-blocker fixes and tests through `bac037f`; treatment-date follow-up through `6f0d477`; checklist-report follow-up through `094d923`; reported-care follow-up through `a6640ff`; care-decision follow-up through `20fe7fd`; second audit through `51c2a68`; feed no longer in use through `21ac93a`; two people at the same moment through `5584a3c`; many phones for a while through `3645fb4`; the first reading of a farm through `a19d6ad`; the room of words on a small phone in `628ccfb`; what the checks of the washing showed (issues 42 to 44) through `16b752e`, and those of the money (issue 45) through `cb41fe0`, all of them in version 0.4.0. Version 0.3.0 needs migrations 0012–0023 and SQLite v16; version 0.4.0, with the washing and the money, also needs 0024, 0025 and SQLite v18, and version 0.5.0, with the reports, needs nothing more. Version 0.6.0, with what people are told, needs 0026 to 0030 and SQLite v19, and version 0.7.0, with the feed in bags and rounds, 0031 and SQLite v20. The hosted project has 0012–0021 since 2026-12-22, 0022 and 0023 since 2026-12-24, 0024 and 0025 since 2026-12-26, 0026 to 0030 since 2026-12-28, and 0031 since 2026-12-29. **What three looks from outside found in version 0.7.0 is corrected in the repository alone**: migrations 0032 to 0040 and SQLite v22 wait for the owner's word ([what is left to do](#putting-it-there)). There are no new packages. Version 0.6.0 has the first native part of the project's own: `plugins/missed-reminders`, for Android.
+
+## After the review of the screens, on 2026-12-30
+
+The same reviewer went through what the screens say, at `90476fe`: where a button looks like something that is done already, where a number is of something else than its title, and where the app says more than it knows. 42 points came out of it (UX-01 to UX-42), each with a check of its own. All of them are in the repository, in both languages, with tests that fail on the app of before where it is a matter of logic. **None of it is on the hosted project or in a version of the app yet.** It needs migrations 0039 and 0040 there, the function `send-reminders` that goes with them ([how](#putting-it-there)), and SQLite v22 on the phones. The look is the one of before, and there are no new packages.
+
+| Point | What the app does now | Where it is played |
+| --- | --- | --- |
+| UX-01 | The way in of the + button is green and says "Report an emergency · Choose a sheep". The list of the sheep says that nothing was sent yet. Only the save of the form reports anything. | `ux42-animals` (emergencies) |
+| UX-02 | "Close emergency" asks first, wherever it is pressed: which animal, what is wrong with it, since when, that the alert closes for the whole farm and that the report stays. It closes that one, once. If somebody else closed it meanwhile, the question says so. | `cannot-wait`, `ux42-animals` (emergencies) |
+| UX-03 | An animal of the flock has "Record a sale or death". One that has left has its sale or its death there, with the day. | `ux42-animals` (sale), `animals` |
+| UX-04 | A button says what it notes: "Log today's wash", "Log today's cleaning", "Mark done", "Mark the 2 remaining sheep as washed". What was done today stands there with its day, in place of the button. | `upkeep-records`, `ux42-animals` (entries), `washing` |
+| UX-05 | "Report a fault", "Record a repair", "Log usage", "Log a purchase". What was done is said by the history alone, and a fault stays until its repair is saved. | `ux42-stock` (forms), `upkeep`, `supplies` |
+| UX-06 | "No fault reported", in grey, for a tool that nobody complained of. | `ux42-stock` (forms), `upkeep` |
+| UX-07 | The health line of an animal has an open emergency first, then what there is to review, then the next day of a care, and else "No reminder scheduled". It never says of a whole animal that it is up to date. | `ux42-animals` (emergencies) |
+| UX-08 | "Care recorded for 1 of 2 animals" counts the care that is on the cards, and not the ticks. What waits to be sent, what the farm refused, what is to review and what is missing are each named. | `care-progress`, `tasks`, `other-day` |
+| UX-09 | To open the part of the health cards changes nothing. A switch of its own says what each tick does: "On: each tick records care", "Off: update the task only". | `ux42-animals` (cards) |
+| UX-10 | "Sale restricted through Jan 5, 2027, inclusive", everywhere in the same words. The day of a sale is held against every care that was given before it. One inside a restriction is asked about before it is saved, and can be recorded when it has taken place. | `leaving`, `ux42-animals` (sale), `refusals` |
+| UX-11 | Only what somebody has confirmed counts as pregnant. The ewes that were only mated stand beside it, with a lambing that is possible. The group of the rations keeps its members and is called "Mated or pregnant", with how many of each. | `mating-or-pregnancy`, `ux42-animals` (breeding), `rounds` |
+| UX-12 | A birth without a mating says, before it is saved, that the day of the mating is worked out. The farm keeps that with it: "Mating date estimated from birth". | `mating-or-pregnancy`, `upgrade`, `ux42-animals` (breeding) |
+| UX-13 | The lambing goes by the day that was chosen: the days left, the bar, what is due and the reminders. After it: "Expected date passed · No birth recorded". | `breeding-records`, `ux42-animals` (breeding) |
+| UX-14 | The filter is called "In the flock". A list without an animal says why: nothing that matches, all of them sold or dead, a farm that is not whole yet. Only a farm that was read whole and has none is asked for its first one. | `sheep-records`, `animals`, `breeding` |
+| UX-15 | "Save and choose next animal" goes back to the list, with the weight that was saved and nothing chosen. | `ux42-animals` (weighing) |
+| UX-16 | One rule for the days on Home, among the tasks, on their tabs and in their numbers: late, today, the next 7 days, and later from the eighth day on. They change at midnight, also with the app open. | `what-was-done`, `ux42-animals` (days, midnight) |
+| UX-17 | "To do again" was three things, and they have three names. "Reopen task" is for a task. "Schedule again" takes nothing back. "Undo entries…" names each entry with who noted it, when and in which words, and has only the person's own chosen. | `what-was-done`, `ux42-animals` (entries) |
+| UX-18 | "30 days", "90 days", "180 days" and "365 days", which is what the app counts. | `upkeep-records`, `upkeep`, `washing` |
+| UX-19 | A stock that nobody has counted says "Stock not entered", in grey, and asks for its opening stock. Nobody is warned, told to buy or alerted. A count is no purchase, and can be nothing. | `first-count`, `ux42-stock` (unknown) |
+| UX-20 | What the opening stock cost is not saved without a quantity: the form says so, and keeps both. With both it says that it is a purchase, and makes one. | `first-count`, `ux42-stock` (cost) |
+| UX-21 | The form of a feeding speaks of the day that is chosen in it, in everything it says. | `feed-rounds`, `ux42-stock` (past) |
+| UX-22 | For another day than today it asks how many ate, with the flock of today as a reference only. The total it shows is the one that is taken off, and it is not worked out again later. | `feed-amounts`, `ux42-stock` (past) |
+| UX-23 | "Warn at 7 days or fewer". The days left are said to be estimates. With less than one day: "Estimated under one day left", "Order today". | `feed-records`, `ux42-stock` (days) |
+| UX-24 | "Today's feeding log", with how many entries it has. Only a round can be given whole. | `feed`, `ux42-stock` (days) |
+| UX-25 | An alert is requested, and never said to have arrived. The forms, the button, the message after it and the line of what is urgent say what is known at that moment: off, on, "Alert not sent" without a connection, and nobody else in the farm to alert. | `alerts`, `ux42-animals` (emergencies), `planned` |
+| UX-26 | The quiet hours of the app stand apart from the sound of the phone, with their hours and whether what is urgent is held too. Nothing is promised of what rings. | `notice-status`, `notices` |
+| UX-27 | A subject that is off says what is still told of it. | `notice-status`, `notices` |
+| UX-28 | "Notification inactive · Task still open". "Done" is only said of what the farm knows to be done. | `notice-status`, `bell` |
+| UX-29 | Under a subject, or among the important ones, the button says how many it reads: "Mark these 3 as read". "Mark all as read" is of all of them. Each line has "Mark as read" and "Hide". | `notice-status`, `ux42-money` (notices), `bell` |
+| UX-30 | To take a sale back is asked about in other words than a death that was noted by mistake. The owner reads what becomes of the price and of what was paid, a worker reads of no money. | `leaving`, `ux42-money` (reverse) |
+| UX-31 | "The sale changed. Your edits weren't saved." A payment is named only where one was noted since, and what was typed stays beside what the farm has. | `leaving`, `shared-money`, `stabilized` |
+| UX-32 | A sale without a day that was agreed on is never due or late. A month after it: "Suggested follow-up · No due date agreed". | `what-is-due`, `ux42-money` (owed) |
+| UX-33 | "Due today: 20,000 FCFA · Total outstanding: 70,000 FCFA": what is late, due today, due later and without a day are apart, in Finance, behind the bell, in the summaries and in the pushes. | `what-is-due`, `as-it-is-now`, `ux42-money` (owed) |
+| UX-34 | "Net cash flow" is what came in less what went out. "Estimated animal margin" is the whole price less the direct costs, with what is still owed, what is missing, and that feed is not in it. | `finance-records`, `ux42-money` (margin) |
+| UX-35 | What happened in a month stands apart from what is so on the day it is looked at, which is written over it: on the screens, in the PDF and on the sheets. | `reports`, scenario `reports` |
+| UX-36 | Every total says what it is of: "Whole farm" or "Sheep only". Under one species Finance says that what is for the whole farm is left out. | `finance-records`, `ux42-money` (scope) |
+| UX-37 | The choice of the income or the expenses goes back to all of them where none is left of that kind. | `ux42-money` (scope) |
+| UX-38 | "No financial entries linked to an animal", and what makes one appear there. | `ux42-money` (scope) |
+| UX-39 | "Buyer report" or "Vet report" stands over the page, the buyer's first. The app says what each holds, that notes are free text and are to be read before the page is given away, and makes it anew for another reader, animal or language. | `reports`, scenario `reports` |
+| UX-40 | Only the steps that are required count. To invite a worker is offered beside them. "Hide setup tips" hides them, and "Show setup tips" brings them back. | `setup-steps`, `ux42-money` (setup), `shell` |
+| UX-41 | "We couldn't check your farms right now" with "Try again", unless the phone is known to be without a connection. Nobody is led to create a farm that they may have already. | `farm-records`, `request-tools`, `ux42-money` (farms) |
+| UX-42 | "Keep on this phone for later" puts a question off. It is then "Not applied", says where to look at it again, and the farm keeps what it has. To use it and to discard it are two other buttons. | `put-off`, `ux42-money` (later) |
+
+| What was checked                                |         At `a6c55df` |                                        Now |
+| ----------------------------------------------- | -------------------: | -----------------------------------------: |
+| Rules of the server (`npm run test:db`)         |         1,681 passed |                               1,733 passed |
+| The app (`npm run test:local`)                  |         2,018 passed |                               2,171 passed |
+| Two people at once (`npm run test:concurrency`) |       137 situations |                             141 situations |
+| Many phones (`npm run test:many-phones`)        |      passed, 12 runs |                            passed, 16 runs |
+| The 19 and the 10 scenarios of the reviewer     | 29 as they should be | 28, and FM-10 with a counted stock (below) |
+| The screens, in a browser                       |         7,042 checks |                               8,216 checks |
+| TypeScript, lint with no warnings, formatting   |               passed |                                     passed |
+
+The browser goes through every screen as the owner and as a worker, in English and in French, on the usual size, on a phone 320 wide and with large letters. Three of its scenarios are new, `ux42-animals`, `ux42-stock` and `ux42-money`: they play the checks of the review as they are worded there, with a second phone and the real migrations. **Not tried**: anything on a physical phone ([what to look at there](#to-be-seen-on-a-phone)), a push through Expo, Google and Apple, and iOS.
+
+### What is new in the data
+
+- **The day of a mating** (`mated_on_estimated`, 0039) says whether it was worked out from a birth. A day that a person types, or corrects, is theirs, also when it is the same one.
+- **What came into a stock** (`counted_after`, 0039) says whether it was counted there and not bought, and how much of it had been used on that very day by then: what somebody saw stays what they saw, whatever is used later that day. The first count has an id that every phone works out from the feed or the supply: two people who both count have counted once, and one that differs is asked about. Taken back and counted anew, it is of whoever did that. Only a count can be nothing.
+- **What there is to see to** (0039) leaves out a stock that nobody has counted or bought, and says of a lambing how many of its ewes were only mated. The phone and the server are compared on farms that are made at random.
+- **What a buyer owes** (0040) goes to the sender by its days: late, today, next, without a day, and all of it. `private.money_owed` asks for the day of whoever reads it. As before the amounts are looked up as a message goes, for an owner who wants them, and are written down nowhere.
+- **The phone** goes to SQLite v22, with the same two columns. What waits to be sent on a phone goes over it as it is.
+
+All the rest is worked out from what was there. No row of a farm is changed, and nothing is guessed of the rows of before.
+
+### Put right beside it
+
+- **What was refused was said twice.** For a moment Home said only that something was refused, then what it was and where. A press in that moment did nothing. It is said once now, when all of it is read. Version 0.7.0 has this fault.
+- **A word that was broken in two.** In French on a narrow phone the choice over the notifications showed "Importante" and an "s" under it. A choice among a few gives each word its room now. Version 0.7.0 has this fault too.
+- **An Undo that the next one covered.** Somebody with two phones can have said on both of them that one task is done. When they took both back on one phone, before the first of the two had been sent, the farm heard the last one alone, and the task went on being theirs. The phone names both now and asks until neither is there. No screen leads to this, as each Undo there is of one press: the test with many phones found it, and version 0.7.0 has it as well.
+
+### Putting it there
+
+This is for all that the three reviews of 0.7.0 brought. Nothing of it was done yet: each step needs the owner's word.
+
+1. **A copy of the data**, as before each migration, and the nine migrations over that copy first.
+2. **What a farm has already that contradicts itself.** [`contradictions-preflight.sql`](../supabase/tests/contradictions-preflight.sql) on the copy lists it, and only reads. The migrations change nothing of it: the owner decides.
+3. **The function** `send-reminders`, of which one file changed (`words.ts`). It goes first: it works with the server as it is, while the one of before says of a payment that is due today all that the buyer owes, as soon as 0040 is there.
+4. **Migrations 0032 to 0040** on the hosted project, after a dry run that names these nine alone. They add columns, triggers and functions, and rewrite no row. Versions 0.5.0 to 0.7.0 go on as they did.
+5. `npm run db:types`, the security advisor, and `notification_health()` after a few minutes.
+6. **The app**, under a new number. Not before step 4: it asks for the new columns, and could not sync without them. To the owner alone first.
+
+**The way back.**
+
+- **As long as no phone has the new app**, [`way-back-to-0031.sql`](../supabase/tests/way-back-to-0031.sql) makes the database what 0031 left, and `supabase migration repair --status reverted 0032 0033 0034 0035 0036 0037 0038 0039 0040` says so to the tool. The tests run it on a farm that has used all nine: the columns, the rules, the triggers, the functions and who may use them are those of a database that never had them. No row changes, but for one kind that the server of before has no word for: a stock that was counted as nothing. That count goes, and the stock is one of which nothing was noted. The nine go over it again after that.
+- **Once a phone has the new app** the columns and the functions stay. The rule on the births can be taken off alone (`drop trigger born_first on` each of its six tables), and so can that on what a task becomes (`drop trigger takes_the_place on public.upkeep_items`). What people are told can go back to the daily summary ([how](NOTIFICATIONS.md#the-way-back)).
+- **The function** of before is in Git (`d44d398`), and goes back with the database.
+- **The app**: a phone only takes 0.7.0 again once the new one was removed from it. The farm comes back from the server, but what was not sent goes with the app: sync first.
+
+### To be seen on a phone
+
+Nothing of this was on a physical phone yet. With the next version on two phones, the owner's and a worker's, and a farm to try it on:
+
+1. **The update.** On 0.7.0, note a feeding and do a task without a connection. Install the new version over it: the farm opens as it was, and both are sent with the connection.
+2. **An emergency.** Open the + button, "Report an emergency", pick a sheep and go back: nothing is on her page, and the other phone stays silent. Then report one: the button says "Save and request alert", and the other phone rings within a minute or so. In flight mode the button says "Save on this phone", and the line on Home "Alert not sent", until the phone is online again. "Close emergency" asks first, and Cancel leaves it open.
+3. **The sound.** Farm, Settings, Notifications: the quiet hours with "Let urgent alerts through" on and off, the sound off, and the phone on Do Not Disturb. The page promises nothing: what really rings is seen here alone.
+4. **A sale during a restriction.** Give a treatment with a last day, and record a sale of that day, then of the day after. The first is asked about, the second is not.
+5. **Two people, one cleaning.** Each notes the same cleaning on one day. Under Done, "Undo entries…" names both, with one's own chosen, and only that one goes.
+6. **A stock that nobody has counted.** Add a feed without a quantity: no warning and no push. Enter its opening stock, then give all of it: now it is out, and the other phone is told.
+7. **What is due today.** With "Show names and amounts" on, two sales to one buyer, one to be paid by today and one later: the next summary has the amount of today and all that is owed apart ([step 11](NOTIFICATIONS.md#trying-it-on-a-phone)).
+8. **Undo.** Both phones in flight mode: each gives the same round. One goes online, then the other, which presses Undo while the button is there: "Someone else noted it too, so it stays", and the store has given it once.
+9. **A report.** Both phones in flight mode: each enters a sheep with the same tag number. The second one to go online is told that it was refused. Its report of the flock says that something is not in it, on the page, in the PDF and in the Excel file. Open each file and look at it before it is sent to somebody.
+10. **A name on two phones of the owner.** Correct the buyer of one sale on both without a connection. The second one to go online shows both names beside each other, and nothing else is in question. "Keep on this phone for later" leaves the farm as it is, also after the app was closed.
+11. **One list on two phones.** Both in flight mode: each makes the same list of sheep a washing every 30 days. Online again, both have one washing with all of its sheep, and the next summary names it once. Then another list, every 30 days on one phone and every 14 on the other: the second one to go online is asked, with both beside each other, and one washing is left whichever they keep.
+12. **A list that somebody has begun.** One phone in flight mode makes it a washing while the other ticks a sheep of it. Online again, the list is as it was with its tick, the first phone says why, and there is no washing.
+13. **The quiet hours and the summaries**: steps 11 to 13 of [Notifications](NOTIFICATIONS.md#trying-it-on-a-phone).
+14. **The letters of the phone at their largest**, and the smallest phone at hand: the + button, an emergency, the form of a sale and that of a feeding, with the keyboard open.
+
+### What stays with an app of before
+
+Versions 0.5.0 to 0.7.0 go on without an error. What is corrected in the app itself comes with the new version alone: what its screens say, and issues 49 to 51, 54, 61, 62 and 64, with the first two faults that were [found on the way](#also-found-on-the-way). To the rest the server holds them too, but for what it cannot tell apart:
+
+- 0.7.0 reads a stock that was counted as one that was bought, and asks the owner what it cost. The opening stock that it enters itself is a purchase. A feed of which nothing was noted is empty there, although the server tells nobody so.
+- It counts the ewes that were only mated with the pregnant ones, and shows a mating day that was worked out like any other. A day that is corrected there is taken for a person's.
+- It says what is owed in its old words, also behind its bell, and calls a sale without a day due after a month. The pushes do not.
+- Its "To do again" still takes back what a person noted, and asks about nothing.
+- It can still ask, until its next sync, what a payment is whose sale has not arrived, and its answer counts (issue 49).
+- Its Undo of a task takes the task back also when somebody else did it, as the server cannot tell the two apart there. Its Undo of a feeding does not: the server keeps the other one's.
+- It makes a list regular without looking whether it was begun.
+- It does not say of which task it made something regular. Of two phones that do the same to one list, of which one still has 0.7.0, the farm has two washings: nobody takes them for one because they look alike, and `possible_regular_twice` lists them.
+- A round that it takes back and notes anew counts as a second one for somebody who repeats the day before.
+
+What the server refuses of a birth shows there as any refused change, without the reason.
+
+### Limits
+
+- **What a farm has from before** keeps what it says. Which of its purchases were a first count, and which of its mating days were worked out, nobody can tell any more: the first stay purchases, and of the others the page says "It is not known whether this day was seen or estimated".
+- **How many ate on a day that has passed** is what the person says. The app does not know the flock of that day, and does not guess it.
+- **What was put off** ("Keep on this phone for later") is put off on that phone alone. It is asked about again when the farm changes, and the farm keeps its own version until then.
+- **Nobody knows whether an alert was heard.** The app says that it is requested, and the server what Expo, Google and Apple answered.
+- **A list that is made regular, begun and removed**, by three people who do not know of each other. The farm keeps a list that somebody has begun, and asks whoever made a washing of it. When the list is removed before they have answered, the question goes with it, and there is no washing either: they enter it by itself. It was so before this part, and the test with many phones found it.
+
+### Files of this part
+
+- **The server.** New: `supabase/migrations/0039_known_or_not.sql` and `0040_due_or_only_owed.sql`. Longer: `supabase/tests/way-back-to-0031.sql`. The sender: `supabase/functions/send-reminders/words.ts`.
+- **The phone and the sync**: `src/lib/db/schema.ts` and `shared-ids.ts`, `src/lib/sync/tables.ts`, `merge.ts`, `conflicts.ts`, `shared-work.ts` and `take-back.ts`, `src/lib/supabase/request-tools.ts`.
+- **New screens and parts.** The stock that is counted: `feed-count-screen.tsx`, `stock-count-form.tsx` and `supply-count-screen.tsx` in `src/features/farm`. What was done, taken back and planned again: `done-list.tsx` and `schedule-again-screen.tsx` in `src/features/tasks`. The question of an emergency, `close-emergency.tsx`, and a list without an animal, `nobody-to-pick.tsx`, in `src/features/sheep`. What an alert is, `alert-state.ts` and `use-alert.ts`, and what became of a notification, `notice-outcomes.ts`, in `src/features/notifications`. What a buyer owes by its days, `balance-lines.tsx`; what was put off, `put-off.ts`; the steps of the start, `setup-steps.ts`; all in `src/features/farm`.
+- **Changed**: the screens of the animals, of the tasks, of the feed, of the equipment, of the money, of the reports, of the notifications and of Home, with the rules under them, and the words in both languages.
+- **The tests**: `alerts`, `notice-status` and `what-is-due` in `src/features/notifications`, `first-count` in `src/features/farm/feed`, `leaving` and `mating-or-pregnancy` in `src/features/sheep`, `care-progress` and `what-was-done` in `src/features/tasks`, `setup-steps` in `src/features/farm` and `put-off` in `src/lib/sync`, all new. `migrations.test.mjs`, `upgrade.test.mjs`, `concurrency.test.mjs`, `many-phones.test.mjs` and the tests of each part say more than before.
+
+### Tests of this part that say something else now
+
+Each of these says what the review asked for in place of what the app did before. No other expectation was changed, and no test was taken out.
+
+- The pregnant ewes are counted without those that were only mated, on Home, in the lists, in the rations and in the report of the flock.
+- A stock that nobody has counted is not known: it is no longer empty, asks for no order and alerts nobody. An opening stock without a cost is a count.
+- What was done today and is due again within a week is among the next seven days, and not among what comes later.
+- What was done is taken back entry by entry, by the rows that were chosen, where one call took back all of a day.
+- A payment is due by a day that was agreed on alone. The words say what is due, late and owed in all apart, and `private.money_owed` asks for the day.
+- The report of the money says "Net cash flow" in place of a profit or a loss, and has the day on what is so on that day. "Do not sell" has its last day in it.
+- A sale that somebody else changed is told apart from one that was paid since.
+- The first script of the reviewer is as it was, and 18 of its 19 scenarios say what they should. The one of FM-10 stops at its start: it takes a feed of which nobody has noted anything for an empty one, and UX-19 asks for the opposite. With a stock that somebody has counted as nothing in its place it goes on, and the phone and the server count the same 15 days.
+- The test with many phones counts stocks as well. Its longer runs came to places where its own rules were too simple: what two people count alike is there once, a count that was taken back is of whoever counts anew, a feeding that was put away is held against the other one as that was then, and what somebody made of a list that the farm keeps is not there. Each was followed from the first word to the last one before the rule was changed. It is stricter in one place: everything that a word takes back is looked for, and not only what an Undo did.
 
 ## After a second look from outside, on 2026-12-30
 
@@ -85,48 +245,6 @@ Neither script of the reviewer was changed. The ten of the second look:
 - **A washing beside a list that stays.** When a sheep was ticked, or the whole list done, before the other phone made it regular, the list stayed, and the new washing came all the same with a reminder of its own. It does not any more. This was in no version of the app.
 - **The comparison of two versions of a cleaning** did not say the first day nor which animals it is for, also where nothing else differed: two choices that looked the same. **Version 0.7.0 has this fault.**
 - **What is over leaves the queue at once.** It never went out, but `notification_health()` counted it among what waits until its turn came.
-
-### Putting it there
-
-This is for all that both looks from outside found. Nothing of it was done yet: each step needs the owner's word.
-
-1. **A copy of the data**, as before each migration, and the seven migrations over that copy first.
-2. **What a farm has already that contradicts itself.** [`contradictions-preflight.sql`](../supabase/tests/contradictions-preflight.sql) on the copy lists it, and only reads. The migrations change nothing of it: the owner decides.
-3. **Migrations 0032 to 0038** on the hosted project, after a dry run that names these seven alone. They add columns, triggers and functions, and rewrite no row. Versions 0.5.0 to 0.7.0 go on as they did.
-4. **The function** `send-reminders`, of which one file changed (`words.ts`). The order of 3 and 4 does not matter: each works with the other as it was before.
-5. `npm run db:types`, the security advisor, and `notification_health()` after a few minutes.
-6. **The app**, under a new number. Not before step 3: it asks for the new columns, and could not sync without them. To the owner alone first.
-
-**The way back.**
-
-- **As long as no phone has the new app**, [`way-back-to-0031.sql`](../supabase/tests/way-back-to-0031.sql) makes the database what 0031 left, and `supabase migration repair --status reverted 0032 0033 0034 0035 0036 0037 0038` says so to the tool. The tests run it on a farm that has used all seven: no row changes, and the columns, the rules, the triggers, the functions and who may use them are those of a database that never had them. The seven go over it again after that.
-- **Once a phone has the new app** the columns and the functions stay. The rule on the births can be taken off alone (`drop trigger born_first on` each of its six tables), and so can that on what a task becomes (`drop trigger takes_the_place on public.upkeep_items`). What people are told can go back to the daily summary ([how](NOTIFICATIONS.md#the-way-back)).
-- **The function** of before is in Git (`d44d398`).
-- **The app**: a phone only takes 0.7.0 again once the new one was removed from it. The farm comes back from the server, but what was not sent goes with the app: sync first.
-
-### To be seen on a phone
-
-Nothing of this was on a physical phone yet. With the next version on two phones, the owner's and a worker's, and a farm to try it on:
-
-1. **The update.** On 0.7.0, note a feeding and do a task without a connection. Install the new version over it: the farm opens as it was, and both are sent with the connection.
-2. **Undo.** Both phones in flight mode: each gives the same round. One goes online, then the other, which presses Undo while the button is there: "Someone else noted it too, so it stays", and the store has given it once.
-3. **A report.** Both phones in flight mode: each enters a sheep with the same tag number. The second one to go online is told that it was refused. Its report of the flock says that something is not in it, on the page, in the PDF and in the Excel file. Open each file and send it to somebody.
-4. **Quiet hours**, with migrations 0035 and 0036: steps 11 to 13 of [Notifications](NOTIFICATIONS.md#trying-it-on-a-phone).
-5. **A name on two phones of the owner.** Correct the buyer of one sale on both without a connection. The second one to go online shows both names beside each other, and nothing else is in question.
-6. **One list on two phones.** Both in flight mode: each makes the same list of sheep a washing every 30 days. Online again, both have one washing with all of its sheep, and the next summary names it once. Then another list, every 30 days on one phone and every 14 on the other: the second one to go online is asked, with both beside each other, and one washing is left whichever they keep.
-7. **A list that somebody has begun.** One phone in flight mode makes it a washing while the other ticks a sheep of it. Online again, the list is as it was with its tick, the first phone says why, and there is no washing.
-
-### What stays with an app of before
-
-They go on without an error. What is corrected in the app itself comes with the new version alone: issues 49 to 51, 54, 61, 62 and 64, and the first two faults that were [found on the way](#also-found-on-the-way). To the rest the server holds them too, but for five things that it cannot tell apart:
-
-- 0.7.0 can still ask, until its next sync, what a payment is whose sale has not arrived, and its answer counts (issue 49).
-- Its Undo of a task takes the task back also when somebody else did it, as the server cannot tell the two apart there. Its Undo of a feeding does not: the server keeps the other one's.
-- It makes a list regular without looking whether it was begun.
-- It does not say of which task it made something regular. Of two phones that do the same to one list, of which one still has 0.7.0, the farm has two washings: nobody takes them for one because they look alike, and `possible_regular_twice` lists them.
-- A round that it takes back and notes anew counts as a second one for somebody who repeats the day before.
-
-What the server refuses of a birth shows there as any refused change, without the reason.
 
 ### Limits
 
