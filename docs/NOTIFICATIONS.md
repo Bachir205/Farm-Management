@@ -1,10 +1,10 @@
 # Notifications
 
-What people are told of, when, and how it reaches them. The database part is in migrations 0026 to 0030, 0035, 0036, 0039 and 0040, the part that sends in [`supabase/functions/send-reminders`](../supabase/functions/send-reminders), the part of the app in [`src/features/notifications`](../src/features/notifications).
+What people are told of, when, and how it reaches them. The database part is in migrations 0026 to 0030, 0035, 0036 and 0039 to 0043, the part that sends in [`supabase/functions/send-reminders`](../supabase/functions/send-reminders), the part of the app in [`src/features/notifications`](../src/features/notifications).
 
 **The server part is on the hosted project since 2026-12-28, and the app that goes with it, version 0.6.0, was sent to the owner the same day.** A phone with version 0.5.0 gets the summary, and what is urgent at once, in the words it knows, and has neither the bell nor the choices. [How it was put there](#putting-it-on-the-hosted-project) and the [way back](#the-way-back) are at the end.
 
-**Migrations 0035, 0036, 0039 and 0040 are not on the hosted project yet**, nor is the function that goes with them. The first two are what this page says of a message that is looked at once more before it goes, of hours that are changed while it waits, of who knows of something urgent already and of a day that is corrected. The last two are what it says of a stock that nobody has counted, of a lambing that is only possible, and of a payment that is due beside one that is only owed. Until they are there, the server does as it did on 2026-12-28 (what was wrong with that is in the [review](STABILIZATION.md), issues 55 to 58 and 63, and [after the review of the screens](STABILIZATION.md#after-the-review-of-the-screens-on-2026-12-30)).
+**Migrations 0035, 0036 and 0039 to 0043 are not on the hosted project yet**, nor is the function that goes with them. The first two are what this page says of a message that is looked at once more before it goes, of hours that are changed while it waits, of who knows of something urgent already and of a day that is corrected. The others are what it says of a stock that nobody has counted, or that was counted before older use arrived (0039, 0041), of a lambing that is only possible (0039), of a payment that is due beside one that is only owed (0040) or late since several days (0043), and of the animals that somebody was told about (0042). Until they are there, the server does as it did on 2026-12-28 (what was wrong with that is in the [review](STABILIZATION.md), issues 55 to 58 and 63, and [after the review of the screens](STABILIZATION.md#after-the-review-of-the-screens-on-2026-12-30)).
 
 ## What a person is told
 
@@ -69,7 +69,7 @@ A failure that can pass is tried again after 1, 2, 4... minutes, 8 times at most
 
 ## Without a connection
 
-- **The list behind the bell** is on the phone. Reading and hiding work, and are sent later. Neither does anything to the work that a line speaks of. "Mark all as read" is of all of them; under a subject, or among the important ones, the button says how many it reads and of what, and leaves the others. A line that is over says what became of it only as far as the farm knows: "Done" or "Settled" where that was noted, and else that the notification is not active any more, with the word that the task is still open when it is.
+- **The list behind the bell** is on the phone. Reading and hiding work, and are sent later. Neither does anything to the work that a line speaks of. "Mark all as read" is of all of them; under a subject, or among the important ones, the button says how many it reads and of what, and leaves the others. A line that is over says what became of it only as far as the farm knows: "Done" or "Settled" where that was noted, and else that the notification is not active any more, with the word that the task is still open when it is. A care and a lambing keep for which animals they were, and are done where each of these has had what was asked for since: that another sheep got the same vaccine, or this one on another turn, is no answer. Of a line from before 0042 nobody can tell, and it is only said to be over.
 - **The reminders of tasks** are given to the phone itself, which shows them at their moment with the app closed, after a restart and after an update. An Android phone that was off at that moment shows them when it is on again, connection or not: for 12 hours, outside the quiet hours, and in the words of the day it is by then ([`plugins/missed-reminders`](../plugins/missed-reminders)). The phone tells the server which ones it has taken (`own_reminders`), and the server does not send those. The nearest 48 are planned: an iPhone holds 64.
 - **The summaries** are the phone's own for as long as the server cannot reach it: at the last sync there was no connection, or the phone has no push at all (no Google services). It plans the next 7 days from what it knows, without the money. They have the same name as those of the server: if both come, one is shown.
 
@@ -130,7 +130,7 @@ Android, then the same on an iPhone:
 8. Sign out: nothing comes any more. Sign in as somebody else on that phone: only what is theirs.
 9. Say no to the permission in the settings of the phone, open the app, say yes again: it rings again without another choice.
 10. In French: the same words as in the app.
-11. As the owner turn on "Payments to receive", sell a sheep that is not paid whole, to be paid by today. The next summary has it on the owner's phone and not on the worker's, without the name or the amount. Then turn on "Show names and amounts": the one after that has both, on the owner's phone alone. With a second sale to the same buyer, for a later day: the amount of today and all that is owed are said apart.
+11. As the owner turn on "Payments to receive", sell a sheep that is not paid whole, to be paid by today. The next summary has it on the owner's phone and not on the worker's, without the name or the amount. Then turn on "Show names and amounts": the one after that has both, on the owner's phone alone. With a second sale to the same buyer, for a later day: the amount of today and all that is owed are said apart. Once both days have passed: what is overdue in all, and the oldest of the two days.
 12. With migration 0035: quiet hours over the hour of the summary, and a vaccine that is due today. Note the vaccine before the quiet hours end: the summary that comes no longer asks for it, and none comes when there was nothing else.
 13. With migration 0036: quiet hours over the hour of the summary again, and something that stays to do. Once its hour has passed, put it to an hour after the quiet ones: it comes at that hour alone, and not at the end of the quiet hours. Another day turn the morning off while it waits: none comes, also when it is turned on again before the quiet hours end. The same with a summary in the evening.
 
@@ -145,11 +145,11 @@ Done on 2026-12-28, each step with the owner's word: how it went is in the [revi
 5. `npm run db:types`, the security advisor (one known notice more: `release_phone` can be called by anybody who is signed in, and only takes a phone away from somebody else), then `notification_health()` after a few minutes.
 6. **The app**, version 0.6.0. It needs the new columns: not before step 3. The app of today works with the new server.
 
-Migrations 0035, 0036, 0039 and 0040 and the function that names the amounts go there with 0032 to 0034, 0037 and 0038, once the owner says so, the function before 0040: the steps are in the [review](STABILIZATION.md#putting-it-there).
+Migrations 0035, 0036 and 0039 to 0043 and the function that names the amounts go there with 0032 to 0034, 0037, 0038 and 0044, once the owner says so, the function before 0040: the steps are in the [review](STABILIZATION.md#putting-it-there).
 
 ## The way back
 
-- **Without 0035, 0036, 0039 and 0040 again**: as long as no phone has the app that comes with them, [`way-back-to-0031.sql`](../supabase/tests/way-back-to-0031.sql) makes the server what it was before 0032 to 0040. No row changes, but for a stock that was counted as nothing, which the server of before has no word for: that count goes, and the stock is again one of which nothing is known. The function goes back with it.
+- **Without 0035, 0036 and 0039 to 0043 again**: as long as no phone has the app that comes with them, [`way-back-to-0031.sql`](../supabase/tests/way-back-to-0031.sql) makes the server what it was before 0032 to 0044. No row changes, but for a stock that was counted as nothing, which the server of before has no word for: that count goes, and the stock is again one of which nothing is known. The function goes back with it.
 - **Stop the new way of sending**, and go back to the daily summary:
 
   ```sql
