@@ -12,16 +12,16 @@ import * as feed from "../../features/farm/feed/feed-records.ts";
 import { createRound, givePortions, readFedOn, readFeedRound, removeFeedings } from "../../features/farm/feed/feed-rounds.ts";
 import { allDays, readMoney, readSales, recordPayment, settlePayment, totalsOf } from "../../features/farm/finance/finance-records.ts";
 import { makeRegular } from "../../features/farm/upkeep/cleaning-records.ts";
-import { countSupply, createUpkeepItem, readUpkeepEntry, removeUpkeepItem } from "../../features/farm/upkeep/upkeep-records.ts";
+import { countSupply, createUpkeepItem, readUpkeepEntry, recordUpkeep, removeUpkeepItem } from "../../features/farm/upkeep/upkeep-records.ts";
 import { readMatingEntry, recordBirth, recordMating } from "../../features/sheep/breeding-records.ts";
 import { correctHealth, readHealth, readHealthEntry, undoHealthChange } from "../../features/sheep/health-records.ts";
 import { correctSheep, readSheepEntry, readSheepProfile, putBackInFlock, recordLeaving as recordExit } from "../../features/sheep/sheep-records.ts";
 import { restoreConflict, reviewConflict } from "./conflicts.ts";
-import { completeTask, createTask, readTaskEntry, tickAnimals, untickAnimal } from "../../features/tasks/task-records.ts";
+import { completeTask, createTask, itemsOf, readBoard, readTaskEntry, readTasks, tickAnimals, untickAnimal } from "../../features/tasks/task-records.ts";
 import { createLocalDatabase } from "../db/local-database.ts";
 import { migrate, readSchemaVersion } from "../db/migrate.ts";
 import { localSchema } from "../db/schema.ts";
-import { countId } from "../db/shared-ids.ts";
+import { countId, plannedId } from "../db/shared-ids.ts";
 import { openNodeDatabase } from "../db/testing/node-sqlite.mjs";
 import { changeRow, countWaiting, dropChanges } from "./local-changes.ts";
 import { syncAccount } from "./sync.ts";
@@ -374,9 +374,9 @@ test("a care question asked before 0016: named by the upgrade, and an older colu
   const short = "2026-12-22";
   const long = "2027-01-05";
   const step = files.findIndex((file) => path.basename(file).startsWith("0016_"));
-  // The phones run the app of today, which reads the column of 0021 and what 0023 to 0028, 0031 to 0033 and 0039 to 0044 add (that of 0042 with what 0035 made): a server without them cannot answer their reading.
-  const readByTheApp = files.filter((file) => /^(0021|0023|0024|0025|0026|0027|0028|0031|0032|0033|0035|0039|004[0-4])_/.test(path.basename(file)));
-  assert.equal(readByTheApp.length, 17);
+  // The phones run the app of today, which reads the column of 0021 and what 0023 to 0028, 0031 to 0033 and 0039 to 0047 add (that of 0042 with what 0035 made): a server without them cannot answer their reading.
+  const readByTheApp = files.filter((file) => /^(0021|0023|0024|0025|0026|0027|0028|0031|0032|0033|0035|0039|004[0-7])_/.test(path.basename(file)));
+  assert.equal(readByTheApp.length, 20);
   const server = await createDatabase([...files.slice(0, step), ...readByTheApp], projectDefaults.current);
   t.after(() => server.close());
   const farm = await createFarm(server, userA, "Asked before");
@@ -1349,9 +1349,9 @@ test("0.3.0 on a server that knows what buyers owe keeps it, and its update brin
 const allOf = async (server, table) =>
   (await server.query(`select coalesce(json_agg(found), '[]'::json) as rows from (select * from public.${table} order by 1) found`)).rows[0].rows;
 
-// A farm as the step before the last one left it: what 0041 to 0044 and version 23 of the phone make of
-// it. Nobody has an app of that step: its rows are written here as it wrote them. A count says what
-// was seen and all that was known to have been used before it, and what had been used that day.
+// A farm as 0040 left it: what 0041 to 0047 and versions 23 and 24 of the phone make of it. Nobody has
+// an app of that step: its rows are written here as it wrote them. A count says what was seen and all
+// that was known to have been used before it, and what had been used that day.
 async function farmOf0040(t) {
   const step = files.findIndex((file) => path.basename(file).startsWith("0041_"));
   const server = await createDatabase(files.slice(0, step), projectDefaults.current);
@@ -1431,7 +1431,7 @@ async function farmOf0040(t) {
   return { server, farm, feeds, fuel, ids, bought, shelter, samba, moves, goesOn };
 }
 
-test("a farm of 0040 goes on to 0044: what was seen stays where it can be told, and nobody claims the rest", async (t) => {
+test("a farm of 0040 goes on to 0047: what was seen stays where it can be told, and nobody claims the rest", async (t) => {
   const { server, farm, feeds, fuel, ids, bought, goesOn } = await farmOf0040(t);
   const tables = ["feed_movements", "upkeep_records", "farm_tasks", "notifications", "sheep_prices", "sheep_health_records"];
   const before = Object.fromEntries(await Promise.all(tables.map(async (table) => [table, await allOf(server, table)])));
@@ -1440,8 +1440,8 @@ test("a farm of 0040 goes on to 0044: what was seen stays where it can be told, 
   const added = {
     feed_movements: ["on_hand", "happened_at"],
     upkeep_records: ["on_hand", "happened_at"],
-    farm_tasks: ["planned_item_id", "planned_act", "plan_id"],
-    notifications: ["animals"],
+    farm_tasks: ["planned_item_id", "planned_act", "plan_id", "planned_after", "notes_by"],
+    notifications: ["animals", "asked_by"],
   };
   for (const table of tables) {
     const now = (await allOf(server, table)).map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => !added[table]?.includes(column))));
@@ -1499,20 +1499,15 @@ test("a farm of 0040 goes on to 0044: what was seen stays where it can be told, 
     "what is known to be out, or nearly, is still told, and what nobody can tell alarms nobody",
   );
 
-  assert.deepEqual(
-    (await serverRows(server, "farm_tasks")).map((task) => [task.planned_item_id, task.planned_act, task.plan_id]),
-    [
-      [null, null, null],
-      [null, null, null],
-    ],
-    "a name says nothing of what a task was planned from",
-  );
-  assert.deepEqual([...new Set((await serverRows(server, "notifications")).map((notice) => notice.animals))], [null]);
+  for (const table of ["farm_tasks", "notifications"]) {
+    const filled = (await serverRows(server, table)).flatMap((row) => added[table].filter((column) => row[column] !== null));
+    assert.deepEqual(filled, [], "a name says nothing of what a task was planned from, nor an old notification of whom it was for");
+  }
   const { rows: owed } = await server.query("select amounts from private.money_owed($1, $2)", [farm, day]);
   assert.deepEqual(owed, [{ amounts: { late: 70000, since: "2026-12-01", lateDays: 2, total: 70000 } }]);
 });
 
-test("a phone of the step before, with counts, uses, a correction and a planned cleaning that wait, keeps each as it was meant", async (t) => {
+test("a phone of that step, with counts, uses, a correction and a planned cleaning that wait, keeps each as it was meant", async (t) => {
   const { server, farm, feeds, fuel, ids, shelter, goesOn } = await farmOf0040(t);
   const database = createLocalDatabase(openNodeDatabase().driver);
   await migrate(database, localSchema.slice(0, 22));
@@ -1666,4 +1661,222 @@ test("0.7.0 beside a cleaning that is planned from its entry: a task like the ot
   await sync();
   assert.deepEqual(await phoneRows(database, "farm_tasks"), await serverRows(server, "farm_tasks"));
   assert.deepEqual(await plans(database, userB, "Nettoyer : Shelter A", inDays(2)), { ok: false, error: "planned", task: open[0].id });
+});
+
+const todayIs = () => new Date().toISOString().slice(0, 10);
+const daysFrom = (start) => (days) => new Date(Date.parse(`${start}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+// What a phone with the app of today has to do of one entry: what was planned of it, and the next time by itself.
+const toDoOf = async (database, farm, item, on) =>
+  itemsOf(await readBoard(database, farm, on)).flatMap((row) =>
+    row.source === "task" && row.task.planned?.item === item
+      ? [`planned ${row.day}${row.task.turn ? ", its turn" : ""}`]
+      : row.source === "upkeep" && row.itemId === item && row.need === "done"
+        ? [`by itself ${row.day}`]
+        : [],
+  );
+
+// It knows nothing of an entry and its task being one, and shows both lines. Whichever of them somebody ends there, the farm
+// and the app of today have it done, once; and taken back there, it is to do again.
+test("0.7.0 beside a cleaning whose day comes to be the one it was planned for: done there by either line, it is done", async (t) => {
+  const today = todayIs();
+  const inDays = daysFrom(today);
+  for (const line of ["the task", "the entry"]) {
+    for (const oldFirst of [true, false]) {
+      const { server, farm, old, fresh, oldSync, newSync, update } = await besideTheLastVersion(t);
+      const shelter = await addUpkeep(server, userA, farm, { name: "Shelter A", every_days: 7, first_due_on: inDays(-2) });
+      await newSync();
+      const last = { id: randomUUID(), farmId: farm, itemId: shelter, userId: userA, act: "done", day: inDays(-2), notes: null };
+      assert.deepEqual(await recordUpkeep(fresh, last), { ok: true });
+      const plan = { id: randomUUID(), farmId: farm, userId: userA, animals: [], title: "Clean: Shelter A", kind: "cleaning", species: null };
+      await newSync();
+      await oldSync();
+      // Planned for today with the app of today. And the other phone, which has not heard of it, has it come back today.
+      assert.deepEqual(await createTask(fresh, { ...plan, dueOn: today, health: null, notes: "Bring lime", planned: { item: shelter, act: "done" } }), {
+        ok: true,
+      });
+      const { name, species, firstDueOn, notes } = await itsSupplies.readUpkeepEntry(old, farm, shelter, today);
+      const opened = { name, species, everyDays: 7, firstDueOn, notes };
+      assert.deepEqual(await itsSupplies.correctUpkeepItem(old, farm, shelter, { ...opened, everyDays: 2, opened }), { ok: true });
+      for (const sync of oldFirst ? [oldSync, newSync, oldSync] : [newSync, oldSync, newSync]) await sync();
+      assert.deepEqual(await toDoOf(fresh, farm, shelter, today), [`planned ${today}, its turn`]);
+      const [task] = await beforeNotes.readTasks(old, farm);
+      assert.deepEqual([task.dueOn, task.notes], [today, "Bring lime"]);
+      assert.equal((await itsSupplies.readUpkeepEntry(old, farm, shelter, today)).dueOn, today, "two lines there");
+
+      const done = { id: randomUUID(), farmId: farm, itemId: shelter, userId: userB, need: "done", day: today };
+      const does = async (isDone) => {
+        if (line === "the task") return beforeNotes.completeTask(old, farm, task.id, isDone);
+        return isDone ? itsSupplies.markUpkeepDone(old, done) : itsSupplies.removeUpkeepRecord(old, farm, done.id);
+      };
+      const both = oldFirst ? [oldSync, newSync, oldSync] : [newSync, oldSync, newSync, oldSync];
+      assert.deepEqual(await does(true), { ok: true });
+      for (const sync of both) await sync();
+      assert.deepEqual(await toDoOf(fresh, farm, shelter, today), [`by itself ${inDays(2)}`], `${line}, and nothing of it is left`);
+      assert.deepEqual(await toDoOf(fresh, farm, shelter, inDays(2)), [`by itself ${inDays(2)}`]);
+      assert.notEqual((await beforeNotes.readTasks(old, farm))[0].completedAt, null);
+      assert.deepEqual(await beforeNotes.countWaiting(old, userB), { waiting: 0, refused: 0 });
+      assert.deepEqual(await does(false), { ok: true });
+      for (const sync of both) await sync();
+      assert.deepEqual(await toDoOf(fresh, farm, shelter, today), [`planned ${today}, its turn`], `${line}, taken back`);
+      assert.equal((await beforeNotes.readTasks(old, farm))[0].completedAt, null);
+
+      // Once it is updated, one line is there too.
+      const { database, sync } = await update();
+      await sync();
+      assert.deepEqual(await toDoOf(database, farm, shelter, today), [`planned ${today}, its turn`]);
+      for (const table of ["farm_tasks", "upkeep_items", "upkeep_records"])
+        assert.deepEqual(await phoneRows(database, table), await serverRows(server, table), table);
+    }
+  }
+});
+
+test("0.7.0 beside two opposite notes of one cleaning: it has both as one text, and loses neither with what it says of the task", async (t) => {
+  const today = todayIs();
+  const inDays = daysFrom(today);
+  const { server, farm, old, fresh, oldSync, newSync, update } = await besideTheLastVersion(t);
+  const shelter = await addUpkeep(server, userA, farm, { name: "Shelter A", every_days: 30, first_due_on: inDays(20) });
+  const third = createLocalDatabase(openNodeDatabase().driver);
+  await migrate(third, localSchema);
+  const itsApi = { sendChange: changesFor(server, userB), fetchPage: pagesFor(server, userB) };
+  const thirdSync = async () => assert.deepEqual(await syncAccount(third, itsApi, userB), { ok: true });
+  for (const sync of [newSync, thirdSync]) await sync();
+  const plans = (database, user, title, notes) =>
+    createTask(database, {
+      ...{ id: randomUUID(), farmId: farm, userId: user, animals: [], title, kind: "cleaning", species: null, dueOn: inDays(3), health: null, notes },
+      planned: { item: shelter, act: "done" },
+    });
+  const [stay, move] = ["do not move the mats\nthey are wet", "move the mats"];
+  assert.deepEqual(await plans(fresh, userA, "Clean: Shelter A", stay), { ok: true });
+  assert.deepEqual(await plans(third, userB, "Nettoyer : Shelter A", move), { ok: true });
+  for (const sync of [newSync, thirdSync, newSync, oldSync]) await sync();
+  const ofEach = [
+    { by: userA, text: stay },
+    { by: userB, text: move },
+  ];
+  const seen = async (database) => (await readTasks(database, farm)).map((task) => [task.dueOn, task.notesBy]);
+  for (const phone of [fresh, third]) assert.deepEqual(await seen(phone), [[inDays(3), ofEach]]);
+
+  const [task] = await beforeNotes.readTasks(old, farm);
+  assert.equal(task.notes, `${stay}\n${move}`);
+  // Put off and given an hour there, it has both notes still, each with its name. Written anew there, it has that one, of whoever wrote it.
+  assert.deepEqual(
+    await beforeNotes.correctTask(old, farm, task.id, { ...task, dueOn: inDays(4), plan: { ...beforeNotes.noPlan, dueAt: "15:00" }, opened: task }),
+    {
+      ok: true,
+    },
+  );
+  for (const sync of [oldSync, newSync, thirdSync]) await sync();
+  for (const phone of [fresh, third]) assert.deepEqual(await seen(phone), [[inDays(4), ofEach]]);
+  const [{ notes: _before, ...now }] = await beforeNotes.readTasks(old, farm);
+  assert.deepEqual(await beforeNotes.correctTask(old, farm, task.id, { ...now, notes: "The mats stay", opened: { ...now, notes: _before } }), { ok: true });
+  for (const sync of [oldSync, newSync, thirdSync]) await sync();
+  for (const phone of [fresh, third]) {
+    assert.deepEqual(
+      (await readTasks(phone, farm)).map((one) => [one.notes, one.notesBy]),
+      [["The mats stay", undefined]],
+    );
+  }
+  assert.deepEqual(await beforeNotes.countWaiting(old, userB), { waiting: 0, refused: 0 });
+
+  const { database, sync } = await update();
+  await sync();
+  assert.deepEqual(await phoneRows(database, "farm_tasks"), await serverRows(server, "farm_tasks"));
+});
+
+// The step before the last one: what it had planned, written and done without a connection as the phone goes on to the last one.
+test("a phone of the step before, with a plan, a note, a cleaning and a seen notification that wait, keeps each as it was said", async (t) => {
+  const today = todayIs();
+  const inDays = daysFrom(today);
+  const { server, farm, fresh, newSync } = await besideTheLastVersion(t);
+  const places = {};
+  for (const name of ["Shelter A", "Shelter B", "Shelter C"]) {
+    places[name] = await addUpkeep(server, userA, farm, { name, every_days: 2, first_due_on: inDays(20) });
+  }
+  const ewe = await addSheep(server, userA, farm, { tag_number: "014" });
+  await addHealthRecord(server, userA, farm, ewe, { title: "PPR", recorded_on: inDays(-90), next_due_on: today });
+  const [{ id: shot }] = await serverRows(server, "sheep_health_records");
+  await server.query(
+    `insert into public.notifications (farm_id, user_id, kind, category, priority, item_key, stage, day, details, animals, asked_by, created_at)
+     values ($1, $2, 'care', 'health', 'high', $3, 'today', $4, $5, $6, $7, $8)`,
+    [
+      ...[farm, userB, `care:vaccination:${today}:ppr`, today, JSON.stringify({ care: "vaccination", title: "PPR", count: 1, sheep: ewe, tag: "014" })],
+      ...[ewe, `${ewe}/${shot}`, `${today}T07:00:00Z`],
+    ],
+  );
+  await newSync();
+  const title = (name) => `Clean: ${name}`;
+  const values = { farmId: farm, userId: userA, animals: [], kind: "cleaning", species: null, health: null };
+  const plans = (name, dueOn, notes) =>
+    createTask(fresh, { ...values, id: randomUUID(), title: title(name), dueOn, notes, planned: { item: places[name], act: "done" } });
+  assert.deepEqual(await plans("Shelter B", inDays(3), "Bring lime"), { ok: true });
+  assert.deepEqual(await plans("Shelter C", inDays(4), "With soap"), { ok: true });
+  await newSync();
+
+  // The phone as that step left it, with the rows that it had read.
+  const database = createLocalDatabase(openNodeDatabase().driver);
+  await migrate(database, localSchema.slice(0, 23));
+  await database.run("insert into local_meta (key, value) values ('account', ?)", [userB]);
+  for (const table of ["farms", "farm_members", "upkeep_items", "farm_tasks", "sheep", "sheep_health_records", "notifications"]) {
+    const columns = (await database.all("select name from pragma_table_info(?)", [table])).map(({ name }) => name).filter((name) => !name.startsWith("local_"));
+    for (const row of await allOf(server, table)) {
+      const had = columns.map((column) => (typeof row[column] === "boolean" ? Number(row[column]) : (row[column] ?? null)));
+      await database.run(`insert into ${table} (${columns.join(", ")}) values (${columns.map(() => "?").join(", ")})`, had);
+    }
+  }
+  const rowOf = async (name) => (await database.all("select id, notes from farm_tasks where planned_item_id = ?", [places[name]]))[0];
+  const [ofB, ofC] = [await rowOf("Shelter B"), await rowOf("Shelter C")];
+  const mine = { id: plannedId(places["Shelter A"], "done", inDays(3), 1), plan_id: randomUUID() };
+  await database.run(
+    `insert into farm_tasks (id, farm_id, title, kind, due_on, notes, planned_item_id, planned_act, plan_id, important, created_at, local_state, local_revision)
+     values (?, ?, ?, 'cleaning', ?, 'move the mats', ?, 'done', ?, 0, ?, 'pending', 1)`,
+    [mine.id, farm, title("Shelter A"), inDays(3), places["Shelter A"], mine.plan_id, `${today}T08:00:00.000Z`],
+  );
+  const changes = (id, set, before) =>
+    database.run(
+      `update farm_tasks set ${Object.keys(set)
+        .map((column) => `${column} = ?`)
+        .join(", ")}, local_state = 'pending', local_revision = 1, local_changes = ? where id = ?`,
+      [...[...Object.values(set), JSON.stringify(before), id]],
+    );
+  await changes(ofB.id, { notes: "Bring lime and brushes" }, { notes: "Bring lime" });
+  const note = randomUUID();
+  await changes(ofC.id, { completed_at: `${today}T09:00:00.000Z`, note_id: note }, { completed_at: null, note_id: null });
+  const read = `${today}T09:30:00.000Z`;
+  await database.run("update notifications set read_at = ?, local_state = 'pending', local_revision = 1, local_changes = ?", [read, '{"read_at":null}']);
+  const waited = await countWaiting(database, userB);
+  assert.deepEqual(waited, { waiting: 3, refused: 0 }, "what a person has read is not counted");
+
+  // Meanwhile the owner plans the same for the first one, with the opposite beside it.
+  assert.deepEqual(await plans("Shelter A", inDays(3), "do not move the mats"), { ok: true });
+  await newSync();
+  assert.deepEqual(await migrate(database, localSchema), { from: 23, to: localSchema.length });
+  assert.deepEqual(await countWaiting(database, userB), waited, "what waited is still there");
+  const api = { sendChange: changesFor(server, userB), fetchPage: pagesFor(server, userB) };
+  const sync = async () => assert.deepEqual(await syncAccount(database, api, userB), { ok: true });
+  for (const each of [sync, newSync, sync]) await each();
+  for (const [phone, user] of [
+    [database, userB],
+    [fresh, userA],
+  ]) {
+    assert.deepEqual(await countWaiting(phone, user), { waiting: 0, refused: 0 });
+    assert.deepEqual(await phoneRows(phone, "farm_tasks"), await serverRows(server, "farm_tasks"));
+    const tasks = Object.fromEntries((await readTasks(phone, farm)).map((task) => [task.title, [task.notes, task.completedAt !== null]]));
+    assert.deepEqual(tasks, {
+      [title("Shelter A")]: ["do not move the mats\nmove the mats", false],
+      [title("Shelter B")]: ["Bring lime and brushes", false],
+      [title("Shelter C")]: ["With soap", true],
+    });
+    const [both] = (await readTasks(phone, farm)).filter((task) => task.title === title("Shelter A"));
+    assert.deepEqual(
+      both.notesBy.map(({ by }) => by),
+      [userA, userB],
+    );
+  }
+  // What it was told of has the very entry that asked for it by now, and is read.
+  const notices = await database.all("select animals, asked_by, read_at, local_state from notifications");
+  assert.deepEqual(
+    notices.map((notice) => [notice.animals, notice.asked_by, Date.parse(notice.read_at), notice.local_state]),
+    [[ewe, `${ewe}/${shot}`, Date.parse(read), "synced"]],
+  );
+  assert.equal(Date.parse((await serverRows(server, "notifications"))[0].read_at), Date.parse(read));
 });

@@ -246,7 +246,7 @@ async function openTheirPhone(farm, letter, user) {
       await did(correctTask(db, farmId, farm.task, { ...opened, opened, plan: { dueAt, remindBefore, repeatDays, isImportant, assignedTo, ...change } }));
     },
     // A task by its name, done at noon of the day; each phone has its own minute.
-    completes: (name, isDone = true) => did(completeTask(db, farmId, farm.idOf(name), isDone, `${day}T12:0${letter === "A" ? 1 : 2}:00.000Z`)),
+    completes: (name, isDone = true, on = day) => did(completeTask(db, farmId, farm.idOf(name), isDone, `${on}T12:0${letter === "A" ? 1 : 2}:00.000Z`)),
     tick: (rowIds, today = day) =>
       did(tickAnimals(db, { farmId, userId, taskId: farm.task, rowIds, today, newId: () => farm.newId(`event ${(events += 1)} of ${letter}`) })),
     untick: (rowId) => did(untickAnimal(db, farmId, rowId)),
@@ -3608,6 +3608,86 @@ describe("a cleaning that is planned for one more day", () => {
       assert.deepEqual(refused, nothingRefused);
       const notes = first === "a" ? "Bring lime\nDemander à Awa" : "Demander à Awa\nBring lime";
       assert.deepEqual(plansOf(records), [`${plan(laterOn)}, ${laterOn}, ${titles[first]}, ${notes}`]);
+    },
+  });
+
+  situation("one writes that the mats stay, and the other one that they are to move", {
+    prepare: hasAShelter,
+    a: (phone, farm) => phone.plansAgain(farm.shelter, laterOn, { notes: "do not move the mats" }),
+    b: (phone, farm) => phone.plansAgain(farm.shelter, laterOn, { notes: "move the mats" }),
+    held: theDay,
+    expected({ first, refused, farm_tasks }) {
+      assert.deepEqual(refused, nothingRefused);
+      const [task, ...others] = alive(farm_tasks);
+      assert.deepEqual(others, []);
+      const said = ["the owner: do not move the mats", "the worker: move the mats"];
+      const each = JSON.parse(task.notes_by).map(({ by, text }) => `${by}: ${text}`);
+      assert.deepEqual(each, first === "a" ? said : said.toReversed());
+    },
+  });
+
+  // Neither has heard of the other (0046_one_work_a_day.sql). On the phone of the second one it comes back on that very day.
+  const cleanedThen = "the cleaning of the 20th";
+  const doesItThen = async (phone, farm) => {
+    await phone.editUpkeep(farm.shelter, { everyDays: 5 });
+    await phone.notes(cleanedThen, farm.shelter, "done", null, { day: laterOn });
+  };
+  const whoDid = ({ farm_tasks }) => alive(farm_tasks).map((task) => [task.completed_by, task.note_id, task.also_noted]);
+
+  situation("one plans it, and the other one has done it on that day", {
+    prepare: hasAShelter,
+    a: (phone, farm) => phone.plansAgain(farm.shelter, laterOn, { notes: "Bring lime" }),
+    b: doesItThen,
+    held: theDay,
+    anyOrder: true,
+    expected({ refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(plansOf(records), [`${plan(laterOn)}, ${laterOn}, ${titles.a}, Bring lime, done`]);
+      assert.deepEqual(whoDid(records), [["the worker", cleanedThen, null]]);
+    },
+  });
+
+  situation("one does the task, and the other one, who has not heard of it, notes the work", {
+    async prepare(farm) {
+      await hasAShelter(farm);
+      await farm.a.plansAgain(farm.shelter, laterOn, { notes: "Bring lime" });
+      assert.deepEqual(await farm.a.sync(), fine);
+    },
+    a: (phone) => phone.completes(plan(laterOn), true, laterOn),
+    b: doesItThen,
+    held: (farm) => theRow("farm_tasks", farm.idOf(plan(laterOn))),
+    expected({ first, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(plansOf(records), [`${plan(laterOn)}, ${laterOn}, ${titles.a}, Bring lime, done`]);
+      const both = first === "a" ? ["the owner", null, `the worker/${cleanedThen}`] : ["the worker", cleanedThen, "the owner/-"];
+      assert.deepEqual(whoDid(records), [both], "it is done by both");
+    },
+  });
+
+  situation("one takes back what they had noted of that day, while the other one plans it", {
+    async prepare(farm) {
+      await hasAShelter(farm);
+      await doesItThen(farm.b, farm);
+      assert.deepEqual(await farm.b.sync(), fine);
+    },
+    a: (phone, farm) => phone.plansAgain(farm.shelter, laterOn, { notes: "Bring lime" }),
+    b: (phone, farm) => phone.removeNote(farm.idOf(cleanedThen)),
+    held: theDay,
+    anyOrder: true,
+    expected({ refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(plansOf(records), [`${plan(laterOn)}, ${laterOn}, ${titles.a}, Bring lime`], "it is to do");
+    },
+  });
+
+  situation("one does it, while the other one makes it come back on that day", {
+    prepare: isPlannedFor(laterOn, { notes: "Bring lime" }),
+    a: (phone, farm) => phone.editUpkeep(farm.shelter, { everyDays: 5 }),
+    b: (phone) => phone.completes(plan(laterOn), true, laterOn),
+    async expected({ farm, refused, ...records }) {
+      assert.deepEqual(refused, nothingRefused);
+      assert.deepEqual(plansOf(records), [`${plan(laterOn)}, ${laterOn}, ${titles.a}, Bring lime, done`]);
+      for (const phone of farm.phones) assert.equal((await phone.showsUpkeep(farm.shelter)).dueOn, "2026-12-25", "and the time after it is next");
     },
   });
 
