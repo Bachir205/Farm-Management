@@ -33,8 +33,19 @@ describe("a day of the calendar", () => {
     assert.equal(formatCalendarDay("2024-09-12", "en"), "Sep 12, 2024");
     assert.equal(formatCalendarDay("2024-09-12", "fr"), "12 sept. 2024");
     assert.equal(formatCalendarDay("2026-12-01", "en"), "Dec 1, 2026");
-    assert.equal(formatCalendarDay("2026-12-01", "fr"), "1 déc. 2026");
     assert.equal(formatCalendarDay("2024-02-29", "en"), "Feb 29, 2024");
+  });
+
+  test("is the first of its month in French, and a number like the others in English", () => {
+    assert.equal(formatCalendarDay("2026-12-01", "fr"), "1er déc. 2026");
+    assert.equal(formatNearDay("2026-12-01", "fr", "2026-12-15"), "1er déc.");
+    assert.equal(formatNearDay("2027-01-01", "fr", "2026-12-15"), "1er janv. 2027");
+    assert.equal(formatDay("2026-08-01T12:00:00.000Z", "fr"), "1er août");
+    assert.deepEqual(
+      ["2026-12-10", "2026-12-11", "2026-12-21", "2026-12-31"].map((day) => formatNearDay(day, "fr", "2026-12-15")),
+      ["10 déc.", "11 déc.", "21 déc.", "31 déc."],
+    );
+    assert.equal(formatNearDay("2026-12-01", "en", "2026-12-15"), "Dec 1");
   });
 
   test("is the same day on a phone far to the west and far to the east", async () => {
@@ -44,7 +55,7 @@ describe("a day of the calendar", () => {
       // Another phone, which has written nothing yet: what it writes with is made in its own zone.
       const phone = await import(`./format.ts?${zone}`);
       assert.equal(phone.formatCalendarDay("2024-09-12", "en"), "Sep 12, 2024", zone);
-      assert.equal(phone.formatCalendarDay("2024-01-01", "fr"), "1 janv. 2024", zone);
+      assert.equal(phone.formatCalendarDay("2024-01-01", "fr"), "1er janv. 2024", zone);
       assert.equal(phone.formatCalendarDay("2024-12-31", "en"), "Dec 31, 2024", zone);
       assert.equal(phone.formatMonthTitle("2024-01", "en", true), "January 2024", zone);
     }
@@ -182,7 +193,7 @@ describe("the two ends of a stretch of days", () => {
 
   test("are days when both are of the same month", () => {
     assert.deepEqual(formatStretch("2026-12-01", "2026-12-14", "en", today), { start: "Dec 1", end: "Dec 14" });
-    assert.deepEqual(formatStretch("2026-12-01", "2026-12-14", "fr", today), { start: "1 déc.", end: "14 déc." });
+    assert.deepEqual(formatStretch("2026-12-01", "2026-12-14", "fr", today), { start: "1er déc.", end: "14 déc." });
     assert.deepEqual(formatStretch("2024-12-01", "2024-12-14", "en", today), { start: "Dec 1, 2024", end: "Dec 14, 2024" });
     assert.deepEqual(
       formatStretch("2025-12-01", "2026-12-14", "en", today),

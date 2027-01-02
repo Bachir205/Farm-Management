@@ -16,10 +16,13 @@ const numberWriter = keptOf((language, options) => new Intl.NumberFormat(languag
 // that follows the phone's own clock is made each time: a phone can change its zone.
 const calendarWriter = keptOf((language, options) => new Intl.DateTimeFormat(language, { ...options, timeZone: "UTC" }));
 
+// French counts the first day of a month as such, and the others by their number: "1er déc.", "2 déc.".
+const withItsFirst = (written: string, language: string) => (language === "fr" ? written.replace(/^1(?=\s)/, "1er") : written);
+
 // A day as people write it: "19 December", "19 décembre".
 export function formatDay(isoDate: string, language: string) {
   try {
-    return new Intl.DateTimeFormat(language, { day: "numeric", month: "long" }).format(new Date(isoDate));
+    return withItsFirst(new Intl.DateTimeFormat(language, { day: "numeric", month: "long" }).format(new Date(isoDate)), language);
   } catch {
     // A phone that cannot write dates in words still shows the day.
     return isoDate.slice(0, 10);
@@ -66,7 +69,8 @@ export function formatCalendarDay(day: string, language: string) {
   }
   const [year, month, dayOfMonth] = parts.slice(1).map(Number);
   try {
-    return calendarWriter(language, { day: "numeric", month: "short", year: "numeric" }).format(new Date(Date.UTC(year, month - 1, dayOfMonth)));
+    const written = calendarWriter(language, { day: "numeric", month: "short", year: "numeric" }).format(new Date(Date.UTC(year, month - 1, dayOfMonth)));
+    return withItsFirst(written, language);
   } catch {
     // A phone that cannot write dates in words still shows the day, as it is typed in the app.
     return `${parts[3]}/${parts[2]}/${parts[1]}`;
@@ -83,7 +87,7 @@ export function formatNearDay(day: string, language: string, today: string) {
   }
   const [year, month, dayOfMonth] = parts.slice(1).map(Number);
   try {
-    return calendarWriter(language, { day: "numeric", month: "short" }).format(new Date(Date.UTC(year, month - 1, dayOfMonth)));
+    return withItsFirst(calendarWriter(language, { day: "numeric", month: "short" }).format(new Date(Date.UTC(year, month - 1, dayOfMonth))), language);
   } catch {
     return `${parts[3]}/${parts[2]}`;
   }
