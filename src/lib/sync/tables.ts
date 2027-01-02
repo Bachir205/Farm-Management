@@ -337,11 +337,14 @@ export const syncedTables = {
       "note_id",
       "also_noted",
       "my_word",
-      // The entry of the upkeep that it was planned from, which work of it, and which plan this is (see planned.ts): said as it
-      // is entered, and never again.
+      // The entry of the upkeep that it was planned from, which work of it, which plan this is (see planned.ts), and the last
+      // day on which that was done, as far as whoever planned it knew: said as it is entered, and never again.
       "planned_item_id",
       "planned_act",
       "plan_id",
+      "planned_after",
+      // Its notes by whoever wrote them, where several people planned it: the farm signs them.
+      "notes_by",
       "created_at",
       "updated_at",
       "deleted_at",
@@ -370,6 +373,8 @@ export const syncedTables = {
       "planned_item_id",
       "planned_act",
       "plan_id",
+      "planned_after",
+      "notes_by",
       "deleted_at",
     ],
     // A task is corrected, done, and removed when it was entered by mistake.
@@ -384,6 +389,7 @@ export const syncedTables = {
       "health_next_due_on",
       "health_withdrawal_until",
       "notes",
+      "notes_by",
       "due_at",
       "remind_before",
       "repeat_days",
@@ -569,8 +575,9 @@ export const syncedTables = {
       "stage",
       "day",
       "details",
-      // For which animals, by their ids, where it is of some (see notice-outcomes.ts).
+      // For which animals, by their ids, where it is of some, and by which entry of each (see notice-outcomes.ts).
       "animals",
+      "asked_by",
       "read_at",
       "opened_at",
       "dismissed_at",

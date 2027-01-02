@@ -841,4 +841,19 @@ export const localSchema: readonly string[] = [
   update sync_cursors set updated_at = '2026-12-31T00:00:00+00:00', row_id = null
     where table_name in ('feed_movements', 'upkeep_records', 'notifications', 'farm_tasks') and updated_at > '2026-12-31T00:00:00+00:00';
   `,
+  // Version 24: of a notification, which entry of each animal asked for it. Only what came after that
+  // very one can be the answer (see notice-outcomes.ts). Of those from before this nobody can tell. Of a
+  // cleaning that somebody planned, the last day on which it was done as far as they knew (see planned-work.ts),
+  // and where several people planned it, who wrote which of its notes (see planned.ts).
+  //
+  // As before, a phone can have read rows that had some of it with an app that did not know it. No server
+  // had it before 1 January 2027: what changed since is read again.
+  `
+  alter table notifications add column asked_by text;
+  alter table farm_tasks add column planned_after text;
+  alter table farm_tasks add column notes_by text;
+
+  update sync_cursors set updated_at = '2027-01-01T00:00:00+00:00', row_id = null
+    where table_name in ('notifications', 'farm_tasks') and updated_at > '2027-01-01T00:00:00+00:00';
+  `,
 ];

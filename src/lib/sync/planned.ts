@@ -31,6 +31,14 @@ export async function freePlanId(calls: Pick<DatabaseCalls, "first">, itemId: st
   return id;
 }
 
+// Whether somebody planned this one after they had heard that the work was done by which the farm's one of that id is over:
+// then it is planned once more, and not the same.
+export const isOnceMore = async (calls: Pick<DatabaseCalls, "first">, mine: Row, theirs: Row): Promise<boolean> =>
+  isPlannedTwice("farm_tasks", mine, theirs) &&
+  mine.planned_after !== null &&
+  theirs.completed_at !== null &&
+  (await calls.first("select 1 as found from upkeep_records where id = ? and done_on <= ?", [theirs.note_id, mine.planned_after])) !== null;
+
 // Gives what was planned on this phone, and was never sent, an id that the farm has not used.
 export async function planApart(transaction: DatabaseCalls, row: Row): Promise<void> {
   const id = await freePlanId(transaction, String(row.planned_item_id), String(row.planned_act), String(row.due_on));
@@ -38,13 +46,75 @@ export async function planApart(transaction: DatabaseCalls, row: Row): Promise<v
   transaction.changed(["farm_tasks"]);
 }
 
-// The notes of two people beside one work: both, one under the other, unless one of them has said
-// it all. Null where they are too long for one task: a person shortens them.
-export const longestNotes = 1000;
-export function notesOfBoth(theirs: string, mine: string): string | null {
-  if (theirs.includes(mine)) {
-    return theirs;
+// --- What is written beside it -----------------------------------------------------------------------
+
+// One note beside a planned work: whole, in the words and the lines of whoever wrote it. `plans` says of
+// which plans it is: by these a phone knows whether the farm has its own one already, also when somebody
+// has rewritten it since. Two that are not the same text are two notes, however much of one is in the other:
+// "move the mats" is a part of "do not move the mats". The farm signs them (0047_each_note_stays.sql).
+export type PlanNote = { plans: string[]; by: string | null; text: string | null };
+
+// An app of before reads them as one text, one under the other.
+export function textOfNotes(notes: readonly PlanNote[]): string | null {
+  const written = notes.flatMap(({ text }) => (text === null ? [] : [text]));
+  return written.length === 0 ? null : written.join("\n");
+}
+
+function listIn(text: SqlValue | undefined): PlanNote[] {
+  try {
+    const list: unknown = typeof text === "string" ? JSON.parse(text) : [];
+    return Array.isArray(list) ? (list as PlanNote[]) : [];
+  } catch {
+    return [];
   }
-  const both = mine.includes(theirs) ? mine : `${theirs}\n${mine}`;
-  return both.length > longestNotes ? null : both;
+}
+
+// The notes of a planned work, as they are signed. Null where there are none, and where the text beside the work is not theirs:
+// then somebody has written it anew on this phone.
+export function notesListed({ notes, notes_by: by }: Row): PlanNote[] | null {
+  const list = listIn(by);
+  return list.length > 0 && textOfNotes(list) === (notes ?? null) ? list : null;
+}
+
+// The same in any case. A text that is not theirs is one note, and stands for all of them.
+export function notesIn(row: Row): PlanNote[] {
+  const listed = notesListed(row);
+  const text = typeof row.notes === "string" ? row.notes : null;
+  const before = listIn(row.notes_by);
+  if (listed !== null || (text === null && before.length === 0)) {
+    return listed ?? [];
+  }
+  const plans = [...before.flatMap((note) => note.plans), ...(typeof row.plan_id === "string" ? [row.plan_id] : [])];
+  return [{ plans: [...new Set(plans)], by: null, text }];
+}
+
+// The notes that are there, and after them those that are not: of another plan, and in other words.
+export function addNotes(there: readonly PlanNote[], more: readonly PlanNote[]): PlanNote[] {
+  const both = [...there];
+  for (const note of more) {
+    if (note.text !== null && !both.some((one) => one.text === note.text || one.plans.some((plan) => note.plans.includes(plan)))) both.push(note);
+  }
+  return both;
+}
+
+// Who wrote which of them, where several people did, each without seeing what the others wrote: a person has to see that
+// there are several, and whose each of them is. Null for one alone, which is the text beside the work.
+export type NoteBy = { by: string | null; text: string };
+export function notesByEach(row: Row): NoteBy[] | null {
+  const written = (notesListed(row) ?? []).flatMap(({ by, text }) => (text === null ? [] : [{ by, text }]));
+  return written.length > 1 ? written : null;
+}
+
+// What this phone has to say beside a work that the farm has: the note of its own plan, as long as the farm does not know of it.
+// Null when there is nothing to add: then the notes are weighed like everything else that is said of a task. `text` is its own
+// note, for a person to settle where all of them are too long for one task.
+export const longestNotes = 1000;
+export type Added = { notes: string; notes_by: string; isTooLong: boolean; text: string | null };
+export function addedTo(theirs: Row, own: readonly PlanNote[]): Added | null {
+  const there = notesIn(theirs);
+  const both = addNotes(there, own);
+  const text = textOfNotes(both);
+  return both.length === there.length || text === null
+    ? null
+    : { notes: text, notes_by: JSON.stringify(both), isTooLong: text.length > longestNotes, text: textOfNotes(both.slice(there.length)) };
 }

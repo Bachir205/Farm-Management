@@ -8,7 +8,7 @@ import type { SqlValue } from "../db/local-database";
 import { unanswered, type Attempt } from "./attempts.ts";
 import { answerIn, careColumns, confirmedIn, saysUndone } from "./care-answers.ts";
 import { settledBy } from "./payments.ts";
-import { isPlannedTwice, notesOfBoth } from "./planned.ts";
+import { addedTo, isPlanned, isPlannedTwice, notesListed, type PlanNote } from "./planned.ts";
 import { bothRowsSay } from "./sale-facts.ts";
 import { momentInOrder } from "./server-time.ts";
 import { hasNote, isDone, noteColumns, notesOf, sharedIn, wordIn, written, type Word as Asked } from "./shared-work.ts";
@@ -135,6 +135,8 @@ export const conflict: Refusal = { code: "conflict", message: "Another device ch
 // Two people made one task regular, and not in the same way (see regularId).
 export const madeTwice: Refusal = { code: "madeTwice", message: "Another device made this task regular otherwise." };
 const otherSale: Refusal = { code: "saleChanged", message: "Sale changed." };
+// What two people wrote beside one planned work is too long for one task (see besideThePlan).
+export const notesApart: Refusal = { code: "notesApart", message: "The notes of two people are too long for one task." };
 // The farm has not taken the sale of an animal, or its return: what that says
 // of the price waits with the animal. The phone answers this itself.
 export const saleFirst: Refusal = { code: "conflict", message: "Resolve the animal's sale before setting its price." };
@@ -484,23 +486,36 @@ export const isOtherPlan = (tableName: string, mine: ServerRow, theirs: ServerRo
 
 // The same work, planned for the same day on two phones: one task, in the words of whoever was
 // there first. What this person changed of theirs since they planned it goes on, unless the farm's
-// was changed there too. Once one of the two has done it, it is done. And the notes are both kept.
+// was changed there too. Once one of the two has done it, it is done. And the notes are both kept (see besideThePlan).
 function wordOnPlan({ mine, theirs, before }: Meeting, column: string): Word {
   if (column === "completed_at") {
     return mine.completed_at === null ? "theirs" : "mine";
-  }
-  if (column === "notes") {
-    if (mine.notes === null || theirs.notes === null) {
-      return mine.notes === null ? "theirs" : "mine";
-    }
-    const both = notesOfBoth(String(theirs.notes), String(mine.notes));
-    return both === null ? "conflict" : both === theirs.notes ? "theirs" : "mine";
   }
   if (!has(before, column)) {
     return "theirs";
   }
   const isUntouched = sameValue("created_at", theirs.created_at, theirs.updated_at) || sameValue(column, theirs[column], before[column]);
   return isUntouched ? "mine" : "conflict";
+}
+
+// The notes of a work that several people planned. Those of this phone that the farm does not have yet go beside the ones that
+// are there, whatever became of these in the meantime: that is no question for a person, unless they are too long together.
+// Null where this phone has none to add, or its person has written all of it anew: that is a correction like any other.
+const ofThePlan: readonly string[] = ["notes", "notes_by"];
+function besideThePlan({ tableName, mine, theirs, before, madeHere, me }: Meeting): Verdict | null {
+  const isTwice = madeHere && isPlannedTwice(tableName, mine, theirs);
+  const ofThisPhone: PlanNote = { plans: [String(mine.plan_id)], by: me, text: mine.notes as string | null };
+  const own = isTwice ? [ofThisPhone] : !madeHere && isPlanned(tableName, mine) && has(before, "notes_by") ? notesListed(mine) : null;
+  if (own === null) {
+    return null;
+  }
+  const added = addedTo(theirs, own);
+  if (added === null) {
+    return nothingLeft();
+  }
+  return added.isTooLong
+    ? { changes: { notes: theirs.notes }, values: { notes: added.text }, refusal: notesApart }
+    : { changes: { notes: theirs.notes, notes_by: theirs.notes_by }, values: { notes: added.notes, notes_by: added.notes_by }, refusal: null };
 }
 
 // The same for a row this phone made: the server has it from a request whose
@@ -603,13 +618,16 @@ export function afterReading(reading: Reading): Verdict {
   }
 
   const differs = (column: string) => !sameValue(column, mine[column], theirs[column]);
+  // Who wrote which note the farm says, but for one that this phone has to add.
+  const beside = besideThePlan(reading);
+  const isSettled = (column: string) => isSettledWithNotes(reading, column) || column === "notes_by" || (beside !== null && ofThePlan.includes(column));
   const own = (
     madeHere
       ? changeable.filter(differs)
       : answering
         ? ["deleted_at", ...Object.keys(before).filter((column) => !careColumns.includes(column))]
         : Object.keys(before)
-  ).filter((column) => !isSettledWithNotes(reading, column));
+  ).filter((column) => !isSettled(column));
   const wordOn = (column: string, group: readonly string[]): Word => {
     const said = own.filter((each) => group.includes(each));
     if (
@@ -670,8 +688,7 @@ export function afterReading(reading: Reading): Verdict {
       if (mine[column] !== theirs[column]) changes[column] = theirs[column];
     }
   }
-  const both = isSamePlan && has(changes, "notes") && theirs.notes !== null ? notesOfBoth(String(theirs.notes), String(mine.notes)) : null;
-  return withNotes(reading, { changes, values: both === null ? {} : { notes: both }, refusal }, asked);
+  return withNotes(reading, { changes: { ...changes, ...beside?.changes }, values: { ...beside?.values }, refusal: refusal ?? beside?.refusal ?? null }, asked);
 }
 
 const purchaseHalf: readonly string[] = ["purchase_price"];
