@@ -10,16 +10,18 @@ import {
   chooseFarm,
   createFarm as createFarmOnPhone,
   discardRefusedFarm as discardOnPhone,
+  farmStatusOf,
   farmTables,
   isWhole,
   readMyFarms,
   wholeFarmTables,
   type Farm,
+  type FarmStatus,
   type MyFarms,
 } from "./farm-records";
 import { joinFarm as joinFarmOnServer, type FarmAnswer, type FarmErrorCode } from "./farm-requests";
 
-export type { Farm, FarmRole } from "./farm-records";
+export type { Farm, FarmRole, FarmStatus } from "./farm-records";
 export type { FarmErrorCode } from "./farm-requests";
 
 export type Species = "sheep" | "poultry";
@@ -27,14 +29,6 @@ export type Species = "sheep" | "poultry";
 // "all" is the default on the farm's own screens (Home, Tasks, Feed, Finance):
 // every species together.
 export type SpeciesFilter = Species | "all";
-
-// Where the app is with the farm of whoever is signed in.
-//   starting  the phone's own database is being read: a moment, at the start
-//   loading   this phone knows no farm and the server has not answered yet
-//   none      the server says there is no farm: the user creates one or joins one
-//   unknown   this phone knows no farm and the server could not be asked
-//   ready     there is a farm
-export type FarmStatus = "starting" | "loading" | "none" | "unknown" | "ready";
 
 export type FarmResult = { ok: true } | { ok: false; error: FarmErrorCode };
 
@@ -89,19 +83,7 @@ export function FarmProvider({ children }: { children: ReactNode }) {
   const farm = mine.data?.farm ?? null;
   const whole = useLocalQuery(wholeFarmTables, (local) => (farm ? isWhole(local, farm) : Promise.resolve(true)), farm ? `${farm.id} ${farm.role}` : "no farm");
 
-  let status: FarmStatus;
-  if (!userId) {
-    status = "none";
-  } else if (!mine.data) {
-    status = "starting";
-  } else if (mine.data.farm) {
-    status = "ready";
-  } else if (mine.data.asked) {
-    status = "none";
-  } else {
-    // Nothing on the phone, and the server has not said yet whether there is a farm.
-    status = !syncing && lastResult && !lastResult.ok ? "unknown" : "loading";
-  }
+  const status = farmStatusOf(userId, mine.data ?? null, { syncing, lastResult });
 
   // After the server has let this person into a farm: bring it to the phone, and open on it.
   const openOn = async (answer: FarmAnswer): Promise<FarmResult> => {

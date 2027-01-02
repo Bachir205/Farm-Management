@@ -4,6 +4,8 @@ import { ActivityIndicator, View } from "react-native";
 import { SignOutButton } from "@/features/auth/account-card";
 import { useAuth } from "@/features/auth/auth-context";
 import { SyncBanner } from "@/features/sync/sync-banner";
+import { useSync } from "@/features/sync/sync-context";
+import { hasNoConnection } from "@/features/sync/sync-status";
 import colors from "@/lib/theme/colors.json";
 import { AppText, Banner, Button, EmptyState, FormScrollView, Screen, ScreenHeader } from "@/lib/ui";
 
@@ -45,15 +47,21 @@ function Checking() {
 }
 
 // The server could not be asked. Offering to create a farm now could give a
-// second farm to someone who already has one.
+// second farm to someone who already has one. The cause is only said when it is
+// known: a phone without a connection is one thing, a server that answers with
+// an error, or not in time, is another.
 function NotChecked() {
   const { t } = useTranslation("farmSetup");
   const { checkAgain } = useFarm();
+  const isOffline = hasNoConnection(useSync().lastResult);
 
   return (
     <Screen>
       <View className="flex-1 justify-center gap-4 pb-8">
-        <EmptyState icon="cloud-off" title={t("notChecked.title")} text={t("notChecked.text")}>
+        <EmptyState
+          icon={isOffline ? "cloud-off" : "info"}
+          title={t(isOffline ? "notChecked.offline" : "notChecked.title")}
+          text={t(isOffline ? "notChecked.reconnect" : "notChecked.text")}>
           <Button icon="refresh" label={t("notChecked.retry")} onPress={checkAgain} />
         </EmptyState>
         <View className="px-5">

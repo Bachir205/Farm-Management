@@ -5,7 +5,7 @@ import { useWindowDimensions, View } from "react-native";
 import { useFarm, type Species } from "@/features/farm/farm-context";
 import { useFeedItems } from "@/features/farm/feed/use-feed";
 import colors from "@/lib/theme/colors.json";
-import { AppText, Badge, Button, Icon, PressableCard, Sheet, type IconName } from "@/lib/ui";
+import { AppText, Badge, Icon, PressableCard, Sheet, type IconName } from "@/lib/ui";
 
 import { emergencyAction, farmActions, feedingWithoutFeed, speciesActions, type QuickAction } from "./quick-add-actions";
 
@@ -103,17 +103,26 @@ export function QuickAddPanel({ onClose }: { onClose: () => void }) {
       <GroupLabel icon="grid" label={t("farmGroup")} />
       <ActionGrid actions={actionsForTheFarm} onDone={onClose} />
 
+      {/* A way in like the others, and no alarm: red is for an emergency that somebody has reported. */}
       {currentSpecies === "sheep" ? (
-        <Button
-          variant="danger"
-          icon="alert"
-          label={t("actions.emergency")}
+        <PressableCard
           className="mt-1"
+          look="min-h-16 flex-row items-center gap-3 rounded-2xl border border-primary bg-card px-3 py-2.5"
           onPress={() => {
             onClose();
             router.push(emergencyAction, { withAnchor: true });
-          }}
-        />
+          }}>
+          <Badge tone="ok" icon="plus-circle" />
+          <View className="flex-1">
+            <AppText variant="strong" color="primary">
+              {t("actions.emergency")}
+            </AppText>
+            <AppText variant="description" color="muted">
+              {t("emergencyText")}
+            </AppText>
+          </View>
+          <Icon name="chevron-right" size={20} color={colors["ink-2"]} />
+        </PressableCard>
       ) : null}
     </View>
   );

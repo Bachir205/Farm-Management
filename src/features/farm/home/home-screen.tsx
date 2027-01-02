@@ -73,7 +73,8 @@ export function HomeScreen() {
         {ready && farmIsWhole && !allDone ? (
           <>
             {!hidden ? <SetupChecklist /> : null}
-            <Button variant="ghost" label={t(hidden ? "setup.show" : "setup.hide")} onPress={toggle} />
+            {/* A farm with nothing in it has no dashboard yet: hiding the steps is then what shows it. */}
+            <Button variant="ghost" label={t(hidden ? "setup.show" : dashboard.data ? "setup.hide" : "setup.showDashboard")} onPress={toggle} />
           </>
         ) : null}
       </ScrollView>

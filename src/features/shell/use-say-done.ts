@@ -13,7 +13,7 @@ export function useSayDone() {
   return (text: string, undo?: () => Promise<{ ok: boolean; stays?: true }>) => {
     const takeBack = async () => {
       const { ok, stays }: { ok: boolean; stays?: true } = await (undo?.() ?? { ok: false });
-      say({ text: t(!ok ? "undo.failed" : stays ? "undo.stays" : "undo.done") });
+      say({ text: t(!ok ? "undo.failed" : stays ? "undo.stays" : "undo.done"), ...(ok ? {} : { tone: "problem" }) });
     };
     say(undo ? { text, action: { label: t("undo.action"), onPress: () => void takeBack() } } : { text });
   };

@@ -107,6 +107,34 @@ export async function readMyFarms(database: LocalDatabase, userId: string): Prom
   });
 }
 
+// Where the app is with the farm of whoever is signed in.
+//   starting  the phone's own database is being read: a moment, at the start
+//   loading   this phone knows no farm and the server has not answered yet
+//   none      the server says there is no farm: the user creates one or joins one
+//   unknown   this phone knows no farm and the server could not be asked, whatever kept it from answering
+//   ready     there is a farm
+export type FarmStatus = "starting" | "loading" | "none" | "unknown" | "ready";
+
+// Which of them it is, from what the phone has (null as long as it is being read) and how the last
+// run of the sync went. A farm that is on the phone opens, whatever the server says or does not say.
+// Only the word of the server makes it "none": what could not be checked is not "no farm".
+export function farmStatusOf(userId: string | null, mine: MyFarms | null, { syncing, lastResult }: Asked): FarmStatus {
+  if (!userId) {
+    return "none";
+  }
+  if (!mine) {
+    return "starting";
+  }
+  if (mine.farm) {
+    return "ready";
+  }
+  if (mine.asked) {
+    return "none";
+  }
+  return !syncing && lastResult && !lastResult.ok ? "unknown" : "loading";
+}
+type Asked = { syncing: boolean; lastResult: { ok: boolean } | null };
+
 // The tables that say whether the phone has had the whole farm.
 export const wholeFarmTables = ["farms", "sync_cursors"] as const;
 

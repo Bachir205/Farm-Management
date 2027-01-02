@@ -95,8 +95,10 @@ export const en = {
       feeding: "Feeding",
       expense: "Expense",
       income: "Income",
-      emergency: "Emergency: an animal in danger",
+      emergency: "Report an emergency",
     },
+    // Under the way to an emergency: nothing is reported before an animal is chosen and the form is saved.
+    emergencyText: "Choose a sheep",
   },
   notBuilt: {
     title: "Not built yet",
@@ -294,8 +296,10 @@ export const en = {
     signedInAs: "Signed in as",
     checking: "Looking for your farm…",
     notChecked: {
-      title: "No connection",
-      text: "The app could not check whether you already have a farm.",
+      title: "We couldn't check your farms right now",
+      text: "Try again in a moment. If you already have a farm, it is still there.",
+      offline: "No connection",
+      reconnect: "Reconnect this phone to check your farms.",
       retry: "Try again",
     },
     errors: {

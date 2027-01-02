@@ -15,13 +15,14 @@ const stepIcons: Record<SetupStepKey, IconName> = {
   worker: "users",
 };
 
-// What a new farm sees on Home: the few steps that make the app useful.
+// What a new farm sees on Home: the few steps that make the app useful, and how many of those it
+// needs are done. Inviting somebody is there too, and counts for nothing.
 export function SetupChecklist() {
   const { t } = useTranslation("home");
   const router = useRouter();
   const { farm } = useFarm();
-  const { steps, doneCount, nextStep } = useSetupProgress();
-  const progressLabel = t("setup.progress", { count: doneCount, total: steps.length });
+  const { steps, doneCount, total, nextStep } = useSetupProgress();
+  const progressLabel = t("setup.progress", { count: doneCount, total });
 
   return (
     <>
@@ -33,7 +34,7 @@ export function SetupChecklist() {
           <Chip tone="neutral" icon="check-circle" label={progressLabel} />
         </View>
         <View className="mb-1.5 mt-2.5">
-          <ProgressBar value={doneCount / steps.length} accessibilityLabel={progressLabel} />
+          <ProgressBar value={doneCount / total} accessibilityLabel={progressLabel} />
         </View>
         <AppText variant="description" color="muted">
           {t("setup.hint")}

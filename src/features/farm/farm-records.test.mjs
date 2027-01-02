@@ -13,6 +13,7 @@ import { migrate } from "../../lib/db/migrate.ts";
 import { localSchema } from "../../lib/db/schema.ts";
 import { openNodeDatabase } from "../../lib/db/testing/node-sqlite.mjs";
 import { addRow, countWaiting } from "../../lib/sync/local-changes.ts";
+import { hasNoConnection } from "../sync/sync-status.ts";
 import { pullAccount } from "../../lib/sync/pull.ts";
 import { syncAccount } from "../../lib/sync/sync.ts";
 import { feedsOfFarm } from "../../lib/sync/tables.ts";
@@ -23,6 +24,7 @@ import {
   dashboardReady,
   dashboardTables,
   discardRefusedFarm,
+  farmStatusOf,
   farmTables,
   isWhole,
   longestFarmName,
@@ -298,6 +300,46 @@ describe("the farm the app opens on", () => {
       asked: false,
       removed: false,
     });
+  });
+
+  test('a check that failed is never "no farm", and only a phone that reached nothing is told that it has no connection', async () => {
+    const onServer = { memberships: [membershipOf(baobab)], farms: [farmCalled(baobab, "Baobab Farm")] };
+    const failures = [
+      { what: "no connection", answer: { ok: false, error: "offline" }, isOffline: true },
+      { what: "a server that answers with an error", answer: { ok: false, error: "unknown" }, isOffline: false },
+      { what: "a server that does not answer in time", answer: { ok: false, error: "offline", gaveUp: true }, isOffline: false },
+    ];
+    for (const { what, answer, isOffline } of failures) {
+      // Before anything is known, and once the server has said that there is a farm and not which one.
+      for (const reachable of [() => false, isTheirMemberships]) {
+        const database = await openPhone();
+        const fetchPage = async (request) => (reachable(request.feed) ? serverWith(onServer)(request) : answer);
+        const says = async (run) => farmStatusOf(awa, await readMyFarms(database, awa), run);
+        assert.equal(await says({ syncing: true, lastResult: null }), "loading", what);
+        const lastResult = await pullAccount(database, fetchPage, awa);
+        assert.deepEqual(lastResult, answer, `${what}: the reason is kept`);
+        assert.equal(await says({ syncing: false, lastResult }), "unknown", `${what}: nobody is offered to create a farm`);
+        assert.equal(hasNoConnection(lastResult), isOffline, what);
+        // Asked again: the server is being heard, then the farm is there. Nothing was made on this phone meanwhile.
+        assert.equal(await says({ syncing: true, lastResult }), "loading", what);
+        const again = await pullAccount(database, serverWith(onServer), awa);
+        assert.deepEqual([await says({ syncing: false, lastResult: again }), hasNoConnection(again)], ["ready", false], what);
+        assert.deepEqual(await database.all("select id, name from farms"), [{ id: baobab, name: "Baobab Farm" }], "one farm, the one of the server");
+
+        // From then on the farm opens whatever becomes of the connection.
+        const later = await pullAccount(database, async () => answer, awa);
+        assert.equal(await says({ syncing: false, lastResult: later }), "ready", `${what}: what the phone has stays open`);
+        assert.equal((await readMyFarms(database, awa)).farm.name, "Baobab Farm");
+      }
+    }
+
+    // The server says that there is none: only now is a farm to be created.
+    const nobody = await openPhone();
+    const answered = await pullAccount(nobody, serverWithNothing, awa);
+    assert.equal(farmStatusOf(awa, await readMyFarms(nobody, awa), { syncing: false, lastResult: answered }), "none");
+    // Being read, and signed out.
+    assert.equal(farmStatusOf(awa, null, { syncing: false, lastResult: null }), "starting");
+    assert.equal(farmStatusOf(null, null, { syncing: false, lastResult: null }), "none");
   });
 
   test('a farm that was asked for and is gone, or left, is "no farm"', async () => {

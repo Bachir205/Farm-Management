@@ -43,7 +43,7 @@ export const farmActions: QuickAction[] = [
   { key: "income", icon: "plus-circle", href: "/farm/finance/entry?kind=income&then=finance", ownerOnly: true },
 ];
 
-// An animal in danger, picked first: under the rest, on a line of its own that is found in a hurry.
+// To report an animal in danger, picked first: under the rest, on a line of its own that is found in a hurry.
 export const emergencyAction: Href = "/animals/sheep/care?emergency=yes";
 
 // The Feed screen, for "Feeding" while the farm has no kind of feed yet.

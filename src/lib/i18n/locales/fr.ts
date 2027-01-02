@@ -94,8 +94,9 @@ export const fr: Translations = {
       feeding: "Distribution",
       expense: "Dépense",
       income: "Recette",
-      emergency: "Urgence : un animal en danger",
+      emergency: "Signaler une urgence",
     },
+    emergencyText: "Choisir un mouton",
   },
   notBuilt: {
     title: "Pas encore disponible",
@@ -288,8 +289,10 @@ export const fr: Translations = {
     signedInAs: "Connecté avec",
     checking: "Recherche de votre ferme…",
     notChecked: {
-      title: "Pas de réseau",
-      text: "L'application n'a pas pu vérifier si vous avez déjà une ferme.",
+      title: "Impossible de vérifier vos fermes pour le moment",
+      text: "Réessayez dans un instant. Si vous avez déjà une ferme, elle est toujours là.",
+      offline: "Pas de réseau",
+      reconnect: "Reconnectez ce téléphone pour vérifier vos fermes.",
       retry: "Réessayer",
     },
     errors: {
