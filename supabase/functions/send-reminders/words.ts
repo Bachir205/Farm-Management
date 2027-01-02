@@ -17,9 +17,19 @@ export type Line = {
 };
 
 // What a buyer owes, by its days (0040_due_or_only_owed.sql): what was to be paid before today
-// and since when, what is due today, what comes next and when, what nobody agreed on a day for,
-// and all of it. What is nothing is left out.
-type Amounts = { late?: number; since?: string; today?: number; next?: number; nextDay?: string; undated?: number; total: number };
+// and the first of its days, what is due today, what comes next and when, what nobody agreed on a
+// day for, and all of it. What is nothing is left out. Of how many days the late part is, a server
+// says since 0043_late_in_all.sql.
+type Amounts = {
+  late?: number;
+  since?: string;
+  lateDays?: number;
+  today?: number;
+  next?: number;
+  nextDay?: string;
+  undated?: number;
+  total: number;
+};
 
 export type Details = {
   id?: string;
@@ -103,6 +113,8 @@ const words = {
       on: (day: string) => `Due ${day}`,
       late: (day: string) => `Overdue since ${day}`,
     },
+    lateInAll: "Total overdue",
+    oldestDue: "Oldest due date",
     totalOwed: "Total outstanding",
     noDueDate: "No due date agreed",
     // On a phone that anybody can look at: neither who, nor how much.
@@ -160,6 +172,8 @@ const words = {
       on: (day: string) => `Paiement dû le ${day}`,
       late: (day: string) => `Paiement en retard depuis le ${day}`,
     },
+    lateInAll: "Total en retard",
+    oldestDue: "Première échéance",
     totalOwed: "Solde total",
     noDueDate: "Aucune échéance convenue",
     dueToday: "Paiement dû aujourd'hui",
@@ -177,9 +191,11 @@ const words = {
 const dayAfter = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
 
 // A day of the calendar, without its year when it is of the year of `today`: "Dec 21", "21 déc.".
+// French counts the first of a month as such: "1er déc.".
 function writtenDay(day: string, today: string, language: Language): string {
   const year = day.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric";
-  return new Intl.DateTimeFormat(language, { day: "numeric", month: "short", year, timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
+  const written = new Intl.DateTimeFormat(language, { day: "numeric", month: "short", year, timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
+  return language === "fr" ? written.replace(/^1(?=\s)/, "1er") : written;
 }
 // An hour of the day as the language writes it: "3:00 PM", "15:00".
 const writtenHour = (hour: string, language: Language) =>
@@ -206,7 +222,9 @@ function when(day: string | null, today: string, language: Language, expected = 
 
 const joined = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" · ");
 
-// What a buyer owes, each amount beside the day it is for, and all of it apart from that.
+// What a buyer owes, each amount beside the day it is for, and all of it apart from that. What is
+// late of several days is said in all, with the oldest of them apart: it is the day of a part of it
+// alone. The same is said where the server does not tell how many days they are.
 function owedText({ stage, day, details: { amounts } }: Line, today: string, language: Language, owed: number | null): string {
   const said = words[language];
   const written = (value: number) => `${writtenNumber(Math.round(value), language)}\u00a0FCFA`;
@@ -225,17 +243,23 @@ function owedText({ stage, day, details: { amounts } }: Line, today: string, lan
           ? said.payDay.tomorrow
           : said.payDay.on(writtenDay(of, today, language));
   if (!amounts) {
-    // Of a server of before: which part of it that day is for, nobody has said.
-    return joined(day === null ? null : dayWords(day), owed === null ? null : inAll(owed));
+    // Of a server of before: which part of it that day is for, and whether anybody agreed on it, nobody has said.
+    return owed !== null ? inAll(owed) : day === null ? "" : dayWords(day);
   }
-  const { late, since, today: dueToday, next, nextDay, total } = amounts;
-  const parts: [day: string, amount: number][] = [];
-  if (late && since) parts.push([since, late]);
-  if (dueToday) parts.push([today, dueToday]);
+  const { late, since, lateDays, today: dueToday, next, nextDay, total } = amounts;
+  const parts: { amount: number; text: string }[] = [];
+  const add = (of: string, amount: number) => parts.push({ amount, text: said.named(dayWords(of), written(amount)) });
+  if (late && since && lateDays === 1) {
+    add(since, late);
+  } else if (late && since) {
+    const oldest = said.named(said.oldestDue, writtenDay(since, today, language));
+    parts.push({ amount: late, text: joined(said.named(said.lateInAll, written(late)), oldest) });
+  }
+  if (dueToday) add(today, dueToday);
   // What comes later is said where nothing is due yet, and what is for tomorrow always.
-  if (next && nextDay && (nextDay === dayAfter(today) || (!late && !dueToday))) parts.push([nextDay, next]);
-  const isAll = parts.length === 1 && parts[0][1] === total;
-  return joined(...parts.map(([of, amount]) => said.named(dayWords(of), written(amount))), isAll ? null : inAll(total));
+  if (next && nextDay && (nextDay === dayAfter(today) || (!late && !dueToday))) add(nextDay, next);
+  const isAll = parts.length === 1 && parts[0].amount === total;
+  return joined(...parts.map(({ text }) => text), isAll ? null : inAll(total));
 }
 
 // One thing in a few words: what it is, and what there is to know of it.

@@ -1,4 +1,4 @@
--- The way back from migrations 0032 to 0040: the database as 0031 left it.
+-- The way back from migrations 0032 to 0044: the database as 0031 left it.
 --
 -- Only as long as no phone has an app after version 0.7.0: that one asks for the columns that
 -- go here, and could not sync any more. Versions 0.5.0 to 0.7.0 work before and after.
@@ -7,16 +7,20 @@
 -- app and the new server say of a row: which payment an entry of the money is the answer to,
 -- who else noted the same feeding or the same task, what was noted together, of which list a
 -- washing was made, that a summary was put to a later hour, that a stock was counted and not
--- bought, and that the day of a mating was worked out from the birth.
+-- bought, with what was seen and at which moment of the day, that the day of a mating was worked
+-- out from the birth, for which animals a notification was, and from which entry of the upkeep a
+-- task was planned: it is a task like the others then.
 --
--- One thing has no place in the database of before: that somebody counted a stock and found
--- nothing. Those counts go. An app of before says the same without them, as it takes a stock of
--- which nothing was noted for an empty one.
+-- A count is a purchase to an app of before, of what was seen and what had been used until then:
+-- where some of that use was only noted after the count, it is not in it, and the stock has to be
+-- counted once more. One thing has no place in the database of before: that somebody counted a
+-- stock and found nothing. Those counts go. An app of before says the same without them, as it
+-- takes a stock of which nothing was noted for an empty one.
 --
 -- With the owner's word, after a copy of the data, and in one go:
 --   psql "<address of the database>" -v ON_ERROR_STOP=1 -f supabase/tests/way-back-to-0031.sql
---   npx supabase migration repair --status reverted 0032 0033 0034 0035 0036 0037 0038 0039 0040
--- To go forward again the nine files are applied like any new migration. The sender of version
+--   npx supabase migration repair --status reverted 0032 0033 0034 0035 0036 0037 0038 0039 0040 0041 0042 0043 0044
+-- To go forward again the thirteen files are applied like any new migration. The sender of version
 -- 0.7.0 goes back with them (see docs/NOTIFICATIONS.md).
 --
 -- The tests of the migrations run this on a farm that has used them, and compare what is left
@@ -37,6 +41,11 @@ drop trigger sum_up_added on public.farm_task_animals;
 drop trigger sum_up_changed on public.farm_task_animals;
 drop trigger mating_day_said on public.sheep_matings;
 drop trigger sign_work_anew on public.upkeep_records;
+drop trigger count_as_seen on public.feed_movements;
+drop trigger count_as_seen on public.upkeep_records;
+drop trigger bought_after_all on public.feed_purchase_costs;
+drop trigger bought_after_all on public.finance_entries;
+drop trigger to_do_once on public.farm_tasks;
 
 -- The functions as 0031 has them, word for word.
 CREATE OR REPLACE FUNCTION private.alert(for_farm uuid, for_user uuid, ids uuid[], at timestamp with time zone)
@@ -67,6 +76,15 @@ begin
     end loop;
   end if;
 end $function$;
+
+CREATE OR REPLACE FUNCTION private.items_of(for_farm uuid, on_day date)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  select coalesce(jsonb_agg(to_jsonb(i) - 'animals'), '[]') from private.reminder_items(for_farm, on_day, 14) i
+$function$;
 
 CREATE OR REPLACE FUNCTION private.look_again(for_farm uuid, changes jsonb, at timestamp with time zone)
  RETURNS void
@@ -631,18 +649,21 @@ $function$;
 
 -- What only the new ones needed.
 drop function private.are_standing_terms(terms uuid, for_farm uuid, for_sheep uuid);
+drop function private.bought_after_all();
 drop function private.call_off(notification uuid, another boolean, at timestamp with time zone);
 drop function private.carry_washes();
 drop function private.check_again(for_farm uuid, for_user uuid, at timestamp with time zone, loudly boolean, known jsonb);
 drop function private.check_birth();
 drop function private.check_noted_day();
 drop function private.comes_at(n notifications, morning boolean, morning_at text, evening_at text, zone text);
+drop function private.count_as_seen();
 drop function private.counted_anew();
 drop function private.follow_tasks(for_farm uuid, at timestamp with time zone, for_user uuid);
 drop function private.is_out(notification uuid, at timestamp with time zone);
 drop function private.made_urgent(for_farm uuid, thing uuid);
 drop function private.mating_day_said();
 drop function private.notes_of(person uuid, note uuid, others text);
+drop function private.planned_once();
 drop function private.settle_payment();
 drop function private.sum_up_lists();
 drop function private.summary_moment(this_day date, hour text, zone text);
@@ -650,7 +671,11 @@ drop function private.summary_of(this_slot text, things jsonb);
 drop function private.takes_the_place();
 drop function private.things_in(ids uuid[]);
 drop function private.turned_urgent(source text, before jsonb, after jsonb);
+drop function private.stock_left(stock uuid, without uuid, as_it_was jsonb);
+drop function private.seen_then(stock uuid, count_day date, quantity numeric, counted_after numeric);
+drop view private.stock_movements;
 drop function private.with_amounts(for_farm uuid, details text, on_day date);
+drop function private.with_animals(kept text, now text);
 drop function private.with_ids(there text, more text);
 drop function private.with_note(person uuid, note uuid, others text, me uuid, said text);
 drop function private.without_note(person uuid, note uuid, others text, me uuid, said text, OUT mine boolean, OUT stays boolean, OUT left_person uuid, OUT left_note uuid, OUT left_others text);
@@ -658,6 +683,10 @@ drop function private.word_in(asked text, OUT word text, OUT said text);
 alter table private.farm_changes drop column urgent;
 alter table private.notification_people drop column evening_owed;
 alter table private.notification_people drop column morning_owed;
+alter table public.notifications drop column animals;
+alter table public.farm_tasks drop column plan_id;
+alter table public.farm_tasks drop column planned_act;
+alter table public.farm_tasks drop column planned_item_id;
 alter table public.farm_tasks drop column also_noted;
 alter table public.farm_tasks drop column my_word;
 alter table public.farm_tasks drop column note_id;
@@ -665,10 +694,14 @@ delete from public.feed_movements where quantity = 0;
 delete from public.upkeep_records where quantity = 0;
 alter table public.feed_movements drop constraint feed_movements_quantity_check;
 alter table public.feed_movements add constraint feed_movements_quantity_check check (quantity > 0);
+alter table public.feed_movements drop column on_hand;
+alter table public.feed_movements drop column happened_at;
 alter table public.feed_movements drop column counted_after;
 alter table public.upkeep_records drop constraint upkeep_records_quantity_check;
 alter table public.upkeep_records add constraint upkeep_records_quantity_check check (
   case when kind in ('purchase', 'usage') then quantity is not null and quantity > 0 else quantity is null end);
+alter table public.upkeep_records drop column on_hand;
+alter table public.upkeep_records drop column happened_at;
 alter table public.upkeep_records drop column counted_after;
 alter table public.sheep_matings drop column mated_on_estimated;
 alter table public.feed_movements drop column also_noted;
