@@ -35,6 +35,8 @@ type SyncContextValue = {
   syncing: boolean;
   // How the last run ended, or null as long as none has ended for this account.
   lastResult: SyncResult | null;
+  // The last run found no connection: this phone is known to be offline, until a run gets through.
+  isOffline: boolean;
   // How many rows have a change that is only on this phone, waiting to be sent.
   waiting: number;
   // How many rows have a change the server has refused: they wait for the user.
@@ -115,7 +117,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       })
       .then(async (answer) => {
         // "stopped": the account signed out meanwhile. Nobody is waiting for that answer.
-        const result: SyncResult = answer.ok ? answer : { ok: false, error: toRequestError(answer.error) };
+        const gaveUp = !answer.ok && "gaveUp" in answer && answer.gaveUp === true;
+        const result: SyncResult = answer.ok ? answer : { ok: false, error: toRequestError(answer.error), ...(gaveUp ? { gaveUp } : {}) };
         // A reading can turn a new row into a change to send on the next run.
         // Ask the phone now: the counts at the start of the run are too old.
         if (answer.ok && signedInNow() === mine.forUser) {
@@ -234,7 +237,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [userId, somethingWaits, unfinishedRuns, syncing]);
 
-  return <SyncContext.Provider value={{ status, syncing, lastResult, waiting, refused, syncNow, syncAfterChange }}>{children}</SyncContext.Provider>;
+  const isOffline = lastResult?.ok === false && lastResult.error === "offline";
+  return <SyncContext.Provider value={{ status, syncing, lastResult, isOffline, waiting, refused, syncNow, syncAfterChange }}>{children}</SyncContext.Provider>;
 }
 
 // Whether the phone is talking to the server, how the last time went, what

@@ -30,6 +30,11 @@ export function requestRun(active: Promise<SyncResult> | null, afterChange: bool
   return active && !afterChange ? active : startOrQueue();
 }
 
+// Whether the last run found that this phone has no connection: what it asked went nowhere. An
+// error of the server says nothing of the kind, and nor does an answer that did not come in time:
+// nobody is told then to look for a network that may well be there.
+export const hasNoConnection = (lastResult: SyncResult | null): boolean => lastResult?.ok === false && lastResult.error === "offline" && !lastResult.gaveUp;
+
 // Runs in a row that ended with work left to send, even if the server
 // answered every request. Stop when the queue empties, not on a refusal.
 const pauses = [10000, 20000, 40000, 60000];

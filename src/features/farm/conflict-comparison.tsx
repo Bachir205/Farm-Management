@@ -14,8 +14,10 @@ const inLines = (said: string) => (said || "–").replace("\u00a0FCFA", " FCFA")
 // What this phone says beside what the farm has, fact by fact. Where the two are not the
 // same, both are framed and in bold: never by the colour alone. On a small screen, or with
 // large letters, they stand under each other, and what is the same is said once.
-export function ConflictComparison({ facts }: { facts: readonly Fact[] }) {
+// `titles` for two sides that are not this phone and the farm.
+export function ConflictComparison({ facts, titles }: { facts: readonly Fact[]; titles?: { mine: string; farm: string } }) {
   const { t } = useTranslation("sync");
+  const titleOf = (side: "mine" | "farm") => titles?.[side] ?? t(`compare.${side}`);
   const { width, fontScale } = useWindowDimensions();
   const isNarrow = width / fontScale < narrowest;
 
@@ -25,7 +27,7 @@ export function ConflictComparison({ facts }: { facts: readonly Fact[] }) {
         <View className="flex-row gap-2" aria-hidden>
           {(["mine", "farm"] as const).map((side) => (
             <AppText key={side} variant="strong" className="flex-1">
-              {t(`compare.${side}`)}
+              {titleOf(side)}
             </AppText>
           ))}
         </View>
@@ -34,7 +36,7 @@ export function ConflictComparison({ facts }: { facts: readonly Fact[] }) {
         <View
           key={label}
           accessible
-          accessibilityLabel={[`${label}.`, `${t("compare.mine")}: ${mine}.`, `${t("compare.farm")}: ${farm}.`, differs && `${t("compare.differs")}.`]
+          accessibilityLabel={[`${label}.`, `${titleOf("mine")}: ${mine}.`, `${titleOf("farm")}: ${farm}.`, differs && `${t("compare.differs")}.`]
             .filter(Boolean)
             .join(" ")}
           className="gap-1">
@@ -55,7 +57,7 @@ export function ConflictComparison({ facts }: { facts: readonly Fact[] }) {
                   className={`justify-center rounded-lg border px-2.5 py-1.5 ${isNarrow ? "" : "flex-1"} ${differs ? "border-line-strong bg-warn-soft" : "border-line bg-card"}`}>
                   {isNarrow && differs ? (
                     <AppText variant="caption" color="ink">
-                      {t(`compare.${side}`)}
+                      {titleOf(side)}
                     </AppText>
                   ) : null}
                   <AppText variant={differs ? "strong" : "body"} color={differs ? "ink" : "muted"}>

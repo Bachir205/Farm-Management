@@ -11,7 +11,7 @@ import type { LocalDatabase } from "@/lib/db/local-database";
 import { dayAfter, dayOf } from "../../lib/calendar-date.ts";
 import { belongsTo } from "../../lib/db/account.ts";
 import { changeRowIn } from "../../lib/sync/local-changes.ts";
-import { debtsOf, readSales } from "../farm/finance/finance-records.ts";
+import { balanceOf, debtsOf, readSales, type Sale } from "../farm/finance/finance-records.ts";
 import { tasksToDo, type Board } from "../tasks/task-records.ts";
 import { tagOf } from "./notification-names.ts";
 import { itemKinds, reminderItems, type ItemDetails } from "./reminder-items.ts";
@@ -34,7 +34,14 @@ export type NoticeDetails = ItemDetails & {
   by?: string;
   buyer?: string;
   month?: string;
+  // What a payment comes to, by its days. The server writes no amount down: in the list they are of this phone.
+  amounts?: OwedAmounts;
 };
+
+// What a buyer owes as a notification says it: what was to be paid before today and since when,
+// what is due today, what comes next and when, what nobody agreed on a day for, and all of it.
+// What is nothing is left out. The server hands the same to the sender (private.money_owed).
+export type OwedAmounts = { late?: number; since?: string; today?: number; next?: number; nextDay?: string; undated?: number; total: number };
 
 export type Notice = {
   id: string;
@@ -98,13 +105,13 @@ export const standingOf = (board: Board, owed: Owed | null = null): Standing => 
   ...(owed === null ? {} : { owed }),
 });
 
-// By what a payment is told again: the first day on which something of it is to be paid, and
-// how far that day has come. Each under the key that the server gives it (private.money_owed).
-export type Owed = ReadonlyMap<string, Pick<Notice, "day" | "stage" | "priority">>;
+// By what a payment is told again: the first day that was agreed on for something of it, how far
+// that day has come, and the amounts. What nobody agreed on a day for is only a suggestion to
+// ask ('follow'), with a line of its own beside the days of the same buyer. Each under the key
+// that the server gives it (private.money_owed).
+export type Owed = ReadonlyMap<string, Pick<Notice, "day" | "stage" | "priority"> & { amounts: OwedAmounts }>;
 // The tables that what is owed depends on.
 export const owedTables = ["sheep", "sheep_prices", "finance_entries"] as const;
-// Nobody said by when: a month after the sale, as the server has it.
-const usualDays = 30;
 
 // What the money of the farm says of the payments that this person was told of. The owner
 // corrects a day, or notes what was paid, and the bell goes by that at once, like their
@@ -118,11 +125,32 @@ export async function readOwed(database: Pick<LocalDatabase, "all" | "first">, f
     return null;
   }
   const { sales } = await readSales(database, farmId);
+  return owedOf(sales, today);
+}
+
+export function owedOf(sales: readonly Sale[], today: string): Owed {
   return new Map(
-    debtsOf(sales).map((debt) => {
-      const [day] = debt.sales.map((sale) => sale.due ?? dayAfter(sale.day, usualDays) ?? sale.day).sort();
-      const stage = day > today ? "soon" : day === today ? "today" : "late";
-      return [`payment:${debt.key}`, { day, stage, priority: stage === "late" ? "high" : "normal" }];
+    debtsOf(sales).flatMap((debt) => {
+      const { late, since, today: dueToday, coming, undated, followUp, total } = balanceOf(debt.sales, today);
+      const [next] = coming;
+      const day = since ?? (dueToday > 0 ? today : next?.day);
+      const stage = since !== null ? "late" : dueToday > 0 ? "today" : "soon";
+      const amounts = {
+        ...(since === null ? {} : { late, since }),
+        ...(dueToday > 0 ? { today: dueToday } : {}),
+        ...(next ? { next: next.amount, nextDay: next.day } : {}),
+        total,
+      };
+      const lines: [string, { day: string; stage: string; priority: Priority; amounts: OwedAmounts }][] = [];
+      if (day !== undefined) {
+        lines.push([`payment:${debt.key}`, { day, stage, priority: stage === "late" ? "high" : "normal", amounts }]);
+      }
+      // Nobody is asked before the month is over.
+      if (followUp !== null && followUp <= today) {
+        const key = `${day === undefined ? "payment" : "follow"}:${debt.key}`;
+        lines.push([key, { day: followUp, stage: "follow", priority: "normal", amounts: { undated, total } }]);
+      }
+      return lines;
     }),
   );
 }
@@ -144,7 +172,8 @@ export async function readNotices(database: Pick<LocalDatabase, "all">, farmId: 
   );
   return rows.map((row) => {
     const owed = row.kind === "payment" && row.resolved_at === null ? standing?.owed : undefined;
-    const now = owed?.get(row.item_key.toLocaleLowerCase());
+    const { amounts, ...now } = owed?.get(row.item_key.toLocaleLowerCase()) ?? {};
+    const isGone = owed !== undefined && amounts === undefined;
     return {
       id: row.id,
       kind: row.kind,
@@ -154,10 +183,10 @@ export async function readNotices(database: Pick<LocalDatabase, "all">, farmId: 
       key: row.item_key,
       day: row.day,
       ...now,
-      details: detailsIn(row.details),
+      details: { ...detailsIn(row.details), ...(amounts && { amounts }) },
       at: row.created_at,
       isRead: row.read_at !== null || row.opened_at !== null,
-      isOver: row.resolved_at !== null || (owed !== undefined && now === undefined) || (standing !== null && isSettledHere(row, standing)),
+      isOver: row.resolved_at !== null || isGone || (standing !== null && isSettledHere(row, standing)),
     };
   });
 }

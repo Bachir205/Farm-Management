@@ -26,6 +26,7 @@ import {
   Screen,
   SegmentedControl,
   useNavigationBarInset,
+  type ChipProps,
   type IconName,
 } from "@/lib/ui";
 
@@ -44,6 +45,7 @@ import {
   type Priority,
 } from "./notification-records";
 import { noticeWordsIn, type Said } from "./notification-words";
+import type { Outcome } from "./notice-outcomes";
 import { useNotices } from "./notices-context";
 import { useNotifications } from "./notifications-context";
 import { clearShown, isPhone, loadPush } from "./phone-side";
@@ -66,13 +68,14 @@ const kindIcons: Partial<Record<string, IconName>> = {
 const tones = { critical: "danger", high: "warn", normal: "neutral" } as const satisfies Record<Priority, string>;
 const wordIcons = { looking: "refresh", gone: "info", offline: "cloud-off", leftFarm: "info", otherAccount: "info" } as const satisfies Record<Word, IconName>;
 
-// How long the button of a line does nothing after a press: it reads "read", then "put
-// away", and a finger that presses twice must not do both.
+// How long the button of a line does nothing after a press: it is "Mark as read", then
+// "Hide", and a finger that presses twice must not do both.
 const breath = 700;
 
 // What this person was told in the farm that is open, the last first: what is not read yet
-// in bold, what is settled in grey. A press opens what it is about. All of it is on the
-// phone, with or without a connection, for as long as the person keeps it.
+// in bold, what is over in grey, with what became of it. A press opens what it is about. To read
+// one, or to hide it, changes nothing of the work it speaks of. All of it is on the phone, with
+// or without a connection, for as long as the person keeps it.
 export function NoticesScreen() {
   const { t, i18n } = useTranslation("notifications");
   const { t: tCommon } = useTranslation("common");
@@ -84,7 +87,7 @@ export function NoticesScreen() {
   const { farm } = useFarm();
   const { syncNow, syncAfterChange } = useSync();
   const { refreshControl } = usePullToSync();
-  const { today, notices, unread, word, setWord } = useNotices();
+  const { today, notices, outcomes, unread, word, setWord } = useNotices();
   const { permission, on } = useNotifications();
   const { preferences } = usePreferences();
   const [filter, setFilter] = useState<NoticeFilter>({ about: "all", only: "all" });
@@ -134,7 +137,7 @@ export function NoticesScreen() {
 
   const all = notices ?? [];
   const shown = noticesFor(all, filter);
-  const waitsHere = shown.some(isUnread);
+  const waiting = shown.filter(isUnread).length;
   const sections = groupNotices(shown, today).map((group) => ({ ...group, data: group.notices }));
   const present = categories.filter((category) => all.some((notice) => notice.category === category));
   const settings = () => router.push("/notifications/settings");
@@ -189,24 +192,16 @@ export function NoticesScreen() {
                       ]}
                     />
                   ) : null}
+                  {waiting > 0 ? <ReadThese filter={filter} count={waiting} onRead={() => say((userId) => markAllRead(database, userId, shown))} /> : null}
                 </>
               )}
             </View>
           }
           renderSectionHeader={({ section }) => (
-            <View className="min-h-11 flex-row items-center justify-between gap-3 pt-1">
+            <View className="min-h-11 flex-row items-center pt-1">
               <AppText variant="heading" accessibilityRole="header">
                 {t(`center.when.${section.when}`)}
               </AppText>
-              {section.when === sections[0]?.when && waitsHere ? (
-                <Button
-                  variant="ghost"
-                  size="small"
-                  className="-mr-3"
-                  label={t("center.readAll")}
-                  onPress={() => void say((userId) => markAllRead(database, userId, shown))}
-                />
-              ) : null}
             </View>
           )}
           renderItem={({ item: notice, section }) => (
@@ -214,6 +209,7 @@ export function NoticesScreen() {
               notice={notice}
               said={words.say(notice, today)}
               time={section.when === "earlier" ? formatNearDay(dayOf(new Date(notice.at)), i18n.language, today) : formatTime(notice.at, i18n.language)}
+              outcome={outcomes[notice.id] ?? "unknown"}
               isGone={gone.includes(notice.id)}
               onOpen={open}
               onRead={read}
@@ -244,10 +240,51 @@ function BetweenRows() {
   return <View className="h-2" />;
 }
 
+// How many of those in view are not read, and the button that reads them: these and no other.
+// What the choice over the list leaves out stays as it is, and the words say what it is.
+function ReadThese({ filter: { about, only }, count, onRead }: { filter: NoticeFilter; count: number; onRead: () => Promise<void> }) {
+  const { t } = useTranslation("notifications");
+  const isImportant = only === "urgent";
+  const category = about === "all" ? null : t(`center.categories.${about}`);
+  const said =
+    category === null
+      ? t(isImportant ? "center.unread.important" : "center.unread.all", { count })
+      : t(isImportant ? "center.unread.importantAbout" : "center.unread.about", { count, category });
+
+  return (
+    <View className="flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1" testID="read-these">
+      <AppText variant="description" className="shrink">
+        {said}
+      </AppText>
+      <Button
+        variant="soft"
+        size="small"
+        icon="check"
+        className="ml-auto"
+        label={count > 1 && category === null && !isImportant ? t("center.readAll") : t("center.readThese", { count })}
+        onPress={() => void onRead()}
+      />
+    </View>
+  );
+}
+
+// What became of one that is over. Only what the records of the farm show is green: a notification
+// can be over while the work is still to do, and then it says so.
+const outcomeChips = {
+  done: { tone: "ok", icon: "check", word: "done" },
+  settled: { tone: "ok", icon: "check", word: "settled" },
+  open: { tone: "neutral", icon: "bell", word: "inactive" },
+  replaced: { tone: "neutral", icon: "refresh", word: "replaced" },
+  unknown: { tone: "neutral", icon: "bell", word: "inactive" },
+} as const satisfies Record<Outcome, { tone: ChipProps["tone"]; icon: IconName; word: string }>;
+const stillOpenWord = (kind: string) => (["task", "reminder", "assigned"].includes(kind) ? "task" : kind === "payment" ? "payment" : "other");
+
 type NoticeRowProps = {
   notice: Notice;
   said: Said;
   time: string;
+  // Of one that is over.
+  outcome: Outcome;
   // It was pressed, and what it is about is no longer in the farm.
   isGone: boolean;
   onOpen: (notice: Notice) => Promise<void>;
@@ -256,10 +293,20 @@ type NoticeRowProps = {
 };
 
 // One thing the person was told. How much it matters is an icon in its colour and a word;
-// what is not read is in bold with a dot; what is settled is grey, with its own word.
-function NoticeRow({ notice, said, time, isGone, onOpen, onRead, onPutAway }: NoticeRowProps) {
+// what is not read is in bold with a dot; what is over is grey, with what became of it. Under it
+// what can be done with the notification, in words: nothing of that is the work itself.
+function NoticeRow({ notice, said, time, outcome, isGone, onOpen, onRead, onPutAway }: NoticeRowProps) {
   const { t } = useTranslation("notifications");
   const { priority, isOver } = notice;
+  const became = outcomeChips[outcome];
+  const chip: ChipProps | null = isOver
+    ? { tone: became.tone, icon: became.icon, label: t(`center.outcomes.${became.word}`) }
+    : priority === "critical"
+      ? { tone: "danger", icon: "alert", label: t("center.priorities.critical") }
+      : priority === "high"
+        ? { tone: "warn", icon: "info", label: t("center.priorities.high") }
+        : null;
+  const text = [said.text, isOver && outcome === "open" ? t(`center.stillOpen.${stillOpenWord(notice.kind)}`) : null].filter(Boolean).join(" · ");
   const waits = isUnread(notice);
   const pressedAt = useRef(0);
 
@@ -272,12 +319,12 @@ function NoticeRow({ notice, said, time, isGone, onOpen, onRead, onPutAway }: No
   };
 
   return (
-    <View className="flex-row items-stretch rounded-2xl border border-line bg-card" testID="notice">
+    <View className="rounded-2xl border border-line bg-card" testID="notice">
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={[waits ? t("center.notRead") : null, said.title, said.text, time].filter(Boolean).join(". ")}
+        accessibilityLabel={[waits ? t("center.notRead") : null, said.title, text, chip?.label, time].filter(Boolean).join(". ")}
         onPress={() => void onOpen(notice)}
-        className="flex-1 flex-row gap-3 py-3 pl-3 active:opacity-80">
+        className="flex-row gap-3 px-3 pt-3 active:opacity-80">
         <Badge tone={isOver ? "neutral" : tones[priority]} icon={kindIcons[notice.kind] ?? "tasks"} />
         <View className="flex-1 gap-0.5">
           <View className="flex-row items-baseline gap-1.5">
@@ -286,9 +333,9 @@ function NoticeRow({ notice, said, time, isGone, onOpen, onRead, onPutAway }: No
               {said.title}
             </AppText>
           </View>
-          {said.text ? (
+          {text ? (
             <AppText variant="description" color="muted">
-              {said.text}
+              {text}
             </AppText>
           ) : null}
           {isGone ? (
@@ -297,23 +344,20 @@ function NoticeRow({ notice, said, time, isGone, onOpen, onRead, onPutAway }: No
             </AppText>
           ) : null}
           <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1 pt-1">
-            {isOver ? (
-              <Chip tone="ok" icon="check" label={t("center.settled")} />
-            ) : priority === "critical" ? (
-              <Chip tone="danger" icon="alert" label={t("center.priorities.critical")} />
-            ) : priority === "high" ? (
-              <Chip tone="warn" icon="info" label={t("center.priorities.high")} />
-            ) : null}
+            {chip ? <Chip {...chip} /> : null}
             <AppText variant="caption" color="muted">
               {time}
             </AppText>
           </View>
         </View>
       </Pressable>
-      <View className="justify-center">
-        <IconButton
+      <View className="flex-row justify-end px-1.5 pb-1">
+        <Button
+          variant="ghost"
+          size="small"
           icon={waits ? "check" : "x"}
-          accessibilityLabel={t(waits ? "center.read" : "center.putAway", { name: said.title })}
+          label={t(waits ? "center.read" : "center.hide")}
+          accessibilityLabel={t(waits ? "center.readOf" : "center.hideOf", { name: said.title })}
           onPress={readOrPutAway}
         />
       </View>

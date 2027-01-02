@@ -37,6 +37,8 @@ type SyncBannerProps = {
   // A screen can have a more specific message, or know that its own data is stale.
   offlineText?: string;
   stale?: boolean;
+  // The form under it asks for an alert: without a connection, that it is not sent is what matters.
+  alertWaits?: boolean;
 };
 
 // Just under the header, outside the scroll: a person editing the last row
@@ -46,14 +48,17 @@ type SyncBannerProps = {
 //
 // A phone that has not received the whole farm yet says so: an animal or a feed
 // that is missing here may well be in the farm, and is not to be entered again.
-export function SyncBanner({ onRetry, offlineText, stale = false }: SyncBannerProps) {
+export function SyncBanner({ onRetry, offlineText, stale = false, alertWaits = false }: SyncBannerProps) {
   const { t } = useTranslation("sync");
-  const { status, syncing, waiting: count, syncNow } = useSync();
+  const { t: tNotifications } = useTranslation("notifications");
+  const { status, syncing, isOffline, waiting: count, syncNow } = useSync();
   const { farmIsWhole } = useFarm();
   const retry = onRetry ?? syncNow;
 
   let banner: BannerProps;
-  if (status === "sending") {
+  if (alertWaits && isOffline) {
+    banner = { tone: "warn", icon: "cloud-off", title: t("offlineTitle"), text: tNotifications("alert.notSent"), onPress: retry };
+  } else if (status === "sending") {
     banner = { tone: "neutral", icon: "refresh", text: t("sending", { count }) };
   } else if (status === "waiting") {
     banner = { tone: "neutral", icon: "clock", text: t("waiting", { count }), onPress: retry };

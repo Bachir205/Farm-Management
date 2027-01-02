@@ -7,6 +7,7 @@ import { dayOf } from "@/lib/calendar-date";
 import { useDatabase } from "@/lib/db/database-context";
 import { useCalendarRefresh } from "@/lib/navigation";
 
+import { readOutcomes, type Outcome } from "./notice-outcomes";
 import { isUnread, noticeTables, owedTables, readNotices, readOwed, standingOf, type Notice, type Standing } from "./notification-records";
 import { isPhone, loadPush, tidyShown } from "./phone-side";
 import type { Word } from "./tapped";
@@ -17,6 +18,8 @@ type Known = {
   // What is late or for today, for the badge of the Tasks tab.
   toDo: number;
   notices: Notice[];
+  // What became of those that are over, by their ids, as far as the records of the farm show it.
+  outcomes: Record<string, Outcome>;
   // What is to see to, once the board was read.
   standing: Standing | null;
 };
@@ -26,6 +29,7 @@ type Notices = {
   toDo: number;
   // What this person was told in this farm. Undefined for the moment it is read.
   notices: Notice[] | undefined;
+  outcomes: Record<string, Outcome>;
   unread: number;
   // Whether something urgent is among what is not read.
   isUrgent: boolean;
@@ -35,6 +39,7 @@ type Notices = {
 };
 
 const NoticesContext = createContext<Notices | null>(null);
+const noOutcomes: Record<string, Outcome> = {};
 
 // What the board and what buyers owe depend on.
 const standingTables = [...new Set<string>([...taskTables, ...owedTables])];
@@ -67,9 +72,11 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
     let standing: Standing | null = null;
     let toDo = 0;
     const show = async () => {
-      const notices = await readNotices(database, farmId, userId, standing);
+      const seen = standing;
+      const notices = await readNotices(database, farmId, userId, seen);
+      const outcomes = await readOutcomes(database, farmId, notices, seen);
       if (current) {
-        setKnown({ about, toDo, notices, standing });
+        setKnown({ about, toDo, notices, outcomes, standing: seen });
       }
     };
     const look = async () => {
@@ -117,6 +124,7 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
       today,
       toDo: mine?.toDo ?? 0,
       notices,
+      outcomes: mine?.outcomes ?? noOutcomes,
       unread: waiting.length,
       isUrgent: waiting.some((notice) => notice.priority === "critical"),
       word,

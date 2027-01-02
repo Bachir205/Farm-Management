@@ -227,12 +227,13 @@ describe("the message for one phone", () => {
     assert.deepEqual(JSON.parse(JSON.stringify(data)).details, { id: "1" });
     const payment = { kind: "payment", priority: "high", stage: "late", day: "2026-12-10", details: '{"count":2,"buyer":"Ousmane"}' };
     const hidden = messageOf(job(1, payment), now);
-    assert.deepEqual([hidden.title, hidden.body], ["Payment to receive", "Open the app to see it · Keur Samba"]);
+    assert.deepEqual([hidden.title, hidden.body], ["Overdue payment", "Open the app to see it · Keur Samba"]);
     assert.equal(JSON.stringify(hidden).includes("Ousmane"), false);
+    // A server of before says how much in all: nothing is said of how much of it that day is for.
     const shown = messageOf(job(1, { ...payment, money_details: true, owed: 45000, language: "fr" }), now);
     assert.deepEqual(
       [shown.title, shown.body],
-      ["Paiement à recevoir", "Ousmane vous doit encore de l'argent · 45\u202f000\u00a0FCFA · Prévu le 10 déc., pas encore fait · Keur Samba"],
+      ["Paiement à recevoir : Ousmane", "Paiement en retard depuis le 10 déc. · Solde total : 45\u202f000\u00a0FCFA · Keur Samba"],
     );
   });
 
@@ -253,7 +254,7 @@ describe("the message for one phone", () => {
         "Hay is out · Nothing is left",
         "Vaccination: PPR · 12 animals · Due today",
         "Lambing: #SN-014 · Expected Dec 18",
-        "Payment to receive · Open the app to see it",
+        "Overdue payment · Open the app to see it",
         "and 2 more",
       ],
     );

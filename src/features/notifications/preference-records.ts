@@ -58,6 +58,47 @@ export const usual: Preferences = {
   moneyMonthly: false,
   keepDays: 90,
 };
+
+// The subjects that have something urgent in them: an animal in danger, a lambing that is late,
+// no feed left, a breakdown that cannot wait. As long as urgent alerts are on, that is told at
+// once whatever the subject is set to (private.things_to_tell). In the others nothing is urgent.
+const urgentSubjects: readonly Category[] = ["health", "breeding", "stocks", "equipment"];
+
+// What a subject comes to, by all that was chosen:
+//   all         its reminders, and at once what is urgent
+//   reminders   its reminders alone, what is urgent among them: nothing of it comes at once
+//   urgentOnly  what is urgent, and no reminder
+//   nothing     neither
+export type Effect = "all" | "reminders" | "urgentOnly" | "nothing";
+export function effectOf({ enabled, urgent, about }: Pick<Preferences, "enabled" | "urgent" | "about">, subject: Category): Effect {
+  const isUrgentTold = enabled && urgent && urgentSubjects.includes(subject);
+  if (enabled && about[subject]) {
+    return isUrgentTold ? "all" : "reminders";
+  }
+  return isUrgentTold ? "urgentOnly" : "nothing";
+}
+
+// What the quiet hours hold back: nothing as there are none, all but what is urgent, that too,
+// or all there is, where nothing comes as urgent.
+export type QuietRule = "off" | "exceptUrgent" | "withUrgent" | "noUrgent";
+export const quietRuleOf = ({ quiet, urgent, urgentAnytime }: Pick<Preferences, "quiet" | "urgent" | "urgentAnytime">): QuietRule =>
+  quiet === null ? "off" : !urgent ? "noUrgent" : urgentAnytime ? "exceptUrgent" : "withUrgent";
+
+// What is still sent to the phone of somebody who wants no summary, neither in the morning nor in
+// the evening: what is urgent, and the tasks, which are told one by one. Null with a summary.
+export type WithoutSummary = "urgentAndTasks" | "urgent" | "tasks" | "nothing";
+export function withoutSummaryOf({
+  morning,
+  eveningAt,
+  urgent,
+  about,
+}: Pick<Preferences, "morning" | "eveningAt" | "urgent" | "about">): WithoutSummary | null {
+  if (morning || eveningAt !== null) {
+    return null;
+  }
+  return urgent ? (about.tasks ? "urgentAndTasks" : "urgent") : about.tasks ? "tasks" : "nothing";
+}
+
 // The hour of the summary for whoever has not chosen one is 07:00 by the universal clock:
 // what a clock shows here at that moment, on that day.
 export function usualMorningHere(now: Date): string {

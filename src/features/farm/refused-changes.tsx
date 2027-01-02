@@ -10,8 +10,8 @@ import { useSync } from "@/features/sync/sync-context";
 import { useDatabase } from "@/lib/db/database-context";
 import { useLocalQuery } from "@/lib/db/use-local-query";
 import { formatCalendarDay, formatMoney } from "@/lib/i18n/format";
-import { conflictTables, keepAmount, keepReportedCare, reviewConflict, restoreConflict, type Conflict } from "@/lib/sync/conflicts";
-import { AppText, Badge, Banner, Button, Card } from "@/lib/ui";
+import { canPutOff, conflictTables, keepAmount, keepReportedCare, readReviews, restoreConflict, type Conflict } from "@/lib/sync/conflicts";
+import { AppText, Badge, Banner, Button, Card, Chip } from "@/lib/ui";
 
 import { ConflictComparison } from "./conflict-comparison";
 import { factsOf, inShort } from "./conflict-words";
@@ -19,6 +19,7 @@ import { useFarm } from "./farm-context";
 import { categoryOf } from "./finance/finance-records";
 import { useCategoryWords } from "./finance/finance-words";
 import { useMembers } from "./members/members-context";
+import { usePutOff } from "./put-off";
 import { upkeepPaths } from "./upkeep/upkeep-paths";
 import type { UpkeepKind } from "./upkeep/upkeep-records";
 import { useRefusedUpkeepCount } from "./upkeep/use-upkeep";
@@ -37,23 +38,68 @@ type RefusedChangesProps = {
 };
 
 // First in the scrolling content: the question that opens here must fit even
-// on small phones. A refusal is separate from any other changes being sent.
-export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = false, inUpkeep }: RefusedChangesProps) {
+// on small phones. A refusal is separate from any other changes being sent. What the
+// person has put off comes after the others, in a quiet tone: it still waits for them, and the
+// farm still has its own version.
+export function RefusedChanges(props: RefusedChangesProps) {
+  const { refused: count } = useSync();
+  const { farm } = useFarm();
+  const { putOff, putOffNow, forget } = usePutOff(farm?.id ?? null);
+  const place = `${farm?.id}:${farm?.role}`;
+  const { data: found } = useLocalQuery(
+    conflictTables,
+    (db) => (farm && count ? readReviews(db, farm.id, farm.role === "owner", putOff) : Promise.resolve(null)),
+    `${place}:${count}:${JSON.stringify(putOff)}`,
+  );
+  // It is read again after each decision and each sync: what was there before stays in view until then.
+  const [last, setLast] = useState({ place, reviews: found });
+  if (found !== undefined && (last.reviews !== found || last.place !== place)) {
+    setLast({ place, reviews: found });
+  }
+  const reviews = found === undefined && last.place === place ? last.reviews : found;
+
+  // Nothing is said before it is known what there is to say: another line first would be pressed for nothing.
+  if (count === 0 || reviews === undefined) {
+    return null;
+  }
+  const later = reviews?.later ?? [];
+  return (
+    <>
+      <NextRefused {...props} count={count - later.length} conflict={reviews?.next ?? null} onLater={putOffNow} />
+      {farm
+        ? later.map((conflict) => (
+            <ReviewEntry
+              key={`${farm.id}-${conflict.id}-${conflict.revision}-later`}
+              farmId={farm.id}
+              conflict={conflict}
+              isPutOff
+              onLater={() => undefined}
+              onDecided={() => forget(conflict)}
+            />
+          ))
+        : null}
+    </>
+  );
+}
+
+type NextRefusedProps = RefusedChangesProps & {
+  // How many there are, but for those that were put off.
+  count: number;
+  conflict: Conflict | null;
+  onLater: (conflict: Conflict) => void;
+};
+
+// The first of those that nobody has looked at, or the way to it.
+function NextRefused({ inMembers = false, inAnimals = false, inFeed = false, inUpkeep, count, conflict, onLater }: NextRefusedProps) {
   const { t } = useTranslation("sync");
   const router = useRouter();
-  const { refused: count } = useSync();
   const { farm } = useFarm();
   const { members } = useMembers();
   const refusedSheep = useRefusedSheepCount();
   const refusedFeed = useRefusedFeedCount();
   const refusedUpkeep = useRefusedUpkeepCount();
-  const { data: conflict } = useLocalQuery(
-    conflictTables,
-    (db) => (farm && count ? reviewConflict(db, farm.id, farm.role === "owner") : Promise.resolve(null)),
-    `${farm?.id}:${farm?.role}:${count}`,
-  );
 
-  if (count === 0) {
+  if (count <= 0 || refusedSheep === undefined || refusedFeed === undefined || refusedUpkeep === undefined) {
     return null;
   }
   const title = t("refused", { count });
@@ -84,8 +130,8 @@ export function RefusedChanges({ inMembers = false, inAnimals = false, inFeed = 
     );
   }
   if (conflict && farm) {
-    if (conflict.type === "check" || conflict.type === "price" || conflict.type === "feed" || conflict.type === "entry") {
-      return <ReviewEntry key={`${farm.id}-${conflict.id}-${conflict.revision}`} farmId={farm.id} conflict={conflict} title={title} />;
+    if (canPutOff(conflict)) {
+      return <ReviewEntry key={`${farm.id}-${conflict.id}-${conflict.revision}`} farmId={farm.id} conflict={conflict} title={title} onLater={onLater} />;
     }
     const open = () => {
       if (conflict.type === "weight") router.push({ pathname: "/animals/sheep/weights", params: { id: conflict.sheep } }, { withAnchor: true });
@@ -173,10 +219,23 @@ function RefusedFarm({ name, title }: { name: string; title: string }) {
   );
 }
 
+type ReviewEntryProps = {
+  farmId: string;
+  conflict: Conflict;
+  // How many were refused, over what this one is. Without it, it was put off.
+  title?: string;
+  isPutOff?: boolean;
+  // Keeps it for later on this phone, which applies nothing.
+  onLater: (conflict: Conflict) => void;
+  onDecided?: () => void;
+};
+
 // One amount, or one tick, that the server refused: what this phone says beside what the
 // farm has, and the choice between them. The choice is for the two versions that were
-// looked at: when one of them changes meanwhile, the person looks again first.
-function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Conflict; title: string }) {
+// looked at: when one of them changes meanwhile, the person looks again first. What this phone
+// says is a proposal until then, "not applied": to keep it for later decides nothing, to use it
+// sends it, and to discard it takes it off this phone, after one more question.
+function ReviewEntry({ farmId, conflict, title, isPutOff = false, onLater, onDecided }: ReviewEntryProps) {
   const { t, i18n } = useTranslation("sync");
   const { t: tFinance } = useTranslation("finance");
   const { t: tSpecies } = useTranslation("species");
@@ -188,6 +247,8 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
   const [seen, setSeen] = useState<Conflict | null>(null);
   const [busy, setBusy] = useState<"restore" | "keep" | null>(null);
   const [failed, setFailed] = useState(false);
+  // A proposal for a sale is about to leave this phone: that is asked by itself.
+  const [discarding, setDiscarding] = useState(false);
   // Care that was given stays true whatever became of its checklist: the
   // person can keep it on the animal's card instead of losing it.
   const { care, entry, reason } = conflict;
@@ -209,7 +270,20 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
             farm: money(conflict.serverAmount),
           })
         : t("amountConflict", { entry: about, ...inShort(facts) });
-  if (!seen) return <Banner tone="danger" icon="alert" title={title} text={text} onPress={() => setSeen(conflict)} />;
+  const mine = conflict.amount == null ? t("clearSaleAmount") : money(conflict.amount);
+  if (!seen) {
+    return isPutOff ? (
+      <Banner
+        tone="neutral"
+        icon="clock"
+        title={t("later.title")}
+        text={t(conflict.saleChanged ? "later.priceText" : "later.text", { entry: about })}
+        onPress={() => setSeen(conflict)}
+      />
+    ) : (
+      <Banner tone="danger" icon="alert" title={title} text={text} onPress={() => setSeen(conflict)} />
+    );
+  }
   const hasChanged = JSON.stringify(seen) !== JSON.stringify(conflict);
   const resolve = async (choice: "restore" | "keep") => {
     if (busy) return;
@@ -217,12 +291,24 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
     const done = await (choice === "restore" ? restoreConflict : care ? keepReportedCare : keepAmount)(db, farmId, seen).catch(() => false);
     setFailed(!done);
     setBusy(null);
-    if (done) void syncAfterChange();
+    if (done) {
+      onDecided?.();
+      void syncAfterChange();
+    }
   };
+  // As it is in view now. When the farm has changed it meanwhile, that was just said over the button, and to keep it for
+  // later decides nothing: it is not asked about again at once, as if nothing had been pressed. The quiet line of what
+  // waits takes the place of this card as soon as that is read.
+  const putOff = () => onLater(conflict);
   const isBlocked = busy !== null || hasChanged;
   return (
     <Card className="gap-3" testID="review-entry">
-      <AppText variant="strong">{facts.length > 0 ? about : text}</AppText>
+      <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+        <AppText variant="strong" className="shrink">
+          {conflict.saleChanged ? t("reviewSale", { entry: about }) : facts.length > 0 ? about : text}
+        </AppText>
+        <Chip tone="warn" icon="info" label={t("notApplied")} />
+      </View>
       {facts.length > 0 ? <ConflictComparison facts={facts} /> : null}
       {reason ? <AppText>{t(`reasons.${reason}`)}</AppText> : null}
       {hasChanged ? (
@@ -244,41 +330,79 @@ function ReviewEntry({ farmId, conflict, title }: { farmId: string; conflict: Co
         </AppText>
       )}
       {failed ? <Banner tone="danger" text={t("notResolved")} icon="alert" /> : null}
-      <View className="flex-row flex-wrap gap-2">
-        {care ? (
-          <Button
-            className="grow"
-            label={t("keepCare")}
-            loading={busy === "keep"}
-            disabled={isBlocked && busy !== "keep"}
-            onPress={() => void resolve("keep")}
-          />
-        ) : null}
-        {twoAmounts ? (
-          <Button
-            className="grow"
-            label={t("keepMine")}
-            loading={busy === "keep"}
-            disabled={isBlocked && busy !== "keep"}
-            onPress={() => void resolve("keep")}
-          />
-        ) : null}
-        <Button
-          className="grow"
-          variant="soft"
-          label={t(conflict.saleChanged ? "keepProposal" : "notNow")}
-          disabled={busy !== null}
-          onPress={() => setSeen(null)}
+      {discarding && conflict.saleChanged ? (
+        <DiscardProposal
+          mine={mine}
+          farm={money(conflict.serverAmount)}
+          busy={busy === "restore"}
+          blocked={isBlocked}
+          onKeep={() => setDiscarding(false)}
+          onDiscard={() => void resolve("restore")}
         />
-        <Button
-          className="grow"
-          variant="danger"
-          label={t(conflict.saleChanged ? "discardProposal" : care ? "discardCare" : "restore")}
-          loading={busy === "restore"}
-          disabled={isBlocked && busy !== "restore"}
-          onPress={() => void resolve("restore")}
-        />
-      </View>
+      ) : (
+        <>
+          <View className="flex-row flex-wrap gap-2">
+            {care ? (
+              <Button
+                className="grow"
+                label={t("keepCare")}
+                loading={busy === "keep"}
+                disabled={isBlocked && busy !== "keep"}
+                onPress={() => void resolve("keep")}
+              />
+            ) : null}
+            {twoAmounts ? (
+              <Button
+                className="grow"
+                label={t("keepMine")}
+                loading={busy === "keep"}
+                disabled={isBlocked && busy !== "keep"}
+                onPress={() => void resolve("keep")}
+              />
+            ) : null}
+            <Button className="grow" variant="soft" label={t("keepForLater")} disabled={busy !== null} onPress={putOff} />
+            <Button
+              className="grow"
+              variant="danger"
+              label={t(conflict.saleChanged ? "discardProposal" : care ? "discardCare" : "restore")}
+              loading={busy === "restore"}
+              disabled={isBlocked && busy !== "restore"}
+              onPress={() => (conflict.saleChanged ? setDiscarding(true) : void resolve("restore"))}
+            />
+          </View>
+          <AppText variant="description" color="muted">
+            {t("later.where")}
+          </AppText>
+        </>
+      )}
     </Card>
+  );
+}
+
+type DiscardProposalProps = {
+  // What leaves this phone, and what the farm keeps.
+  mine: string;
+  farm: string;
+  busy: boolean;
+  blocked: boolean;
+  onKeep: () => void;
+  onDiscard: () => void;
+};
+
+// The question before a proposal leaves this phone: nobody can bring it back.
+function DiscardProposal({ mine, farm, busy, blocked, onKeep, onDiscard }: DiscardProposalProps) {
+  const { t } = useTranslation("sync");
+
+  return (
+    <View className="gap-3" testID="discard-proposal">
+      <View className="gap-0.5">
+        <AppText variant="strong">{t("discard.question")}</AppText>
+        <AppText variant="description">{t("discard.text", { mine, farm })}</AppText>
+      </View>
+      <View className="flex-row flex-wrap gap-2">
+        <Button className="grow" variant="soft" label={t("discard.keep")} disabled={busy} onPress={onKeep} />
+        <Button className="grow" variant="danger" label={t("discardProposal")} loading={busy} disabled={blocked && !busy} onPress={onDiscard} />
+      </View>
+    </View>
   );
 }

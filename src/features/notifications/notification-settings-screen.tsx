@@ -24,7 +24,17 @@ import {
 
 import { useNotifications } from "./notifications-context";
 import { vibrates } from "./phone-side";
-import { datedCategories, mostDaysBefore, usualMorningHere, type DatedCategory, type PreferenceChange, type Preferences } from "./preference-records";
+import {
+  datedCategories,
+  effectOf,
+  mostDaysBefore,
+  quietRuleOf,
+  usualMorningHere,
+  withoutSummaryOf,
+  type DatedCategory,
+  type PreferenceChange,
+  type Preferences,
+} from "./preference-records";
 import { usePreferences } from "./use-preferences";
 
 type Change = (next: PreferenceChange) => Promise<void>;
@@ -120,7 +130,7 @@ function ThisPhone() {
         <>
           <SwitchRow
             title={t("sound")}
-            description={ring.sound ? undefined : t("urgentRings")}
+            description={t(ring.sound ? "soundOn" : "soundOff")}
             value={ring.sound}
             onChange={(sound) => setRing({ ...ring, sound })}
           />
@@ -145,9 +155,12 @@ function ThisPhone() {
   );
 }
 
+// About what. A subject that is turned off can still have something urgent in it, which is told
+// all the same: its line says so, and only where it is so.
 function AboutWhat({ preferences, change, isOwner }: { preferences: Preferences; change: Change; isOwner: boolean }) {
   const { t } = useTranslation("notifications", { keyPrefix: "choices" });
   const { enabled, urgent, about } = preferences;
+  const effects = { health: effectOf(preferences, "health"), breeding: effectOf(preferences, "breeding") };
 
   return (
     <>
@@ -155,14 +168,34 @@ function AboutWhat({ preferences, change, isOwner }: { preferences: Preferences;
         <SwitchRow title={t("all")} description={enabled ? undefined : t("nothing")} value={enabled} onChange={(next) => void change({ enabled: next })} />
         {enabled ? (
           <>
-            <SwitchRow title={t("urgent")} description={t("urgentText")} value={urgent} onChange={(next) => void change({ urgent: next })} />
-            <SwitchRow title={t("health")} value={about.health} onChange={(health) => void change({ about: { health } })} />
-            <SwitchRow title={t("breeding")} value={about.breeding} onChange={(breeding) => void change({ about: { breeding } })} />
-            <SwitchRow title={t("stocks")} description={t("stocksText")} value={about.stocks} onChange={(stocks) => void change({ about: { stocks } })} />
+            <SwitchRow
+              title={t("urgent")}
+              description={t(urgent ? "urgentText" : "urgentOff")}
+              value={urgent}
+              onChange={(next) => void change({ urgent: next })}
+            />
+            <SwitchRow
+              title={t("health")}
+              description={effects.health === "urgentOnly" || effects.health === "nothing" ? t(`effects.health.${effects.health}`) : undefined}
+              value={about.health}
+              onChange={(health) => void change({ about: { health } })}
+            />
+            <SwitchRow
+              title={t("breeding")}
+              description={effects.breeding === "urgentOnly" || effects.breeding === "nothing" ? t(`effects.breeding.${effects.breeding}`) : undefined}
+              value={about.breeding}
+              onChange={(breeding) => void change({ about: { breeding } })}
+            />
+            <SwitchRow
+              title={t("stocks")}
+              description={t(`effects.stocks.${effectOf(preferences, "stocks")}`)}
+              value={about.stocks}
+              onChange={(stocks) => void change({ about: { stocks } })}
+            />
             <SwitchRow title={t("cleaning")} value={about.cleaning} onChange={(cleaning) => void change({ about: { cleaning } })} />
             <SwitchRow
               title={t("equipment")}
-              description={t("equipmentText")}
+              description={t(`effects.equipment.${effectOf(preferences, "equipment")}`)}
               value={about.equipment}
               onChange={(equipment) => void change({ about: { equipment } })}
             />
@@ -221,12 +254,15 @@ function When({ preferences, change }: { preferences: Preferences; change: Chang
   const [here] = useState(() => usualMorningHere(new Date()));
   const morningAt = preferences.morningAt ?? here;
   const said = (hour: string) => formatClock(hour, i18n.language);
+  const rule = quietRuleOf(preferences);
+  const without = withoutSummaryOf(preferences);
 
   return (
     <Card className="gap-1">
       <SwitchRow
         title={t("morning")}
-        description={morning ? t("at", { time: said(morningAt) }) : undefined}
+        // Without any summary most of it goes to no phone: that is to be known before somebody counts on it.
+        description={morning ? t("at", { time: said(morningAt) }) : without ? t(`noSummary.${without}`) : undefined}
         value={morning}
         onChange={(next) => void change({ morning: next })}
       />
@@ -237,7 +273,7 @@ function When({ preferences, change }: { preferences: Preferences; change: Chang
       ) : null}
       <SwitchRow
         title={t("evening")}
-        description={t("eveningText")}
+        description={eveningAt === null ? t("eveningText") : t("eveningAt", { time: said(eveningAt) })}
         value={eveningAt !== null}
         onChange={(next) => void change({ eveningAt: next ? firstEvening : null })}
       />
@@ -248,7 +284,7 @@ function When({ preferences, change }: { preferences: Preferences; change: Chang
       ) : null}
       <SwitchRow
         title={t("quiet")}
-        description={quiet ? t("quietFromTo", { from: said(quiet.from), until: said(quiet.until) }) : t("quietText")}
+        description={quiet && rule !== "off" ? t(`quietRules.${rule}`, { from: said(quiet.from), until: said(quiet.until) }) : t("quietRules.off")}
         value={quiet !== null}
         onChange={(next) => void change({ quiet: next ? firstQuiet : null })}
       />
@@ -282,6 +318,9 @@ function When({ preferences, change }: { preferences: Preferences; change: Chang
               onChange={(next) => void change({ urgentAnytime: next })}
             />
           ) : null}
+          <AppText variant="description" color="muted" className="pb-1">
+            {t("quietNote")}
+          </AppText>
         </BroughtIntoView>
       ) : null}
     </Card>

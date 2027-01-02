@@ -5,7 +5,7 @@
 import type { i18n } from "i18next";
 
 import { dayAfter } from "../../lib/calendar-date.ts";
-import { formatClock, formatMonthTitle, formatNearDay, formatNumber } from "../../lib/i18n/format.ts";
+import { formatClock, formatMoney, formatMonthTitle, formatNearDay, formatNumber } from "../../lib/i18n/format.ts";
 import type { NoticeDetails } from "./notification-records.ts";
 
 export type Said = { title: string; text: string };
@@ -52,6 +52,34 @@ export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string):
     return t(day > today ? `${about}.on` : `${about}.was`, { date: formatNearDay(day, language, today) });
   };
 
+  // What a buyer owes, each amount beside the day it is for, and all of it apart from that. Without the
+  // amounts, which only the phone of the owner knows, there is the day.
+  const paymentText = ({ stage, day, details: { amounts }, isOver }: Told, today: string): string => {
+    const money = (amount: number) => formatMoney(amount, language);
+    const date = (of: string) => formatNearDay(of, language, today);
+    if (stage === "follow") {
+      const { undated, total } = amounts ?? {};
+      const isAll = undated === total;
+      return joined(undated === undefined ? null : money(undated), t("noDueDate"), isAll || total === undefined ? null : named(t("totalOwed"), money(total)));
+    }
+    if (!amounts || isOver) {
+      const which = day === null ? null : isOver ? "over" : day < today ? "late" : day === today ? "today" : day === dayAfter(today, 1) ? "tomorrow" : "on";
+      return which === null || day === null ? "" : t(`payDay.${which}`, { date: date(day) });
+    }
+    const { late, since, today: dueToday, next, nextDay, total } = amounts;
+    const isTomorrow = nextDay === dayAfter(today, 1);
+    const parts = [
+      late && since ? { said: t("payDay.late", { date: date(since) }), amount: late } : null,
+      dueToday ? { said: t("payDay.today"), amount: dueToday } : null,
+      // What comes later is said where nothing is due yet, and what is for tomorrow always.
+      next && nextDay && (isTomorrow || (!late && !dueToday))
+        ? { said: t(isTomorrow ? "payDay.tomorrow" : "payDay.on", { date: date(nextDay) }), amount: next }
+        : null,
+    ].filter((part) => part !== null);
+    const isAll = parts.length === 1 && parts[0].amount === total;
+    return joined(...parts.map(({ said, amount }) => named(said, money(amount))), isAll ? null : named(t("totalOwed"), money(total)));
+  };
+
   const say = (told: Told, today: string): Said => {
     const { kind, stage, day, details, isOver } = told;
     const { count = 0, tag } = details;
@@ -74,7 +102,8 @@ export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string):
         if (stage === "empty") {
           return { title: t("out", { name }), text: t("nothingLeft") };
         }
-        const days = details.days === undefined ? null : t("daysLeft", { count: details.days });
+        // What it is worked out from is what was given lately: it is an estimate, and never "0 days".
+        const days = details.days === undefined ? null : details.days < 1 ? t("underOneDay") : t("daysLeft", { count: details.days });
         const left = details.left === undefined ? null : t("left", { quantity: `${formatNumber(details.left, language, 2)} ${details.unit ?? ""}`.trim() });
         return { title: t("low", { name }), text: joined(days, left) };
       }
@@ -92,8 +121,11 @@ export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string):
           title: named(t(stage === "urgent" ? "urgentRepair" : "repair"), name),
           text: day === null ? "" : t(isOver ? "brokenOn" : "since", { date: formatNearDay(day, language, today) }),
         };
-      case "payment":
-        return { title: t("payment"), text: joined(details.buyer ? t("owes", { buyer: details.buyer }) : animals, due) };
+      case "payment": {
+        const who = details.buyer ?? animals;
+        const what = t(stage === "follow" ? "followUp" : "payment");
+        return { title: who ? named(what, who) : what, text: paymentText(told, today) };
+      }
       case "month": {
         const month = formatMonthTitle(details.month ?? today.slice(0, 7), language, true);
         // Inside a sentence French writes its months without a capital.
