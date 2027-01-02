@@ -1,18 +1,21 @@
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
+import { useIsAlone } from "@/features/notifications/use-alert";
 import { formatCalendarDay, formatNearDay } from "@/lib/i18n/format";
 import colors from "@/lib/theme/colors.json";
-import { AppText, Badge, Banner, Button, Card, Chip, EmptyState, Icon, Row, type ChipProps } from "@/lib/ui";
+import { AppText, Badge, Banner, Button, Card, Chip, EmptyState, Icon, Row, type BadgeProps, type ChipProps } from "@/lib/ui";
 
+import { useAskToClose } from "./close-emergency";
 import {
   dueStatusOf,
   disputedWithdrawal,
-  emergencyOf,
+  emergenciesOf,
   groupHealth,
   healthKinds,
   nextDueOf,
   questionKindOf,
+  saleHoldsOn,
   standingCare,
   withdrawalOf,
   type AcceptedCare,
@@ -24,6 +27,7 @@ import {
   type RefusedHealth,
   type Withdrawal,
 } from "./health-records";
+import type { SheepStatus } from "./sheep-records";
 
 // What one side of a question says was given: "Treatment · Oxytetracycline",
 // or that the task plans no care.
@@ -47,10 +51,11 @@ export function useHealthChips() {
     }
     return { tone: "ok", icon: "check-circle", label: t("health.upToDate") };
   };
+  // With its last day, on which the animal must not be sold either.
   const withdrawalChip = (withdrawal: Withdrawal, today: string): ChipProps => ({
     tone: "danger",
     icon: "alert",
-    label: t("health.until", { date: formatNearDay(withdrawal.until, i18n.language, today) }),
+    label: t("health.saleHold", { date: formatNearDay(withdrawal.until, i18n.language, today) }),
   });
   // The chip of a row of the flock, when the animal's health has something to say.
   const emergencyChip: ChipProps = { tone: "danger", icon: "alert", label: t("health.emergency.title") };
@@ -70,15 +75,16 @@ export function useHealthChips() {
 }
 
 // An animal that needs help now, under its head on every section of its profile: what is
-// wrong with it, since when, and the way to say that it is over.
-export function EmergencyCard({ records, today, onOver }: { records: readonly HealthRecord[]; today: string; onOver: (recordId: string) => void }) {
+// wrong with it, since when, whether the farm knows of it yet, and the way to close that
+// emergency. Each open one has a card of its own, as each is closed by itself.
+export function EmergencyCards({ records, today }: { records: readonly HealthRecord[]; today: string }) {
   const { t, i18n } = useTranslation("sheep");
-  const emergency = emergencyOf(records);
-  if (!emergency) {
-    return null;
-  }
-  return (
-    <Card className="gap-3 border-danger" testID="emergency">
+  const { t: tNotifications } = useTranslation("notifications");
+  const askToClose = useAskToClose();
+  const isAlone = useIsAlone();
+
+  return emergenciesOf(records).map((emergency) => (
+    <Card key={emergency.id} className="gap-3 border-danger" testID="emergency">
       <View accessibilityRole="alert" className="flex-row items-center gap-3">
         <Badge tone="danger" icon="alert" />
         <View className="flex-1">
@@ -86,25 +92,55 @@ export function EmergencyCard({ records, today, onOver }: { records: readonly He
             {t("health.emergency.since", { date: formatNearDay(emergency.day, i18n.language, today) })}
           </AppText>
           <AppText>{emergency.title}</AppText>
+          {emergency.notSent && !isAlone ? (
+            <View className="flex-row items-center gap-1.5 pt-0.5">
+              <Icon name="cloud-off" size={16} color={colors["ink-2"]} />
+              <AppText variant="description" color="muted" className="shrink">
+                {tNotifications("alert.notSent")}
+              </AppText>
+            </View>
+          ) : null}
         </View>
       </View>
       {/* What the server refused of it is put right first, on its card. */}
-      {emergency.refused ? null : <Button variant="soft" size="small" icon="check" label={t("health.emergency.over")} onPress={() => onOver(emergency.id)} />}
+      {emergency.refused ? null : <Button variant="soft" size="small" label={t("health.emergency.close")} onPress={() => askToClose(emergency.id)} />}
     </Card>
-  );
+  ));
 }
 
+type WithdrawalBannerProps = {
+  records: readonly HealthRecord[];
+  today: string;
+  // What became of the animal, and when.
+  status: SheepStatus;
+  leftOn: string | null;
+  onOpen: () => void;
+};
+
 // The red banner of an animal that must not be sold yet, under its head on
-// every section of its profile. A press opens the health section.
-export function WithdrawalBanner({ records, today, onOpen }: { records: readonly HealthRecord[]; today: string; onOpen: () => void }) {
+// every section of its profile. A press opens the health section. One that was
+// sold is no longer to be held back: that it was, on that day, is said in its place.
+export function WithdrawalBanner({ records, today, status, leftOn, onOpen }: WithdrawalBannerProps) {
   const { t, i18n } = useTranslation("sheep");
+  if (status !== "alive") {
+    const [hold] = status === "sold" && leftOn !== null ? saleHoldsOn(records, leftOn) : [];
+    if (!hold || leftOn === null) {
+      return null;
+    }
+    const day = (value: string) => formatNearDay(value, i18n.language, today);
+    const text =
+      hold.isUnsure || hold.until === null
+        ? t("leave.hold.soldUnsure", { sold: day(leftOn) })
+        : t("leave.hold.sold", { sold: day(leftOn), date: day(hold.until) });
+    return <Banner tone="warn" icon="alert" text={text} onPress={onOpen} />;
+  }
   const withdrawal = withdrawalOf(records, today);
   if (standingCare(records).some(disputedWithdrawal)) {
     return (
       <Banner
         tone="danger"
         icon="alert"
-        title={withdrawal ? t("health.doNotSellBefore", { date: formatNearDay(withdrawal.until, i18n.language, today) }) : t("health.doNotSell")}
+        title={withdrawal ? t("health.saleHold", { date: formatNearDay(withdrawal.until, i18n.language, today) }) : t("health.doNotSell")}
         text={t("health.reviewHold")}
         onPress={onOpen}
       />
@@ -117,35 +153,56 @@ export function WithdrawalBanner({ records, today, onOpen }: { records: readonly
     <Banner
       tone="danger"
       icon="alert"
-      title={t("health.doNotSellBefore", { date: formatNearDay(withdrawal.until, i18n.language, today) })}
+      title={t("health.saleHold", { date: formatNearDay(withdrawal.until, i18n.language, today) })}
       text={t("health.withdrawalAfter", { date: formatNearDay(withdrawal.day, i18n.language, today) })}
       onPress={onOpen}
     />
   );
 }
 
-// The row of the overview that leads to the health section, with the next
-// thing due, or that nothing is planned.
-export function HealthRow({ records, today, onOpen }: { records: readonly HealthRecord[] | undefined; today: string; onOpen: () => void }) {
+type HealthRowProps = {
+  records: readonly HealthRecord[] | undefined;
+  today: string;
+  // One that was sold or died needs no help and has no care to come.
+  inFlock: boolean;
+  onOpen: () => void;
+};
+
+// The row of the overview that leads to the health section. What somebody has to see to comes
+// first: that the animal needs help now, and what is to be checked of its care. Then the day of
+// the next care, or that no reminder is planned: never that the animal is well, which nobody noted.
+export function HealthRow({ records, today, inFlock, onOpen }: HealthRowProps) {
   const { t, i18n } = useTranslation("sheep");
   const { dueChip } = useHealthChips();
 
   let description: string | undefined;
   let chip: ChipProps | undefined;
+  let tone: BadgeProps["tone"] = "neutral";
   if (records) {
-    const due = nextDueOf(records, today);
-    if (standingCare(records).some((record) => record.review)) {
-      description = t("health.reviewTitle");
+    const standing = standingCare(records);
+    const isOpen = inFlock && emergenciesOf(records).length > 0;
+    const isRefused = records.some((record) => record.refused);
+    const toSeeTo = [
+      isOpen ? t("health.emergency.open") : null,
+      standing.some((record) => record.review) ? t("health.reviewTitle") : null,
+      isRefused ? t("health.entryRefused") : null,
+    ].filter((part) => part !== null);
+    const due = inFlock ? nextDueOf(records, today) : null;
+    if (toSeeTo.length > 0) {
+      description = toSeeTo.join(" · ");
+      tone = isOpen || isRefused || standing.some(disputedWithdrawal) ? "danger" : "warn";
     } else if (due) {
       description = t("health.entryDue", { title: due.record.title, date: formatNearDay(due.day, i18n.language, today) });
-      chip = dueChip(due);
+      // A day that is far says itself when it is.
+      chip = due.status === "upToDate" ? undefined : dueChip(due);
+      tone = chip?.tone === "danger" || chip?.tone === "warn" ? chip.tone : "neutral";
     } else {
-      description = records.length > 0 ? t("health.entryUpToDate") : t("health.entryNone");
+      description = records.length > 0 ? t("health.entryNoReminder") : t("health.entryNone");
     }
   }
   return (
     <Row
-      leading={<Badge tone={chip?.tone === "danger" || chip?.tone === "warn" ? chip.tone : "neutral"} icon="syringe" />}
+      leading={<Badge tone={tone} icon="syringe" />}
       title={t("health.entry")}
       description={description}
       beside={chip ? <Chip {...chip} /> : undefined}
@@ -275,7 +332,7 @@ function CareVersion({ from, care, saysEmergency }: { from: string; care: Accept
   if (care.nextDueOn !== null) {
     parts.push(t("health.next", { date: day(care.nextDueOn) }));
   }
-  parts.push(care.withdrawalUntil !== null ? t("health.doNotSellBefore", { date: day(care.withdrawalUntil) }) : t("health.refused.noWithdrawal"));
+  parts.push(care.withdrawalUntil !== null ? t("health.saleHold", { date: day(care.withdrawalUntil) }) : t("health.refused.noWithdrawal"));
   if (saysEmergency) {
     parts.push(t(care.emergency === "open" ? "health.emergency.title" : care.emergency === "over" ? "health.emergency.was" : "health.emergency.none"));
   }

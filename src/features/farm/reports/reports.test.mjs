@@ -225,13 +225,15 @@ describe("the money report", () => {
     const page = pageFrom(content, inEnglish);
     const words = spaced(wordsOf(page));
     for (const said of [
-      "Money report December 2026, so far",
+      "Money report December 2026, so far · Whole farm",
       "Made on Dec 26, 2026 at 4:47 PM",
-      "Profit +1,480,000 FCFA",
+      // What came in less what went out: neither a profit nor a loss, as long as buyers owe and prices are missing.
+      "Net cash flow +1,480,000 FCFA",
       "Income 1,540,000 FCFA",
       "Expenses 60,000 FCFA",
       "1 thing is still to complete",
-      "Still owed by buyers on Dec 26, 2026",
+      "As of Dec 26, 2026 · Still owed by buyers All outstanding sales, whatever their date.",
+      "Every entry · December 2026",
       "#0145 · Sold on Dec 15. At what price?",
     ]) {
       assert.ok(words.includes(said), `${said}: ${words}`);
@@ -242,8 +244,8 @@ describe("the money report", () => {
       ["Sheep sold", formatMoney(40000, "en").replace(/\s/g, " ")],
     ]);
     assert.deepEqual(tables[2], [
-      ["Buyer", "Sheep", "Sold on", "Price (FCFA)", "Received (FCFA)", "Still owed (FCFA)"],
-      ["Fatou & Cie", "#0144 · Samba", "Dec 14, 2026", "95,000", "40,000", "55,000"],
+      ["Buyer", "Sheep", "Sold on", "Due", "Price (FCFA)", "Received (FCFA)", "Still owed (FCFA)"],
+      ["Fatou & Cie", "#0144 · Samba", "Dec 14, 2026", "No due date agreed", "95,000", "40,000", "55,000"],
       ["Total", "55,000"],
     ]);
     assert.deepEqual(tables[3], [
@@ -264,12 +266,12 @@ describe("the money report", () => {
     const page = pageFrom(moneyPdf(report, about(inFrench)), inFrench);
     assert.match(
       page,
-      /<div class="figure danger">\s*<span>Perte<\/span>\s*<strong>\u221220\s000\sFCFA<\/strong>/,
-      "a loss has its word, its sign and its colour",
+      /<div class="figure danger">\s*<span>Solde de trésorerie<\/span>\s*<strong>\u221220\s000\sFCFA<\/strong>/,
+      "more that went out than came in has its sign and its colour",
     );
     const [, , months, lines] = tablesOf(page).map((table) => table.map((row) => row.map(spaced)));
     assert.deepEqual(months, [
-      ["Mois", "Recettes (FCFA)", "Dépenses (FCFA)", "Résultat (FCFA)"],
+      ["Mois", "Recettes (FCFA)", "Dépenses (FCFA)", "Solde de trésorerie (FCFA)"],
       ["Octobre", "0", "45 000", "−45 000"],
       ["Novembre", "0", "0", "0"],
       ["Décembre", "25 000", "0", "+25 000"],
@@ -297,11 +299,11 @@ describe("the money report", () => {
     const { name, ...workbook } = moneyExcel(report, about());
     assert.equal(name, "Baobab Farm - Money report - December 2026.xlsx");
     const [summary, entries, debts, ...others] = sheetsIn(workbookOf(workbook));
-    assert.deepEqual([summary.name, entries.name, debts.name, others], ["Summary", "Entries", "Still owed", []]);
+    assert.deepEqual([summary.name, entries.name, debts.name, others], ["Summary", "Entries", "Still owed as of Dec 26, 2026", []]);
     assert.deepEqual(summary.rows.slice(5, 8), [
       ["Income", 58000],
       ["Expenses", 72500],
-      ["Loss", -14500],
+      ["Net cash flow", -14500],
     ]);
     const day = (value) => 46357 + Number(value.slice(8)) - 1;
     assert.deepEqual(entries.rows, [
@@ -313,7 +315,88 @@ describe("the money report", () => {
       ["Total", null, null, null, null, null, null, 58000, 72500],
     ]);
     assert.deepEqual([entries.filter, entries.formulas], ["A1:I5", { H6: "SUBTOTAL(109,H2:H5)", I6: "SUBTOTAL(109,I2:I5)" }]);
-    assert.deepEqual(debts.rows[1], ["Fatou", "#0144", day("2026-12-14"), 95000, 40000, 55000]);
+    assert.deepEqual(debts.rows, [
+      ["Buyer", "Sheep", "Sold on", "Due", "Price (FCFA)", "Received (FCFA)", "Still owed (FCFA)"],
+      ["Fatou", "#0144", day("2026-12-14"), "No due date agreed", 95000, 40000, 55000],
+      ["Total", null, null, null, null, null, 55000],
+    ]);
+  });
+
+  test("a sale that is not paid whole: what came in is one thing, what is still owed another, and the later payment is of its own month", async () => {
+    const database = await phoneWithFarm();
+    const { id, termsId } = await soldSheep(database, "R-1", "2026-12-08", 80000, { received: 20000, buyer: "Ousmane" }, { purchase_date: "2026-12-01" });
+    await database.run("update sheep_prices set purchase_price = 35000 where sheep_id = ?", [id]);
+    const words = async (period, now = about()) => spaced(wordsOf(pageFrom(moneyPdf(await readMoneyReport(database, baobab, period, today), now), inEnglish)));
+    const december = await words("2026-12");
+    assert.ok(december.includes("Net cash flow −15,000 FCFA Income 20,000 FCFA Expenses 35,000 FCFA"), december);
+    assert.ok(december.includes("As of Dec 26, 2026 · Still owed by buyers"), december);
+    assert.ok(december.endsWith("Total 20,000 35,000"), december);
+    assert.equal(/profit|loss/i.test(december), false, "neither word is said of money that is not whole");
+    // Paid in January: December stays what it was, and nothing is owed any more.
+    await entry(database, {
+      ...{ kind: "income", category: "animals", amount: 60000, entered_on: "2027-01-10", species: "sheep", sheep_id: id, sale_terms_id: termsId },
+    });
+    const later = { at: new Date(2027, 0, 12, 9, 0) };
+    const [after, january] = [await words("2026-12", about(inEnglish, later)), await words("2027-01", about(inEnglish, later))];
+    assert.ok(after.includes("Net cash flow −15,000 FCFA Income 20,000 FCFA Expenses 35,000 FCFA"), after);
+    assert.ok(january.includes("Net cash flow +60,000 FCFA Income 60,000 FCFA Expenses 0 FCFA"), january);
+    for (const page of [after, january]) {
+      assert.equal(page.includes("Still owed by buyers"), false, page);
+    }
+  });
+
+  test("is of the whole farm, and says so on paper and in the workbook, for a month and for a year", async () => {
+    const database = await phoneWithFarm();
+    // Of the farm, and of the sheep: under one species alone the first would be missing.
+    await entry(database, { kind: "income", category: "other", amount: 100000, entered_on: "2026-12-03" });
+    await entry(database, { category: "care", amount: 73000, entered_on: "2026-12-04", species: "sheep" });
+    for (const [words, scope, cash] of [
+      [inEnglish, "Whole farm", "Net cash flow +27,000 FCFA"],
+      [inFrench, "Toute la ferme", "Solde de trésorerie +27 000 FCFA"],
+    ]) {
+      for (const period of ["2026-12", "2026"]) {
+        const report = await readMoneyReport(database, baobab, period, today);
+        assert.equal(report.totals.result, 27000);
+        const page = spaced(wordsOf(pageFrom(moneyPdf(report, about(words)), words)));
+        assert.match(page, new RegExp(`^Baobab Farm .{0,60}(so far|à ce jour) · ${scope} `));
+        assert.ok(page.includes(cash), page);
+        const [summary] = sheetsIn(workbookOf(moneyExcel(report, about(words))));
+        assert.ok(
+          summary.rows.slice(0, 4).some(([cell]) => cell && spaced(cell).endsWith(`· ${scope}`)),
+          JSON.stringify(summary.rows.slice(0, 4)),
+        );
+      }
+    }
+  });
+
+  test("a month before a sale, and one with nothing: what came later is none of theirs, and what is owed today says its day", async () => {
+    const database = await phoneWithFarm();
+    await entry(database, { category: "rent", amount: 45000, entered_on: "2026-09-10" });
+    await soldSheep(database, "R-1", "2026-12-08", 80000, { received: 20000, buyer: "Ousmane" });
+    for (const [period, spent] of [
+      ["2026-09", 45000],
+      ["2026-10", 0],
+    ]) {
+      const report = await readMoneyReport(database, baobab, period, today);
+      assert.deepEqual(report.totals, { income: 0, expenses: spent, result: 0 - spent }, period);
+      assert.deepEqual(
+        report.debts.map((debt) => debt.owed),
+        [60000],
+      );
+      const page = spaced(wordsOf(pageFrom(moneyPdf(report, about()), inEnglish)));
+      const [ofThePeriod, ofToday] = page.split("As of Dec 26, 2026 · Still owed by buyers All outstanding sales, whatever their date.");
+      assert.equal(/Ousmane|80,000|20,000|60,000/.test(ofThePeriod), false, ofThePeriod);
+      assert.match(ofToday, /Ousmane #R-1 Dec 8, 2026 No due date agreed 80,000 20,000 60,000 Total 60,000/);
+      const [summary, entries, debts] = sheetsIn(workbookOf(moneyExcel(report, about())));
+      const heading = summary.rows.findIndex(([cell]) => cell && spaced(cell) === "As of Dec 26, 2026");
+      assert.deepEqual(
+        summary.rows.slice(heading).map((row) => row.slice(0, 2)),
+        [["As of Dec 26, 2026", "Amount (FCFA)"], ["Still owed to you", 60000], ["All outstanding sales, whatever their date."]],
+      );
+      assert.equal(summary.rows.slice(0, heading).flat().includes(60000), false, "nothing of today stands among the amounts of the period");
+      assert.equal(entries.rows.length, spent > 0 ? 3 : 1);
+      assert.deepEqual([spaced(debts.name), debts.rows[1][0]], ["Still owed as of Dec 26, 2026", "Ousmane"]);
+    }
   });
 
   test("says what the page of the money says, whatever the farm noted", async () => {
@@ -390,7 +473,7 @@ describe("the flock report", () => {
     await care(database, ten, "treatment", "Oxytetracycline", "2026-12-01", { withdrawal_until: "2026-12-25" });
     const report = await readFlockReport(database, baobab, "2026-12", today);
     assert.deepEqual(report.flock, [
-      { id: lambing, tag: "2", name: null, sex: "female", birthDay: null, breed: null, weight: null, lambing: "2027-01-12", hold: null },
+      { id: lambing, tag: "2", name: null, sex: "female", birthDay: null, breed: null, weight: null, lambing: "2027-01-12", carrying: "confirmed", hold: null },
       {
         id: nine,
         tag: "9",
@@ -400,6 +483,7 @@ describe("the flock report", () => {
         breed: null,
         weight: { kilograms: 12, day: "2026-12-01" },
         lambing: null,
+        carrying: null,
         hold: { until: "2027-01-05", toCheck: false },
       },
       {
@@ -411,12 +495,13 @@ describe("the flock report", () => {
         breed: "Ladoum",
         weight: { kilograms: 54.5, day: "2026-12-09" },
         lambing: null,
+        carrying: null,
         hold: null,
       },
     ]);
     assert.deepEqual(
-      ["all", "ewes", "rams", "lambs", "pregnant"].map((group) => report.counts[group]),
-      [3, 2, 0, 1, 1],
+      ["all", "ewes", "rams", "lambs", "pregnant", "mated"].map((group) => report.counts[group]),
+      [3, 2, 0, 1, 1, 0],
     );
     // The last weight is the one the list of the animals shows.
     const listed = new Map((await readFlock(database, baobab)).map((animal) => [animal.id, animal.lastWeightKg]));
@@ -459,7 +544,7 @@ describe("the flock report", () => {
       ["Dec 2", "Treatment · Oxytetracycline", "2 sheep: #2, #3"],
     ]);
     const [, flock] = sheetsIn(workbookOf(flockExcel(report, about())));
-    assert.equal(flock.rows[1][10], "Yes");
+    assert.equal(flock.rows[1][11], "Yes");
   });
 
   test("what happened in a month, from its first day to its last", async () => {
@@ -503,6 +588,44 @@ describe("the flock report", () => {
     const table = tablesOf(pageFrom(flockPdf(report, about()), inEnglish))[0];
     assert.deepEqual(table[1], ["Dec 1", "Birth", "#first", "Ewe lamb · Dam #E · Sire #R · Samba"]);
     assert.deepEqual(table[4], ["Dec 12", "Sale", "#sold", "Ram · 1 y 10 m"]);
+  });
+
+  test("a month before a birth and a sale, and one with nothing: the flock is that of today and says so, and nothing later is theirs", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await sheep(database, "E", { birth_date: "2022-05-01" });
+    await sheep(database, "N", { birth_date: "2026-12-02", dam_id: ewe });
+    await soldSheep(database, "S", "2026-12-12", 50000, null, { birth_date: "2025-01-20" });
+    await care(database, ewe, "vaccination", "Sheep pox", "2026-01-15", { next_due_on: "2027-01-15" });
+    for (const [month, happened, title] of [
+      ["2025-01", ["Births 1", "Purchases 0", "Sales 0", "Deaths 0", "Care given 0"], "January 2025"],
+      ["2026-10", ["Births 0", "Purchases 0", "Sales 0", "Deaths 0", "Care given 0"], "October 2026"],
+    ]) {
+      const report = await readFlockReport(database, baobab, month, today);
+      assert.deepEqual(
+        happenedIn(report, inEnglish).map(({ label, count }) => `${label} ${count}`),
+        happened,
+      );
+      const page = spaced(wordsOf(pageFrom(flockPdf(report, about()), inEnglish)));
+      // The page: what stands as of today, then what happened in the month, and what is due from today on.
+      const parts = ["As of Dec 26, 2026 In the flock 2", `What happened · ${title} ${happened.join(" ")}`, `Care given · ${title} No care noted.`];
+      let from = 0;
+      for (const part of [...parts, "As of Dec 26, 2026 · Care due until Mar 26, 2027", "Every sheep on Dec 26, 2026"]) {
+        const place = page.indexOf(part, from);
+        assert.ok(place >= 0, `${part}: ${page}`);
+        from = place + part.length;
+      }
+      const ofTheMonth = page.slice(page.indexOf(`What happened · ${title}`), page.indexOf("As of Dec 26, 2026 · Care due"));
+      assert.equal(/#N|Dec 2|Dec 12|Sheep pox/.test(ofTheMonth), false, ofTheMonth);
+      const sheets = sheetsIn(workbookOf(flockExcel(report, about())));
+      assert.deepEqual(
+        sheets.map((sheet) => spaced(sheet.name)),
+        ["Summary", "Flock as of Dec 26, 2026", "What happened", "Care given", "Care due as of Dec 26, 2026"],
+      );
+      const summary = sheets[0].rows.map((row) => (row[0] ? spaced(row[0]) : row[0]));
+      assert.ok(summary.indexOf("As of Dec 26, 2026") > 0);
+      assert.equal(summary[summary.indexOf("As of Dec 26, 2026") + 1], "In the flock");
+      assert.ok(summary.indexOf(`What happened · ${title}`) > summary.indexOf("Care due next"), "each count stands under its own heading");
+    }
   });
 
   test("the care of the month, also of the animals that left since, with what waits for someone", async () => {
@@ -605,8 +728,9 @@ describe("the flock report", () => {
     await care(database, ewe, "treatment", "Oxytetracycline", "2026-12-20", { withdrawal_until: "2027-01-05" });
     await weighed(database, ewe, 54.5, "2025-12-31");
     assert.deepEqual(await headsOf(), [
-      ["Tag number", "Name", "Age", "Breed", "Last weight", "Lambing expected", "Do not sell until"],
-      ["1", "Awa", "Ewe · 1 y", "Ladoum", "54.5 kg Dec 31, 2025", "Jan 12, 2027", "Jan 5, 2027"],
+      ["Tag number", "Name", "Age", "Breed", "Last weight", "Lambing expected", "Do not sell through (inclusive)"],
+      // She was only mated: nobody has said that she carries.
+      ["1", "Awa", "Ewe · 1 y", "Ladoum", "54.5 kg Dec 31, 2025", "Jan 12, 2027 possible", "Jan 5, 2027"],
     ]);
   });
 
@@ -703,9 +827,9 @@ describe("the page of one sheep", () => {
     const page = pageFor(report, "buyer", inEnglish, "data:image/jpeg;base64,AAAA");
     const words = spaced(wordsOf(page));
     for (const said of [
-      "Baobab Farm #0231 · Awa <3 Ewe · 2 y 3 m",
+      "Baobab Farm #0231 · Awa <3 Buyer report · Ewe · 2 y 3 m",
       "Page made by Baobab Farm on Dec 26, 2026",
-      "Do not sell before Jan 5, 2027",
+      "Sale restricted through Jan 5, 2027, inclusive",
       "Breed Ladoum",
       "Born Sep 12, 2024",
       "Last weight 54.5 kg on Dec 9, 2026",
@@ -743,12 +867,36 @@ describe("the page of one sheep", () => {
     ]);
     assert.deepEqual(vaccines[1], ["Dec 5, 2026", "Sheep pox VET-NOTE", "Dec 5, 2027"]);
     assert.deepEqual(treatments, [
-      ["Day", "Care", "Product or reason", "Do not sell until"],
+      ["Day", "Care", "Product or reason", "Do not sell through (inclusive)"],
       ["Dec 20, 2026", "Treatment", "Oxytetracycline", "Jan 5, 2027"],
     ]);
     assert.deepEqual(visits[1], ["Nov 20, 2026", "Lameness"]);
     // The notes the farm keeps of the animal are its own, for the vet too.
     assert.equal(page.includes("SECRET-NOTE"), false);
+  });
+
+  test("the version for a buyer and the one for the vet name themselves, on the page and as files, and neither has what is of the other alone", async () => {
+    const database = await phoneWithFarm();
+    const report = await readSheepReport(database, baobab, await story(database), today);
+    const made = (words, reader) => sheepPdf(report, { ...about(words), reader, photo: null });
+    for (const [words, versions] of [
+      [inEnglish, { buyer: "Buyer report", vet: "Vet report" }],
+      [inFrench, { buyer: "Fiche acheteur", vet: "Fiche vétérinaire" }],
+    ]) {
+      // From the vet back to a buyer, as somebody who changes their mind does.
+      for (const reader of ["buyer", "vet", "buyer"]) {
+        const { name, title, ...content } = made(words, reader);
+        const other = reader === "buyer" ? "vet" : "buyer";
+        const page = bodyOf(pageFrom({ title, ...content }, words));
+        assert.ok(name.endsWith(`${versions[reader]}.pdf`) && name.includes("0231"), name);
+        assert.ok(title.includes(versions[reader]) && !title.includes(versions[other]), title);
+        assert.ok(spaced(wordsOf(page)).includes(`${versions[reader]} · `), "it is said at the top of the page");
+        assert.equal(page.includes(versions[other]), false);
+        assert.equal(page.includes("VET-NOTE"), reader === "vet", `the note of the care, for ${reader}`);
+        assert.equal(page.includes("Lameness"), reader === "vet");
+        assert.equal(page.includes("SECRET-NOTE"), false);
+      }
+    }
   });
 
   test("says so little of an animal nobody knows much of, without an empty place", async () => {
@@ -758,7 +906,7 @@ describe("the page of one sheep", () => {
     assert.equal(/<img|<svg|class="note/.test(bodyOf(page)), false);
     assert.equal(
       spaced(wordsOf(page)),
-      "Baobab Farm #7 Ram Page made by Baobab Farm on Dec 26, 2026 Parents Sire Unknown Dam Unknown Vaccines No vaccine noted.",
+      "Baobab Farm #7 Buyer report · Ram Page made by Baobab Farm on Dec 26, 2026 Parents Sire Unknown Dam Unknown Vaccines No vaccine noted.",
     );
     assert.ok(wordsOf(pageFor(report, "vet")).endsWith("Health No care noted."));
   });
@@ -893,7 +1041,7 @@ describe("what the farm did not take, and what no other phone has yet", () => {
     );
     assert.deepEqual(report.unsettled, { waiting: 0, refused: 3 });
     const [, , debts] = sheetsIn(workbookOf(moneyExcel(report, about())));
-    assert.deepEqual(debts.rows.at(-1), ["Total", null, null, null, null, 30000]);
+    assert.deepEqual(debts.rows.at(-1), ["Total", null, null, null, null, null, 30000]);
   });
 
   test("the money does not speak of what was refused elsewhere: a feeding, a weight, a treatment without a cost", async () => {
@@ -971,7 +1119,7 @@ describe("what the farm did not take, and what no other phone has yet", () => {
     const report = await readSheepReport(database, baobab, ewe, today);
     assert.deepEqual([report.care, report.hold, report.unsettled], [[], { until: "2027-01-05", toCheck: false }, { waiting: 0, refused: 1 }]);
     const page = headOf(inEnglish, sheepPdf(report, { ...about(), reader: "buyer", photo: null }));
-    assert.ok(page.includes("Do not sell before Jan 5, 2027"), page);
+    assert.ok(page.includes("Sale restricted through Jan 5, 2027, inclusive"), page);
     assert.ok(page.includes("1 change noted on this phone was refused. It is not in this report"), page);
   });
 
@@ -1152,6 +1300,15 @@ describe("what every report keeps to", () => {
         assert.equal(new Set(names.map((name) => name.toLowerCase())).size, names.length);
         for (const name of names) {
           assert.ok(name.length <= 31 && !/[[\]:*?/\\]/.test(name) && !/^'|'$/.test(name), name);
+        }
+      }
+      // Three of them have the day in their name, which is longer in some months than in others.
+      for (let month = 0; month < 12; month += 1) {
+        const on = about(words, { at: new Date(2026, month, 28, 9, 0) });
+        const days = [...moneyExcel(money, on).sheets, ...flockExcel(flock, on).sheets].filter((sheet) => sheet.name.includes("2026"));
+        assert.equal(days.length, 3);
+        for (const { name } of days) {
+          assert.ok(name.length <= 31, `${name}: ${name.length}`);
         }
       }
     }

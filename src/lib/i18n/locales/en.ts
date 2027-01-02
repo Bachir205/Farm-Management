@@ -507,7 +507,7 @@ export const en = {
       countIn: "Count in",
       eachQuantity: "For each animal",
       group: "For which sheep",
-      groups: { all: "All sheep", ewes: "Ewes", pregnant: "Pregnant", lambs: "Lambs", rams: "Rams" },
+      groups: { all: "All sheep", ewes: "Ewes", matedOrPregnant: "Mated or pregnant", lambs: "Lambs", rams: "Rams" },
       // Of one purchase, when its bags hold something else than usual.
       packSize: "Quantity per {{pack}}",
       packSizeHint: "For this purchase only.",
@@ -1212,7 +1212,6 @@ export const en = {
       pickSheep: "Pick the sheep",
       allSheep: "Not for one sheep only",
       sheepGone: "A sheep that is no longer on this phone",
-      nobody: { title: "No sheep to pick", text: "Enter your sheep first." },
       notes: "Notes",
       notesPlaceholder: "Who was paid, what was bought",
       save: "Save",
@@ -1750,12 +1749,14 @@ export const en = {
     },
     filters: {
       label: "Group",
-      all: "All",
+      all: "In the flock",
       ewes: "Ewes",
       rams: "Rams",
       lambs: "Lambs",
       // The ewes that carry.
-      pregnant: "Pregnant",
+      pregnant: "Confirmed pregnant",
+      // Those that were mated and that nobody has said to carry.
+      mated: "Unconfirmed matings",
       // Beside the flock: the animals that were sold or died.
       gone: "Sold or dead",
     },
@@ -1877,17 +1878,46 @@ export const en = {
     // Recording that an animal was sold or died. Its headings are written so
     // that they do not follow the sex of the animal in any language.
     leave: {
-      entry: "Sold or dead",
-      entryText: "Record that it has left the flock",
-      title: "Sold or dead",
+      entry: "Record a sale or death",
+      title: "Sale or death",
       what: "What happened?",
       day: "Day",
       daySold: "Day of the sale",
       dayDead: "Day of death",
+      // A sale on a day on which the care of the animal still holds it back: it is looked at before it is
+      // recorded, and recorded only as something that has already happened. It is never allowed.
+      hold: {
+        check: "Check the {{date}} care ({{title}}) before you go on.",
+        unsure: "The withdrawal dates of the {{date}} care ({{title}}) still have to be checked.",
+        review: "Review the restriction",
+        already: "Recording a past sale? Check the date and the health card first.",
+        title: "Sale during a withdrawal period",
+        soldOn: "Day of the sale: {{date}}",
+        text: "This animal must not be sold on that day. Record the sale only if it has already taken place.",
+        changeDay: "Go back to the form",
+        record: "The sale took place: record it",
+        sold: "Sold on {{sold}} during a withdrawal period, through {{date}}, inclusive.",
+        soldUnsure: "Sold on {{sold}} while the withdrawal dates still had to be checked.",
+      },
       price: "Sale price",
       pricePlaceholder: "For example 85000",
       priceHint: "In FCFA. Your workers do not see it.",
-      saleChanged: "The sale needs review. Keep a note of your changes, check any refused changes on Home, then reopen the animal.",
+      saleChanged: "A price proposed for this sale is waiting for a decision on Home. Nothing was saved here. Tap to review it.",
+      // Somebody changed the sale while its form was open. The cause is only named when this phone has it:
+      // a payment that was noted since. What was typed stays, beside what there is by now.
+      conflict: {
+        changed: "The sale changed",
+        changedDeath: "This record changed",
+        paidSince: "New payment recorded",
+        text: "Your edits weren't saved. Compare them with the latest version.",
+        mine: "Your entry",
+        latest: "Latest version",
+        status: "What happened",
+        inFlock: "In the flock",
+        takeLatest: "Use the latest version",
+        keepMine: "Keep my entry",
+        kept: "Your entry is still here and not saved yet. Saving it replaces the latest version.",
+      },
       noPrice: "No price entered",
       // How the buyer paid, on the owner's phone only.
       paid: "Was it paid?",
@@ -1900,7 +1930,7 @@ export const en = {
       buyer: "Buyer",
       buyerPlaceholder: "For example Ousmane",
       due: "To be paid by",
-      dueHint: "To be reminded of it, turn on “Payments to receive” in your notifications.",
+      dueHint: "To be reminded of it, turn on “Payments to receive” in your notifications. Without a date, a follow-up is suggested 30 days after the sale.",
       stillOwed: "Still owed: {{amount}}",
       save: "Save",
       errors: {
@@ -1908,7 +1938,6 @@ export const en = {
         receivedTooMuch: "Less than the price. If everything was paid, choose “All paid”.",
         dueInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
         dueBeforeSale: "Not before the day of the sale.",
-        changed: "The buyer has paid something since. Nothing was saved. Go back and open the sale again.",
         kindRequired: "Choose what happened.",
         dayRequired: "Enter the day.",
         dayInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
@@ -1916,20 +1945,49 @@ export const en = {
         dayBeforeBirth: "The day cannot be before its birth.",
         unknown: "Something went wrong. Try again.",
       },
-      putBack: {
-        action: "Put back in the flock",
-        hint: "If this was recorded by mistake.",
-        question: "Put #{{tag}} back in the flock?",
-        text: "It will be alive again, on every phone of the farm.",
-        keep: "Leave as it is",
-        confirm: "Put back",
-        failed: "The animal could not be put back. Try again.",
+      // Two ways back into the flock, asked in their own words. A sale that is reversed takes its price and what
+      // was received with it along; what the buyer paid later stays, for the owner to say what it is.
+      reverse: {
+        action: "Reverse the sale and return #{{tag}}",
+        hint: "If this sale was recorded by mistake.",
+        question: "Reverse the sale and return the animal to the flock?",
+        text: "{{animal}} returns to the flock on every phone of the farm after sync, and the recorded sale is removed.",
+        price: "This sale and its price ({{price}}) leave your sales.",
+        noPrice: "This sale leaves your sales.",
+        received: "What was received on the day of the sale ({{amount}}) goes with it.",
+        toReviewTitle: "Payment to review",
+        toReview_one: "The payment of {{amount}} received since is kept, without a linked sale. You then say what it is, in Finance, under “To complete”.",
+        toReview_other:
+          "The {{count}} payments received since ({{amount}}) are kept, without a linked sale. You then say what they are, in Finance, under “To complete”.",
+        keep: "Keep the sale",
+        confirm: "Reverse the sale",
+        done: "Sale reversed. {{animal}} is back in the flock.",
+        doneToReview: "Sale reversed. {{amount}} received since is to be reviewed.",
+        openReview: "Review",
+        failed: "The sale could not be reversed. Nothing was changed. Try again.",
+      },
+      undoDeath: {
+        action: "Correct this death: #{{tag}} is alive",
+        hint: "If this death was recorded by mistake.",
+        question: "Was the death of #{{tag}} recorded by mistake?",
+        text: "The death recorded on {{date}} is removed, and {{animal}} is in the flock again, on every phone of the farm after sync.",
+        keep: "Keep this death",
+        confirm: "Remove this death",
+        done: "Death removed. {{animal}} is back in the flock.",
+        failed: "The death could not be corrected. Nothing was changed. Try again.",
       },
     },
     // The list one animal is picked from: a parent, an animal to weigh.
     picker: {
       sireTitle: "Choose the sire",
       damTitle: "Choose the dam",
+      // Nobody to choose from: the farm has none yet, all have left, the server refused those that are there, or none fits.
+      view: "View animals",
+      first: { title: "No animals yet", text: "Enter your first animal, then choose it here." },
+      left: { title: "No animal in the flock", text: "All of them were sold or died. Their records are in the animal list." },
+      toCorrect: { title: "No eligible animals", text: "Their records need correction first. Check the animal list." },
+      other: { title: "No eligible animals", text: "Check the animal list." },
+      elsewhere: { title: "Cannot be chosen: {{animal}}", text: "Check its record.", toCorrect: "Its record needs correction first." },
       // Nobody to choose from: the farm has no animal that fits.
       noSire: { title: "No ram to choose", text: "The sire must be an animal of the farm. Enter it first, then come back to this one." },
       noDam: { title: "No ewe to choose", text: "The dam must be an animal of the farm. Enter it first, then come back to this one." },
@@ -2084,10 +2142,10 @@ export const en = {
         title: "Weighing",
         progress_one: "{{date}} · {{count}} of {{total}} weighed",
         progress_other: "{{date}} · {{count}} of {{total}} weighed",
-        saveNext: "Save and next animal",
+        saveNext: "Save and choose next animal",
+        last: "Last weighed: {{animal}} · {{weight}}",
         // At the end of the row of an animal that is done, before its weight of the day.
         done: "Weighed",
-        empty: { title: "No animal to weigh", text: "The flock has no animal yet. Enter one first." },
         // The list to pick one animal from, for one weight.
         pickTitle: "Weigh an animal",
       },
@@ -2101,10 +2159,12 @@ export const en = {
       // The row of the overview, and what it says: the next thing due, or nothing planned.
       entry: "Health",
       entryDue: "{{title}} due {{date}}",
-      entryUpToDate: "Up to date",
+      entryNoReminder: "No reminder scheduled",
+      // What the server refused of its care, on the row of the overview.
+      entryRefused: "A refused entry to review",
       entryNone: "No health event yet",
       // The banner of an animal that must not be sold yet, on its profile. The tag and the words of the list.
-      doNotSellBefore: "Do not sell before {{date}}",
+      saleHold: "Sale restricted through {{date}}, inclusive",
       linkedCare: "This event comes from a checklist. To remove it and reopen the task, open the checklist and untick this animal.",
       openChecklist: "Open checklist",
       reviewTitle: "Check the care dates",
@@ -2143,11 +2203,33 @@ export const en = {
       // An animal that needs help now.
       emergency: {
         title: "Emergency",
-        text: "Everyone in the farm is alerted at once.",
+        report: "Report an emergency",
+        pickText: "Choose the affected sheep. Nothing has been sent yet.",
+        open: "Emergency open",
+        reported: "Reported {{date}}",
+        stillOpen: "Open among the farm's emergencies until somebody closes it.",
+        closesOnSave: "Saving will close the emergency for the whole farm.",
+        close: "Close emergency",
+        // The same for a screen reader, in a list with several of them.
+        closeOf: "Close the emergency for #{{tag}}",
+        question: {
+          title: "Close the emergency for #{{tag}}?",
+          text: "After sync, this closes the alert for the whole farm. The report stays on the health card.",
+          cancel: "Cancel",
+          confirm: "Close alert",
+          overTitle: "Emergency #{{tag}} is already closed",
+          overText: "Somebody closed it in the meantime. The report stays on the health card.",
+          goneTitle: "This emergency is no longer open",
+          goneText: "The report was removed, or the animal has left the flock. There is nothing to close.",
+        },
+        closed: "Emergency #{{tag}} closed. The report stays on the health card.",
+        closedHere: "Emergency #{{tag}} closed on this phone. The farm will see it after sync.",
+        wasClosed: "Emergency #{{tag}} was already closed.",
+        notClosed: "Emergency #{{tag}} is still open. Nothing was saved. Try again.",
+        toSettle: "Emergency #{{tag}} is still open. The farm refused an earlier change: settle it on the health card first.",
         what: "What is wrong",
         whatPlaceholder: "For example Snake bite",
         since: "Emergency since {{date}}",
-        over: "It is over",
         was: "Was an emergency",
         none: "Not an emergency",
       },
@@ -2166,7 +2248,6 @@ export const en = {
       dueToday: "Due today",
       overdue: "Overdue",
       upToDate: "Up to date",
-      until: "Until {{date}}",
       empty: { title: "No health event yet", text: "Vaccinations, treatments, dewormings and visits of the vet are kept here, with what is due next." },
       record: "Record a health event",
       newTitle: "New health event",
@@ -2177,7 +2258,7 @@ export const en = {
       day: "Day",
       nextDueOn: "Next due",
       nextDueHint: "For a vaccine or a deworming given again later.",
-      withdrawalUntil: "Do not sell until",
+      withdrawalUntil: "Do not sell through (inclusive)",
       withdrawalHint: "The withdrawal period of the product, if it has one.",
       notes: "Notes",
       notesPlaceholder: "Dose, who gave it, what was seen",
@@ -2226,7 +2307,6 @@ export const en = {
       gone: { title: "Event not found", text: "It may have been removed on another phone." },
       // The list to pick one animal from, for a health event.
       pickTitle: "Record a health event",
-      pickEmpty: { title: "No animal to care for", text: "The flock has no animal yet. Enter one first." },
     },
     // The breeding of the flock: the matings, the gestations and the births.
     // The washes of one sheep: a line of the overview, and the page it opens.
@@ -2245,6 +2325,8 @@ export const en = {
       noHistory: "Nothing noted yet.",
       // On a line of the history when nobody knows who did it.
       washed: "Washed",
+      // Notes it in one press, for this animal alone.
+      logToday: "Log today's wash",
       todayMale: "Washed today",
       todayFemale: "Washed today",
       anotherDay: "Another day",
@@ -2279,28 +2361,41 @@ export const en = {
     breeding: {
       // The chip of a ewe that carries, in the list and on her profile.
       pregnant: "Pregnant",
+      // Of a ewe that was mated, and that nobody has said to carry.
+      unconfirmed: "Unconfirmed mating",
+      confirmedCount_one: "{{count}} confirmed pregnant",
+      confirmedCount_other: "{{count}} confirmed pregnant",
+      unconfirmedCount_one: "{{count}} unconfirmed mating",
+      unconfirmedCount_other: "{{count}} unconfirmed matings",
       // The row of the overview, and what it says.
       entry: "Breeding",
-      entryDue: "Lambing due {{date}}",
       entryLambed: "Lambed {{date}}",
       entryMated_one: "{{count}} mating",
       entryMated_other: "{{count}} matings",
       entryNone: "No mating yet",
       // The herd view: three numbers, then the lambings to come.
-      stats: { pregnant: "Pregnant", lambingSoon: "Lambing soon", ramsInUse: "Rams in use" },
+      stats: { confirmed: "Confirmed pregnant", unconfirmed: "Unconfirmed matings", lambingSoon: "Lambing soon", ramsInUse: "Rams in use" },
       upcoming: "Upcoming lambings",
       history: "History",
       ewe: "Ewe #{{tag}}",
       matedWith: "Mated {{date}} with ram #{{tag}}",
       matedOn: "Mated {{date}}",
+      // The day was worked out from the birth: no mating had been recorded.
+      estimatedOn: "Estimated mating: {{date}}",
+      estimatedWith: "Estimated mating: {{date}} with ram #{{tag}}",
       // The chips of a lambing to come.
       inDays_one: "In {{count}} day",
       inDays_other: "In {{count}} days",
       dueToday: "Due today",
-      overdue_one: "{{count}} day overdue",
-      overdue_other: "{{count}} days overdue",
+      // Its day has passed: someone has to look.
+      review: "Review",
+      // The day of the lambing, as far as anyone knows.
+      expected: "Expected lambing {{date}}",
+      possible: "Possible lambing {{date}}",
+      passed: "Expected date passed ({{date}}) · No birth recorded",
+      gestation: "How far along the pregnancy is",
+      reviewStatus: "Review status",
       // Under the bar: "Day 147 of 150 · due Dec 12".
-      progress: "Day {{day}} of {{total}} · due {{date}}",
       noUpcoming: { title: "No lambing expected", text: "Record a mating to follow the gestation and the lambing to come." },
       mating: "Mating",
       birth: "Birth",
@@ -2308,7 +2403,7 @@ export const en = {
       recordBirth: "Record birth",
       // The section of a profile: the gestation of a ewe, the matings of an animal.
       carrying: "Carrying",
-      status: { mated: "Mated", pregnant: "Pregnant", lambed: "Lambed", failed: "Failed" },
+      status: { mated: "Unconfirmed mating", pregnant: "Pregnant", lambed: "Lambed", failed: "Failed" },
       lambedOn: "Lambed {{date}}",
       stillborn_one: "{{count}} born dead",
       stillborn_other: "{{count}} born dead",
@@ -2336,12 +2431,16 @@ export const en = {
         clear: "Remove",
         pickEwe: "Pick the ewe",
         pickRam: "Pick the ram",
-        pickEweEmpty: { title: "No ewe in the flock", text: "Enter a female first." },
-        pickRamEmpty: { title: "No ram in the flock", text: "Enter a male first, or leave the ram unknown." },
+        noEwe: { title: "No ewe to choose", text: "The flock has no female that can be chosen. Check the animal list." },
+        noRam: { title: "No ram to choose", text: "The flock has no male that can be chosen. Check the animal list, or leave the ram unknown." },
         matedOn: "Day of the mating",
+        // Under that day, when no person has said it.
+        dayEstimated: "Mating date estimated from birth. Enter the day you saw to replace it.",
+        dayUnknown: "It is not known whether this day was seen or estimated.",
         expectedOn: "Lambing expected",
         expectedHint: "{{days}} days after the mating, unless another day is typed.",
         status: "What became of it",
+        statuses: { mated: "To confirm", pregnant: "Pregnant", failed: "Failed" },
         notes: "Notes",
         notesPlaceholder: "Where, how long, what was seen",
         save: "Save",
@@ -2375,7 +2474,12 @@ export const en = {
         title: "Birth",
         ewe: "Ewe",
         fromMating: "Mated {{date}}, lambing expected {{expected}}",
-        noMating: "No mating was recorded for her: one is written with the birth.",
+        // A mating is written with the birth when none was recorded.
+        estimated: {
+          title: "Estimated date",
+          text: "No mating recorded. Its date will be estimated as {{date}} from this birth.",
+          noDay: "No mating recorded. Its date will be estimated from the day of the birth.",
+        },
         ram: "Ram",
         lambedOn: "Day of the lambing",
         stillborn: "Born dead",

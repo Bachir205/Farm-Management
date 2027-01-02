@@ -32,7 +32,13 @@ export function sheepPdf(sheep: SheepReport, { reader, photo, ...about }: SheepP
   const made = reader === "vet" ? madeWords(about, sheep.unsettled) : [t("sheep.made", { farm, date: date(today).replaceAll(" ", "\u00a0") })];
 
   const body = html`
-    ${headOf(about, titleOf(sheep), [stageWordsIn(tSheep, sheep, ageDay), leftWordsIn(tSheep, sheep, language)].filter(Boolean).join(" · "), made)}
+    ${headOf(
+      about,
+      titleOf(sheep),
+      // For whom it is stands on the page and in its name: the one for the vet has the notes of the care.
+      [t(`sheep.versions.${reader}`), stageWordsIn(tSheep, sheep, ageDay), leftWordsIn(tSheep, sheep, language)].filter(Boolean).join(" · "),
+      made,
+    )}
     ${sheep.isRefused ? noteOf("danger", t("sheep.refused")) : refusedNote(sheep.unsettled, words)}
     ${sheep.hold && noteOf("danger", holdWords(sheep.hold, words))}
     <div class="who">
@@ -42,12 +48,13 @@ export function sheepPdf(sheep: SheepReport, { reader, photo, ...about }: SheepP
     ${sheep.weights.length > 0 && sectionOf(tSheep("weights.title"), weights(sheep, words, today))}
     ${reader === "vet" ? forTheVet(sheep, words) : forTheBuyer(sheep, words)}
   `;
-  return { name: nameFor(about, [[sheep.tag, sheep.name].filter(Boolean).join(" ")], "pdf"), title: titleOf(sheep), body };
+  const animal = [sheep.tag, sheep.name].filter(Boolean).join(" ");
+  return { name: nameFor(about, [animal, t(`sheep.versions.${reader}`)], "pdf"), title: `${titleOf(sheep)}, ${t(`sheep.versions.${reader}`)}`, body };
 }
 
 function holdWords({ until, toCheck }: Hold, { language, tSheep }: Words): Content {
   return [
-    until !== null && html`<span class="under">${tSheep("health.doNotSellBefore", { date: formatCalendarDay(until, language) })}</span>`,
+    until !== null && html`<span class="under">${tSheep("health.saleHold", { date: formatCalendarDay(until, language) })}</span>`,
     toCheck && html`<span class="under">${tSheep("health.reviewHold")}</span>`,
   ];
 }
@@ -80,7 +87,11 @@ function identity(sheep: SheepReport, { language, t, tSheep }: Words): Html {
           })
         : null,
     ],
-    [t("flock.columns.lambing"), date(sheep.lambing)],
+    // Of a ewe that was only mated nobody has said that she carries: whoever reads this is told so.
+    [
+      t("flock.columns.lambing"),
+      sheep.lambing && sheep.carrying === "unconfirmed" ? t("sheep.lambingPossible", { date: date(sheep.lambing) }) : date(sheep.lambing),
+    ],
     [tSheep("details.colors"), sheep.colors],
     [tSheep("details.traits"), sheep.traits],
     [tSheep("details.height"), inCm(sheep.heightCm)],

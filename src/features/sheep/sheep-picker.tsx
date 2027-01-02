@@ -2,11 +2,11 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { FlatList, KeyboardAvoidingView, View } from "react-native";
 
-import { NothingYet } from "@/features/farm/nothing-yet";
 import { usePhoneBackButton } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { BackHeader, Chip, EmptyState, Icon, IconButton, Row, TextField, Thumb, type ChipProps } from "@/lib/ui";
+import { AppText, BackHeader, Chip, Icon, IconButton, Row, TextField, Thumb, type ChipProps } from "@/lib/ui";
 
+import { NobodyToPick, NotAmongThem } from "./nobody-to-pick";
 import { findAnimals, type FlockAnimal } from "./sheep-records";
 import { useLeftWords, useStageWords } from "./sheep-words";
 
@@ -25,6 +25,8 @@ export type SheepPickerProps<Animal extends PickedAnimal> = {
   subtitle?: string;
   // Under the header, outside the scrolling: a warning that must stay in view.
   banner?: ReactNode;
+  // Over the search, in words: what the choice of an animal leads to, and what it does not do yet.
+  note?: string;
   // The animals to pick from, in the order they are shown. Undefined for the moment their reading takes.
   animals: readonly Animal[] | undefined;
   // Ages count from this day, in the server's words.
@@ -36,9 +38,8 @@ export type SheepPickerProps<Animal extends PickedAnimal> = {
   // The cursor is in the search when the list opens, with the keyboard: for a
   // list from which one animal after another is picked by typing its tag number.
   autoFocus?: boolean;
-  // What is said when there is nobody to pick from.
-  emptyTitle: string;
-  emptyText?: string;
+  // What this list says when the farm has animals and none of them fits, where it is more than that.
+  none?: { title: string; text: string };
   onPick: (animal: Animal) => void;
   onClose: () => void;
 };
@@ -50,13 +51,13 @@ export function SheepPicker<Animal extends PickedAnimal>({
   title,
   subtitle,
   banner,
+  note,
   animals,
   today,
   chipOf,
   trailingOf,
   autoFocus = false,
-  emptyTitle,
-  emptyText,
+  none,
   onPick,
   onClose,
 }: SheepPickerProps<Animal>) {
@@ -87,7 +88,8 @@ export function SheepPicker<Animal extends PickedAnimal>({
           ItemSeparatorComponent={BetweenRows}
           ListHeaderComponent={
             choices.length > 0 ? (
-              <View className="pb-3">
+              <View className="gap-3 pb-3">
+                {note ? <AppText color="muted">{note}</AppText> : null}
                 <TextField
                   label={t("search.label")}
                   labelHidden
@@ -132,9 +134,9 @@ export function SheepPicker<Animal extends PickedAnimal>({
           }}
           ListFooterComponent={
             animals === undefined ? undefined : choices.length === 0 ? (
-              <NothingYet icon="sheep" title={emptyTitle} text={emptyText} />
+              <NobodyToPick none={none} />
             ) : found.length === 0 ? (
-              <EmptyState title={t("picker.noMatch.title")} text={t("picker.noMatch.text")} />
+              <NotAmongThem typed={typed} onClear={() => setTyped("")} />
             ) : undefined
           }
         />

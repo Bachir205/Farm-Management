@@ -29,7 +29,7 @@ import {
   type Segment,
 } from "@/lib/ui";
 
-import { carryingOf, longestBreedingNotes, mostStillborn, type LambProblem, type Mating, type MatingAnimal } from "./breeding-records";
+import { estimatedMatingDay, longestBreedingNotes, mostStillborn, openMatingOf, type LambProblem, type Mating, type MatingAnimal } from "./breeding-records";
 import { SheepPicker } from "./sheep-picker";
 import { longestSheepText, longestTag, type FlockAnimal, type SheepSex } from "./sheep-records";
 import { titleOf } from "./sheep-words";
@@ -126,7 +126,7 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
 
   const [typed, setTyped] = useState<Typed>(() => ({
     ewe: presetEwe ? asMatingAnimal(presetEwe) : null,
-    matingId: presetMatingId ?? (presetEwe ? (carryingOf(matings, presetEwe.id)?.id ?? null) : null),
+    matingId: presetMatingId ?? (presetEwe ? (openMatingOf(matings, presetEwe.id)?.id ?? null) : null),
     ram: null,
     lambedOn: partsOfDay(dayOf(new Date())),
     stillborn: "0",
@@ -142,10 +142,9 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
   const living = animals.filter((animal) => animal.status === "alive" && animal.refused === null);
   const ewes = living.filter((animal) => animal.sex === "female");
   const rams = living.filter((animal) => animal.sex === "male");
-  // The mating the ewe carries from: the one she was chosen with, else the one the phone knows by now.
-  const carrying = typed.ewe
-    ? (matings.find((mating) => mating.id === typed.matingId && mating.ewe.id === typed.ewe?.id) ?? carryingOf(matings, typed.ewe.id))
-    : null;
+  // The mating the ewe lambs from: the one she was chosen with, else the one the phone knows by now.
+  const mating = typed.ewe ? (matings.find((one) => one.id === typed.matingId && one.ewe.id === typed.ewe?.id) ?? openMatingOf(matings, typed.ewe.id)) : null;
+  const lambedDay = isEmptyDate(typed.lambedOn) ? null : dayFromParts(typed.lambedOn);
   const sexSegments: Segment<SheepSex | "none">[] = [
     { value: "female", label: t("stages.ewe"), icon: "female" },
     { value: "male", label: t("stages.ram"), icon: "male" },
@@ -194,7 +193,7 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
       found.lambedOn = "dayInvalid";
     } else if (lambedOn > dayOf(new Date())) {
       found.lambedOn = "dayInFuture";
-    } else if (carrying && lambedOn < carrying.matedOn) {
+    } else if (mating && lambedOn < mating.matedOn) {
       found.lambedOn = "dayBeforeMating";
     }
     const stillborn = typed.stillborn.trim() === "" ? 0 : Number(typed.stillborn);
@@ -241,8 +240,8 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
     setSaving(true);
     const result = await birth({
       eweId: typed.ewe.id,
-      matingId: carrying?.id ?? null,
-      ramId: carrying ? carrying.ramId : (typed.ram?.id ?? null),
+      matingId: mating?.id ?? null,
+      ramId: mating ? mating.ramId : (typed.ram?.id ?? null),
       lambedOn,
       stillborn,
       notes: typed.notes.trim() === "" ? null : typed.notes.trim(),
@@ -301,13 +300,11 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
               <FieldGroup
                 label={t("breeding.birthForm.ewe")}
                 hint={
-                  typed.ewe
-                    ? carrying
-                      ? t("breeding.birthForm.fromMating", {
-                          date: formatNearDay(carrying.matedOn, i18n.language, today),
-                          expected: formatNearDay(carrying.expectedOn, i18n.language, today),
-                        })
-                      : t("breeding.birthForm.noMating")
+                  mating
+                    ? t("breeding.birthForm.fromMating", {
+                        date: formatNearDay(mating.matedOn, i18n.language, today),
+                        expected: formatNearDay(mating.expectedOn, i18n.language, today),
+                      })
                     : undefined
                 }
                 error={problems.ewe ? t(`breeding.birthForm.errors.${problems.ewe}`) : undefined}>
@@ -331,7 +328,7 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
                 )}
               </FieldGroup>
               {/* Without a recorded mating the ram is asked here: the lambs name him as their sire. */}
-              {typed.ewe && !carrying ? (
+              {typed.ewe && !mating ? (
                 <FieldGroup label={t("breeding.birthForm.ram")} optional error={problems.ram ? t(`breeding.birthForm.errors.${problems.ram}`) : undefined}>
                   {typed.ram ? (
                     <Row
@@ -355,6 +352,19 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
                     : undefined
                 }
               />
+              {/* A mating is written with the birth then. Its day is worked out, and said before anything is saved. */}
+              {typed.ewe && !mating ? (
+                <Banner
+                  tone="neutral"
+                  icon="calendar"
+                  title={t("breeding.birthForm.estimated.title")}
+                  text={
+                    lambedDay
+                      ? t("breeding.birthForm.estimated.text", { date: formatNearDay(estimatedMatingDay(lambedDay), i18n.language, today) })
+                      : t("breeding.birthForm.estimated.noDay")
+                  }
+                />
+              ) : null}
               <TextField
                 label={t("breeding.birthForm.stillborn")}
                 value={typed.stillborn}
@@ -463,12 +473,14 @@ function BirthForm({ animals, matings, presetEwe, presetMatingId, onDone, onBack
           title={t(picking === "ewe" ? "breeding.form.pickEwe" : "breeding.form.pickRam")}
           animals={picking === "ewe" ? ewes : rams}
           today={today}
-          emptyTitle={t(picking === "ewe" ? "breeding.form.pickEweEmpty.title" : "breeding.form.pickRamEmpty.title")}
-          emptyText={t(picking === "ewe" ? "breeding.form.pickEweEmpty.text" : "breeding.form.pickRamEmpty.text")}
+          none={{
+            title: t(picking === "ewe" ? "breeding.form.noEwe.title" : "breeding.form.noRam.title"),
+            text: t(picking === "ewe" ? "breeding.form.noEwe.text" : "breeding.form.noRam.text"),
+          }}
           onPick={(animal) => {
             type(
               picking === "ewe"
-                ? { ewe: asMatingAnimal(animal), matingId: carryingOf(matings, animal.id)?.id ?? null, ram: null }
+                ? { ewe: asMatingAnimal(animal), matingId: openMatingOf(matings, animal.id)?.id ?? null, ram: null }
                 : { ram: asMatingAnimal(animal) },
               [picking, "lambedOn"],
             );

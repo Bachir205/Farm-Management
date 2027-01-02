@@ -15,14 +15,14 @@ import { addMating, addSheep, changesFor, createFarm, join, newServer, openPhone
 import {
   breedingSummary,
   breedingTables,
-  carryingOf,
   correctMating,
   gestationDays,
   gestationOf,
+  openMatingOf,
+  readCarrying,
   readMatingEntry,
   readMatings,
   readMatingsOf,
-  readPregnantEwes,
   recordBirth,
   recordMating,
   removeMating,
@@ -146,17 +146,25 @@ describe("where a gestation stands", () => {
       upcomingLambings(matings).map((found) => found.ewe.tag),
       ["0231", "0187", "0154"],
     );
-    assert.deepEqual(breedingSummary(matings, today), { pregnant: 3, lambingSoon: 1, ramsInUse: 2 });
-    assert.deepEqual(breedingSummary(matings, "2026-12-20"), { pregnant: 3, lambingSoon: 2, ramsInUse: 2 }, "one overdue and one within two weeks");
-    assert.deepEqual(breedingSummary([], today), { pregnant: 0, lambingSoon: 0, ramsInUse: 0 });
-    assert.equal(carryingOf(matings, "e2")?.expectedOn, "2026-12-31");
-    assert.equal(carryingOf(matings, "e4"), null);
+    assert.deepEqual(breedingSummary(matings, today), { confirmed: 1, unconfirmed: 2, lambingSoon: 1, ramsInUse: 2 }, "a mating alone is no gestation");
+    assert.deepEqual(
+      breedingSummary(matings, "2026-12-20"),
+      { confirmed: 1, unconfirmed: 2, lambingSoon: 2, ramsInUse: 2 },
+      "one overdue and one within two weeks",
+    );
+    assert.deepEqual(breedingSummary([], today), { confirmed: 0, unconfirmed: 0, lambingSoon: 0, ramsInUse: 0 });
+    assert.equal(openMatingOf(matings, "e2")?.expectedOn, "2026-12-31");
+    assert.equal(openMatingOf(matings, "e4"), null);
     const twice = [
       seen({ ewe: { id: "e9", tag: "0900", name: null }, matedOn: "2026-06-01", expectedOn: "2026-10-29" }),
       seen({ ewe: { id: "e9", tag: "0900", name: null }, matedOn: "2026-08-01", expectedOn: "2026-12-29" }),
     ];
-    assert.equal(carryingOf(twice, "e9")?.matedOn, "2026-08-01", "the latest mating of a ewe mated twice");
-    assert.equal(breedingSummary(twice, today).pregnant, 1, "a ewe counts once");
+    assert.equal(openMatingOf(twice, "e9")?.matedOn, "2026-08-01", "the latest mating of a ewe mated twice");
+    const { confirmed, unconfirmed } = breedingSummary(twice, today);
+    assert.deepEqual([confirmed, unconfirmed], [0, 1], "a ewe counts once");
+    const known = [{ ...twice[0], status: "pregnant" }, twice[1]];
+    assert.equal(openMatingOf(known, "e9")?.matedOn, "2026-06-01", "the one that she is known to carry from comes first");
+    assert.deepEqual([breedingSummary(known, today).confirmed, breedingSummary(known, today).unconfirmed], [1, 0]);
   });
 });
 
@@ -192,6 +200,7 @@ describe("the matings read from the phone", () => {
       ram: { id: ram, tag: "0150", name: "Samba" },
       ramId: ram,
       matedOn: "2026-07-15",
+      dayIs: "said",
       expectedOn: "2026-12-12",
       status: "mated",
       lambedOn: null,
@@ -206,7 +215,7 @@ describe("the matings read from the phone", () => {
     assert.equal((await readMatingsOf(database, baobab, ewe)).length, 3);
     assert.equal((await readMatingEntry(database, baobab, second))?.notes, "seen");
     assert.equal(await readMatingEntry(database, baobab, "no-such-id"), null);
-    assert.deepEqual(await readPregnantEwes(database, baobab), { [ewe]: true });
+    assert.deepEqual(await readCarrying(database, baobab), { [ewe]: "confirmed" }, "one of her matings is a gestation");
     assert.ok(breedingTables.includes("sheep_matings"));
   });
 
@@ -218,7 +227,16 @@ describe("the matings read from the phone", () => {
     await matedOnServer(database, carrying, { status: "pregnant" });
     await matedOnServer(database, lambed, { status: "lambed", lambed_on: "2026-12-01" });
     await matedOnServer(database, sold, {});
-    assert.deepEqual(await readPregnantEwes(database, baobab), { [carrying]: true });
+    const mated = await fromServer(database, { tag_number: "0189" });
+    await matedOnServer(database, mated, {});
+    assert.deepEqual(await readCarrying(database, baobab), { [carrying]: "confirmed", [mated]: "unconfirmed" });
+    const matings = await readMatings(database, baobab);
+    assert.deepEqual(
+      breedingSummary(matings, today),
+      { confirmed: 1, unconfirmed: 1, lambingSoon: 2, ramsInUse: 0 },
+      "nothing is awaited from one that was sold",
+    );
+    assert.deepEqual([upcomingLambings(matings).length, openMatingOf(matings, sold)], [2, null]);
   });
 });
 
@@ -279,6 +297,8 @@ describe("a mating entered on this phone", () => {
       ram_id: null,
       mated_on: "2026-07-15",
       expected_lambing_on: "2026-12-12",
+      // The day that was typed is the person's own.
+      mated_on_estimated: null,
       status: "mated",
       notes: null,
     });
@@ -351,7 +371,7 @@ describe("a birth entered on this phone", () => {
       [[weightId, "2026-12-08", 3.5]],
     );
     assert.deepEqual(await readWeights(database, baobab, lambs[1].id), []);
-    assert.deepEqual(await readPregnantEwes(database, baobab), {}, "the ewe no longer carries");
+    assert.deepEqual(await readCarrying(database, baobab), {}, "the ewe no longer carries");
     assert.deepEqual(await countWaiting(database, awa), { waiting: 4, refused: 0 }, "the mating, two lambs and a weight");
   });
 
@@ -365,7 +385,8 @@ describe("a birth entered on this phone", () => {
     const row = await matingRow(database, matingId);
     assert.deepEqual(
       [row.status, row.notes, Object.keys(JSON.parse(row.local_changes)).sort()],
-      ["lambed", "at the pen", ["lambed_on", "status"]],
+      // It was there before the birth: its day was said by a person.
+      ["lambed", "at the pen", ["lambed_on", "mated_on_estimated", "status"]],
       "the notes are not among what changed",
     );
   });
@@ -431,7 +452,7 @@ describe("a birth entered on this phone", () => {
     await claimFor(database, userB);
     const calls = { fetchPage: pagesFor(server, userB), sendChange: changesFor(server, userB) };
     assert.deepEqual(await syncAccount(database, calls, userB), { ok: true });
-    assert.deepEqual(breedingSummary(await readMatings(database, farmId), today), { pregnant: 1, lambingSoon: 1, ramsInUse: 1 });
+    assert.deepEqual(breedingSummary(await readMatings(database, farmId), today), { confirmed: 0, unconfirmed: 1, lambingSoon: 1, ramsInUse: 1 });
 
     const lambId = nextId();
     const weightId = nextId();

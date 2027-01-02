@@ -3,13 +3,15 @@ import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
 import { countFlock } from "@/features/sheep/sheep-records";
-import { usePregnantEwes } from "@/features/sheep/use-breeding";
+import { titleOf } from "@/features/sheep/sheep-words";
+import { useCarryingEwes } from "@/features/sheep/use-breeding";
 import { useFlock } from "@/features/sheep/use-flock";
 import { boardFor, isChecklist, type BoardItem, type Task } from "@/features/tasks/task-records";
 import { reminderKey, ReminderRow, TaskRow } from "@/features/tasks/tasks-screen";
 import { useBoard, useFinishTask } from "@/features/tasks/use-tasks";
 import { formatNumber } from "@/lib/i18n/format";
-import { AppText, Button, StatCards } from "@/lib/ui";
+import colors from "@/lib/theme/colors.json";
+import { AppText, Badge, Button, Icon, Row, StatCards } from "@/lib/ui";
 
 import { useFarm } from "../farm-context";
 import { monthOf, totalsOf } from "../finance/finance-records";
@@ -20,6 +22,8 @@ import { oncePaths, upkeepPaths, washingPaths } from "../upkeep/upkeep-paths";
 
 // How many tasks and reminders Home shows before "See all" leads to the Tasks tab.
 const shownLimit = 5;
+// How many of the ewes that were only mated are named by their tags.
+const namedLimit = 4;
 
 // The first thing a farmer sees once there is data or setup is dismissed:
 // key flock numbers, what needs attention today or this week, and for the owner
@@ -27,17 +31,21 @@ const shownLimit = 5;
 export function HomeDashboard({ today }: { today: string }) {
   const { t, i18n } = useTranslation("home");
   const { t: tFinance } = useTranslation("finance");
+  const { t: tSheep } = useTranslation("sheep");
   const router = useRouter();
   const { species } = useFarm();
   const { animals } = useFlock();
-  const pregnant = usePregnantEwes();
+  const carrying = useCarryingEwes();
   const { board } = useBoard(today);
   const finish = useFinishTask();
   // Nothing for a worker: their phone holds no money.
   const money = useMoneyOf(monthOf(today));
 
   // The places of the three numbers are kept while the phone's database is read: they do not start at 0.
-  const counts = animals && pregnant ? countFlock(animals, today, pregnant) : null;
+  const counts = animals && carrying ? countFlock(animals, today, carrying) : null;
+  // Those that were mated and that nobody has said to carry: not among the pregnant ones, and to look at.
+  const unconfirmed = (animals ?? []).filter((animal) => animal.status === "alive" && carrying?.[animal.id] === "unconfirmed");
+  const [firstUnconfirmed] = unconfirmed;
   const numberOf = (count: number | undefined) => (count === undefined ? "\u00a0" : formatNumber(count, i18n.language));
   const shown = board ? boardFor(board, species) : undefined;
   const toDo = shown ? [...shown.urgent, ...shown.late, ...shown.today, ...shown.week] : [];
@@ -46,6 +54,12 @@ export function HomeDashboard({ today }: { today: string }) {
   // Every destination lives in another tab's stack: `withAnchor` keeps that tab's
   // root screen underneath so Back works naturally.
   const openElsewhere = (href: Href) => router.push(href, { withAnchor: true });
+  const openUnconfirmed = () =>
+    openElsewhere(
+      unconfirmed.length === 1 && firstUnconfirmed
+        ? { pathname: "/animals/sheep/profile", params: { id: firstUnconfirmed.id, tab: "breeding" } }
+        : { pathname: "/animals", params: { section: "breeding" } },
+    );
   const openTask = (task: Task) => openElsewhere({ pathname: isChecklist(task) ? oncePaths.tasks.checklist : oncePaths.tasks.form, params: { id: task.id } });
   const openReminder = (item: BoardItem) => {
     if (item.source === "emergency") {
@@ -77,6 +91,25 @@ export function HomeDashboard({ today }: { today: string }) {
           { value: numberOf(counts?.pregnant), label: t("dashboard.stats.pregnant") },
         ]}
       />
+      {firstUnconfirmed ? (
+        <View testID="home-unconfirmed">
+          <Row
+            compact
+            leading={<Badge tone="neutral" icon="heart" />}
+            title={tSheep("breeding.unconfirmedCount", { count: unconfirmed.length })}
+            description={
+              unconfirmed.length === 1
+                ? titleOf(firstUnconfirmed)
+                : `${unconfirmed
+                    .slice(0, namedLimit)
+                    .map(({ tag }) => `#${tag}`)
+                    .join(", ")}${unconfirmed.length > namedLimit ? "…" : ""}`
+            }
+            trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+            onPress={openUnconfirmed}
+          />
+        </View>
+      ) : null}
 
       <View className="gap-2" testID="home-today">
         <View className="flex-row flex-wrap items-center justify-between gap-2 pt-1">

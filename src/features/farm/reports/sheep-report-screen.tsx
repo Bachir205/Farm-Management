@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { View } from "react-native";
 
 import { useAuth } from "@/features/auth/auth-context";
 import { RefusedChanges } from "@/features/farm/refused-changes";
@@ -41,8 +42,6 @@ export function PickSheepForReportScreen() {
         banner={<SyncBanner />}
         animals={known && [...known.filter((animal) => animal.status === "alive"), ...known.filter((animal) => animal.status !== "alive")]}
         today={today}
-        emptyTitle={t("noFlock.title")}
-        emptyText={t("noFlock.text")}
         onPick={(animal) => router.push({ pathname: "/farm/reports/sheep-page", params: { id: animal.id } })}
         onClose={goBack}
       />
@@ -83,6 +82,7 @@ export function SheepReportScreen() {
   return (
     <ReportFrame
       title={t("sheep.title")}
+      pdfLabel={t("sheep.check")}
       above="/farm/reports/sheep"
       report={file}
       note={withoutPhoto ? t("sheep.photoMissing") : undefined}
@@ -111,9 +111,14 @@ export function SheepReportScreen() {
               onChange={setReader}
             />
           </FieldGroup>
-          <AppText variant="description" color="muted">
-            {t(`sheep.holds.${reader}`)}
-          </AppText>
+          <View className="gap-0.5" testID="report-version">
+            <AppText variant="strong">{t(`sheep.versions.${reader}`)}</AppText>
+            <AppText variant="description" color="muted">
+              {t(`sheep.holds.${reader}`)}
+            </AppText>
+          </View>
+          {/* What was typed beside a care goes along with it, and nobody has read it for that. */}
+          {reader === "vet" ? <Banner tone="warn" icon="alert" title={t("sheep.notesTitle")} text={t("sheep.notesText")} /> : null}
         </>
       )}
     </ReportFrame>
@@ -124,7 +129,7 @@ export function SheepReportScreen() {
 function HoldBanner({ hold }: { hold: Hold }) {
   const { t, i18n } = useTranslation("reports");
   const { t: tSheep } = useTranslation("sheep");
-  const title = hold.until === null ? tSheep("health.doNotSell") : tSheep("health.doNotSellBefore", { date: formatCalendarDay(hold.until, i18n.language) });
+  const title = hold.until === null ? tSheep("health.doNotSell") : tSheep("health.saleHold", { date: formatCalendarDay(hold.until, i18n.language) });
 
   return <Banner tone="danger" icon="alert" title={title} text={hold.toCheck ? tSheep("health.reviewHold") : t("sheep.holdSaid")} />;
 }

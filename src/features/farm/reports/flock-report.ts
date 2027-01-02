@@ -1,7 +1,8 @@
-// The flock on paper, and as a workbook: what happened in a month, the care that
-// is due next, and every animal as it is today. It names no price, on the
-// owner's phone either: whoever makes it can give it to anyone. The tests run
-// this file in Node: values come from files named by their path with the ".ts" at the end.
+// The flock on paper, and as a workbook: what happened in a month, and apart from
+// that, as of the day it is made, the care that is due next and every animal. It names
+// no price, on the owner's phone either. The notes on the care are in the workbook as
+// they were typed: whoever gives it away reads them first. The tests run this file in
+// Node: values come from files named by their path with the ".ts" at the end.
 import { ageOn, dayAfter, dayOf } from "../../../lib/calendar-date.ts";
 import { figuresOf, html, sectionOf, tableOf, type Content, type Html, type PageColumn } from "../../../lib/files/page.ts";
 import type { Cell, Sheet } from "../../../lib/files/workbook.ts";
@@ -42,6 +43,9 @@ function eventDetails({ what, sex, birthDay, day, dam, sire }: FlockEvent, { tSh
 
 const careName = (kind: CareToCome["kind"], { tSheep }: Words) => (kind === null ? null : tSheep(`health.kinds.${kind}`));
 
+// The groups that are counted. The ewes that carry and those that were only mated are two of them.
+const counted = ["ewes", "rams", "lambs", "pregnant", "mated"] as const;
+
 // The animals of one line: the name of one alone, the tag numbers of several.
 const sheepWords = (sheep: readonly Named[], { t }: Words) =>
   sheep.length === 1
@@ -66,7 +70,7 @@ function careByDay(care: FlockReport["care"]): (Pick<CareLine, "day" | "kind" | 
 
 export function flockPdf(report: FlockReport, about: About): PdfContent {
   const { words } = about;
-  const { language, t, tSheep } = words;
+  const { language, t, tFinance, tSheep } = words;
   const { counts, flock, month } = report;
   const today = dayOf(about.at);
   const date = (day: string) => formatCalendarDay(day, language);
@@ -74,19 +78,21 @@ export function flockPdf(report: FlockReport, about: About): PdfContent {
 
   const body = html`
     ${headOf(about, t("flock.title"), periodWords(about, month), madeWords(about, report.unsettled))} ${refusedNote(report.unsettled, words)}
-    <section>
-      ${figuresOf([
+    ${sectionOf(
+      // The flock is that of today, whatever month was chosen: nobody has kept how it stood then.
+      tFinance("asOf", { date: date(today) }),
+      figuresOf([
         { label: t("flock.inFlock"), value: String(counts.all) },
-        ...(["ewes", "rams", "lambs", "pregnant"] as const).map((group) => ({ label: tSheep(`filters.${group}`), value: String(counts[group]) })),
-      ])}
-    </section>
+        ...counted.map((group) => ({ label: tSheep(`filters.${group}`), value: String(counts[group]) })),
+      ]),
+    )}
     ${sectionOf(`${t("flock.happened")} · ${periodTitle(month, language)}`, [
       figuresOf(happenedIn(report, words).map(({ label, count }) => ({ label, value: String(count) }))),
       html`<div class="below">${report.events.length === 0 ? none(t("flock.noEvent")) : comingsAndGoings(report, words)}</div>`,
     ])}
-    ${sectionOf(t("flock.care"), report.care.length === 0 ? none(t("flock.noCare")) : careGiven(report, words))}
+    ${sectionOf(`${t("flock.care")} · ${periodTitle(month, language)}`, report.care.length === 0 ? none(t("flock.noCare")) : careGiven(report, words))}
     ${sectionOf(
-      t("flock.toCome", { date: date(dayAfter(today, daysAhead) ?? today) }),
+      `${tFinance("asOf", { date: date(today) })} · ${t("flock.toCome", { date: date(dayAfter(today, daysAhead) ?? today) })}`,
       report.toCome.length === 0 ? none(t("flock.nothingToCome")) : careToCome(report, words, today),
     )}
     ${flock.length > 0 && sectionOf(t("flock.all", { date: date(today) }), everySheep(report, words, today))}
@@ -162,7 +168,12 @@ function everySheep({ flock }: FlockReport, { language, t, tSheep }: Words, toda
           html` <span class="muted">${formatNearDay(weight.day, language, today)}</span>`,
         ],
     },
-    { title: t("flock.columns.lambing"), width: 13, of: ({ lambing }) => date(lambing), needed: ({ lambing }) => lambing !== null },
+    {
+      title: t("flock.columns.lambing"),
+      width: 13,
+      of: ({ lambing, carrying }) => [date(lambing), carrying === "unconfirmed" && html`<span class="muted under">${t("flock.possible")}</span>`],
+      needed: ({ lambing }) => lambing !== null,
+    },
     {
       title: t("flock.columns.hold"),
       width: 13,
@@ -183,7 +194,7 @@ function everySheep({ flock }: FlockReport, { language, t, tSheep }: Words, toda
 // animal or one care a line: made to be sorted and filtered.
 export function flockExcel(report: FlockReport, about: About): ExcelContent {
   const { words } = about;
-  const { language, t, tSheep } = words;
+  const { language, t, tFinance, tSheep } = words;
   const today = dayOf(about.at);
   const { counts, month } = report;
   const column = (name: Parameters<typeof columnTitle>[1]) => columnTitle(words, name);
@@ -205,15 +216,18 @@ export function flockExcel(report: FlockReport, about: About): ExcelContent {
         widths: [38, 14],
         rows: [
           ...headRows(about, t("flock.title"), periodWords(about, month), report.unsettled),
+          { cells: [tFinance("asOf", { date: formatCalendarDay(today, language) }), null], look: "heading" },
           { cells: [t("flock.inFlock"), counts.all], look: "strong" },
-          ...(["ewes", "rams", "lambs", "pregnant"] as const).map((group) => ({ cells: [tSheep(`filters.${group}`), counts[group]] })),
+          ...counted.map((group) => ({ cells: [tSheep(`filters.${group}`), counts[group]] })),
+          { cells: [t("flock.counts.toCome"), report.toCome.length] },
           { cells: [] },
           { cells: [`${t("flock.happened")} · ${periodTitle(month, language)}`, null], look: "heading" },
           ...happenedIn(report, words).map(({ label, count }) => ({ cells: [label, count] })),
         ],
       },
       table(
-        t("flock.sheets.flock"),
+        // As its name says, and that of the care to come: they are of today, whatever the month of the workbook.
+        t("flock.sheets.flock", { date: formatCalendarDay(today, language) }),
         [
           [column("tag"), 14],
           [column("name"), 20],
@@ -224,6 +238,7 @@ export function flockExcel(report: FlockReport, about: About): ExcelContent {
           [column("kilograms"), 17],
           [column("weighedOn"), 13],
           [column("lambing"), 17],
+          [column("gestation"), 20],
           [column("hold"), 18],
           [column("toCheck"), 11],
         ],
@@ -239,6 +254,7 @@ export function flockExcel(report: FlockReport, about: About): ExcelContent {
               animal.breed,
             ],
             ...[animal.weight && { weight: animal.weight.kilograms }, day(animal.weight?.day ?? null), day(animal.lambing)],
+            animal.carrying && t(`flock.gestation.${animal.carrying}`),
             ...[day(animal.hold?.until ?? null), animal.hold?.toCheck ? t("page.yes") : null],
           ];
         }),
@@ -278,7 +294,7 @@ export function flockExcel(report: FlockReport, about: About): ExcelContent {
         ]),
       ),
       table(
-        t("flock.sheets.toCome"),
+        t("flock.sheets.toCome", { date: formatCalendarDay(today, language) }),
         [
           [t("page.day"), 12],
           [column("care"), 22],
@@ -309,6 +325,7 @@ type ColumnName =
   | "kilograms"
   | "weighedOn"
   | "lambing"
+  | "gestation"
   | "hold"
   | "toCheck"
   | "care"

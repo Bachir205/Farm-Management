@@ -78,10 +78,12 @@ type Making<Report> = {
 };
 
 // The file of a screen: whether it is being made, and the one that is ready.
-// `about` names what is on the screen: a file about something else is let go. So
-// is one that no longer says what the report says by now, as this phone or
-// another one has noted something since: nobody gives it away by mistake.
-export function useReportFile<Report>(about: string, report: Report | null | undefined) {
+// `of` names what is on the screen, and for whom: a file about something else, or in
+// another language, is let go. So is one that no longer says what the report says by now,
+// as this phone or another one has noted something since: nobody gives it away by mistake.
+export function useReportFile<Report>(of: string, report: Report | null | undefined) {
+  const { i18n } = useTranslation();
+  const about = `${of} ${i18n.language}`;
   const nothing: Making<Report> = { about, said: null, making: null, failed: false, file: null };
   const [last, setLast] = useState(nothing);
   const { said, making, failed, file } = last.about === about ? last : nothing;

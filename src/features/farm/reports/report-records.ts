@@ -16,7 +16,7 @@ import type { LocalDatabase } from "@/lib/db/local-database";
 import { dayAfter } from "../../../lib/calendar-date.ts";
 import { farmsRows } from "../../../lib/sync/farms-rows.ts";
 import { countUnsettled, type SomeRows, type Waiting } from "../../../lib/sync/local-changes.ts";
-import { carryingOf, readFarmsMatings } from "../../sheep/breeding-records.ts";
+import { carryingFrom, openMatingOf, readFarmsMatings, type Carrying } from "../../sheep/breeding-records.ts";
 import { asTheFarmHas, readFamily, type Family } from "../../sheep/family-records.ts";
 import {
   careKey,
@@ -98,8 +98,8 @@ const moneyRows: readonly SomeRows[] = [
   { table: "feed_purchase_costs" },
   { table: "sheep", that: "exists (select 1 from sheep_prices p where p.sheep_id = sheep.id)" },
   { table: "sheep_health_records", that: costs("health_record_id", "sheep_health_records.id") },
-  { table: "feed_movements", that: "kind = 'purchase'" },
-  { table: "upkeep_records", that: `kind = 'purchase' or ${costs("upkeep_record_id", "upkeep_records.id")}` },
+  { table: "feed_movements", that: "kind = 'purchase' and counted_after is null" },
+  { table: "upkeep_records", that: `(kind = 'purchase' and counted_after is null) or ${costs("upkeep_record_id", "upkeep_records.id")}` },
   { table: "upkeep_items", that: costs("upkeep_item_id", "upkeep_items.id") },
 ];
 
@@ -191,8 +191,9 @@ export type FlockLine = Named & {
   birthDay: string | null;
   breed: string | null;
   weight: { kilograms: number; day: string } | null;
-  // The day a ewe that carries is expected to lamb.
+  // The day a ewe that was mated is expected to lamb, and whether anyone has said that she carries.
   lambing: string | null;
+  carrying: Carrying | null;
   hold: Hold | null;
 };
 
@@ -222,7 +223,7 @@ export type FlockReport = {
   month: string;
   // The animals that are alive, by tag number.
   flock: FlockLine[];
-  counts: Pick<Record<FlockFilter, number>, "all" | "ewes" | "rams" | "lambs" | "pregnant">;
+  counts: Pick<Record<FlockFilter, number>, "all" | "ewes" | "rams" | "lambs" | "pregnant" | "mated">;
   // What happened in the month, the first day first.
   events: FlockEvent[];
   stillborn: number;
@@ -250,12 +251,12 @@ export async function readFlockReport(database: LocalDatabase, farmId: string, m
   const health = await readHealthOfAll(database, farmId);
   const matings = await readFarmsMatings(database, farmId);
   const alive = animals.filter((animal) => animal.status === "alive");
-  const lambings = new Map(
+  const openMatings = new Map(
     alive
       .filter((animal) => animal.sex === "female")
       .flatMap((animal) => {
-        const carrying = carryingOf(matings, animal.id);
-        return carrying ? [[animal.id, carrying.expectedOn] as const] : [];
+        const mating = openMatingOf(matings, animal.id);
+        return mating ? [[animal.id, { expectedOn: mating.expectedOn, carrying: carryingFrom(mating) }] as const] : [];
       }),
   );
 
@@ -289,10 +290,11 @@ export async function readFlockReport(database: LocalDatabase, farmId: string, m
       birthDay: animal.birthDay,
       breed: animal.breed,
       weight: weights.get(animal.id) ?? null,
-      lambing: lambings.get(animal.id) ?? null,
+      lambing: openMatings.get(animal.id)?.expectedOn ?? null,
+      carrying: openMatings.get(animal.id)?.carrying ?? null,
       hold: holdOf(health.get(animal.id) ?? [], today),
     })),
-    counts: countFlock(animals, today, Object.fromEntries([...lambings.keys()].map((id) => [id, true as const]))),
+    counts: countFlock(animals, today, Object.fromEntries([...openMatings].map(([id, { carrying }]) => [id, carrying]))),
     events: inMonth(everything),
     stillborn: lambed.filter((mating) => monthOf(mating.lambedOn ?? "") === month).reduce((sum, mating) => sum + mating.stillborn, 0),
     care: inMonth(cared),
@@ -367,7 +369,9 @@ export type SheepReport = Pick<
   ancestors: Family["ancestors"];
   care: CareLine[];
   hold: Hold | null;
+  // As of an animal of the flock (see FlockLine).
   lambing: string | null;
+  carrying: Carrying | null;
   // The farm has no such animal: the server refused it when it was entered on this phone.
   // Its page says what this phone knows, and that nobody has confirmed it.
   isRefused: boolean;
@@ -401,7 +405,7 @@ export async function readSheepReport(database: LocalDatabase, farmId: string, s
     [sheepId],
   );
   const records = await readHealth(database, farmId, sheepId);
-  const carrying = sex === "female" && status === "alive" ? carryingOf(await readFarmsMatings(database, farmId, sheepId), sheepId) : null;
+  const mating = sex === "female" && status === "alive" ? openMatingOf(await readFarmsMatings(database, farmId, sheepId), sheepId) : null;
   const ofThisOne = (table: SomeRows["table"], column: string): SomeRows => ({ table, that: `${column} = ?`, values: [sheepId] });
   return {
     ...{ id: sheepId, tag: row.tag_number, name: row.name, sex, breed: row.breed, birthDay: row.birth_date, status, leftOn: leftOnOf(row) },
@@ -411,7 +415,8 @@ export async function readSheepReport(database: LocalDatabase, farmId: string, s
     // Nothing comes next for an animal that died.
     care: careOf(records, isRefused).map((line) => (status === "dead" ? { ...line, next: null } : line)),
     hold: holdOf(records, today),
-    lambing: carrying?.expectedOn ?? null,
+    lambing: mating?.expectedOn ?? null,
+    carrying: mating && carryingFrom(mating),
     isRefused,
     unsettled: await countUnsettled(database, farmId, [
       ofThisOne("sheep", "id"),

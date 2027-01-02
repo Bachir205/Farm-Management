@@ -371,8 +371,6 @@ export function CleaningForm({ head, today, editing, start, before, usually = "r
           animals={animals ? living : undefined}
           today={today}
           chipOf={(animal) => (chosen.has(animal.id) ? { tone: "ok", icon: "check", label: tTasks("form.chosen") } : undefined)}
-          emptyTitle={tTasks("form.pickEmpty.title")}
-          emptyText={tTasks("form.pickEmpty.text")}
           onPick={togglePick}
           onClose={() => setPicking(false)}
         />

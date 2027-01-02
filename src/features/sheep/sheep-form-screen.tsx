@@ -722,8 +722,10 @@ function SheepForm({ title, editing, showsPurchase = false, onDeleting, onDelete
           subtitle={typed.tag.trim() === "" ? undefined : `#${typed.tag.trim()}`}
           animals={choices}
           today={today}
-          emptyTitle={t(picking === "sire" ? "picker.noSire.title" : "picker.noDam.title")}
-          emptyText={t(picking === "sire" ? "picker.noSire.text" : "picker.noDam.text")}
+          none={{
+            title: t(picking === "sire" ? "picker.noSire.title" : "picker.noDam.title"),
+            text: t(picking === "sire" ? "picker.noSire.text" : "picker.noDam.text"),
+          }}
           onPick={pick}
           onClose={() => setPicking(null)}
         />

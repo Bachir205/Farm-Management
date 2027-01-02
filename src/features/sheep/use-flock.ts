@@ -112,7 +112,9 @@ export function useSheepWriter() {
           database,
           farmId,
           sheepId,
-          isOwner ? leaving : { kind: leaving.kind, day: leaving.day, expectedSaleId: leaving.expectedSaleId, opened: leaving.opened },
+          isOwner
+            ? leaving
+            : { kind: leaving.kind, day: leaving.day, holdsSeen: leaving.holdsSeen, expectedSaleId: leaving.expectedSaleId, opened: leaving.opened },
         ),
       ),
     // Puts back in the flock an animal that was noted as sold or dead by mistake.
@@ -182,10 +184,10 @@ export function useHasSheep(): boolean | undefined {
   return useLocalQuery(sheepTable, (local) => (farmId ? hasSheep(local, farmId) : Promise.resolve(false)), farmId ?? "no farm").data;
 }
 
-// How many animals of the current farm the server refused and that wait for someone.
-export function useRefusedSheepCount(): number {
+// How many animals of the current farm the server refused and that wait for someone. Undefined while they are counted.
+export function useRefusedSheepCount(): number | undefined {
   const { farm } = useFarm();
   const farmId = farm?.id ?? null;
 
-  return useLocalQuery(sheepTable, (local) => (farmId ? countRefusedSheep(local, farmId) : Promise.resolve(0)), farmId ?? "no farm").data ?? 0;
+  return useLocalQuery(sheepTable, (local) => (farmId ? countRefusedSheep(local, farmId) : Promise.resolve(0)), farmId ?? "no farm").data;
 }

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ScrollView, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { dueWordsIn, inOneLine } from "@/features/farm/finance/finance-words";
 import { useSheepWashing } from "@/features/farm/upkeep/use-washing";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayOf } from "@/lib/calendar-date";
@@ -13,13 +14,13 @@ import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { ActionBar, AppText, BackHeader, Badge, Button, Chip, EmptyState, Icon, IconButton, Row, Screen, ScreenPage, Tabs, type ChipProps } from "@/lib/ui";
 
-import { carryingOf, type Mating } from "./breeding-records";
+import { carryingFrom, openMatingOf, type Carrying, type Mating } from "./breeding-records";
 import type { Family } from "./family-records";
 import { RefusedAnimal, RemoveQuestion } from "./refused-animal";
-import { BreedingRow, SheepBreeding } from "./sheep-breeding";
+import { BreedingRow, SheepBreeding, useCarryingChip } from "./sheep-breeding";
 import { SheepDetailsCard } from "./sheep-details-card";
 import { FamilyTree, MatingCard, Offspring, useTieChip } from "./sheep-family";
-import { EmergencyCard, HealthRow, SheepHealth, WithdrawalBanner } from "./sheep-health";
+import { EmergencyCards, HealthRow, SheepHealth, WithdrawalBanner } from "./sheep-health";
 import { SheepPicker } from "./sheep-picker";
 import type { SheepProfile, SheepStatus } from "./sheep-records";
 import { WashingRow } from "./sheep-washing";
@@ -27,7 +28,7 @@ import { titleOf, useLeftWords, useStageWords } from "./sheep-words";
 import { useMatingsOf } from "./use-breeding";
 import { useFamily, useMatingChoices } from "./use-family";
 import { useSheepProfile } from "./use-flock";
-import { useHealthWriter, useSheepHealth } from "./use-health";
+import { useSheepHealth } from "./use-health";
 import { WeightCard } from "./weight-card";
 
 // How each status shows: never by its colour alone.
@@ -63,7 +64,6 @@ export function SheepProfileScreen() {
   const { profile, giveUp } = useSheepProfile(sheepId);
   const family = useFamily(sheepId);
   const health = useSheepHealth(sheepId);
-  const { endEmergency } = useHealthWriter();
   const breeding = useMatingsOf(sheepId);
   // Only an animal of the flock is mated, and the check is only read where it shows.
   const mating = useMatingChoices(sheepId, section === "family" && profile?.status === "alive");
@@ -130,8 +130,8 @@ export function SheepProfileScreen() {
       router.push({ pathname: "/animals/sheep/birth", params: mating ? { ewe: sheepId, mating: mating.id } : { ewe: sheepId } });
     }
   };
-  // A ewe that carries says so under her name, on every section.
-  const carrying = profile?.sex === "female" && sheepId && breeding.matings ? carryingOf(breeding.matings, sheepId) : null;
+  // A ewe that carries, or that was mated and may, says so under her name, on every section.
+  const open = profile?.sex === "female" && sheepId && breeding.matings ? openMatingOf(breeding.matings, sheepId) : null;
   // A relative opens as a profile of its own, on its family: the back arrow returns to this one.
   const openFamilyOf = (relativeId: string) => router.push({ pathname: "/animals/sheep/profile", params: { id: relativeId, tab: "family" } });
   // Ages and the days of this year count from today. The clock is read when the screen comes into view, not each time it is drawn.
@@ -159,11 +159,11 @@ export function SheepProfileScreen() {
         ) : (
           <ScrollView contentContainerClassName="gap-4 px-5 pb-6 pt-1.5">
             <Refusal profile={profile} onCorrect={edit} onGiveUp={giveUp} onGone={goBack} />
-            <Identity profile={profile} today={today} carrying={carrying !== null} />
-            {health.records && profile.status === "alive" ? (
-              <EmergencyCard records={health.records} today={today} onOver={(recordId) => void endEmergency(recordId)} />
+            <Identity profile={profile} today={today} carrying={open ? carryingFrom(open) : null} />
+            {health.records && profile.status === "alive" ? <EmergencyCards records={health.records} today={today} /> : null}
+            {health.records ? (
+              <WithdrawalBanner records={health.records} today={today} status={profile.status} leftOn={profile.leftOn} onOpen={openHealth} />
             ) : null}
-            {health.records ? <WithdrawalBanner records={health.records} today={today} onOpen={openHealth} /> : null}
             <Tabs<Section>
               accessibilityLabel={t("profile.tabs.label")}
               value={section}
@@ -213,7 +213,7 @@ export function SheepProfileScreen() {
             ) : (
               <>
                 <WeightCard profile={profile} today={today} onAdd={addWeight} onOpenAll={openWeights} />
-                <HealthRow records={health.records} today={today} onOpen={openHealth} />
+                <HealthRow records={health.records} today={today} inFlock={profile.status === "alive"} onOpen={openHealth} />
                 <WashingRow washing={washing} today={today} onOpen={openWashing} />
                 <BreedingRow matings={breeding.matings} sex={profile.sex} today={today} onOpen={openBreeding} />
                 <FamilyRow family={family} onOpen={() => router.setParams({ tab: "family" })} />
@@ -221,7 +221,7 @@ export function SheepProfileScreen() {
                 {canEdit ? <PageRow onOpen={openPage} /> : null}
                 {/* What the server refused is put right first: its card is the way out. */}
                 {profile.refused ? null : <Leaving profile={profile} isOwner={farm?.role === "owner"} onOpen={openStatus} />}
-                {farm?.role === "owner" ? <StillOwed profile={profile} /> : null}
+                {farm?.role === "owner" ? <StillOwed profile={profile} today={today} /> : null}
               </>
             )}
           </ScrollView>
@@ -233,7 +233,7 @@ export function SheepProfileScreen() {
         ) : section === "breeding" && canRecordHealth && breeding.matings && breeding.matings.length > 0 ? (
           <ActionBar>
             <Button sharesLine icon="plus" label={t("breeding.mating")} onPress={recordMating} />
-            {profile?.sex === "female" && carrying === null ? (
+            {profile?.sex === "female" && open === null ? (
               <Button sharesLine variant="soft" icon="plus" label={t("breeding.birth")} onPress={() => recordBirth(null)} />
             ) : null}
           </ActionBar>
@@ -249,7 +249,6 @@ export function SheepProfileScreen() {
             const check = checkOf.get(mate.id);
             return check ? tieChip(check, mate.sex) : undefined;
           }}
-          emptyTitle={t("noMatch.title")}
           onPick={(mate) => {
             setChosenMate(mate.id);
             setPickingMate(false);
@@ -303,10 +302,11 @@ function PageRow({ onOpen }: { onOpen: () => void }) {
 }
 
 // Who the animal is: its tag number and its name, its breed, what it is called
-// at its age, the day it was born, what became of it, and that she carries.
-function Identity({ profile, today, carrying }: { profile: SheepProfile; today: string; carrying: boolean }) {
+// at its age, the day it was born, what became of it, and what is known of her gestation.
+function Identity({ profile, today, carrying }: { profile: SheepProfile; today: string; carrying: Carrying | null }) {
   const { t, i18n } = useTranslation("sheep");
   const stageWords = useStageWords();
+  const carryingChip = useCarryingChip();
 
   const chip = statusChips[profile.status];
 
@@ -326,7 +326,7 @@ function Identity({ profile, today, carrying }: { profile: SheepProfile; today: 
         ) : null}
         <View className="flex-row flex-wrap gap-1.5 pt-1.5">
           <Chip tone={chip.tone} icon={chip.icon} label={t(`profile.status.${profile.sex}.${profile.status}`)} />
-          {carrying ? <Chip tone="ok" icon="heart" label={t("breeding.pregnant")} /> : null}
+          {carrying ? <Chip {...carryingChip(carrying)} /> : null}
         </View>
       </View>
     </View>
@@ -341,11 +341,12 @@ function Leaving({ profile, isOwner, onOpen }: { profile: SheepProfile; isOwner:
   const leftWords = useLeftWords();
   const left = leftWords(profile);
 
-  let description: string | undefined = t("leave.entryText");
-  if (left !== null) {
-    description =
-      profile.status === "sold" && isOwner ? (profile.salePrice === null ? t("leave.noPrice") : formatMoney(profile.salePrice, i18n.language)) : undefined;
-  }
+  const description =
+    left !== null && profile.status === "sold" && isOwner
+      ? profile.salePrice === null
+        ? t("leave.noPrice")
+        : formatMoney(profile.salePrice, i18n.language)
+      : undefined;
   return (
     <Row
       leading={<Badge tone="neutral" icon={profile.status === "dead" ? "minus-circle" : "tag"} />}
@@ -359,7 +360,7 @@ function Leaving({ profile, isOwner, onOpen }: { profile: SheepProfile; isOwner:
 
 // What the buyer still owes of its price, on the owner's phone, with the way to
 // the sale and its payments. Nothing once all of it is paid.
-function StillOwed({ profile }: { profile: SheepProfile }) {
+function StillOwed({ profile, today }: { profile: SheepProfile; today: string }) {
   const { t, i18n } = useTranslation("sheep");
   const { t: tFinance } = useTranslation("finance");
   const router = useRouter();
@@ -373,9 +374,8 @@ function StillOwed({ profile }: { profile: SheepProfile }) {
     <Row
       leading={<Badge tone="warn" icon="clock" />}
       title={t("leave.stillOwed", { amount: formatMoney(owed, i18n.language) })}
-      description={
-        [terms.buyer, terms.due ? tFinance("owed.dueBy", { date: formatCalendarDay(terms.due, i18n.language) }) : null].filter(Boolean).join(" · ") || undefined
-      }
+      // By when, in the words of Finance: a day without an agreement is no day on which it is due.
+      description={inOneLine([terms.buyer, profile.leftOn && dueWordsIn(tFinance, { day: profile.leftOn, due: terms.due }, i18n.language, today)])}
       trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
       // The Farm tab's own screen goes under the screen opened (see setup-checklist.tsx).
       onPress={() => router.push({ pathname: "/farm/finance/sale", params: { id: profile.id } }, { withAnchor: true })}

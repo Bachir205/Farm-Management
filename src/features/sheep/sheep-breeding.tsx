@@ -8,11 +8,11 @@ import { AppText, Badge, Button, Card, Chip, EmptyState, Icon, ProgressBar, Row,
 
 import {
   breedingSummary,
-  carryingOf,
-  gestationDays,
+  carryingFrom,
   gestationOf,
-  isCarrying,
+  openMatingOf,
   upcomingLambings,
+  type Carrying,
   type Gestation,
   type Mating,
   type RefusedMating,
@@ -20,14 +20,15 @@ import {
 import type { SheepSex } from "./sheep-records";
 import { titleOf } from "./sheep-words";
 
-// The chip of a lambing to come: how far it is, never by the colour alone.
+// The chip of a lambing to come: how far it is, never by the colour alone. Once its day has
+// passed, someone has to look: the birth may only not have been noted.
 export function useLambingChip() {
   const { t } = useTranslation("sheep");
 
   return (gestation: Gestation): ChipProps => {
     switch (gestation.state) {
       case "overdue":
-        return { tone: "danger", icon: "alert", label: t("breeding.overdue", { count: -gestation.daysLeft }) };
+        return { tone: "warn", icon: "clock", label: t("breeding.review") };
       case "dueToday":
         return { tone: "warn", icon: "clock", label: t("breeding.dueToday") };
       case "soon":
@@ -38,13 +39,43 @@ export function useLambingChip() {
   };
 }
 
-// What a mating says of itself in one line: when, and with which ram.
+// The chip of a ewe that carries, and of one that was only mated: nobody has said that she does.
+export function useCarryingChip() {
+  const { t } = useTranslation("sheep");
+
+  return (carrying: Carrying): ChipProps =>
+    carrying === "confirmed"
+      ? { tone: "ok", icon: "heart", label: t("breeding.pregnant") }
+      : { tone: "neutral", icon: "heart", label: t("breeding.unconfirmed") };
+}
+
+// What a mating says of itself in one line: when, and with which ram. A day that was worked
+// out from the birth says so wherever it is shown.
 export function useMatingWords() {
   const { t, i18n } = useTranslation("sheep");
-  return (mating: Mating, today: string) =>
-    mating.ram
-      ? t("breeding.matedWith", { date: formatNearDay(mating.matedOn, i18n.language, today), tag: mating.ram.tag })
-      : t("breeding.matedOn", { date: formatNearDay(mating.matedOn, i18n.language, today) });
+
+  return (mating: Mating, today: string, ram = mating.ram): string => {
+    const date = formatNearDay(mating.matedOn, i18n.language, today);
+    if (mating.dayIs === "estimated") {
+      return ram ? t("breeding.estimatedWith", { date, tag: ram.tag }) : t("breeding.estimatedOn", { date });
+    }
+    return ram ? t("breeding.matedWith", { date, tag: ram.tag }) : t("breeding.matedOn", { date });
+  };
+}
+
+// The day of a lambing in words, as far as anyone knows: expected from a ewe that carries,
+// possible from one that was only mated, and passed without a birth on record. That the ewe
+// has not lambed is not said: nobody has noted it, which is all the app knows.
+export function useLambingWords() {
+  const { t, i18n } = useTranslation("sheep");
+
+  return (mating: Mating, today: string): string => {
+    const date = formatNearDay(mating.expectedOn, i18n.language, today);
+    if (gestationOf(mating, today).state === "overdue") {
+      return t("breeding.passed", { date });
+    }
+    return t(carryingFrom(mating) === "confirmed" ? "breeding.expected" : "breeding.possible", { date });
+  };
 }
 
 type LambingCardProps = {
@@ -52,42 +83,57 @@ type LambingCardProps = {
   today: string;
   // Whether the ewe is named on the card (the herd view), or the card is on her own profile.
   named: boolean;
-  onOpen: () => void;
+  // To the breeding of the ewe, from the herd view.
+  onOpenEwe?: () => void;
+  // To the mating, where a person says what became of it.
+  onReview: () => void;
   onBirth: () => void;
 };
 
-// A lambing to come: the ewe, the mating, how far the gestation is on its bar,
-// and the way to record the birth. A press opens the ewe's breeding.
-export function LambingCard({ mating, today, named, onOpen, onBirth }: LambingCardProps) {
-  const { t, i18n } = useTranslation("sheep");
+// A lambing to come: the ewe, the mating, the day it is expected, and the way to record the
+// birth. Of a ewe that carries, a bar says how far the gestation is. Of one that was only
+// mated, the first thing to say is whether she does.
+export function LambingCard({ mating, today, named, onOpenEwe, onReview, onBirth }: LambingCardProps) {
+  const { t } = useTranslation("sheep");
   const lambingChip = useLambingChip();
+  const lambingWords = useLambingWords();
   const matingWords = useMatingWords();
   const gestation = gestationOf(mating, today);
-  const progress = t("breeding.progress", { day: gestation.day, total: gestationDays, date: formatNearDay(mating.expectedOn, i18n.language, today) });
+  const isConfirmed = carryingFrom(mating) === "confirmed";
+  const expected = lambingWords(mating, today);
 
   return (
     <Card className="gap-2.5" testID="lambing-card">
       <View className="flex-row flex-wrap items-start gap-x-3 gap-y-1.5">
         <View className="min-w-[45%] flex-1">
-          <AppText variant="strong">{named ? titleOf(mating.ewe) : t("breeding.carrying")}</AppText>
+          <AppText variant="strong">{named ? titleOf(mating.ewe) : t(isConfirmed ? "breeding.carrying" : "breeding.unconfirmed")}</AppText>
           <AppText variant="description" color="muted">
-            {matingWords(mating, today)}
+            {named && !isConfirmed ? `${t("breeding.unconfirmed")} · ${matingWords(mating, today)}` : matingWords(mating, today)}
           </AppText>
         </View>
         <Chip {...lambingChip(gestation)} />
       </View>
-      <ProgressBar
-        value={gestation.progress}
-        tone={gestation.state === "overdue" ? "danger" : gestation.state === "later" ? "ok" : "warn"}
-        accessibilityLabel={progress}
-      />
+      {isConfirmed ? (
+        <ProgressBar value={gestation.progress} tone={gestation.state === "later" ? "ok" : "warn"} accessibilityLabel={t("breeding.gestation")} />
+      ) : null}
       <AppText variant="description" color="muted">
-        {progress}
+        {expected}
       </AppText>
-      <View className="flex-row flex-wrap gap-2.5">
-        {named ? <Button className="grow" variant="soft" size="small" label={t("breeding.entry")} onPress={onOpen} /> : null}
-        <Button className="grow" size="small" icon="sheep" label={t("breeding.recordBirth")} onPress={onBirth} />
-      </View>
+      {isConfirmed ? (
+        <View className="flex-row flex-wrap gap-2.5">
+          {named ? (
+            <Button className="grow" variant="soft" size="small" label={t("breeding.entry")} onPress={onOpenEwe} />
+          ) : (
+            <Button className="grow" variant="soft" size="small" icon="edit" label={t("breeding.form.editTitle")} onPress={onReview} />
+          )}
+          <Button className="grow" size="small" icon="sheep" label={t("breeding.recordBirth")} onPress={onBirth} />
+        </View>
+      ) : (
+        <View className="flex-row flex-wrap gap-2.5">
+          <Button className="grow" variant="soft" size="small" icon="sheep" label={t("breeding.recordBirth")} onPress={onBirth} />
+          <Button className="grow" size="small" icon="heart" label={t("breeding.reviewStatus")} onPress={onReview} />
+        </View>
+      )}
     </Card>
   );
 }
@@ -96,14 +142,16 @@ type BreedingSectionProps = {
   matings: readonly Mating[];
   today: string;
   onOpenEwe: (eweId: string) => void;
+  onReview: (matingId: string) => void;
   onBirth: (mating: Mating) => void;
   onHistory: () => void;
   onGiveUp: (matingId: string) => void;
 };
 
-// The herd view of the Animals tab: three numbers, then the lambings to come,
-// the nearest first, with the way to the whole history.
-export function BreedingSection({ matings, today, onOpenEwe, onBirth, onHistory, onGiveUp }: BreedingSectionProps) {
+// The herd view of the Animals tab: its numbers, then the lambings to come, the nearest
+// first, with the way to the whole history. The ewes that carry and those that were only
+// mated are counted apart.
+export function BreedingSection({ matings, today, onOpenEwe, onReview, onBirth, onHistory, onGiveUp }: BreedingSectionProps) {
   const { t } = useTranslation("sheep");
   const summary = breedingSummary(matings, today);
   const upcoming = upcomingLambings(matings);
@@ -111,13 +159,20 @@ export function BreedingSection({ matings, today, onOpenEwe, onBirth, onHistory,
 
   return (
     <View className="gap-3">
-      <StatCards
-        stats={[
-          { value: String(summary.pregnant), label: t("breeding.stats.pregnant") },
-          { value: String(summary.lambingSoon), label: t("breeding.stats.lambingSoon") },
-          { value: String(summary.ramsInUse), label: t("breeding.stats.ramsInUse") },
-        ]}
-      />
+      <View className="gap-2.5" testID="breeding-stats">
+        <StatCards
+          stats={[
+            { value: String(summary.confirmed), label: t("breeding.stats.confirmed") },
+            { value: String(summary.unconfirmed), label: t("breeding.stats.unconfirmed") },
+          ]}
+        />
+        <StatCards
+          stats={[
+            { value: String(summary.lambingSoon), label: t("breeding.stats.lambingSoon") },
+            { value: String(summary.ramsInUse), label: t("breeding.stats.ramsInUse") },
+          ]}
+        />
+      </View>
       {refused.map((mating) => (
         <RefusedMatingCard
           key={mating.id}
@@ -135,27 +190,37 @@ export function BreedingSection({ matings, today, onOpenEwe, onBirth, onHistory,
         <NothingYet icon="heart" title={t("breeding.noUpcoming.title")} text={t("breeding.noUpcoming.text")} />
       ) : (
         upcoming.map((mating) => (
-          <LambingCard key={mating.id} mating={mating} today={today} named onOpen={() => onOpenEwe(mating.ewe.id)} onBirth={() => onBirth(mating)} />
+          <LambingCard
+            key={mating.id}
+            mating={mating}
+            today={today}
+            named
+            onOpenEwe={() => onOpenEwe(mating.ewe.id)}
+            onReview={() => onReview(mating.id)}
+            onBirth={() => onBirth(mating)}
+          />
         ))
       )}
     </View>
   );
 }
 
-// The row of the overview that leads to the breeding of an animal, with what
-// is recorded of it: the lambing due for a ewe that carries, else the matings.
+// The row of the overview that leads to the breeding of an animal, with what is recorded of
+// it: the lambing expected of a ewe that was mated, else the matings.
 export function BreedingRow({ matings, sex, today, onOpen }: { matings: readonly Mating[] | undefined; sex: SheepSex; today: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation("sheep");
   const lambingChip = useLambingChip();
+  const carryingChip = useCarryingChip();
+  const lambingWords = useLambingWords();
 
   let description: string | undefined;
   let chip: ChipProps | undefined;
   if (matings) {
-    const carrying = sex === "female" ? carryingOf(matings, matings[0]?.ewe.id ?? "") : null;
-    if (carrying) {
-      const gestation = gestationOf(carrying, today);
-      description = t("breeding.entryDue", { date: formatNearDay(carrying.expectedOn, i18n.language, today) });
-      chip = lambingChip(gestation);
+    const open = sex === "female" ? openMatingOf(matings, matings[0]?.ewe.id ?? "") : null;
+    if (open) {
+      const gestation = gestationOf(open, today);
+      description = lambingWords(open, today);
+      chip = carryingFrom(open) === "unconfirmed" && gestation.state !== "overdue" ? carryingChip("unconfirmed") : lambingChip(gestation);
     } else {
       const lambed = matings.find((mating) => mating.status === "lambed" && mating.lambedOn !== null);
       description =
@@ -191,13 +256,12 @@ type SheepBreedingProps = {
   onGiveUp: (matingId: string) => void;
 };
 
-// The breeding section of a profile: for a ewe, the gestation under way with
-// the way to record the birth, then her matings and lambings; for a ram, the
-// matings he sired.
+// The breeding section of a profile: for a ewe, the mating that waits for its lambing with the
+// way to say what became of it, then her matings and lambings; for a ram, the matings he sired.
 export function SheepBreeding({ sheepId, sex, matings, today, canRecord, onOpen, onRecordMating, onBirth, onGiveUp }: SheepBreedingProps) {
   const { t } = useTranslation("sheep");
-  const carrying = sex === "female" ? carryingOf(matings, sheepId) : null;
-  const others = matings.filter((mating) => mating.id !== carrying?.id);
+  const open = sex === "female" ? openMatingOf(matings, sheepId) : null;
+  const others = matings.filter((mating) => mating.id !== open?.id);
 
   if (matings.length === 0) {
     const empty = sex === "female" ? t("breeding.sectionEmpty.title") : t("breeding.sectionEmptyRam.title");
@@ -209,7 +273,7 @@ export function SheepBreeding({ sheepId, sex, matings, today, canRecord, onOpen,
   }
   return (
     <View className="gap-3">
-      {carrying ? <LambingCard mating={carrying} today={today} named={false} onOpen={() => onOpen(carrying.id)} onBirth={() => onBirth(carrying)} /> : null}
+      {open ? <LambingCard mating={open} today={today} named={false} onReview={() => onOpen(open.id)} onBirth={() => onBirth(open)} /> : null}
       {others.length > 0 ? (
         <AppText variant="subtitle" accessibilityRole="header">
           {t("breeding.history")}
@@ -250,17 +314,17 @@ export function MatingRow({ mating, today, ofRam, named = false, onOpen }: Matin
   const matingWords = useMatingWords();
   const parts = [
     named ? t(`breeding.status.${mating.status}`) : null,
-    ofRam ? t("breeding.matedOn", { date: formatNearDay(mating.matedOn, i18n.language, today) }) : matingWords(mating, today),
+    ofRam ? matingWords(mating, today, null) : matingWords(mating, today),
     ofRam ? t("breeding.withEwe", { tag: mating.ewe.tag }) : null,
     mating.status === "lambed" && mating.lambedOn ? t("breeding.lambedOn", { date: formatNearDay(mating.lambedOn, i18n.language, today) }) : null,
     mating.stillborn > 0 ? t("breeding.stillborn", { count: mating.stillborn }) : null,
   ].filter((part) => part !== null);
-  const tone: ChipProps["tone"] = mating.status === "lambed" ? "ok" : mating.status === "failed" ? "neutral" : isCarrying(mating) ? "warn" : "neutral";
+  const tone: ChipProps["tone"] = mating.status === "lambed" || mating.status === "pregnant" ? "ok" : "neutral";
 
   return (
     <View testID="mating-row">
       <Row
-        leading={<Badge tone={tone === "neutral" ? "neutral" : tone} icon={mating.status === "lambed" ? "sheep" : "heart"} />}
+        leading={<Badge tone={tone} icon={mating.status === "lambed" ? "sheep" : "heart"} />}
         title={named ? titleOf(mating.ewe) : t(`breeding.status.${mating.status}`)}
         description={parts.join(" · ")}
         trailing={<Icon name="edit" size={20} color={colors["ink-2"]} />}

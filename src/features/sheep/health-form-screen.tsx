@@ -6,8 +6,10 @@ import { Keyboard, View } from "react-native";
 import { useFarm } from "@/features/farm/farm-context";
 import { amountFrom, amountToType, CostField } from "@/features/farm/finance/cost-field";
 import type { Cost } from "@/features/farm/finance/cost-records";
+import { useAlert, useSayAlert } from "@/features/notifications/use-alert";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, emptyDate, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
+import { newId } from "@/lib/db/new-id";
 import { formatCalendarDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import {
@@ -30,7 +32,17 @@ import {
   type TextFieldInput,
 } from "@/lib/ui";
 
-import { healthKinds, longestHealthNotes, longestHealthTitle, questionKindOf, withdrawalDiffers, type HealthKind, type HealthRecord } from "./health-records";
+import { useAskToClose } from "./close-emergency";
+import {
+  healthKinds,
+  longestHealthNotes,
+  longestHealthTitle,
+  questionKindOf,
+  withdrawalDiffers,
+  type HealthKind,
+  type HealthRecord,
+  type HealthResult,
+} from "./health-records";
 import { QuestionAtEnd } from "./question-at-end";
 import { SheepPicker } from "./sheep-picker";
 import { useCareWords } from "./sheep-health";
@@ -82,6 +94,8 @@ export function HealthFormScreen({ overChecklist = false }: { overChecklist?: bo
   // The event is being removed from this screen: it leaves the animal a moment
   // before the screen is left, and is then not "not found".
   const [removing, setRemoving] = useState(false);
+  // What the form asks for now: without a connection, the line over it says that nothing was sent.
+  const [asksAlert, setAsksAlert] = useState(recordId === null && emergency !== undefined);
 
   const reading = profile === undefined || (recordId !== null && (entry === undefined || cost === undefined));
   // An event of another animal than the one of the address is not this screen's.
@@ -95,7 +109,7 @@ export function HealthFormScreen({ overChecklist = false }: { overChecklist?: bo
         backLabel={tCommon("back")}
         onBack={goBack}
       />
-      <SyncBanner />
+      <SyncBanner alertWaits={asksAlert} />
       {reading || (noSuchRecord && removing) ? null : profile === null ? (
         <EmptyState icon="sheep" title={t("gone.title")} text={t("gone.text")}>
           <Button variant="soft" label={t("gone.back")} onPress={() => router.replace("/animals")} />
@@ -113,6 +127,7 @@ export function HealthFormScreen({ overChecklist = false }: { overChecklist?: bo
           cost={cost ?? null}
           startsAsEmergency={recordId === null && emergency !== undefined}
           overChecklist={overChecklist}
+          onAsksAlert={setAsksAlert}
           onRemoving={setRemoving}
           onDone={goBack}
         />
@@ -129,13 +144,15 @@ type HealthFormProps = {
   cost: { cost: Cost | null; waits: boolean } | null;
   startsAsEmergency: boolean;
   overChecklist: boolean;
+  onAsksAlert: (asks: boolean) => void;
   onRemoving: (removing: boolean) => void;
   onDone: () => void;
 };
 
-function HealthForm({ profile, editing, cost, startsAsEmergency, overChecklist, onRemoving, onDone }: HealthFormProps) {
+function HealthForm({ profile, editing, cost, startsAsEmergency, overChecklist, onAsksAlert, onRemoving, onDone }: HealthFormProps) {
   const { t, i18n } = useTranslation("sheep");
   const { t: tFinance } = useTranslation("finance");
+  const { t: tNotifications } = useTranslation("notifications");
   const router = useRouter();
   const { farm } = useFarm();
   // What a treatment cost is the owner's: a worker neither sees nor types it.
@@ -186,6 +203,21 @@ function HealthForm({ profile, editing, cost, startsAsEmergency, overChecklist, 
   const inFlight = useRef(false);
   const titleInput = useRef<TextFieldInput>(null);
 
+  // One that the farm knows of already was asked for then: correcting it asks nobody again.
+  const isKnown = opened?.emergency === "open" && !opened.notSent;
+  const alert = useAlert(typed.isEmergency && !isKnown);
+  const sayAlert = useSayAlert();
+  // Switched off, an open emergency is closed with the save, and that is asked first as everywhere.
+  const closes = opened?.emergency === "open" && !typed.isEmergency;
+  const askToClose = useAskToClose();
+  const emergencyWords = closes
+    ? t("health.emergency.closesOnSave")
+    : typed.isEmergency && isKnown
+      ? t("health.emergency.stillOpen")
+      : opened?.emergency === "over" && !typed.isEmergency
+        ? t("health.emergency.was")
+        : alert.text;
+
   // After "Save and add another" the cursor goes back to the title, once the
   // emptied form is drawn: the next event is typed without another press.
   const savedTimes = saved?.times ?? 0;
@@ -194,6 +226,9 @@ function HealthForm({ profile, editing, cost, startsAsEmergency, overChecklist, 
       titleInput.current?.focus();
     }
   }, [savedTimes]);
+
+  // Said back as it counts, with its last day.
+  const heldUntil = dayFromParts(typed.withdrawalUntil);
 
   const kindSegments: Segment<HealthKind>[] = healthKinds.map((kind) => ({ value: kind, label: t(`health.kinds.${kind}`) }));
 
@@ -209,9 +244,11 @@ function HealthForm({ profile, editing, cost, startsAsEmergency, overChecklist, 
     });
   };
 
-  const save = async (andAnother: boolean) => {
+  // `isAsked` once the person has said that the emergency is to be closed.
+  const save = async (andAnother: boolean, isAsked = false): Promise<HealthResult> => {
+    const notSaved = { ok: false, error: "review" } as const;
     if (inFlight.current) {
-      return;
+      return notSaved;
     }
     const found: Problems = {};
     const title = typed.title.trim();
@@ -245,13 +282,18 @@ function HealthForm({ profile, editing, cost, startsAsEmergency, overChecklist, 
       // The messages are at the start of the form: the keyboard would keep the screen on the field that has the cursor.
       Keyboard.dismiss();
       setProblems(found);
-      return;
+      return notSaved;
     }
     if (JSON.stringify(review) !== JSON.stringify(openedReview)) {
       setProblems({ form: "review" });
-      return;
+      return notSaved;
     }
     setProblems({});
+    if (editing && closes && !isAsked) {
+      Keyboard.dismiss();
+      askToClose(editing.id, () => save(andAnother, true));
+      return notSaved;
+    }
 
     inFlight.current = true;
     setSaving(andAnother ? "another" : "one");
@@ -260,7 +302,8 @@ function HealthForm({ profile, editing, cost, startsAsEmergency, overChecklist, 
       isEmergency: typed.isEmergency,
       ...(saysCost ? { cost: { amount: amountFrom(typed.cost) }, openedCost } : {}),
     };
-    const result = editing ? await correct(editing.id, { ...values, confirmReview: openedReview, opened }) : await record(profile.id, values);
+    const id = editing?.id ?? newId();
+    const result = editing ? await correct(editing.id, { ...values, confirmReview: openedReview, opened }) : await record(profile.id, values, id);
     inFlight.current = false;
     setSaving(null);
 
@@ -271,15 +314,18 @@ function HealthForm({ profile, editing, cost, startsAsEmergency, overChecklist, 
       } else {
         setProblems({ form: result.error === "review" || result.error === "changed" ? result.error : "unknown" });
       }
-      return;
+      return result;
     }
+    void sayAlert(alert.state, "sheep_health_records", id);
     if (andAnother) {
       // The kind and the day stay: the next event of the round is often the same but for its title.
       setTyped((current) => ({ ...current, isEmergency: false, title: "", nextDueOn: emptyDate, withdrawalUntil: emptyDate, cost: "", notes: "" }));
       setSaved((before) => ({ words: title, times: (before?.times ?? 0) + 1 }));
-      return;
+      onAsksAlert(false);
+      return result;
     }
     onDone();
+    return result;
   };
 
   return (
@@ -323,12 +369,18 @@ function HealthForm({ profile, editing, cost, startsAsEmergency, overChecklist, 
               <Card padding="tight">
                 <SwitchRow
                   title={t("health.emergency.title")}
-                  description={t(editing?.emergency === "over" && !typed.isEmergency ? "health.emergency.was" : "health.emergency.text")}
+                  description={emergencyWords}
                   value={typed.isEmergency}
-                  onChange={(isEmergency) =>
-                    type({ isEmergency, ...(isEmergency && !editing && typed.title === "" ? { kind: "treatment" as const } : {}) }, [])
-                  }
+                  onChange={(isEmergency) => {
+                    type({ isEmergency, ...(isEmergency && !editing && typed.title === "" ? { kind: "treatment" as const } : {}) }, []);
+                    onAsksAlert(isEmergency && !isKnown);
+                  }}
                 />
+                {alert.state === "on" ? (
+                  <AppText variant="description" className="pb-1 pt-0.5">
+                    {tNotifications("alert.call")}
+                  </AppText>
+                ) : null}
               </Card>
             ) : null}
             <FieldGroup label={t("health.kind")}>
@@ -374,7 +426,7 @@ function HealthForm({ profile, editing, cost, startsAsEmergency, overChecklist, 
               optional
               value={typed.withdrawalUntil}
               onChange={(withdrawalUntil) => type({ withdrawalUntil }, ["withdrawalUntil"])}
-              hint={t("health.withdrawalHint")}
+              hint={heldUntil === null ? t("health.withdrawalHint") : t("health.saleHold", { date: formatCalendarDay(heldUntil, i18n.language) })}
               error={problems.withdrawalUntil ? t(`health.errors.${problems.withdrawalUntil}`) : undefined}
             />
           </BroughtIntoView>
@@ -400,7 +452,7 @@ function HealthForm({ profile, editing, cost, startsAsEmergency, overChecklist, 
           ) : null}
           <View className="gap-1 pt-1">
             <Button
-              label={t(!review ? "health.save" : otherCare ? "health.confirmCare" : "health.confirmDates")}
+              label={review ? t(otherCare ? "health.confirmCare" : "health.confirmDates") : alert.saveLabel(t("health.save"))}
               loading={saving === "one"}
               disabled={saving === "another"}
               onPress={() => void save(false)}
@@ -468,14 +520,14 @@ export function PickForHealthScreen() {
   return (
     <Screen>
       <SheepPicker
-        title={t(emergency === undefined ? "health.pickTitle" : "health.emergency.title")}
+        title={t(emergency === undefined ? "health.pickTitle" : "health.emergency.report")}
         banner={<SyncBanner />}
+        // Whoever comes here in a hurry is not to believe that somebody has been told.
+        note={emergency === undefined ? undefined : t("health.emergency.pickText")}
         // An event is recorded for an animal of the flock that is not waiting for the server.
         animals={animals?.filter((animal) => animal.status === "alive" && animal.refused === null)}
         today={today}
         autoFocus
-        emptyTitle={t("health.pickEmpty.title")}
-        emptyText={t("health.pickEmpty.text")}
         onPick={(animal) =>
           router.replace({ pathname: "/animals/sheep/health", params: { id: animal.id, ...(emergency === undefined ? {} : { emergency: "yes" }) } })
         }

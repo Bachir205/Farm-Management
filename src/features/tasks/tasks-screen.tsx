@@ -557,9 +557,7 @@ function PlanVersion({ from, plan, others }: { from: string; plan: Pick<Task, "t
     if (health.nextDueOn !== null) {
       parts.push(tSheep("health.next", { date: day(health.nextDueOn) }));
     }
-    parts.push(
-      health.withdrawalUntil !== null ? tSheep("health.doNotSellBefore", { date: day(health.withdrawalUntil) }) : tSheep("health.refused.noWithdrawal"),
-    );
+    parts.push(health.withdrawalUntil !== null ? tSheep("health.saleHold", { date: day(health.withdrawalUntil) }) : tSheep("health.refused.noWithdrawal"));
   }
   return (
     <View>

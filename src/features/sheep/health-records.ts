@@ -88,6 +88,8 @@ export type HealthRecord = {
   // The animal needs help: "open" until someone says that it is over, which stays on
   // the card. Not there for any other event.
   emergency?: "open" | "over";
+  // The farm does not know yet that it is one: it still waits on this phone.
+  notSent?: true;
   // Set when the server refused what this phone said of this event.
   refused: RefusedHealth | null;
   // What the farm has of an event whose correction or removal was refused:
@@ -214,6 +216,12 @@ const sameQuestion = (first: PlanReview, second: PlanReview) => {
 // What an event says of an animal that needs help, or needed it.
 const emergencyIn = (said: string | null): Pick<HealthRecord, "emergency"> => (said === "open" || said === "over" ? { emergency: said } : {});
 
+// Whether an emergency that is open here is still to be told to the farm: nobody is alerted before that.
+const isUnsent = (row: Pick<HealthRow, "emergency" | "local_state" | "updated_at" | "local_changes">) =>
+  row.emergency === "open" &&
+  row.local_state === "pending" &&
+  (row.updated_at === null || has(readChanges(row.local_changes, syncedTables.sheep_health_records), "emergency"));
+
 // The farm's version of an event, kept beside what this phone said of it.
 function acceptedOf(row: HealthRow): AcceptedCare | "removed" | undefined {
   if (row.local_state !== "refused" || row.updated_at === null) {
@@ -256,6 +264,7 @@ export const recordOf = (row: HealthRow): HealthRecord => {
     notes: row.notes,
     notedAt: row.created_at,
     ...emergencyIn(row.emergency),
+    ...(isUnsent(row) ? { notSent: true } : {}),
     refused:
       row.local_state === "refused"
         ? {
@@ -274,7 +283,7 @@ export const recordOf = (row: HealthRow): HealthRecord => {
 // phone is there at once, before the server knows. One that was removed is
 // gone, unless the server refused its removal: it is then still the animal's,
 // and waits for someone.
-export async function readHealth(database: LocalDatabase, farmId: string, sheepId: string): Promise<HealthRecord[]> {
+export async function readHealth(database: Pick<LocalDatabase, "all">, farmId: string, sheepId: string): Promise<HealthRecord[]> {
   const rows = await database.all<HealthRow>(
     `select ${healthColumns} from sheep_health_records
      where sheep_id = ? and farm_id = ? and (deleted_at is null or local_state = 'refused')
@@ -352,6 +361,41 @@ export function withdrawalOf(records: readonly HealthRecord[], today: string): W
   }
   return found;
 }
+
+// What the care of an animal says against its sale on one day.
+export type SaleHold = {
+  recordId: string;
+  // The care that says so.
+  title: string;
+  day: string;
+  // The last day on which the animal must not be sold. Null where nobody has settled on one.
+  until: string | null;
+  // The dates of this care are still to be checked: nobody knows when it ends.
+  isUnsure: boolean;
+};
+
+// Every care that holds the animal back on `saleDay`: a withdrawal period that has that day in it,
+// its last one included, or one whose dates are disputed, whatever they say. What was given after
+// that day says nothing of it. The one that ends last comes first.
+export function saleHoldsOn(records: readonly HealthRecord[], saleDay: string): SaleHold[] {
+  return standingCare(records)
+    .flatMap((record): SaleHold[] => {
+      const { review } = record;
+      // The day of the care can be in question too: the first one counts.
+      const days = [record.day, review?.wasDay, review?.nowDay, ...(review?.more ?? []).map((side) => side.day)].filter((day) => day !== undefined);
+      const isUnsure = disputedWithdrawal(record);
+      const isIn = record.withdrawalUntil !== null && record.withdrawalUntil >= saleDay;
+      // Days written this way compare as texts.
+      return days.some((day) => day <= saleDay) && (isUnsure || isIn)
+        ? [{ recordId: record.id, title: record.title, day: record.day, until: record.withdrawalUntil, isUnsure }]
+        : [];
+    })
+    .sort((one, other) => (other.until ?? "9").localeCompare(one.until ?? "9") || one.recordId.localeCompare(other.recordId));
+}
+
+// What a person has looked at of them, as one text: the same again means that nothing has changed since.
+export const holdsSeen = (holds: readonly SaleHold[]): string =>
+  JSON.stringify(holds.map(({ recordId, day, until, isUnsure }) => [recordId, day, until, isUnsure]));
 
 // Events of the same vaccine or product are one line of care: the latest of
 // them says when the next is due. "Sheep pox" and "sheep pox " are the same.
@@ -447,10 +491,12 @@ export const withdrawalDiffers = (review: PlanReview) =>
   [review.nowUntil, ...(review.more ?? []).map((pair) => pair.until)].some((until) => until !== review.wasUntil);
 export const disputedWithdrawal = (record: HealthRecord) => !!record.review && withdrawalDiffers(record.review);
 
-// The last event that says the animal needs help now: as the farm has it, where the
-// server refused what this phone said of it. Null when nobody waits for any.
-export const emergencyOf = (records: readonly HealthRecord[]): HealthRecord | null =>
-  standingCare(records).find((record) => record.emergency === "open" && !record.farmRemoved) ?? null;
+// The events that say the animal needs help now, the last one first: as the farm has them,
+// where the server refused what this phone said of one. Each is closed by itself.
+export const emergenciesOf = (records: readonly HealthRecord[]): HealthRecord[] =>
+  standingCare(records).filter((record) => record.emergency === "open" && !record.farmRemoved);
+// The last of them. Null when nobody waits for any.
+export const emergencyOf = (records: readonly HealthRecord[]): HealthRecord | null => emergenciesOf(records)[0] ?? null;
 
 export type HealthFlag =
   { kind: "review" } | { kind: "withdrawal"; until: string } | { kind: "emergency" } | { kind: "due"; care: HealthKind; day: string; daysLeft: number };
@@ -705,16 +751,63 @@ export async function correctHealth(
   });
 }
 
-// Says that an animal needs no help any more. The event stays on its card.
-export async function endEmergency(database: LocalDatabase, farmId: string, recordId: string): Promise<HealthResult> {
-  return database.inOneTransaction(async (transaction): Promise<HealthResult> => {
-    const open = await transaction.first(
-      "select 1 as found from sheep_health_records where id = ? and farm_id = ? and deleted_at is null and emergency = 'open'",
+// One emergency as the question before it is closed shows it, read again for as long as that
+// question is open.
+export type Incident = {
+  recordId: string;
+  animal: { id: string; tag: string; name: string | null };
+  // What is wrong, and the day it was reported for.
+  title: string;
+  day: string;
+  // "over": it was closed. "gone": the report was removed, or the animal has left the flock.
+  state: "open" | "over" | "gone";
+};
+
+export async function readIncident(database: LocalDatabase, farmId: string, recordId: string): Promise<Incident | null> {
+  const row = await database.first<{
+    title: string;
+    recorded_on: string;
+    sheep_id: string;
+    tag_number: string;
+    name: string | null;
+    is_open: number;
+    is_here: number;
+  }>(
+    `select h.title, h.recorded_on, h.sheep_id, s.tag_number, s.name, coalesce(h.emergency = 'open', 0) as is_open,
+       (h.deleted_at is null and s.deleted_at is null and s.status = 'alive') as is_here
+     from sheep_health_records h join sheep s on s.id = h.sheep_id where h.id = ? and h.farm_id = ?`,
+    [recordId, farmId],
+  );
+  return (
+    row && {
+      recordId,
+      animal: { id: row.sheep_id, tag: row.tag_number, name: row.name },
+      title: row.title.trim(),
+      day: row.recorded_on,
+      state: !row.is_here ? "gone" : row.is_open ? "open" : "over",
+    }
+  );
+}
+
+// Closes one emergency: the one that was asked about, and no other of the same animal. Its
+// report stays on the health card. Somebody else can have closed it in the meantime, and
+// nothing is written then (`already`). What the server refused of it is settled on its card first.
+export async function endEmergency(database: LocalDatabase, farmId: string, recordId: string): Promise<HealthResult & { already?: true }> {
+  return database.inOneTransaction(async (transaction): Promise<HealthResult & { already?: true }> => {
+    const found = await transaction.first<{ emergency: string | null; local_state: string }>(
+      "select emergency, local_state from sheep_health_records where id = ? and farm_id = ? and deleted_at is null",
       [recordId, farmId],
     );
-    if (open) {
-      await changeRowIn(transaction, "sheep_health_records", { id: recordId }, { emergency: "over" });
+    if (!found) {
+      return { ok: false, error: "notHere" };
     }
+    if (found.local_state === "refused") {
+      return { ok: false, error: "review" };
+    }
+    if (found.emergency !== "open") {
+      return { ok: true, already: true };
+    }
+    await changeRowIn(transaction, "sheep_health_records", { id: recordId }, { emergency: "over" });
     return { ok: true };
   });
 }

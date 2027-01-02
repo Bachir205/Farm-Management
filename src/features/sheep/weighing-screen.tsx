@@ -33,7 +33,8 @@ import { changeBetween, heaviestKg, inSessionOrder, isFarFrom, kilogramsFrom, we
 // A weighing session: the flock goes over the scale one animal after the
 // other, on the same day. The list has the animals still to weigh first, found
 // by typing a tag number or a name; a press on one asks its weight, and "Save
-// and next animal" comes back to the list with the cursor in the search. What
+// and choose next animal" comes back to the list with the cursor in the search, the
+// weight that was saved over it. The next animal is chosen by the person, never by the app. What
 // is weighed is counted from the weights of the day, so the session is found
 // again as it was left, and a weight noted from a profile counts too. An
 // animal that is done can be picked again: its weight of the day is corrected.
@@ -46,6 +47,9 @@ export function WeighingScreen() {
   const animals = useWeighing(today);
   // The animal on the scale.
   const [weighing, setWeighing] = useState<string | null>(null);
+  // The one that was weighed last in this session. Its weight is read where it is kept: taken back, it is not said any more.
+  const [lastWeighed, setLastWeighed] = useState<string | null>(null);
+  const saved = lastWeighed === null ? undefined : animals?.find((animal) => animal.id === lastWeighed && animal.weighed !== null);
   // An animal that left the flock meanwhile (sold on another phone) is no longer on the scale.
   const current = weighing === null ? null : (animals?.find((animal) => animal.id === weighing) ?? null);
   const kg = (value: number) => t("weight", { weight: formatNumber(value, i18n.language) });
@@ -53,7 +57,16 @@ export function WeighingScreen() {
   return (
     <Screen>
       {current ? (
-        <WeighOne key={current.id} animal={current} today={today} onDone={() => setWeighing(null)} />
+        <WeighOne
+          key={current.id}
+          animal={current}
+          today={today}
+          onSaved={() => {
+            setLastWeighed(current.id);
+            setWeighing(null);
+          }}
+          onClose={() => setWeighing(null)}
+        />
       ) : (
         <SheepPicker
           title={t("weights.session.title")}
@@ -66,7 +79,20 @@ export function WeighingScreen() {
                 })
               : undefined
           }
-          banner={<SyncBanner />}
+          banner={
+            <>
+              <SyncBanner />
+              {saved?.weighed ? (
+                <View className="px-5 py-1.5" testID="last-weighed">
+                  <Banner
+                    tone="neutral"
+                    icon="check-circle"
+                    text={t("weights.session.last", { animal: titleOf(saved), weight: kg(saved.weighed.kilograms) })}
+                  />
+                </View>
+              ) : null}
+            </>
+          }
           animals={animals ? inSessionOrder(animals) : undefined}
           today={today}
           // The next animal is found by typing its tag number: the keys are there.
@@ -89,8 +115,6 @@ export function WeighingScreen() {
               </View>
             );
           }}
-          emptyTitle={t("weights.session.empty.title")}
-          emptyText={t("weights.session.empty.text")}
           onPick={(animal) => setWeighing(animal.id)}
           onClose={goBack}
         />
@@ -119,8 +143,6 @@ export function PickToWeighScreen() {
         animals={animals?.filter((animal) => animal.status === "alive" && animal.refused === null)}
         today={today}
         autoFocus
-        emptyTitle={t("weights.session.empty.title")}
-        emptyText={t("weights.session.empty.text")}
         onPick={(animal) => router.replace({ pathname: "/animals/sheep/weight", params: { id: animal.id } })}
         onClose={goBack}
       />
@@ -131,9 +153,10 @@ export function PickToWeighScreen() {
 type Problem = "required" | "invalid" | "tooHeavy" | "unknown";
 
 // One animal on the scale: its weight, in one large number. Under it, the
-// weighing before and what the weight typed changes. "Save and next animal"
-// notes it for the day of the session and gives the list back.
-function WeighOne({ animal, today, onDone }: { animal: WeighingAnimal; today: string; onDone: () => void }) {
+// weighing before and what the weight typed changes. "Save and choose next animal"
+// notes it for the day of the session and gives the list back. When that fails,
+// the animal and what was typed stay.
+function WeighOne({ animal, today, onSaved, onClose }: { animal: WeighingAnimal; today: string; onSaved: () => void; onClose: () => void }) {
   const { t, i18n } = useTranslation("sheep");
   const { t: tCommon } = useTranslation("common");
   const language = i18n.language;
@@ -149,7 +172,7 @@ function WeighOne({ animal, today, onDone }: { animal: WeighingAnimal; today: st
   const inFlight = useRef(false);
   const weightInput = useRef<TextFieldInput>(null);
   // The arrow of the header and the phone's back button lead to the list, with nothing noted.
-  usePhoneBackButton(onDone);
+  usePhoneBackButton(onClose);
 
   const kilograms = kilogramsFrom(typed);
   const before = animal.before;
@@ -190,7 +213,7 @@ function WeighOne({ animal, today, onDone }: { animal: WeighingAnimal; today: st
       setProblem("unknown");
       return;
     }
-    onDone();
+    onSaved();
   };
 
   // Under the field: what the weight typed changes, or the weighing to compare it with.
@@ -206,7 +229,7 @@ function WeighOne({ animal, today, onDone }: { animal: WeighingAnimal; today: st
 
   return (
     <>
-      <BackHeader title={titleOf(animal)} subtitle={stageWords(animal, today)} backLabel={tCommon("back")} onBack={onDone} />
+      <BackHeader title={titleOf(animal)} subtitle={stageWords(animal, today)} backLabel={tCommon("back")} onBack={onClose} />
       <SyncBanner />
       <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
         <AboveKeyboard className="gap-3">

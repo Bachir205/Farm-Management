@@ -101,7 +101,10 @@ export function SheepWashingScreen() {
           ) : null}
           {canNote ? (
             <ActionBar>
-              <Button sharesLine icon="check" label={washedToday} loading={saving} disabled={washing.last?.day === today} onPress={() => void noteToday()} />
+              {/* Once it is noted for today, the card over the history says so: there is nothing left to press for it. */}
+              {washing.last?.day === today && !saving ? null : (
+                <Button sharesLine icon="droplet" label={t("washing.logToday")} loading={saving} onPress={() => void noteToday()} />
+              )}
               <Button
                 sharesLine
                 variant="soft"

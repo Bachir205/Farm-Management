@@ -862,8 +862,8 @@ describe("the terms of a sale, on the page of the animal", () => {
     await ok(sell(database, ram, { terms: { received: 50000, buyer: null } }));
     const { id } = JSON.parse((await priceRow(database, ram)).sale_terms);
     const paid = await payment(database, ram, id, 10000, "2026-12-12");
-    await fails(sell(database, ram, { terms: null }), "changed");
-    await fails(sell(database, ram, { salePrice: null }), "changed");
+    await fails(sell(database, ram, { terms: null }), "paidSince");
+    await fails(sell(database, ram, { salePrice: null }), "paidSince");
     assert.equal((await readSales(database, baobab)).sales[0].owed, 20000, "nothing is written");
     await ok(removeEntry(database, baobab, paid, noon));
     await ok(sell(database, ram, { terms: null }));

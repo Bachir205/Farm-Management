@@ -631,8 +631,6 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
           animals={living}
           today={today}
           chipOf={(animal) => (chosen.has(animal.id) ? { tone: "ok", icon: "check", label: t("form.chosen") } : undefined)}
-          emptyTitle={t("form.pickEmpty.title")}
-          emptyText={t("form.pickEmpty.text")}
           onPick={toggleAnimal}
           onClose={() => setPicking(false)}
         />

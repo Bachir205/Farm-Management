@@ -1,3 +1,4 @@
+import type { Carrying } from "./breeding-records";
 import type { PhotoChange } from "./sheep-photos";
 // What the phone's own database says about the animals of a farm, and what a
 // person enters about them there. Like every "...-records.ts" file, this one is
@@ -14,6 +15,7 @@ import { isMadeHere } from "../../lib/sync/rows.ts";
 import { bothSay, differences, type SaleFacts } from "../../lib/sync/sale-facts.ts";
 import { syncedTables } from "../../lib/sync/tables.ts";
 import { bornBeforeParent, notBornYet, notedBeforeBirth, readNotedBefore, readYoungerParent, type Noted } from "./birth-day.ts";
+import { holdsSeen, readHealth, saleHoldsOn } from "./health-records.ts";
 import { longestBuyer, standingPayments, standingPrice, standingTerms, termsOf, termsText, type SaleTerms } from "./sale-terms.ts";
 
 export type SheepSex = "female" | "male";
@@ -257,28 +259,31 @@ export function stageOf(animal: Pick<FlockAnimal, "sex" | "birthDay">, today: st
 
 // The choices of the list. "all" is the flock: the animals that are alive.
 // "gone" is beside it: those that were sold or died.
-export type FlockFilter = "all" | "ewes" | "rams" | "lambs" | "pregnant" | "gone";
+export type FlockFilter = "all" | "ewes" | "rams" | "lambs" | "pregnant" | "mated" | "gone";
 
 // The group of the flock an animal belongs to at its age.
-export const groupOf = (stage: SheepStage): Exclude<FlockFilter, "all" | "pregnant" | "gone"> =>
+export const groupOf = (stage: SheepStage): Exclude<FlockFilter, "all" | "pregnant" | "mated" | "gone"> =>
   stage === "ewe" ? "ewes" : stage === "ram" ? "rams" : "lambs";
 
-// The ewes that carry, by their id (see readPregnantEwes): a choice of the list.
-export type Pregnant = Readonly<Record<string, true>>;
+// The ewes that are known to carry, and those that were mated and may, by their id (see
+// readCarrying): two choices of the list.
+export type CarryingEwes = Readonly<Record<string, Carrying>>;
+const carryingFilters: Record<Carrying, "pregnant" | "mated"> = { confirmed: "pregnant", unconfirmed: "mated" };
 
 // How many animals each choice of the list holds.
 export function countFlock(
   animals: readonly Pick<FlockAnimal, "id" | "sex" | "birthDay" | "status">[],
   today: string,
-  pregnant: Pregnant = {},
+  carrying: CarryingEwes = {},
 ): Record<FlockFilter, number> {
-  const counts: Record<FlockFilter, number> = { all: 0, ewes: 0, rams: 0, lambs: 0, pregnant: 0, gone: 0 };
+  const counts: Record<FlockFilter, number> = { all: 0, ewes: 0, rams: 0, lambs: 0, pregnant: 0, mated: 0, gone: 0 };
   for (const animal of animals) {
     if (animal.status === "alive") {
       counts.all += 1;
       counts[groupOf(stageOf(animal, today).stage)] += 1;
-      if (pregnant[animal.id]) {
-        counts.pregnant += 1;
+      const known = carrying[animal.id];
+      if (known) {
+        counts[carryingFilters[known]] += 1;
       }
     } else {
       counts.gone += 1;
@@ -308,15 +313,30 @@ export function findAnimals<Animal extends Pick<FlockAnimal, "tag" | "name">>(an
   );
 }
 
+// Why a list to choose from has nobody, by all the animals of the farm:
+//   none       it has none at all: the first one is still to be entered
+//   left       all of them were sold or died
+//   toCorrect  those of the flock are to be put right first: the server refused them
+//   other      there are some, and none of them fits
+export type NobodyWhy = "none" | "left" | "toCorrect" | "other";
+export function whyNobody(animals: readonly Pick<FlockAnimal, "status" | "refused">[]): NobodyWhy {
+  const living = animals.filter((animal) => animal.status === "alive");
+  if (living.length === 0) {
+    return animals.length === 0 ? "none" : "left";
+  }
+  return living.every((animal) => animal.refused !== null) ? "toCorrect" : "other";
+}
+
 // The animals of one choice whose tag number or name holds what was typed.
-export function searchFlock(animals: readonly FlockAnimal[], filter: FlockFilter, typed: string, today: string, pregnant: Pregnant = {}): FlockAnimal[] {
+export function searchFlock(animals: readonly FlockAnimal[], filter: FlockFilter, typed: string, today: string, carrying: CarryingEwes = {}): FlockAnimal[] {
   return findAnimals(animals, typed).filter((animal) => {
     // An animal that was sold or died is in its own choice and in no other.
     if ((animal.status !== "alive") !== (filter === "gone")) {
       return false;
     }
-    if (filter === "pregnant") {
-      return pregnant[animal.id] === true;
+    if (filter === "pregnant" || filter === "mated") {
+      const known = carrying[animal.id];
+      return known !== undefined && carryingFilters[known] === filter;
     }
     return filter === "all" || filter === "gone" || groupOf(stageOf(animal, today).stage) === filter;
   });
@@ -378,9 +398,16 @@ export type NewSheep = SheepEntry & {
 //                 longer in this farm, or the phone has no such animal: they
 //                 signed out, were removed, or the animal left the phone meanwhile
 // changed         something the person corrected is no longer what the form was opened with
+// paidSince       the same of a sale, and what changed is that its buyer has paid something since
+// hold            the care of the animal holds it back on the day of the sale, and the person has not
+//                 looked at that, or has looked at something else than what there is now
 export type SheepResult =
   | { ok: true }
-  | { ok: false; error: "changed" | "tagTaken" | "hasOffspring" | "sexFixed" | "sireUnfit" | "damUnfit" | "dayBeforeBirth" | "notHere" | "saleChanged" }
+  | {
+      ok: false;
+      error:
+        "changed" | "paidSince" | "hold" | "tagTaken" | "hasOffspring" | "sexFixed" | "sireUnfit" | "damUnfit" | "dayBeforeBirth" | "notHere" | "saleChanged";
+    }
   | { ok: false; error: "notedBefore" | "parentYounger"; noted: Noted[] };
 
 const lengthOf = (text: string) => [...text].length;
@@ -1198,6 +1225,9 @@ export type SheepLeaving = {
   kind: "sold" | "dead";
   // In the server's words ("2026-12-14"), see dayFromParts.
   day: string;
+  // What holds the animal back on that day, as the person has looked at it before they said that
+  // the sale has taken place all the same (see holdsSeen).
+  holdsSeen?: string;
   // What it was sold for, a whole number, or null when it is not known. Only
   // the owner of the farm says it: without it (a worker) the price is left
   // alone, on a phone that holds none.
@@ -1258,6 +1288,27 @@ async function asItIsNow(tx: DatabaseCalls, sheepId: string, animal: ExitRow, le
   return { ...leaving, ...exit, salePrice: price, terms: received === null ? null : { received, buyer, due } };
 }
 
+// What to say of a sale that is not what the form showed any more. That the buyer has paid is
+// only said when it is so: a payment noted since stands on this phone.
+async function whatChanged(tx: DatabaseCalls, sheepId: string, { opened, salePrice }: SheepLeaving): Promise<"paidSince" | "changed"> {
+  if (salePrice === undefined) {
+    return "changed";
+  }
+  const row = await tx.first<{ sale_price: number | null; sale_id: string | null; sale_terms: string | null }>(
+    `select ${standingPrice} as sale_price, s.sale_id, ${standingTerms} as sale_terms
+     from sheep_prices p join sheep s on s.id = p.sheep_id where p.sheep_id = ? and p.deleted_at is null`,
+    [sheepId],
+  );
+  const terms = row && termsOf(row);
+  const paid =
+    terms &&
+    (await tx.first<{ payments: number }>(`select count(*) as payments from ${standingPayments} f where f.sale_terms_id = ? and f.deleted_at is null`, [
+      terms.id,
+    ]));
+  const seen = opened?.saleTerms && opened.saleTerms.id === terms?.id ? opened.saleTerms.payments : 0;
+  return paid && paid.payments > seen ? "paidSince" : "changed";
+}
+
 type ExitRow = { birth_date: string | null; status: string; sale_date: string | null; death_date: string | null; sale_id: string | null };
 
 // What the phone shows of the sale of an animal, on the phone of the owner.
@@ -1303,20 +1354,26 @@ export async function recordLeaving(
     if (asked.expectedSaleId !== undefined && asked.expectedSaleId !== animal.sale_id) return { ok: false, error: "saleChanged" };
     if (await hasSaleProposal(transaction, farmId, sheepId)) return { ok: false, error: "saleChanged" };
     const leaving = await asItIsNow(transaction, sheepId, animal, checked);
-    if (!leaving) return { ok: false, error: "changed" };
+    if (!leaving) return { ok: false, error: await whatChanged(transaction, sheepId, checked) };
     const { salePrice: price = null, terms } = leaving;
     // Days written this way compare as texts.
     if (animal.birth_date !== null && leaving.day < animal.birth_date) {
       return { ok: false, error: "dayBeforeBirth" };
     }
     const sold = leaving.kind === "sold";
+    // Another day, or a sale that is new: a care that holds the animal back then is looked at
+    // first. What else is corrected of a sale that is recorded says nothing new of its day.
+    if (sold && (animal.status !== "sold" || animal.sale_date !== leaving.day)) {
+      const holds = saleHoldsOn(await readHealth(transaction, farmId, sheepId), leaving.day);
+      if (holds.length > 0 && asked.holdsSeen !== holdsSeen(holds)) return { ok: false, error: "hold" };
+    }
     const decision = !sold ? null : animal.status === "sold" && animal.sale_date === leaving.day ? animal.sale_id : await newSaleId(transaction);
     // Without a price nothing of it can be owed.
     const saleTerms =
       decision === null || leaving.salePrice === undefined
         ? null
         : await termsToWrite(transaction, sheepId, { before: animal.sale_id, now: decision }, price === null ? null : terms);
-    if (saleTerms === "paid") return { ok: false, error: "changed" };
+    if (saleTerms === "paid") return { ok: false, error: "paidSince" };
     if (
       !(await changeRowIn(
         transaction,

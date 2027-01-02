@@ -9,6 +9,7 @@ import {
   correctHealth,
   endEmergency,
   healthTables,
+  readIncident,
   readHealth,
   readHealthCost,
   readHealthEntry,
@@ -19,6 +20,7 @@ import {
   type HealthEntry,
   type HealthFlag,
   type HealthResult,
+  type Incident,
 } from "./health-records";
 
 // A cost, and the ticks that may still have to be sent before it can be said.
@@ -76,6 +78,19 @@ export function useHealthCost(recordId: string | null) {
   ).data;
 }
 
+// One emergency, for the question before it is closed. Undefined for the moment the reading
+// takes, null when the farm has no such report (any more), and for no report.
+export function useIncident(recordId: string | null): Incident | null | undefined {
+  const { farm } = useFarm();
+  const farmId = farm?.id ?? null;
+
+  return useLocalQuery(
+    healthTables,
+    (local) => (farmId && recordId ? readIncident(local, farmId, recordId) : Promise.resolve(null)),
+    `${farmId ?? "no farm"} ${recordId ?? "no emergency"}`,
+  ).data;
+}
+
 // What the list of the flock says of each animal's health, by the animal's
 // id: a withdrawal period, or a vaccination or a deworming due. An animal
 // with nothing to say is not in it. Undefined for the moment the reading takes.
@@ -94,11 +109,13 @@ export function useHealthWriter() {
   const { farm } = useFarm();
   const { syncAfterChange } = useSync();
 
-  const written = async (write: (farmId: string, userId: string) => Promise<HealthResult>): Promise<HealthResult> => {
+  const written = async <Result extends HealthResult>(
+    write: (farmId: string, userId: string) => Promise<Result>,
+  ): Promise<Result | Extract<HealthResult, { ok: false }>> => {
     if (!farm || !user) {
       return { ok: false, error: "notHere" };
     }
-    let result: HealthResult;
+    let result: Result;
     try {
       result = await write(farm.id, user.id);
     } catch {
@@ -113,13 +130,14 @@ export function useHealthWriter() {
   };
 
   return {
-    // Records an event for an animal, under an id made here that it keeps on the server.
-    record: (sheepId: string, entry: HealthEntry) => written((farmId, userId) => recordHealth(database, { ...entry, id: newId(), farmId, sheepId, userId })),
+    // Records an event for an animal, under an id made on this phone that it keeps on the server.
+    record: (sheepId: string, entry: HealthEntry, id: string = newId()) =>
+      written((farmId, userId) => recordHealth(database, { ...entry, id, farmId, sheepId, userId })),
     // Corrects an event that was recorded.
     correct: (recordId: string, entry: HealthEntry) => written((farmId) => correctHealth(database, farmId, recordId, entry)),
     // Removes an event that was recorded by mistake.
     remove: (recordId: string) => written((farmId) => removeHealth(database, farmId, recordId)),
-    // Says that an animal needs no help any more.
+    // Closes one emergency, on this phone and with the next sync for the farm.
     endEmergency: (recordId: string) => written((farmId) => endEmergency(database, farmId, recordId)),
   };
 }

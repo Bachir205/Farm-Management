@@ -742,7 +742,7 @@ describe("a sale that two phones of the owner correct", () => {
       if (change === "price") await ok(saves(a, found, await opens(a, found), changes.price));
       else await pays(a, found, 12000);
       await inStep(a, b);
-      await fails(saves(b, found, opened, { whole: true }), "changed");
+      await fails(saves(b, found, opened, { whole: true }), change === "price" ? "changed" : "paidSince");
     }
   });
 

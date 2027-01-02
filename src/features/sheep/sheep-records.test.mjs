@@ -34,6 +34,7 @@ import {
   searchWords,
   stageOf,
   undoSheepChange,
+  whyNobody,
 } from "./sheep-records.ts";
 
 const awa = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -240,15 +241,22 @@ describe("the flock of a farm", () => {
       animal("male", "2023-01-01", "sold"),
       animal("female", "2026-06-14", "dead"),
     ];
-    assert.deepEqual(countFlock(flock, today), { all: 5, ewes: 2, rams: 1, lambs: 2, pregnant: 0, gone: 2 });
-    assert.deepEqual(countFlock([], today), { all: 0, ewes: 0, rams: 0, lambs: 0, pregnant: 0, gone: 0 });
-    const carrying = { [flock[0].id]: true, [flock[1].id]: true };
-    assert.equal(countFlock(flock, today, carrying).pregnant, [flock[0], flock[1]].filter((animal) => animal.status === "alive").length);
-    assert.deepEqual(
-      searchFlock(flock, "pregnant", "", today, carrying).map((animal) => animal.id),
-      [flock[0], flock[1]].filter((animal) => animal.status === "alive").map((animal) => animal.id),
-    );
-    assert.deepEqual(searchFlock(flock, "pregnant", "", today), []);
+    assert.deepEqual(countFlock(flock, today), { all: 5, ewes: 2, rams: 1, lambs: 2, pregnant: 0, mated: 0, gone: 2 });
+    assert.deepEqual(countFlock([], today), { all: 0, ewes: 0, rams: 0, lambs: 0, pregnant: 0, mated: 0, gone: 0 });
+    // One is known to carry, and one was only mated: they are two groups.
+    const carrying = { [flock[0].id]: "confirmed", [flock[1].id]: "unconfirmed" };
+    const counts = countFlock(flock, today, carrying);
+    assert.deepEqual([counts.pregnant, counts.mated], [1, 1]);
+    for (const [group, animal] of [
+      ["pregnant", flock[0]],
+      ["mated", flock[1]],
+    ]) {
+      assert.deepEqual(
+        searchFlock(flock, group, "", today, carrying).map((found) => found.id),
+        [animal.id],
+      );
+      assert.deepEqual(searchFlock(flock, group, "", today), []);
+    }
   });
 
   test("the search finds a tag number or a name, whatever the capitals, the accents and the #", () => {
@@ -298,6 +306,30 @@ describe("the flock of a farm", () => {
     assert.deepEqual(tags(findAnimals(flock, "#0231")), ["0231", "SN-0231", "0231-B"]);
     assert.deepEqual(tags(findAnimals(flock, "MODOU")), ["0099"]);
     assert.deepEqual(tags(findAnimals(flock, "zzz")), []);
+  });
+});
+
+describe("nobody to choose from", () => {
+  const animal = (status = "alive", refused = null) => ({ status, refused });
+  const refused = { reason: "tagTaken", isNew: true, removal: false };
+
+  test("says why: a farm without animals, one whose animals have all left, those that wait to be put right, or none that fits", () => {
+    assert.equal(whyNobody([]), "none", "the only one that is offered a first animal");
+    assert.equal(whyNobody([animal("sold"), animal("dead")]), "left");
+    assert.equal(whyNobody([animal("sold"), animal("dead"), animal("alive", refused)]), "toCorrect");
+    assert.equal(whyNobody([animal("alive", refused), animal("alive", refused)]), "toCorrect");
+    assert.equal(whyNobody([animal("alive", refused), animal()]), "other");
+    assert.equal(whyNobody([animal(), animal("sold")]), "other");
+  });
+
+  test("the flock without its last living animal is not a farm without animals", async () => {
+    const database = await phoneWithFarm();
+    const id = nextId();
+    assert.deepEqual(await createSheep(database, entered({ id, tag: "0231" })), { ok: true });
+    assert.equal(whyNobody(await readFlock(database, baobab)), "other");
+    assert.deepEqual(await recordLeaving(database, baobab, id, { kind: "dead", day: "2026-12-12" }, noon), { ok: true });
+    assert.equal(whyNobody(await readFlock(database, baobab)), "left");
+    assert.equal(whyNobody(await readFlock(database, niayes)), "none");
   });
 });
 
@@ -593,7 +625,7 @@ describe("an animal that leaves the flock", () => {
       [["0150", "sold", "2026-12-10"]],
       "it is among the animals that are gone, with its day",
     );
-    assert.deepEqual(countFlock(flock, today), { all: 1, ewes: 1, rams: 0, lambs: 0, pregnant: 0, gone: 1 });
+    assert.deepEqual(countFlock(flock, today), { all: 1, ewes: 1, rams: 0, lambs: 0, pregnant: 0, mated: 0, gone: 1 });
     assert.deepEqual(await sheepRow(database, ram), {
       status: "sold",
       sale_date: "2026-12-10",

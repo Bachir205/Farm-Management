@@ -45,6 +45,8 @@ type Typed = {
   ewe: MatingAnimal | null;
   ram: MatingAnimal | null;
   matedOn: DateParts;
+  // Whether that day was typed here: it is then the person's own, and not worked out any more.
+  dayTyped: boolean;
   expectedOn: DateParts;
   // Whether the expected day was typed by the person: it then no longer follows the mating.
   expectedTyped: boolean;
@@ -138,6 +140,7 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
       ewe: editing ? editing.ewe : presetEwe ? asMatingAnimal(presetEwe) : null,
       ram: editing ? editing.ram : presetRam ? asMatingAnimal(presetRam) : null,
       matedOn: partsOfDay(matedOn),
+      dayTyped: false,
       expectedOn: partsOfDay(editing ? editing.expectedOn : (dayAfter(matedOn, gestationDays) ?? matedOn)),
       expectedTyped: Boolean(editing),
       status: editing && editing.status !== "lambed" ? editing.status : "mated",
@@ -172,12 +175,12 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
   const typeMatedOn = (matedOn: DateParts) => {
     const day = isEmptyDate(matedOn) ? null : dayFromParts(matedOn);
     const expected = !typed.expectedTyped && day ? dayAfter(day, gestationDays) : null;
-    type(expected ? { matedOn, expectedOn: partsOfDay(expected) } : { matedOn }, ["matedOn", "expectedOn"]);
+    type({ matedOn, dayTyped: true, ...(expected ? { expectedOn: partsOfDay(expected) } : {}) }, ["matedOn", "expectedOn"]);
   };
 
   const statusSegments: Segment<Status>[] = (["mated", "pregnant", "failed"] as const).map((status) => ({
     value: status,
-    label: t(`breeding.status.${status}`),
+    label: t(`breeding.form.statuses.${status}`),
   }));
 
   const save = async () => {
@@ -210,7 +213,10 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
     setProblems({});
     inFlight.current = true;
     setSaving(true);
-    const values = { ramId: typed.ram?.id ?? null, matedOn, expectedOn, status: typed.status, notes: typed.notes.trim() === "" ? null : typed.notes.trim() };
+    const values = {
+      ...{ ramId: typed.ram?.id ?? null, matedOn, saysTheDay: typed.dayTyped, expectedOn, status: typed.status },
+      notes: typed.notes.trim() === "" ? null : typed.notes.trim(),
+    };
     const result = opened ? await correct(opened.id, { ...values, opened }) : await record(typed.ewe.id, values);
     inFlight.current = false;
     setSaving(false);
@@ -288,6 +294,12 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
                 label={t("breeding.form.matedOn")}
                 value={typed.matedOn}
                 onChange={typeMatedOn}
+                // A day that nobody saw says so, and one of which nobody can tell any more. Typed here, it is the person's own.
+                hint={
+                  opened && !typed.dayTyped && opened.dayIs !== "said"
+                    ? t(opened.dayIs === "estimated" ? "breeding.form.dayEstimated" : "breeding.form.dayUnknown")
+                    : undefined
+                }
                 error={
                   problems.matedOn
                     ? t(`breeding.form.errors.${problems.matedOn}`, { date: problems.born ? formatCalendarDay(problems.born, i18n.language) : "" })
@@ -362,8 +374,10 @@ function MatingForm({ animals, editing, presetEwe, presetRam, onRemoving, onDone
                 }
               : undefined
           }
-          emptyTitle={t(picking === "ewe" ? "breeding.form.pickEweEmpty.title" : "breeding.form.pickRamEmpty.title")}
-          emptyText={t(picking === "ewe" ? "breeding.form.pickEweEmpty.text" : "breeding.form.pickRamEmpty.text")}
+          none={{
+            title: t(picking === "ewe" ? "breeding.form.noEwe.title" : "breeding.form.noRam.title"),
+            text: t(picking === "ewe" ? "breeding.form.noEwe.text" : "breeding.form.noRam.text"),
+          }}
           onPick={(animal) => {
             type({ [picking]: asMatingAnimal(animal) }, [picking, "matedOn"]);
             setPicking(null);

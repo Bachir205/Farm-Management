@@ -8,15 +8,16 @@ import { useLocalQuery } from "@/lib/db/use-local-query";
 import {
   breedingTables,
   correctMating,
+  readCarrying,
   readMatingEntry,
   readMatings,
   readMatingsOf,
-  readPregnantEwes,
   recordBirth,
   recordMating,
   removeMating,
   undoMatingChange,
   type BirthResult,
+  type Carrying,
   type Mating,
   type MatingEntry,
   type MatingResult,
@@ -75,13 +76,13 @@ export function useMatingEntry(matingId: string | null) {
   ).data;
 }
 
-// The ewes of the current farm that carry, by their id, for the list of the
-// flock. Undefined for the moment the reading takes.
-export function usePregnantEwes(): Record<string, true> | undefined {
+// The ewes of the current farm that carry, or may since they were mated, by their id, for
+// the list of the flock. Undefined for the moment the reading takes.
+export function useCarryingEwes(): Record<string, Carrying> | undefined {
   const { farm } = useFarm();
   const farmId = farm?.id ?? null;
 
-  return useLocalQuery(breedingTables, (local) => (farmId ? readPregnantEwes(local, farmId) : Promise.resolve({})), farmId ?? "no farm").data;
+  return useLocalQuery(breedingTables, (local) => (farmId ? readCarrying(local, farmId) : Promise.resolve({})), farmId ?? "no farm").data;
 }
 
 // What the screens write about the breeding. All of it is written on this

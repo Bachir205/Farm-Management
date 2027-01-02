@@ -55,8 +55,9 @@ export function ReadyFile({ file, note }: { file: MadeFile; note?: string }) {
           </View>
           {note ? <Banner tone="warn" icon="alert" text={note} /> : null}
           <View className="flex-row flex-wrap gap-2.5">
-            <Button sharesLine size="small" icon="share" label={t("file.send")} onPress={send} />
-            <Button sharesLine size="small" variant="soft" icon="eye" label={t("file.open")} onPress={open} />
+            {/* It is looked at first, and then it goes to somebody. */}
+            <Button sharesLine size="small" icon="eye" label={t("file.open")} onPress={open} />
+            <Button sharesLine size="small" variant="soft" icon="share" label={t("file.send")} onPress={send} />
             {file.kind === "pdf" ? <Button sharesLine size="small" variant="soft" icon="printer" label={t("file.print")} onPress={print} /> : null}
             {canSaveFile ? <Button sharesLine size="small" variant="soft" icon="download" label={t("file.save")} onPress={save} /> : null}
           </View>

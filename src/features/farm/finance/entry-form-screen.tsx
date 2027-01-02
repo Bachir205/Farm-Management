@@ -147,8 +147,6 @@ function EntryPage() {
           animals={animals?.filter((animal) => animal.refused === null && (picking !== "sold" || animal.status === "alive"))}
           today={today}
           autoFocus
-          emptyTitle={t("entry.nobody.title")}
-          emptyText={t("entry.nobody.text")}
           onPick={pick}
           onClose={() => setPicking(null)}
         />
