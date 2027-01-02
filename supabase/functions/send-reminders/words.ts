@@ -11,10 +11,15 @@ export type Line = {
   stage: string;
   day: string | null;
   details: Details;
-  // Of a payment in a summary: what is still owed, for an owner who wants the amounts of their
-  // money on a locked screen. The server says it to nobody else (0035_told_as_it_is_now.sql).
+  // Of a payment in a summary: what is still owed in all, for an owner who wants the amounts of
+  // their money on a locked screen. The server says it to nobody else (0035_told_as_it_is_now.sql).
   owed?: number | null;
 };
+
+// What a buyer owes, by its days (0040_due_or_only_owed.sql): what was to be paid before today
+// and since when, what is due today, what comes next and when, what nobody agreed on a day for,
+// and all of it. What is nothing is left out.
+type Amounts = { late?: number; since?: string; today?: number; next?: number; nextDay?: string; undated?: number; total: number };
 
 export type Details = {
   id?: string;
@@ -25,6 +30,8 @@ export type Details = {
   tag?: string;
   tags?: string[];
   care?: string;
+  // Of the ewes of a lambing, how many were only mated.
+  unconfirmed?: number;
   group?: string;
   days?: number;
   left?: number;
@@ -34,6 +41,8 @@ export type Details = {
   by?: string;
   buyer?: string;
   month?: string;
+  // Of a payment, for that owner alone. A server of before says only what is owed in all.
+  amounts?: Amounts | null;
   // Of a summary: of the morning, of the evening, or of what is urgent; how many things, and the first of them.
   slot?: string;
   lines?: Line[];
@@ -57,6 +66,7 @@ const words = {
     named: (before: string, name: string) => `${before}: ${name}`,
     emergency: "Emergency",
     lambing: "Lambing",
+    lambingPossible: "Possible lambing",
     clean: "Clean",
     wash: "Wash",
     service: "Service",
@@ -67,9 +77,12 @@ const words = {
     low: (name: string) => `${name} is running low`,
     animals: (count: number) => `${count} ${isOne(count, "en") ? "animal" : "animals"}`,
     ewes: (count: number) => `${count} ${isOne(count, "en") ? "ewe" : "ewes"}`,
+    onlyMated: "Unconfirmed mating",
+    unconfirmed: (count: number) => `${count} unconfirmed ${isOne(count, "en") ? "mating" : "matings"}`,
     toWash: (count: number) => `${count} left to wash`,
     nothingLeft: "Nothing is left",
-    daysLeft: (count: number) => `${count} ${isOne(count, "en") ? "day" : "days"} of stock left`,
+    daysLeft: (count: number) => `About ${count} ${isOne(count, "en") ? "day" : "days"} of stock left`,
+    underOneDay: "Estimated under one day left",
     left: (quantity: string) => `${quantity} left`,
     today: "Due today",
     tomorrow: "Due tomorrow",
@@ -78,12 +91,23 @@ const words = {
     expectedToday: "Expected today",
     expectedTomorrow: "Expected tomorrow",
     expectedOn: (day: string) => `Expected ${day}`,
-    wasExpected: (day: string) => `Expected ${day}, not yet recorded`,
+    wasExpected: (day: string) => `Expected date passed (${day}) · No birth recorded`,
     since: (day: string) => `Broken since ${day}`,
     at: (day: string, hour: string) => `${day} at ${hour}`,
     from: (name: string) => `From ${name}`,
     payment: "Payment to receive",
-    owes: (buyer: string) => `${buyer} still owes you`,
+    followUp: "Suggested follow-up",
+    payDay: {
+      today: "Due today",
+      tomorrow: "Due tomorrow",
+      on: (day: string) => `Due ${day}`,
+      late: (day: string) => `Overdue since ${day}`,
+    },
+    totalOwed: "Total outstanding",
+    noDueDate: "No due date agreed",
+    // On a phone that anybody can look at: neither who, nor how much.
+    dueToday: "Payment due today",
+    overdue: "Overdue payment",
     open: "Open the app to see it",
     month: (month: string) => `Your money in ${month}`,
     monthText: "See what came in and what was spent",
@@ -99,6 +123,7 @@ const words = {
     named: (before: string, name: string) => `${before} : ${name}`,
     emergency: "Urgence",
     lambing: "Agnelage",
+    lambingPossible: "Agnelage possible",
     clean: "Nettoyer",
     wash: "Laver",
     service: "Entretien",
@@ -109,9 +134,12 @@ const words = {
     low: (name: string) => `${name} : stock bas`,
     animals: (count: number) => `${count} ${isOne(count, "fr") ? "animal" : "animaux"}`,
     ewes: (count: number) => `${count} brebis`,
+    onlyMated: "Saillie à confirmer",
+    unconfirmed: (count: number) => `${count} ${isOne(count, "fr") ? "saillie" : "saillies"} à confirmer`,
     toWash: (count: number) => `${count} à laver`,
     nothingLeft: "Il n'en reste plus",
-    daysLeft: (count: number) => `${count} ${isOne(count, "fr") ? "jour" : "jours"} de stock`,
+    daysLeft: (count: number) => `Environ ${count} ${isOne(count, "fr") ? "jour" : "jours"} de stock`,
+    underOneDay: "Moins d'un jour estimé",
     left: (quantity: string) => `Il reste ${quantity}`,
     today: "À faire aujourd'hui",
     tomorrow: "À faire demain",
@@ -120,12 +148,22 @@ const words = {
     expectedToday: "Prévu aujourd'hui",
     expectedTomorrow: "Prévu demain",
     expectedOn: (day: string) => `Prévu le ${day}`,
-    wasExpected: (day: string) => `Prévu le ${day}, pas encore noté`,
+    wasExpected: (day: string) => `Date prévue dépassée (${day}) · Aucune naissance enregistrée`,
     since: (day: string) => `En panne depuis le ${day}`,
     at: (day: string, hour: string) => `${day} à ${hour}`,
     from: (name: string) => `De ${name}`,
     payment: "Paiement à recevoir",
-    owes: (buyer: string) => `${buyer} vous doit encore de l'argent`,
+    followUp: "Relance suggérée",
+    payDay: {
+      today: "Paiement dû aujourd'hui",
+      tomorrow: "Paiement dû demain",
+      on: (day: string) => `Paiement dû le ${day}`,
+      late: (day: string) => `Paiement en retard depuis le ${day}`,
+    },
+    totalOwed: "Solde total",
+    noDueDate: "Aucune échéance convenue",
+    dueToday: "Paiement dû aujourd'hui",
+    overdue: "Paiement en retard",
     open: "Ouvrez l'appli pour le voir",
     month: (month: string) => `Votre argent de ${month}`,
     monthText: "Voyez ce qui est entré et ce qui a été dépensé",
@@ -168,8 +206,41 @@ function when(day: string | null, today: string, language: Language, expected = 
 
 const joined = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" · ");
 
+// What a buyer owes, each amount beside the day it is for, and all of it apart from that.
+function owedText({ stage, day, details: { amounts } }: Line, today: string, language: Language, owed: number | null): string {
+  const said = words[language];
+  const written = (value: number) => `${writtenNumber(Math.round(value), language)}\u00a0FCFA`;
+  const inAll = (total: number) => said.named(said.totalOwed, written(total));
+  if (stage === "follow") {
+    const { undated, total } = amounts ?? {};
+    const isAll = undated === total;
+    return joined(undated === undefined ? null : written(undated), said.noDueDate, isAll || total === undefined ? null : inAll(total));
+  }
+  const dayWords = (of: string) =>
+    of < today
+      ? said.payDay.late(writtenDay(of, today, language))
+      : of === today
+        ? said.payDay.today
+        : of === dayAfter(today)
+          ? said.payDay.tomorrow
+          : said.payDay.on(writtenDay(of, today, language));
+  if (!amounts) {
+    // Of a server of before: which part of it that day is for, nobody has said.
+    return joined(day === null ? null : dayWords(day), owed === null ? null : inAll(owed));
+  }
+  const { late, since, today: dueToday, next, nextDay, total } = amounts;
+  const parts: [day: string, amount: number][] = [];
+  if (late && since) parts.push([since, late]);
+  if (dueToday) parts.push([today, dueToday]);
+  // What comes later is said where nothing is due yet, and what is for tomorrow always.
+  if (next && nextDay && (nextDay === dayAfter(today) || (!late && !dueToday))) parts.push([nextDay, next]);
+  const isAll = parts.length === 1 && parts[0][1] === total;
+  return joined(...parts.map(([of, amount]) => said.named(dayWords(of), written(amount))), isAll ? null : inAll(total));
+}
+
 // One thing in a few words: what it is, and what there is to know of it.
-export function sayLine({ kind, stage, day, details }: Line, today: string, asked: string, money: Money = { shown: false }): Said {
+export function sayLine(line: Line, today: string, asked: string, money: Money = { shown: false }): Said {
+  const { kind, stage, day, details } = line;
   const language = languageOf(asked);
   const said = words[language];
   const name = details.name ?? details.title ?? "";
@@ -182,13 +253,18 @@ export function sayLine({ kind, stage, day, details }: Line, today: string, aske
       return { title: said.named(said.care[details.care ?? ""] ?? "", details.title ?? ""), text: joined(animals, due) };
     case "lambing": {
       const [tag] = details.tags ?? [];
-      const ewes = details.count === 1 && tag ? `#${tag}` : said.ewes(details.count ?? 0);
-      return { title: said.named(said.lambing, ewes), text: when(day, today, language, true) ?? "" };
+      const { count = 0, unconfirmed = 0 } = details;
+      const ewes = count === 1 && tag ? `#${tag}` : said.ewes(count);
+      // Of none of them has anyone said that she carries: the lambing is only possible.
+      const isPossible = unconfirmed > 0 && unconfirmed >= count;
+      const mated = unconfirmed === 0 ? null : count === 1 ? said.onlyMated : said.unconfirmed(unconfirmed);
+      return { title: said.named(isPossible ? said.lambingPossible : said.lambing, ewes), text: joined(when(day, today, language, true), mated) };
     }
     case "feed":
     case "supply": {
       const left = details.left === undefined ? null : said.left(`${writtenNumber(details.left, language)} ${details.unit ?? ""}`.trim());
-      const days = details.days === undefined ? null : said.daysLeft(details.days);
+      // What it is worked out from is what was given lately: it is an estimate, and never "0 days".
+      const days = details.days === undefined ? null : details.days < 1 ? said.underOneDay : said.daysLeft(details.days);
       return stage === "empty" ? { title: said.out(name), text: said.nothingLeft } : { title: said.low(name), text: joined(days, left) };
     }
     case "cleaning":
@@ -206,8 +282,13 @@ export function sayLine({ kind, stage, day, details }: Line, today: string, aske
         text: day === null ? "" : said.since(writtenDay(day, today, language)),
       };
     case "payment": {
-      const amount = money.owed === undefined || money.owed === null ? null : `${writtenNumber(Math.round(money.owed), language)}\u00a0FCFA`;
-      return { title: said.payment, text: money.shown ? joined(details.buyer ? said.owes(details.buyer) : animals, amount, due) : said.open };
+      const what = stage === "follow" ? said.followUp : said.payment;
+      if (!money.shown) {
+        const isDue = stage !== "follow" && day !== null;
+        return { title: isDue && day < today ? said.overdue : isDue && day === today ? said.dueToday : what, text: said.open };
+      }
+      const who = details.buyer ?? animals;
+      return { title: who ? said.named(what, who) : what, text: owedText(line, today, language, money.owed ?? null) };
     }
     case "month":
       return { title: said.month(writtenMonth(details.month ?? today.slice(0, 7), language)), text: said.monthText };

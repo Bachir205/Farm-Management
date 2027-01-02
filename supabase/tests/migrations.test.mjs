@@ -149,7 +149,9 @@ const expectedFunctionCallers = {
   "private.summary_moment(date, text, text)": [],
   "private.takes_the_place()": [],
   "private.sum_up_lists()": [],
-  "private.with_amounts(uuid, text)": [],
+  "private.with_amounts(uuid, text, date)": [],
+  "private.mating_day_said()": [],
+  "private.counted_anew()": [],
   "private.check_noted_day()": [],
   "private.check_birth()": [],
   "private.are_standing_terms(uuid, uuid, uuid)": [],
@@ -161,7 +163,7 @@ const expectedFunctionCallers = {
   "private.known_zone(text)": [],
   "private.after_quiet(timestamp with time zone, text, text, text)": [],
   "private.people_to_tell(uuid, uuid)": [],
-  "private.money_owed(uuid)": [],
+  "private.money_owed(uuid, date)": [],
   "private.is_task_of(farm_tasks, uuid)": [],
   "private.reminder_key(farm_tasks)": [],
   "private.notice_stage(text, text, date, date, boolean)": [],
@@ -746,7 +748,14 @@ expectError(
 const emptyFeed = await db.query("insert into public.feed_items(farm_id,name,unit) values ($1,'Straw','kg') returning id", [farm.id]);
 const deliveryList = () => asRole(db, "service_role", null, () => db.query("select * from public.daily_reminders()"));
 const delivery = expectOk("only the job reads counts", await deliveryList());
-check("one reminder per device for empty feed", delivery.rows.length === 2 && Number(delivery.rows[0].feed) === 1);
+// Nobody has counted it and nobody has bought any: what there is of it is not known, which is not "nothing".
+check("nobody is told of a feed of which nothing was ever noted", delivery.rows.length === 0, JSON.stringify(delivery.rows));
+await db.query("insert into public.feed_movements(farm_id,feed_item_id,kind,quantity,counted_after) values ($1,$2,'purchase',0,0)", [
+  farm.id,
+  emptyFeed.rows[0].id,
+]);
+const counted = expectOk("somebody counts it, and finds nothing", await deliveryList());
+check("one reminder per device for empty feed", counted.rows.length === 2 && Number(counted.rows[0].feed) === 1);
 // Worker limits.
 const workerRename = expectOk(
   "worker rename request does not fail",
@@ -784,6 +793,7 @@ const removal = expectOk(
 );
 check("removal changes one row", removal.affectedRows === 1);
 check("a removed worker receives nothing", (await deliveryList()).result?.rows.length === 1);
+await db.query("delete from public.feed_movements where feed_item_id=$1", [emptyFeed.rows[0].id]);
 await db.query("delete from public.feed_items where id=$1", [emptyFeed.rows[0].id]);
 // Both have used the same phone, and the worker signed out of it without a connection.
 const phonesOf = async () => (await db.query("select user_id from public.push_tokens order by user_id")).rows.map((row) => row.user_id);
@@ -4460,6 +4470,7 @@ const openedAt = async (database) => (await database.query("select now()::text a
     "also_noted",
     "noted_with",
     "my_word",
+    "counted_after",
   ];
   const everything = async () => {
     const rows = [];
@@ -4657,7 +4668,7 @@ const openedAt = async (database) => (await database.query("select now()::text a
     const rows = [];
     for (const table of ["farms", "farm_members", "feed_items", "feed_movements", "feed_purchase_costs"]) {
       // What this one adds, and what those after it do.
-      const added = ["pack_unit", "pack_size", "done_by", "note_id", "also_noted", "noted_with", "my_word"];
+      const added = ["pack_unit", "pack_size", "done_by", "note_id", "also_noted", "noted_with", "my_word", "counted_after"];
       rows.push((await old.query(`select (to_jsonb(t) - $1::text[])::text as row from public.${table} t order by 1`, [added])).rows);
     }
     return JSON.stringify(rows);
@@ -5074,7 +5085,7 @@ const openedAt = async (database) => (await database.query("select now()::text a
   const everything = async () => {
     const rows = [];
     for (const table of ["feed_movements", "farm_tasks", "upkeep_items"]) {
-      const added = ["note_id", "also_noted", "noted_with", "my_word", "from_task_id"];
+      const added = ["note_id", "also_noted", "noted_with", "my_word", "from_task_id", "counted_after"];
       rows.push((await old.query(`select (to_jsonb(t) - $1::text[])::text as row from public.${table} t order by 1`, [added])).rows);
     }
     return JSON.stringify(rows);
@@ -5142,6 +5153,13 @@ const openedAt = async (database) => (await database.query("select now()::text a
     check("one person on two phones has two notes", is(await feeding(three), true, userA, noteA, `${userA}/${noteB}`));
     await asks(userA, three, `back ${noteB}`);
     check("and takes back the one they mean", is(await feeding(three), true, userA, noteA, null));
+    const several = `${newLine()}0001`;
+    await notes(userA, several, noteA);
+    await notes(userA, several, noteB);
+    await asks(userA, several, `back ${noteA} ${noteB}`, "2026-12-29T10:00:00Z");
+    check("of two notes in one word the first one goes", is(await feeding(several), true, userA, noteB, null), JSON.stringify(await feeding(several)));
+    await asks(userA, several, `back ${noteB}`, "2026-12-29T10:00:00Z");
+    check("and the other one when the phone asks for it after that", (await feeding(several)).stands === false);
 
     // An app of before says no word, and its notes have no id.
     const plain = `${newLine()}0001`;
@@ -5302,6 +5320,19 @@ const openedAt = async (database) => (await database.query("select now()::text a
       [fence, userB, noteC],
     );
     check("nobody signs a task that is not done", renamed.completed_by === null && renamed.note_id === null && renamed.also_noted === null);
+
+    // One word has several notes when a person takes back more than one before the farm has heard of the first.
+    const gate = await newTask();
+    await finishes(userA, gate, noteA);
+    for (const note of [noteB, noteC]) await says(userB, gate, `also ${note}`);
+    await says(userB, gate, `back ${noteC} ${noteB}`);
+    check(
+      "of two notes in one word on a task the first one goes",
+      isTask(await task(gate), true, userA, noteA, `${userB}/${noteB}`),
+      JSON.stringify(await task(gate)),
+    );
+    await says(userB, gate, `back ${noteB}`);
+    check("and the other one when the phone asks for it after that, and the task stays done", isTask(await task(gate), true, userA, noteA, null));
 
     // A list for several animals is done with the last of them, whatever is asked.
     const list2 = await newTask({ every: null });
@@ -5512,7 +5543,8 @@ const openedAt = async (database) => (await database.query("select now()::text a
   const everything = async () => {
     const rows = [];
     for (const table of ["sheep", "sheep_weight_records", "sheep_health_records", "sheep_matings", "sheep_washes", "farm_task_animals"]) {
-      rows.push((await old.query(`select to_jsonb(t)::text as row from public.${table} t order by 1`)).rows);
+      // What a later one adds.
+      rows.push((await old.query(`select (to_jsonb(t) - 'mated_on_estimated')::text as row from public.${table} t order by 1`)).rows);
     }
     return JSON.stringify(rows);
   };
@@ -6071,10 +6103,188 @@ const openedAt = async (database) => (await database.query("select now()::text a
   );
   for (const database of both) await database.close();
 }
-// The way back: a farm that has used 0032 to 0038 is as 0031 left the database, and can go forward again.
+// A project on 0038 with matings, stocks and sales. From 0039 on a day that was worked out, a
+// stock that was counted and one that nobody knows are told apart, and from 0040 on only a day that
+// was agreed on makes a payment due.
+{
+  const step = migrationFiles.findIndex((file) => path.basename(file).startsWith("0039_"));
+  const old = await createDatabase(step < 0 ? migrationFiles : migrationFiles.slice(0, step), projectDefaults.current);
+  const ask = (user, sql, values = []) => asUser(old, user, async () => (await old.query(sql, values)).rows);
+  const as = async (user, sql, values = []) => {
+    const outcome = await ask(user, sql, values);
+    if (!outcome.ok) throw new Error(outcome.error);
+    return outcome.result;
+  };
+  // A row as an app writes it, and its id.
+  const add = async (user, table, values) => {
+    const columns = Object.keys(values);
+    const sql = `insert into public.${table}(${columns.join(",")}) values (${columns.map((_, index) => `$${index + 1}`).join(",")}) returning id`;
+    return (await as(user, sql, Object.values(values)))[0].id;
+  };
+  const [{ id: farmId }] = await as(userA, "insert into public.farms(name) values ('North') returning id");
+  const [{ code }] = await as(userA, "insert into public.farm_invites(farm_id,member_name) values ($1,'Moussa') returning code", [farmId]);
+  await as(userB, "select public.accept_farm_invite($1)", [code]);
+  await as(userC, "insert into public.farms(name) values ('Elsewhere')");
+  const today = "2026-12-15";
+  let tags = 0;
+  const animal = (values = {}) => add(userA, "sheep", { farm_id: farmId, tag_number: `T${(tags += 1)}`, sex: "female", ...values });
+  const mating = (ewe, values = {}) =>
+    add(userB, "sheep_matings", { farm_id: farmId, ewe_id: ewe, mated_on: "2026-07-20", expected_lambing_on: "2026-12-17", ...values });
+  const mated = await mating(await animal());
+  const lambed = await mating(await animal(), { status: "lambed", lambed_on: "2026-12-10" });
+  const feed = (name) => add(userA, "feed_items", { farm_id: farmId, name, unit: "kg" });
+  const gives = (id, kind, quantity, values = {}) =>
+    add(userB, "feed_movements", { farm_id: farmId, feed_item_id: id, kind, quantity, recorded_on: today, ...values });
+  const [hay, straw, bran] = [await feed("Hay"), await feed("Straw"), await feed("Bran")];
+  await gives(hay, "purchase", 10);
+  await gives(hay, "usage", 10);
+  await gives(bran, "usage", 4);
+  const supply = (name) => add(userA, "upkeep_items", { farm_id: farmId, kind: "supply", name, unit: "L", essential: true });
+  const [diesel, oil] = [await supply("Diesel"), await supply("Oil")];
+  await add(userB, "upkeep_records", { farm_id: farmId, item_id: diesel, kind: "purchase", quantity: 20, done_on: today });
+  const sold = async (values) => {
+    const sheep = await animal({ sex: "male" });
+    const [{ sale_id: sale }] = await as(userA, "update public.sheep set status='sold', sale_date=$2 where id=$1 returning sale_id", [sheep, values.on]);
+    const terms = { id: crypto.randomUUID(), sale, received: values.received, buyer: values.buyer, ...(values.due ? { due: values.due } : {}) };
+    await as(userA, "insert into public.sheep_prices(sheep_id,farm_id,sale_price,sale_id,sale_terms) values ($1,$2,$3,$4,$5)", [
+      ...[sheep, farmId, values.price, sale, JSON.stringify(terms)],
+    ]);
+    return sheep;
+  };
+  // One buyer: 20,000 agreed on for today, and 50,000 of a sale for which nobody said a day.
+  await sold({ on: "2026-11-01", price: 30000, received: 10000, buyer: "Ousmane", due: today });
+  await sold({ on: "2026-11-05", price: 60000, received: 10000, buyer: "ousmane " });
+  const farmTables = ["farms", "farm_members", "sheep", "sheep_prices", "sheep_matings", "feed_items", "feed_movements", "upkeep_items", "upkeep_records"];
+  const everything = async () => {
+    const rows = [];
+    for (const table of farmTables) {
+      rows.push(
+        (await old.query("select (to_jsonb(t) - $1::text[])::text as row from public." + table + " t order by 1", [["counted_after", "mated_on_estimated"]]))
+          .rows,
+      );
+    }
+    return JSON.stringify(rows);
+  };
+  const before = await everything();
+  const told = async () =>
+    (await old.query("select kind, details ->> 'name' as name, state, pressing, details from private.reminder_items($1,$2) order by 1, 2", [farmId, today]))
+      .rows;
+  const stocksIn = (rows) =>
+    rows.filter(({ kind }) => kind === "feed" || kind === "supply").map(({ name, state, pressing }) => `${name} ${state}${pressing ? " !" : ""}`);
+
+  check("the upgrade to 0039 is there", step >= 0);
+  if (step >= 0) {
+    const stocksBefore = stocksIn(await told());
+    check(
+      "before it, a stock of which nothing is known is an empty one",
+      stocksBefore.join() === "Bran empty !,Hay empty !,Straw empty,Oil empty",
+      stocksBefore.join(),
+    );
+    for (const file of migrationFiles.slice(step)) await applyMigration(old, file);
+    check("the upgrade from 0038 rewrites no row of the farm", (await everything()) === before);
+    const dayOf = async (id) => (await old.query("select mated_on_estimated as estimated from public.sheep_matings where id=$1", [id])).rows[0].estimated;
+    check("of a mating of before nobody claims to know who said its day", (await dayOf(mated)) === null && (await dayOf(lambed)) === null);
+    check(
+      "and nothing that came in before is said to have been counted",
+      (await old.query("select count(*)::int as n from public.feed_movements where counted_after is not null")).rows[0].n === 0,
+    );
+
+    // The day of a mating --------------------------------------------------------------
+    await as(userB, "update public.sheep_matings set mated_on='2026-07-21' where id=$1", [mated]);
+    check("a day that an app of before corrects was typed", (await dayOf(mated)) === false);
+    const guessed = await mating(await animal(), { status: "lambed", lambed_on: "2026-12-12", mated_on: "2026-07-15", mated_on_estimated: true });
+    await as(userB, "update public.sheep_matings set notes='Twins' where id=$1", [guessed]);
+    check("one that was worked out stays so when something else changes", (await dayOf(guessed)) === true);
+    await as(userA, "update public.sheep_matings set mated_on='2026-07-14' where id=$1", [guessed]);
+    check("and is somebody's word once it is corrected", (await dayOf(guessed)) === false);
+    const waiting = await mating(await animal());
+    await as(userB, "update public.sheep_matings set status='lambed', lambed_on='2026-12-15' where id=$1", [waiting]);
+    check("a mating that was there before the birth was noted by a person", (await dayOf(waiting)) === false);
+
+    // What was counted -----------------------------------------------------------------
+    const unknown = stocksIn(await told());
+    check("nobody is told of a stock that was neither counted nor bought", unknown.join() === "Hay empty !", unknown.join());
+    const count = (user, table, link, id, quantity, values = {}) =>
+      ask(user, `insert into public.${table}(farm_id,${link},kind,quantity,counted_after) values ($1,$2,$3,$4,$5) returning id`, [
+        ...[farmId, id, values.kind ?? "purchase", quantity, values.after === undefined ? 0 : values.after],
+      ]);
+    for (const [table, link, id] of [
+      ["feed_movements", "feed_item_id", straw],
+      ["upkeep_records", "item_id", oil],
+    ]) {
+      expectError(`${table}: a purchase of nothing is refused`, await count(userB, table, link, id, 0, { after: null }), "check constraint");
+      expectError(`${table}: a count under nothing is refused`, await count(userB, table, link, id, -1), "check constraint");
+      expectError(`${table}: less than nothing was not used before it`, await count(userB, table, link, id, 5, { after: -1 }), "check constraint");
+      expectError(`${table}: what was used up is not a count`, await count(userB, table, link, id, 5, { kind: "usage" }), "check constraint");
+      expectError(`${table}: a stranger counts nothing here`, await count(userC, table, link, id, 5), "row-level security");
+      const [{ id: counted }] = expectOk(`${table}: nothing can be counted`, await count(userB, table, link, id, 0));
+      const signedBy = async () => (await old.query(`select done_by from public.${table} where id=$1`, [counted])).rows[0].done_by;
+      await as(userB, `update public.${table} set deleted_at=now() where id=$1`, [counted]);
+      await as(userA, `update public.${table} set deleted_at=null where id=$1`, [counted]);
+      check(`${table}: taken back and counted anew, it is of whoever did that`, (await signedBy()) === userA);
+      await as(userB, `update public.${table} set notes='Again' where id=$1`, [counted]);
+      check(`${table}: and stays theirs when somebody else corrects it`, (await signedBy()) === userA);
+    }
+    const emptied = stocksIn(await told());
+    check("what was counted as nothing is empty, and nobody is called for it at once", emptied.join() === "Hay empty !,Straw empty,Oil empty", emptied.join());
+    expectOk("a feed is counted after it was given", await count(userB, "feed_movements", "feed_item_id", bran, 40));
+    const known = stocksIn(await told());
+    check("and is no longer unknown", !known.some((line) => line.startsWith("Bran empty")), known.join());
+    const [{ counted_after: asBefore }] = await as(
+      userB,
+      "insert into public.feed_movements(farm_id,feed_item_id,kind,quantity) values ($1,$2,'purchase',25) returning counted_after",
+      [farmId, straw],
+    );
+    check("what an app of before writes is a purchase", asBefore === null);
+
+    // The lambings ---------------------------------------------------------------------
+    const lambings = (await told()).filter(({ kind }) => kind === "lambing");
+    check("a ewe that was only mated is said to be one", lambings.length === 1 && lambings[0].details.unconfirmed === 1, JSON.stringify(lambings));
+    await as(userB, "update public.sheep_matings set status='pregnant' where id=$1", [mated]);
+    const sure = (await told()).find(({ kind }) => kind === "lambing");
+    check("until somebody has said that she carries", sure.details.unconfirmed === undefined && sure.details.count === 1, JSON.stringify(sure));
+
+    // What is owed ---------------------------------------------------------------------
+    const owedOn = async (day) =>
+      (await old.query("select item_key, day::text, state, owed::int, amounts from private.money_owed($1,$2) order by item_key", [farmId, day])).rows;
+    const [follow, due] = await owedOn(today);
+    check(
+      "what is due today is apart from what is owed in all",
+      due.item_key === "payment:ousmane" && due.day === today && due.state === "due" && due.amounts.today === 20000 && due.amounts.total === 70000,
+      JSON.stringify(due),
+    );
+    check(
+      "and a sale without a day is one to ask about, a month after it",
+      follow.item_key === "follow:ousmane" && follow.day === "2026-12-05" && follow.state === "follow" && follow.amounts.undated === 50000,
+      JSON.stringify(follow),
+    );
+    const [asked, later] = await owedOn("2026-12-20");
+    check(
+      "of the two only the first is ever late",
+      later.amounts.late === 20000 && later.amounts.since === today && asked.state === "follow" && asked.amounts.undated === 50000 && !asked.amounts.late,
+      JSON.stringify([asked, later]),
+    );
+    await as(userA, "insert into public.notification_preferences(farm_id,user_id,money) values ($1,$2,true)", [farmId, userA]);
+    const stagesFor = async (user, day) =>
+      (
+        await old.query("select t ->> 'stage' as stage from jsonb_array_elements(private.things_to_tell($1,$2,$3)) t where t ->> 'kind'='payment' order by 1", [
+          farmId,
+          user,
+          day,
+        ])
+      ).rows
+        .map((row) => row.stage)
+        .join();
+    check("the owner is told of both, each in its own words", (await stagesFor(userA, today)) === "follow,today", await stagesFor(userA, today));
+    check("never as two late ones", (await stagesFor(userA, "2026-12-20")) === "follow,late", await stagesFor(userA, "2026-12-20"));
+    check("a worker is told of neither", (await stagesFor(userB, today)) === "");
+  }
+  await old.close();
+}
+// The way back: a farm that has used 0032 to 0040 is as 0031 left the database, and can go forward again.
 {
   const firstNew = migrationFiles.findIndex((file) => path.basename(file).startsWith("0032_"));
-  const lastNew = migrationFiles.findIndex((file) => path.basename(file).startsWith("0038_"));
+  const lastNew = migrationFiles.findIndex((file) => path.basename(file).startsWith("0040_"));
   const never = await createDatabase(migrationFiles.slice(0, firstNew), projectDefaults.current);
   const used = await createDatabase(migrationFiles.slice(0, lastNew + 1), projectDefaults.current);
   // All that a database is made of, and who may do what with it.
@@ -6106,7 +6316,7 @@ const openedAt = async (database) => (await database.query("select now()::text a
     return outcome.result;
   };
 
-  // A farm in which each of the seven had something to do.
+  // A farm in which each of the nine had something to do.
   const [{ id: farmId }] = await as(userA, "insert into public.farms(name) values ('North') returning id");
   const [{ code }] = await as(userA, "insert into public.farm_invites(farm_id,member_name) values ($1,'Moussa') returning code", [farmId]);
   await as(userB, "select public.accept_farm_invite($1)", [code]);
@@ -6154,6 +6364,21 @@ const openedAt = async (database) => (await database.query("select now()::text a
     [farmId, list],
   );
   await as(userB, "update public.farm_task_animals set done_at='2026-12-15T08:00:00Z' where id=$1", [line]);
+  // A mating whose day was worked out, a stock that was counted, and one in which nothing was found.
+  await as(
+    userA,
+    `insert into public.sheep_matings(farm_id,ewe_id,mated_on,expected_lambing_on,status,lambed_on,mated_on_estimated) values ($1,$2,'2026-07-10','2026-12-07','lambed','2026-12-07',true)`,
+    [farmId, ewe],
+  );
+  const [{ id: oil }] = await as(userA, "insert into public.upkeep_items(farm_id,kind,name,unit) values ($1,'supply','Oil','L') returning id", [farmId]);
+  for (const quantity of [40, 0]) {
+    await as(userA, "insert into public.feed_movements(farm_id,feed_item_id,kind,quantity,counted_after) values ($1,$2,'purchase',$3,0)", [
+      farmId,
+      hay,
+      quantity,
+    ]);
+    await as(userA, "insert into public.upkeep_records(farm_id,item_id,kind,quantity,counted_after) values ($1,$2,'purchase',$3,0)", [farmId, oil, quantity]);
+  }
   // A summary that waited for the end of the quiet hours, and was put to a later hour.
   await as(userA, "insert into public.push_tokens(user_id,farm_id,device_id,token,platform,language,app_level) values ($1,$2,'phone','t','android','en',2)", [
     userA,
@@ -6176,7 +6401,10 @@ const openedAt = async (database) => (await database.query("select now()::text a
   const tables = (
     await used.query("select table_schema || '.' || table_name as name from information_schema.tables where table_schema in ('public','private') order by 1")
   ).rows.map((row) => row.name);
-  const goes = ["note_id", "also_noted", "noted_with", "my_word", "from_task_id", "replaces_id", "urgent", "morning_owed", "evening_owed"];
+  const goes = [
+    ...["note_id", "also_noted", "noted_with", "my_word", "from_task_id", "replaces_id", "urgent", "morning_owed", "evening_owed"],
+    ...["mated_on_estimated", "counted_after"],
+  ];
   const rowsOf = async () => {
     const rows = {};
     for (const table of tables) {
@@ -6188,6 +6416,12 @@ const openedAt = async (database) => (await database.query("select now()::text a
   };
   const before = await rowsOf();
   check("a farm has used all of them", owed === 1 && before["public.sheep_washes"].length === 1 && before["public.finance_entries"].length === 2);
+  // Only a count of nothing goes: the database of before has no place for it (see the script).
+  const ofNothing = (row) => JSON.parse(row).quantity === 0;
+  for (const table of ["public.feed_movements", "public.upkeep_records"]) {
+    check(`one count of nothing is in ${table}`, before[table].filter(ofNothing).length === 1);
+    before[table] = before[table].filter((row) => !ofNothing(row));
+  }
   await applyMigration(used, path.join(path.dirname(migrationFiles[0]), "..", "tests", "way-back-to-0031.sql"));
   const after = await rowsOf();
   for (const table of tables) {
@@ -6205,7 +6439,7 @@ const openedAt = async (database) => (await database.query("select now()::text a
   check("an app of before goes on, and so does the run of each minute", (await used.query("select * from private.notification_failures")).rows.length === 0);
   for (const file of migrationFiles.slice(firstNew, lastNew + 1)) await applyMigration(used, file);
   const whole = await createDatabase(migrationFiles.slice(0, lastNew + 1), projectDefaults.current);
-  check("and the seven go over it once more", JSON.stringify(await structureOf(used)) === JSON.stringify(await structureOf(whole)));
+  check("and the nine go over it once more", JSON.stringify(await structureOf(used)) === JSON.stringify(await structureOf(whole)));
   for (const one of [never, used, whole]) await one.close();
 }
 await db.close();

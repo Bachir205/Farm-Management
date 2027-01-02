@@ -1,4 +1,4 @@
--- The way back from migrations 0032 to 0038: the database as 0031 left it.
+-- The way back from migrations 0032 to 0040: the database as 0031 left it.
 --
 -- Only as long as no phone has an app after version 0.7.0: that one asks for the columns that
 -- go here, and could not sync any more. Versions 0.5.0 to 0.7.0 work before and after.
@@ -6,12 +6,18 @@
 -- No row is removed, and nothing that a person typed changes. What goes is what only the new
 -- app and the new server say of a row: which payment an entry of the money is the answer to,
 -- who else noted the same feeding or the same task, what was noted together, of which list a
--- washing was made, and that a summary was put to a later hour.
+-- washing was made, that a summary was put to a later hour, that a stock was counted and not
+-- bought, and that the day of a mating was worked out from the birth.
+--
+-- One thing has no place in the database of before: that somebody counted a stock and found
+-- nothing. Those counts go. An app of before says the same without them, as it takes a stock of
+-- which nothing was noted for an empty one.
 --
 -- With the owner's word, after a copy of the data, and in one go:
 --   psql "<address of the database>" -v ON_ERROR_STOP=1 -f supabase/tests/way-back-to-0031.sql
---   npx supabase migration repair --status reverted 0032 0033 0034 0035 0036 0037 0038
--- To go forward again the seven files are applied like any new migration.
+--   npx supabase migration repair --status reverted 0032 0033 0034 0035 0036 0037 0038 0039 0040
+-- To go forward again the nine files are applied like any new migration. The sender of version
+-- 0.7.0 goes back with them (see docs/NOTIFICATIONS.md).
 --
 -- The tests of the migrations run this on a farm that has used them, and compare what is left
 -- with a database that never had them.
@@ -29,6 +35,8 @@ drop trigger settle_payment on public.finance_entries;
 drop trigger takes_the_place on public.upkeep_items;
 drop trigger sum_up_added on public.farm_task_animals;
 drop trigger sum_up_changed on public.farm_task_animals;
+drop trigger mating_day_said on public.sheep_matings;
+drop trigger sign_work_anew on public.upkeep_records;
 
 -- The functions as 0031 has them, word for word.
 CREATE OR REPLACE FUNCTION private.alert(for_farm uuid, for_user uuid, ids uuid[], at timestamp with time zone)
@@ -422,6 +430,205 @@ begin
   return null;
 end $function$;
 
+CREATE OR REPLACE FUNCTION private.reminder_items(for_farm uuid, on_day date, ahead integer DEFAULT 14)
+ RETURNS TABLE(kind text, item_key text, day date, state text, pressing boolean, person uuid, animals uuid[], details jsonb)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  with flock as (
+    select s.id, s.tag_number, s.sex,
+      s.birth_date is not null and extract(year from age(on_day, s.birth_date)) < 1 as is_lamb
+    from public.sheep s where s.farm_id = for_farm and s.deleted_at is null and s.status = 'alive'
+  ), given as (
+    -- Only the kinds that come again. Two names of one product, but for the capitals and
+    -- the spaces around them, are one: the spaces are those that the app takes off.
+    select h.sheep_id, h.kind, h.next_due_on, s.tag_number, h.recorded_on, h.created_at, h.id,
+      btrim(h.title, U&'\0009\000a\000b\000c\000d\0020\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000\feff') as title,
+      -- Someone still has to say whether this care was given (0018): it ends no reminder.
+      coalesce(h.plan_review::jsonb ? 'wasKind', false) as to_check
+    from public.sheep_health_records h join flock s on s.id = h.sheep_id
+    where h.farm_id = for_farm and h.deleted_at is null and h.kind in ('vaccination', 'deworming')
+  ), latest as (
+    -- The last event of each product, and before it whatever one that is to check has not settled.
+    select g.* from (
+      select o.*, lower(o.title collate pg_catalog.pg_c_utf8) as product, count(*) filter (where not o.to_check) over (
+        partition by o.sheep_id, o.kind, lower(o.title collate pg_catalog.pg_c_utf8)
+        order by o.recorded_on desc, o.created_at desc, o.id desc) as settled
+      from given o) g
+    where g.settled = 0 or (g.settled = 1 and not g.to_check)
+  ), care as (
+    select l.kind, l.product, l.next_due_on, min(l.title collate "C") as title,
+      array_agg(distinct l.sheep_id) as animals, min(l.tag_number) as tag
+    from latest l where l.next_due_on <= on_day + ahead
+    group by l.kind, l.product, l.next_due_on
+  ), lambings as (
+    select m.expected_lambing_on, array_agg(distinct m.ewe_id) as animals,
+      array_agg(distinct s.tag_number collate "C" order by s.tag_number collate "C") as tags
+    from public.sheep_matings m join flock s on s.id = m.ewe_id
+    where m.farm_id = for_farm and m.deleted_at is null and m.status in ('mated', 'pregnant') and m.expected_lambing_on <= on_day + ahead
+    group by m.expected_lambing_on
+  ), feeds as (
+    -- Whole days, in one division, by the usage of a day (see above).
+    select i.id, i.name, i.low_stock_days, coalesce(m.stock, 0) as stock, m.stock is not null as was_there,
+      least(
+        case when m.used > 0 then div(m.stock * c.days, m.used) end,
+        case when c.days > 3 and m.used > 3 * m.today then div(m.stock * (c.days - 3), m.used - 3 * m.today) end) as days_left
+    from public.feed_items i left join lateral (
+      select sum(case when f.kind = 'purchase' then f.quantity else -f.quantity end) as stock,
+        sum(f.quantity * case when f.recorded_on > on_day - 7 then 3 when f.recorded_on > on_day - 14 then 2 else 1 end)
+          filter (where f.kind = 'usage' and f.recorded_on between on_day - 29 and on_day) as used,
+        coalesce(sum(f.quantity) filter (where f.kind = 'usage' and f.recorded_on = on_day), 0) as today,
+        on_day - min(f.recorded_on) filter (where f.kind = 'usage' and f.recorded_on <= on_day) + 1 as days_known
+      from public.feed_movements f where f.feed_item_id = i.id and f.deleted_at is null) m on true
+      cross join lateral (select least(30, m.days_known) + least(14, m.days_known) + least(7, m.days_known) as days) c
+    where i.farm_id = for_farm and i.deleted_at is null and i.stopped_on is null
+  ), upkeep as (
+    select i.*, r.last_done, r.stock, r.was_there,
+      case when r.last_done is not null then r.last_done + i.every_days
+        when i.every_days is not null or i.kind = 'washing' then i.first_due_on end as due_on
+    from public.upkeep_items i cross join lateral (
+      select max(u.done_on) filter (where u.kind = 'done') as last_done,
+        coalesce(sum(case u.kind when 'purchase' then u.quantity when 'usage' then -u.quantity end), 0) as stock,
+        count(*) filter (where u.kind in ('purchase', 'usage')) > 0 as was_there
+      from public.upkeep_records u where u.item_id = i.id and u.deleted_at is null) r
+    where i.farm_id = for_farm and i.deleted_at is null and i.stopped_on is null
+  ), to_wash as (
+    -- As in 0024: a wash is for the washing that is due when it is nearer to it than to the
+    -- last one, and it is worth the days between two of them.
+    select u.id, array_agg(s.id) as animals
+    from upkeep u join flock s on case u.flock_group
+        when 'all' then true
+        when 'lambs' then s.is_lamb
+        when 'ewes' then s.sex = 'female' and not s.is_lamb
+        when 'rams' then s.sex = 'male' and not s.is_lamb
+        else exists (select 1 from public.upkeep_item_animals a where a.item_id = u.id and a.sheep_id = s.id and a.deleted_at is null) end
+    where u.kind = 'washing' and u.due_on <= on_day + ahead and u.last_done is distinct from on_day and not exists (
+      select 1 from public.sheep_washes w
+      where w.item_id = u.id and w.sheep_id = s.id and w.deleted_at is null
+        and (u.last_done is null or (w.washed_on - u.last_done) * 2 >= u.every_days)
+        and (u.every_days is null or w.washed_on + u.every_days > on_day))
+    group by u.id
+  )
+  select 'emergency', 'emergency:' || h.id, h.recorded_on, 'open', true, null::uuid, array[h.sheep_id],
+    jsonb_build_object('id', h.id, 'care', h.kind, 'title', btrim(h.title), 'sheep', h.sheep_id, 'tag', s.tag_number)
+  from public.sheep_health_records h join flock s on s.id = h.sheep_id
+  where h.farm_id = for_farm and h.deleted_at is null and h.emergency = 'open'
+  union all
+  select 'care', 'care:' || c.kind || ':' || c.next_due_on || ':' || c.product, c.next_due_on, 'due', false, null, c.animals,
+    jsonb_build_object('care', c.kind, 'title', c.title, 'count', cardinality(c.animals))
+      || case when cardinality(c.animals) = 1 then jsonb_build_object('sheep', c.animals[1], 'tag', c.tag) else '{}' end
+  from care c
+  union all
+  select 'lambing', 'lambing:' || l.expected_lambing_on, l.expected_lambing_on, 'due', false, null, l.animals,
+    jsonb_build_object('count', cardinality(l.animals), 'tags', to_jsonb(l.tags[1:3]))
+      || case when cardinality(l.animals) = 1 then jsonb_build_object('sheep', l.animals[1]) else '{}' end
+  from lambings l
+  union all
+  select 'feed', 'feed:' || f.id, null, case when f.stock <= 0 then 'empty' else 'low' end, f.was_there, null, null,
+    jsonb_build_object('id', f.id, 'name', f.name) || case when f.stock > 0 then jsonb_build_object('days', f.days_left) else '{}' end
+  from feeds f where f.stock <= 0 or f.days_left <= f.low_stock_days
+  union all
+  select 'supply', 'supply:' || u.id, null, case when u.stock <= 0 then 'empty' else 'low' end, u.essential and u.was_there, null, null,
+    jsonb_build_object('id', u.id, 'name', u.name, 'left', greatest(u.stock, 0), 'unit', u.unit)
+  from upkeep u where u.kind = 'supply' and (u.stock <= 0 or u.stock <= u.low_stock)
+  union all
+  -- What was done on that day is not asked for again on it, however near the next time is.
+  select case u.kind when 'equipment' then 'service' else 'cleaning' end,
+    case u.kind when 'equipment' then 'service:' else 'cleaning:' end || u.id || ':' || u.due_on, u.due_on, 'due', false, null, null,
+    jsonb_build_object('id', u.id, 'name', u.name)
+  from upkeep u where u.kind in ('equipment', 'cleaning') and u.due_on <= on_day + ahead and u.last_done is distinct from on_day
+  union all
+  -- A washing without a name of its own has the word of its group there.
+  select 'washing', 'washing:' || u.id || ':' || u.due_on, u.due_on, 'due', false, null, w.animals,
+    jsonb_build_object('id', u.id, 'group', u.flock_group, 'count', cardinality(w.animals))
+      || case when u.name in ('all', 'ewes', 'rams', 'lambs', 'picked') then '{}' else jsonb_build_object('name', u.name) end
+  from upkeep u join to_wash w on w.id = u.id
+  union all
+  -- The last of the problems and the repairs says whether a tool is to repair. A problem that
+  -- cannot wait goes before what was noted after it, until the tool is repaired: someone else
+  -- who notes the same breakdown can leave that out.
+  select 'repair', 'repair:' || p.id, p.done_on, 'broken', p.urgent, null, null, jsonb_build_object('id', u.id, 'name', u.name)
+  from upkeep u cross join lateral (
+    select n.id, n.kind, n.done_on, n.urgent from (
+      select r.id, r.kind, r.done_on, r.urgent, row_number() over later as place, count(*) filter (where r.kind = 'repair') over later as repairs
+      from public.upkeep_records r where r.item_id = u.id and r.deleted_at is null and r.kind in ('problem', 'repair')
+      window later as (order by r.done_on desc, r.created_at desc, r.id desc)) n
+    order by (n.repairs = 0 and n.urgent) desc, n.place limit 1) p
+  where u.kind = 'equipment' and p.kind = 'problem'
+  union all
+  select 'task', 'task:' || t.id || ':' || t.due_on, t.due_on, 'due', t.important,
+    -- Someone who has left the farm does nothing there any more: their tasks are everyone's.
+    (select m.user_id from public.farm_members m where m.farm_id = t.farm_id and m.user_id = t.assigned_to and m.deleted_at is null), null,
+    jsonb_build_object('id', t.id, 'title', t.title) || case when t.due_at is null then '{}' else jsonb_build_object('at', t.due_at) end
+  from public.farm_tasks t
+  where t.farm_id = for_farm and t.deleted_at is null and t.completed_at is null and t.due_on <= on_day + ahead
+$function$;
+
+-- What is owed was one amount, without the day it was asked for.
+drop function private.money_owed(for_farm uuid, on_day date);
+CREATE OR REPLACE FUNCTION private.money_owed(for_farm uuid)
+ RETURNS TABLE(item_key text, day date, owed numeric, details jsonb)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  with sales as (
+    select s.id, s.tag_number, s.sale_date, p.sale_price, t.terms,
+      nullif(btrim(t.terms ->> 'buyer'), '') as buyer,
+      case when t.terms ->> 'due' ~ '^\d{4}-\d{2}-\d{2}$' then (t.terms ->> 'due')::date end as due
+    from public.sheep s join public.sheep_prices p on p.sheep_id = s.id and p.deleted_at is null and p.sale_id = s.sale_id
+      cross join lateral (select p.sale_terms::jsonb as terms) t
+    where s.farm_id = for_farm and s.deleted_at is null and s.status = 'sold' and p.sale_price is not null
+      and (t.terms ->> 'sale')::uuid = s.sale_id
+  ), debts as (
+    select s.*, s.sale_price - (s.terms ->> 'received')::numeric - coalesce((
+      select sum(e.amount) from public.finance_entries e
+      where e.farm_id = for_farm and e.sale_terms_id = (s.terms ->> 'id')::uuid and e.deleted_at is null), 0) as owed
+    from sales s
+  )
+  select 'payment:' || coalesce(lower(d.buyer), '#' || min(d.id::text)), min(coalesce(d.due, d.sale_date + 30)), sum(d.owed),
+    jsonb_build_object('count', count(*)) || case when d.buyer is null then '{}' else jsonb_build_object('buyer', min(d.buyer collate "C")) end
+      || case when count(*) = 1 then jsonb_build_object('sheep', min(d.id::text), 'tag', min(d.tag_number)) else '{}' end
+  from debts d where d.owed > 0
+  group by lower(d.buyer), d.buyer is null, case when d.buyer is null then d.id end
+$function$;
+revoke all on function private.money_owed(uuid) from public, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION private.things_to_tell(for_farm uuid, for_user uuid, on_day date, ahead boolean DEFAULT true, items jsonb DEFAULT NULL::jsonb)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  select coalesce(jsonb_agg(jsonb_build_object('kind', t.kind, 'category', private.notice_category(t.kind), 'key', t.item_key, 'stage', t.stage,
+      'priority', t.priority, 'day', t.day, 'details', t.details)
+    order by array_position(array['critical', 'high', 'normal'], t.priority),
+      array_position(array['open', 'urgent', 'empty', 'overdue', 'late', 'today', 'broken', 'low', 'soon'], t.stage), t.day, t.item_key collate "C"), '[]')
+  from private.people_to_tell(for_farm, for_user) w
+    cross join lateral (
+      select i.* from jsonb_to_recordset(coalesce(items, private.items_of(for_farm, on_day)))
+        as i(kind text, item_key text, day date, state text, pressing boolean, person uuid, details jsonb)
+      union all
+      select 'payment', m.item_key, m.day, 'due', false, null, m.details from private.money_owed(for_farm) m where w.money and m.day <= on_day + 14
+    ) i
+    cross join lateral (select i.*, private.notice_stage(i.kind, i.state, i.day, on_day, i.pressing) as stage) s
+    cross join lateral (select private.notice_priority(s.kind, s.stage, s.day, on_day, s.pressing) as priority) p
+    cross join lateral (select s.*, case when p.priority = 'critical' and not w.urgent then 'high' else p.priority end as priority) t
+  where (t.person is null or t.person = for_user) and case
+    when t.priority = 'critical' then true
+    when t.kind = 'emergency' then w.health
+    when t.kind = 'care' then w.health and t.day <= on_day + case when ahead then w.health_days else 0 end
+    when t.kind = 'lambing' then w.breeding and t.day <= on_day + case when ahead then w.breeding_days else 0 end
+    when t.kind in ('feed', 'supply') then w.stocks
+    when t.kind in ('cleaning', 'washing') then w.cleaning and t.day <= on_day + case when ahead then w.cleaning_days else 0 end
+    when t.kind = 'service' then w.equipment and t.day <= on_day + case when ahead then w.equipment_days else 0 end
+    when t.kind = 'repair' then w.equipment
+    when t.kind = 'task' then w.tasks and t.day <= on_day + case when ahead then w.task_days else 0 end
+    when t.kind = 'payment' then t.day <= on_day + case when ahead then w.money_days else 0 end
+    else false end
+$function$;
+
 -- What only the new ones needed.
 drop function private.are_standing_terms(terms uuid, for_farm uuid, for_sheep uuid);
 drop function private.call_off(notification uuid, another boolean, at timestamp with time zone);
@@ -430,9 +637,11 @@ drop function private.check_again(for_farm uuid, for_user uuid, at timestamp wit
 drop function private.check_birth();
 drop function private.check_noted_day();
 drop function private.comes_at(n notifications, morning boolean, morning_at text, evening_at text, zone text);
+drop function private.counted_anew();
 drop function private.follow_tasks(for_farm uuid, at timestamp with time zone, for_user uuid);
 drop function private.is_out(notification uuid, at timestamp with time zone);
 drop function private.made_urgent(for_farm uuid, thing uuid);
+drop function private.mating_day_said();
 drop function private.notes_of(person uuid, note uuid, others text);
 drop function private.settle_payment();
 drop function private.sum_up_lists();
@@ -441,7 +650,7 @@ drop function private.summary_of(this_slot text, things jsonb);
 drop function private.takes_the_place();
 drop function private.things_in(ids uuid[]);
 drop function private.turned_urgent(source text, before jsonb, after jsonb);
-drop function private.with_amounts(for_farm uuid, details text);
+drop function private.with_amounts(for_farm uuid, details text, on_day date);
 drop function private.with_ids(there text, more text);
 drop function private.with_note(person uuid, note uuid, others text, me uuid, said text);
 drop function private.without_note(person uuid, note uuid, others text, me uuid, said text, OUT mine boolean, OUT stays boolean, OUT left_person uuid, OUT left_note uuid, OUT left_others text);
@@ -452,6 +661,16 @@ alter table private.notification_people drop column morning_owed;
 alter table public.farm_tasks drop column also_noted;
 alter table public.farm_tasks drop column my_word;
 alter table public.farm_tasks drop column note_id;
+delete from public.feed_movements where quantity = 0;
+delete from public.upkeep_records where quantity = 0;
+alter table public.feed_movements drop constraint feed_movements_quantity_check;
+alter table public.feed_movements add constraint feed_movements_quantity_check check (quantity > 0);
+alter table public.feed_movements drop column counted_after;
+alter table public.upkeep_records drop constraint upkeep_records_quantity_check;
+alter table public.upkeep_records add constraint upkeep_records_quantity_check check (
+  case when kind in ('purchase', 'usage') then quantity is not null and quantity > 0 else quantity is null end);
+alter table public.upkeep_records drop column counted_after;
+alter table public.sheep_matings drop column mated_on_estimated;
 alter table public.feed_movements drop column also_noted;
 alter table public.feed_movements drop column my_word;
 alter table public.feed_movements drop column note_id;
