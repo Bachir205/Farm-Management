@@ -1,4 +1,4 @@
--- The way back from migrations 0032 to 0044: the database as 0031 left it.
+-- The way back from migrations 0032 to 0047: the database as 0031 left it.
 --
 -- Only as long as no phone has an app after version 0.7.0: that one asks for the columns that
 -- go here, and could not sync any more. Versions 0.5.0 to 0.7.0 work before and after.
@@ -8,8 +8,10 @@
 -- who else noted the same feeding or the same task, what was noted together, of which list a
 -- washing was made, that a summary was put to a later hour, that a stock was counted and not
 -- bought, with what was seen and at which moment of the day, that the day of a mating was worked
--- out from the birth, for which animals a notification was, and from which entry of the upkeep a
--- task was planned: it is a task like the others then.
+-- out from the birth, for which animals a notification was and what of each of them asked for it, and
+-- from which entry of the upkeep a task was planned: it is a task like the others then, also beside the
+-- cleaning that comes back by itself on its day. Of notes that two people wrote beside it the text
+-- stays, one under the other, and not who wrote which.
 --
 -- A count is a purchase to an app of before, of what was seen and what had been used until then:
 -- where some of that use was only noted after the count, it is not in it, and the stock has to be
@@ -19,8 +21,8 @@
 --
 -- With the owner's word, after a copy of the data, and in one go:
 --   psql "<address of the database>" -v ON_ERROR_STOP=1 -f supabase/tests/way-back-to-0031.sql
---   npx supabase migration repair --status reverted 0032 0033 0034 0035 0036 0037 0038 0039 0040 0041 0042 0043 0044
--- To go forward again the thirteen files are applied like any new migration. The sender of version
+--   npx supabase migration repair --status reverted 0032 0033 0034 0035 0036 0037 0038 0039 0040 0041 0042 0043 0044 0045 0046 0047
+-- To go forward again the sixteen files are applied like any new migration. The sender of version
 -- 0.7.0 goes back with them (see docs/NOTIFICATIONS.md).
 --
 -- The tests of the migrations run this on a farm that has used them, and compare what is left
@@ -46,6 +48,11 @@ drop trigger count_as_seen on public.upkeep_records;
 drop trigger bought_after_all on public.feed_purchase_costs;
 drop trigger bought_after_all on public.finance_entries;
 drop trigger to_do_once on public.farm_tasks;
+drop trigger sign_notes on public.farm_tasks;
+drop trigger was_done on public.farm_tasks;
+drop trigger not_done on public.farm_tasks;
+drop trigger end_plan on public.upkeep_records;
+drop trigger end_plan_or_not on public.upkeep_records;
 
 -- The functions as 0031 has them, word for word.
 CREATE OR REPLACE FUNCTION private.alert(for_farm uuid, for_user uuid, ids uuid[], at timestamp with time zone)
@@ -448,6 +455,8 @@ begin
   return null;
 end $function$;
 
+-- It has one column less: which entry asks.
+drop function private.reminder_items(for_farm uuid, on_day date, ahead integer);
 CREATE OR REPLACE FUNCTION private.reminder_items(for_farm uuid, on_day date, ahead integer DEFAULT 14)
  RETURNS TABLE(kind text, item_key text, day date, state text, pressing boolean, person uuid, animals uuid[], details jsonb)
  LANGUAGE sql
@@ -583,6 +592,37 @@ AS $function$
   where t.farm_id = for_farm and t.deleted_at is null and t.completed_at is null and t.due_on <= on_day + ahead
 $function$;
 
+revoke all on function private.reminder_items(uuid, date, integer) from public, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.daily_reminders()
+ RETURNS TABLE(registration uuid, token text, language text, farm_name text, care bigint, births bigint, feed bigint, cleaning bigint, equipment bigint)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  with recipients as (
+    select p.*, f.name from public.push_tokens p
+    join public.farms f on f.id = p.farm_id and f.deleted_at is null
+    join public.farm_members m on m.farm_id = p.farm_id and m.user_id = p.user_id and m.deleted_at is null
+  ), items as (
+    select r.farm_id, i.*, i.day - current_date as days_left
+    from (select distinct farm_id from recipients) r cross join lateral private.reminder_items(r.farm_id, current_date, 7) i
+  ), totals as (
+    select i.farm_id,
+      count(distinct (a.animal, i.details ->> 'care', lower(i.details ->> 'title' collate pg_catalog.pg_c_utf8)))
+        filter (where i.kind = 'care' and i.days_left <= 3) as care,
+      count(distinct (i.item_key, a.animal)) filter (where i.kind = 'lambing') as births,
+      count(distinct i.item_key) filter (where i.kind in ('feed', 'supply')) as feed,
+      count(distinct i.item_key) filter (where i.kind in ('cleaning', 'washing') and i.days_left <= 0) as cleaning,
+      count(distinct i.details ->> 'id') filter (where i.kind = 'repair' or (i.kind = 'service' and i.days_left <= 3)) as equipment
+    from items i left join lateral unnest(i.animals) a(animal) on true
+    group by i.farm_id
+  )
+  select p.id, p.token, p.language, p.name, t.care, t.births, t.feed, t.cleaning, t.equipment
+  from recipients p join totals t using (farm_id)
+  where t.care + t.births + t.feed + t.cleaning + t.equipment > 0 order by p.id
+$function$;
+
 -- What is owed was one amount, without the day it was asked for.
 drop function private.money_owed(for_farm uuid, on_day date);
 CREATE OR REPLACE FUNCTION private.money_owed(for_farm uuid)
@@ -648,6 +688,7 @@ AS $function$
 $function$;
 
 -- What only the new ones needed.
+drop function private.add_notes(there jsonb, more jsonb);
 drop function private.are_standing_terms(terms uuid, for_farm uuid, for_sheep uuid);
 drop function private.bought_after_all();
 drop function private.call_off(notification uuid, another boolean, at timestamp with time zone);
@@ -658,32 +699,45 @@ drop function private.check_noted_day();
 drop function private.comes_at(n notifications, morning boolean, morning_at text, evening_at text, zone text);
 drop function private.count_as_seen();
 drop function private.counted_anew();
+drop function private.end_plan();
 drop function private.follow_tasks(for_farm uuid, at timestamp with time zone, for_user uuid);
 drop function private.is_out(notification uuid, at timestamp with time zone);
+drop function private.is_undone(task public.farm_tasks);
 drop function private.made_urgent(for_farm uuid, thing uuid);
 drop function private.mating_day_said();
+drop function private.not_done();
+drop function private.notes_in(notes text, notes_by text, plan uuid);
 drop function private.notes_of(person uuid, note uuid, others text);
+drop function private.notes_text(notes jsonb);
 drop function private.planned_once();
 drop function private.settle_payment();
+drop function private.sign_notes();
 drop function private.sum_up_lists();
 drop function private.summary_moment(this_day date, hour text, zone text);
 drop function private.summary_of(this_slot text, things jsonb);
 drop function private.takes_the_place();
 drop function private.things_in(ids uuid[]);
+drop function private.turn_ended(record uuid);
+drop function private.turn_of(for_farm uuid, entry uuid, done date, every integer, first_day date, before date);
 drop function private.turned_urgent(source text, before jsonb, after jsonb);
 drop function private.stock_left(stock uuid, without uuid, as_it_was jsonb);
 drop function private.seen_then(stock uuid, count_day date, quantity numeric, counted_after numeric);
 drop view private.stock_movements;
 drop function private.with_amounts(for_farm uuid, details text, on_day date);
 drop function private.with_animals(kept text, now text);
+drop function private.with_entries(kept text, now text);
 drop function private.with_ids(there text, more text);
 drop function private.with_note(person uuid, note uuid, others text, me uuid, said text);
 drop function private.without_note(person uuid, note uuid, others text, me uuid, said text, OUT mine boolean, OUT stays boolean, OUT left_person uuid, OUT left_note uuid, OUT left_others text);
+drop function private.was_done();
 drop function private.word_in(asked text, OUT word text, OUT said text);
 alter table private.farm_changes drop column urgent;
 alter table private.notification_people drop column evening_owed;
 alter table private.notification_people drop column morning_owed;
 alter table public.notifications drop column animals;
+alter table public.notifications drop column asked_by;
+alter table public.farm_tasks drop column notes_by;
+alter table public.farm_tasks drop column planned_after;
 alter table public.farm_tasks drop column plan_id;
 alter table public.farm_tasks drop column planned_act;
 alter table public.farm_tasks drop column planned_item_id;

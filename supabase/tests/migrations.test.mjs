@@ -105,8 +105,8 @@ const expectedColumnAccess = [
   "authenticated may update public.notifications.opened_at",
   "authenticated may update public.notifications.read_at",
 ];
-// What 0041 to 0044 add to rows that were there before: it says nothing else of them.
-const addedSince0041 = ["on_hand", "happened_at", "animals", "planned_item_id", "planned_act", "plan_id"];
+// What 0041 to 0047 add to rows that were there before: it says nothing else of them.
+const addedSince0041 = ["on_hand", "happened_at", "animals", "planned_item_id", "planned_act", "plan_id", "asked_by", "planned_after", "notes_by"];
 // Roles that may call each function. Nobody calls a trigger function directly.
 const expectedFunctionCallers = {
   "private.identify_sale()": [],
@@ -159,7 +159,18 @@ const expectedFunctionCallers = {
   "private.bought_after_all()": [],
   "private.stock_left(uuid, uuid, jsonb)": [],
   "private.with_animals(text, text)": [],
+  "private.with_entries(text, text)": [],
   "private.planned_once()": [],
+  "private.turn_of(uuid, uuid, date, integer, date, date)": [],
+  "private.turn_ended(uuid)": [],
+  "private.is_undone(farm_tasks)": [],
+  "private.end_plan()": [],
+  "private.was_done()": [],
+  "private.not_done()": [],
+  "private.notes_text(jsonb)": [],
+  "private.notes_in(text, text, uuid)": [],
+  "private.add_notes(jsonb, jsonb)": [],
+  "private.sign_notes()": [],
   "private.mating_day_said()": [],
   "private.counted_anew()": [],
   "private.check_noted_day()": [],
@@ -3159,12 +3170,13 @@ const openedAt = async (database) => (await database.query("select now()::text a
       observed_plan: { due: null, until },
       event: { kind, title, recorded_on: day, next_due_on: null, withdrawal_until: until },
     });
+    // All but the event of last year, which alone is due after that many days.
     const given = async (animal) =>
       (
         await safety.query(
           `select id, title, recorded_on::text as day, next_due_on::text as due, withdrawal_until::text as until,
                   plan_review::jsonb as review, updated_at::text as moment
-           from public.sheep_health_records where sheep_id=$1 and recorded_on > current_date-100 and deleted_at is null order by created_at, id`,
+           from public.sheep_health_records where sheep_id=$1 and next_due_on is distinct from recorded_on + 201 and deleted_at is null order by created_at, id`,
           [animal],
         )
       ).rows;
@@ -5717,7 +5729,7 @@ const openedAt = async (database) => (await database.query("select now()::text a
   const everything = async () => {
     const rows = [];
     // What a later migration adds to a row is empty for all that was there.
-    const added = "'{morning_owed,evening_owed,animals}'::text[]";
+    const added = "'{morning_owed,evening_owed,animals,asked_by}'::text[]";
     for (const table of ["public.notifications", "public.notification_preferences", "private.notification_deliveries", "private.notification_people"]) {
       rows.push((await old.query(`select (to_jsonb(t) - ${added})::text as row from ${table} t order by 1`)).rows);
     }
@@ -5734,6 +5746,8 @@ const openedAt = async (database) => (await database.query("select now()::text a
   if (step >= 0) {
     for (const file of migrationFiles.slice(step)) await applyMigration(old, file);
     check("the upgrade from 0034 touches nothing that waits or was told", (await everything()) === before);
+    const filled = "select 1 from public.notifications where num_nonnulls(animals, asked_by) > 0";
+    check("and makes up nothing about what was told", (await old.query(filled)).rows.length === 0);
     check("before its hour nothing goes", (await claims("2026-12-15T07:30:00Z")).length === 0);
     const [job, ...others] = await claims("2026-12-15T08:00:00Z");
     const said = JSON.parse(job?.details ?? "{}");
@@ -5805,7 +5819,7 @@ const openedAt = async (database) => (await database.query("select now()::text a
     JSON.stringify(
       (
         await old.query(
-          `select (to_jsonb(n) - 'animals')::text as row from public.notifications n union all select to_jsonb(d)::text from private.notification_deliveries d
+          `select (to_jsonb(n) - '{animals,asked_by}'::text[])::text as row from public.notifications n union all select to_jsonb(d)::text from private.notification_deliveries d
            union all select (to_jsonb(p) - '{morning_owed,evening_owed}'::text[])::text from private.notification_people p order by 1`,
         )
       ).rows,
@@ -5816,6 +5830,8 @@ const openedAt = async (database) => (await database.query("select now()::text a
   if (step >= 0) {
     for (const file of migrationFiles.slice(step)) await applyMigration(old, file);
     check("the upgrade from 0035 touches nothing that waits or was told", (await rowsOf()) === before);
+    const filled = "select 1 from public.notifications where num_nonnulls(animals, asked_by) > 0";
+    check("nor makes up anything about it", (await old.query(filled)).rows.length === 0);
     await tick("2026-12-15T08:00:00Z");
     const eight = await claims("2026-12-15T08:00:00Z");
     check("only what is still wanted at that hour goes", JSON.stringify(eight) === '["As it was 07:00"]', JSON.stringify(eight));
@@ -6297,7 +6313,7 @@ const openedAt = async (database) => (await database.query("select now()::text a
   }
   await old.close();
 }
-// What 0041 to 0044 keep to, whatever a client says.
+// What 0041 to 0047 keep to, whatever a client says.
 {
   const now = await createDatabase(migrationFiles, projectDefaults.current);
   const ask = (user, sql, values = []) => asUser(now, user, async () => (await now.query(sql, values)).rows);
@@ -6509,12 +6525,243 @@ const openedAt = async (database) => (await database.query("select now()::text a
       (error) => error.message,
     );
   check("and behind all of it stands an index", twice.includes("farm_tasks_planned_once"), twice);
+  await now.query("alter table public.farm_tasks enable trigger to_do_once");
+
+  // 0045: what asked for a notification ----------------------------------------------------------------------
+  const asks = async (kind, day) =>
+    (await now.query("select asked_by from private.reminder_items($1,$2) where kind=$3 and day=$4", [farmId, today, kind, day])).rows
+      .map((row) => row.asked_by)
+      .join("; ");
+  const gives = async (sheep, recordedOn, values = {}) => {
+    const row = {
+      farm_id: farmId,
+      sheep_id: sheep,
+      kind: "vaccination",
+      title: "Pasteurellosis",
+      recorded_on: recordedOn,
+      next_due_on: "2026-12-20",
+      ...values,
+    };
+    return (await add(userA, "sheep_health_records", row)).id;
+  };
+  const entries = (...pairs) =>
+    pairs
+      .map((pair) => pair.join("/"))
+      .sort()
+      .join(" ");
+  const inJune = await gives(samba, "2026-06-15");
+  check("a care names the event that asks for it", (await asks("care", "2026-12-20")) === entries([samba, inJune]), await asks("care", "2026-12-20"));
+  const inSeptember = await gives(samba, "2026-09-15");
+  await gives(samba, "2026-03-15");
+  check("the last one alone, also when an old one with that day is entered since", (await asks("care", "2026-12-20")) === entries([samba, inSeptember]));
+  const inQuestion = await gives(samba, "2026-10-01");
+  await now.query("update public.sheep_health_records set plan_review=$2 where id=$1", [
+    inQuestion,
+    JSON.stringify({
+      id: inQuestion,
+      wasDue: null,
+      nowDue: null,
+      wasUntil: null,
+      nowUntil: null,
+      wasKind: "vaccination",
+      wasTitle: "PPR",
+      nowKind: null,
+      nowTitle: null,
+    }),
+  ]);
+  check("and not one that somebody still has to check", (await asks("care", "2026-12-20")) === entries([samba, inSeptember]), await asks("care", "2026-12-20"));
+  const ofAwa = await gives(awa, "2026-09-16", { title: " pasteurellosis " });
+  check("of two animals, one for each", (await asks("care", "2026-12-20")) === entries([samba, inSeptember], [awa, ofAwa]), await asks("care", "2026-12-20"));
+  const mates = async (day, status = "mated") =>
+    (await add(userA, "sheep_matings", { farm_id: farmId, ewe_id: awa, mated_on: day, expected_lambing_on: "2026-12-22", status })).id;
+  const matings = [await mates("2026-07-25"), await mates("2026-07-27")];
+  await mates("2026-07-29", "failed");
+  check("a lambing names every mating that it is expected of", (await asks("lambing", "2026-12-22")) === entries(...matings.map((mating) => [awa, mating])));
+  const withEntries = async (kept, asking) => (await now.query("select private.with_entries($1,$2) as entries", [kept, asking])).rows[0].entries;
+  check(
+    "another event asks in the place of the one before",
+    (await withEntries(entries([samba, inJune]), entries([samba, inSeptember]))) === entries([samba, inSeptember]),
+  );
+  check(
+    "and who is asked for no more keeps what had asked",
+    (await withEntries(entries([samba, inJune], [awa, ofAwa]), entries([samba, inSeptember]))) === entries([samba, inSeptember], [awa, ofAwa]),
+  );
+  check("a row that never knew it does not begin to", (await withEntries(null, entries([samba, inJune]))) === null);
+  const askedOf = async () =>
+    (await now.query("select asked_by from public.notifications where kind='care' and day=$1 order by created_at limit 1", [today])).rows[0].asked_by;
+  check("what was told of the 15th has its two events", (await askedOf()).split(" ").length === 2, await askedOf());
+  expectError(
+    "nobody writes that but the farm",
+    await ask(userA, "update public.notifications set asked_by=$1", [entries([samba, inJune])]),
+    "permission denied",
+  );
+  const oddEntry = await now.query("update public.notifications set asked_by='the lame one' where kind='care'").then(
+    () => "taken",
+    (error) => error.message,
+  );
+  check("and it holds ids alone as well", oddEntry.includes("notifications_asked_by_check"), oddEntry);
+
+  // 0046: one work on one day ------------------------------------------------------------------------------------
+  const { id: barn } = await add(userA, "upkeep_items", { farm_id: farmId, kind: "cleaning", name: "Barn", every_days: 2, first_due_on: "2026-12-14" });
+  const stands = async () => {
+    const { rows } = await now.query(
+      `select concat_ws(' ', t.last_done, t.due_on) as turn from public.upkeep_items i cross join lateral private.turn_of(i.farm_id, i.id,
+         (select max(r.done_on) from public.upkeep_records r where r.item_id=i.id and r.kind='done' and r.deleted_at is null), i.every_days, i.first_due_on) t where i.id=$1`,
+      [barn],
+    );
+    return rows[0].turn;
+  };
+  const toldOn = async (day) =>
+    (
+      await now.query(
+        `select concat_ws(' ', kind, day, details ->> 'also') as line from private.reminder_items($1,$2)
+         where details ->> 'id'=$3 or details ->> 'entry'=$3 or item_key in (select 'task:' || id || ':' || due_on from public.farm_tasks where planned_item_id=$3::uuid) order by 1`,
+        [farmId, day, barn],
+      )
+    ).rows
+      .map((row) => row.line)
+      .join("; ");
+  const plansBarn = (user, day, values = {}) =>
+    adds(user, "farm_tasks", { ...plan, plan_id: randomUUID(), title: "Clean: Barn", planned_item_id: barn, due_on: day, ...values });
+  const ends = (id, moment, note = null) => as(userB, "update public.farm_tasks set completed_at=$2, note_id=$3 where id=$1", [id, moment, note]);
+  check("a barn that was never cleaned is due on its first day", (await stands()) === "2026-12-14", await stands());
+  await add(userA, "upkeep_records", { farm_id: farmId, item_id: barn, kind: "done", done_on: "2026-12-14" });
+  check("and then two days after the last time", (await stands()) === "2026-12-14 2026-12-16", await stands());
+  const [more] = expectOk("it is planned for the 19th as well", await plansBarn(userB, "2026-12-19"));
+  check("which is another day", (await toldOn(today)) === "cleaning 2026-12-16; task 2026-12-19", await toldOn(today));
+  await as(userB, "update public.farm_tasks set due_on='2026-12-16' where id=$1", [more.id]);
+  check("put to the day on which it comes by itself, it is one", (await toldOn(today)) === "task 2026-12-16 cleaning", await toldOn(today));
+  check("on that very day too", (await toldOn("2026-12-16")) === "task 2026-12-16 cleaning", await toldOn("2026-12-16"));
+  await ends(more.id, "2026-12-15T09:00:00Z");
+  check("done by an app of before, the next time is counted from the day it was done", (await stands()) === "2026-12-15 2026-12-17", await stands());
+  check("and nothing of the day that is over is asked for", (await toldOn("2026-12-17")) === "cleaning 2026-12-17", await toldOn("2026-12-17"));
+  await ends(more.id, "2026-12-14T19:00:00Z");
+  check("done on the day of the time before, it is the one after it all the same", (await stands()) === "2026-12-14 2026-12-18", await stands());
+  await ends(more.id, null);
+  check("taken back, it is as it was", (await stands()) === "2026-12-14 2026-12-16" && (await toldOn(today)) === "task 2026-12-16 cleaning", await stands());
+  const press = randomUUID();
+  await ends(more.id, "2026-12-16T09:00:00Z", press);
+  await add(userB, "upkeep_records", { id: press, farm_id: farmId, item_id: barn, kind: "done", done_on: "2026-12-16" });
+  check("done by the app of today, the entry goes by its record", (await stands()) === "2026-12-16 2026-12-18", await stands());
+  await as(userB, "update public.upkeep_records set done_on='2026-12-17' where id=$1", [press]);
+  check("also once somebody has corrected that", (await stands()) === "2026-12-17 2026-12-19", await stands());
+  const [foreignPlan] = expectOk("somebody of another farm plans something that names this barn", await plansBarn(userC, "2026-12-19", { farm_id: elsewhere }));
+  check("and puts nothing off here", (await toldOn("2026-12-19")) === "cleaning 2026-12-19", await toldOn("2026-12-19"));
+  await as(userC, "update public.farm_tasks set completed_at='2026-12-19T08:00:00Z' where id=$1", [foreignPlan.id]);
+  check("nor ends it", (await stands()) === "2026-12-17 2026-12-19", await stands());
+
+  // Whoever notes the work need not have heard that it was planned, and whoever plans it need not have heard that it is done.
+  {
+    const { id: yard } = await add(userA, "upkeep_items", { farm_id: farmId, kind: "cleaning", name: "Yard", every_days: 2, first_due_on: "2026-12-14" });
+    const plansYard = (user, day, values = {}) =>
+      adds(user, "farm_tasks", { ...plan, plan_id: randomUUID(), title: "Clean: Yard", planned_item_id: yard, due_on: day, ...values });
+    const cleans = (user, day, values = {}) =>
+      add(user, "upkeep_records", { farm_id: farmId, item_id: yard, kind: "done", done_on: day, created_at: `${day}T10:00:00Z`, ...values });
+    const takesBack = (user, { id }) => as(user, "update public.upkeep_records set deleted_at=now() where id=$1", [id]);
+    const nameOf = { [userA]: "A", [userB]: "B" };
+    // Who says that a task is done, by which records, or that it is to do.
+    const became = async ([{ id }]) => {
+      const [row] = (await now.query("select completed_at, completed_by, note_id, also_noted from public.farm_tasks where id=$1", [id])).rows;
+      if (row.completed_at === null) return `to do${row.completed_by ?? row.note_id ?? row.also_noted ?? ""}`;
+      const others = row.also_noted?.split(" ").map((one) => nameOf[one.split("/")[0]]) ?? [];
+      return `done on ${row.completed_at.toISOString().slice(0, 10)} by ${[nameOf[row.completed_by], ...others].join(" and ")}`;
+    };
+    await cleans(userA, "2026-12-14");
+    const first = expectOk("the yard is planned for its day", await plansYard(userA, "2026-12-16", { planned_after: "2026-12-14", notes: "Bring lime" }));
+    const byB = await cleans(userB, "2026-12-16");
+    check("somebody cleans it who says nothing of the plan: it is done, by them", (await became(first)) === "done on 2026-12-16 by B", await became(first));
+    const byA = await cleans(userA, "2026-12-16");
+    check("somebody else does the same: it is done by both", (await became(first)) === "done on 2026-12-16 by B and A", await became(first));
+    await takesBack(userB, byB);
+    check("the first one was wrong: it is done by the other one", (await became(first)) === "done on 2026-12-16 by A", await became(first));
+    await takesBack(userB, byA);
+    check("and nobody did it, says another person: it is to do again", (await became(first)) === "to do", await became(first));
+    // One removes what the other one noted, and takes their own word back after that: a record, or a press on the task alone.
+    const removed = [await cleans(userB, "2026-12-16"), await cleans(userA, "2026-12-16")];
+    for (const record of removed) await takesBack(userA, record);
+    check("nor does a record that is gone say so", (await became(first)) === "to do", await became(first));
+    const itsPress = randomUUID();
+    await as(userA, "update public.farm_tasks set completed_at='2026-12-16T09:00:00Z', note_id=$2 where id=$1", [first[0].id, itsPress]);
+    const beside = await cleans(userB, "2026-12-16");
+    check("done on the task and noted of the yard, it is done by both", (await became(first)) === "done on 2026-12-16 by A and B", await became(first));
+    await takesBack(userA, beside);
+    check("it stays, where somebody removes the record of the other one", (await became(first)).startsWith("done on 2026-12-16 by A"), await became(first));
+    await as(userA, "update public.farm_tasks set completed_at=null, my_word=$2 where id=$1", [first[0].id, `back ${itsPress}`]);
+    check("until they take their own word back too", (await became(first)) === "to do", await became(first));
+    await cleans(userB, "2026-12-17");
+    check("a day late it is that one all the same", (await became(first)) === "done on 2026-12-17 by B", await became(first));
+    await cleans(userB, "2026-12-19");
+    await cleans(userA, "2026-12-19", { created_at: "2026-12-19T11:00:00Z" });
+    const late = expectOk(
+      "it was planned for the 19th too, which the farm hears of later",
+      await plansYard(userA, "2026-12-19", { planned_after: "2026-12-14" }),
+    );
+    check("it is done by whoever cleaned it, and not by whoever planned it", (await became(late)) === "done on 2026-12-19 by B and A", await became(late));
+    const again = expectOk("who knew that plans it once more", await plansYard(userA, "2026-12-19", { planned_after: "2026-12-19" }));
+    await cleans(userB, "2026-12-19");
+    check("and that is to do, whoever had cleaned it before", (await became(again)) === "to do", await became(again));
+    const onTheWay = expectOk("what was done on the phone that planned it", await plansYard(userA, "2026-12-21", { completed_at: "2026-12-21T09:00:00Z" }));
+    await cleans(userB, "2026-12-21");
+    check("is done by both as well", (await became(onTheWay)) === "done on 2026-12-21 by A and B", await became(onTheWay));
+    const far = expectOk("one is planned for a week later", await plansYard(userA, "2026-12-29", { planned_after: "2026-12-21" }));
+    await cleans(userB, "2026-12-23");
+    check("which no other turn ends", (await became(far)) === "to do", await became(far));
+    const { id: pump } = await add(userA, "upkeep_items", { farm_id: farmId, kind: "equipment", name: "Pump" });
+    const service = expectOk("a service of a tool that never comes back by itself", await plansYard(userA, "2026-12-16", { planned_item_id: pump }));
+    await cleans(userB, "2026-12-16", { item_id: pump });
+    check("is done when somebody says so of it", (await became(service)) === "to do", await became(service));
+    const alone = { farm_id: farmId, title: "Fence", kind: "general", due_on: "2026-12-25" };
+    expectError("no other task says what was known", await adds(userB, "farm_tasks", { ...alone, planned_after: "2026-12-14" }), "check constraint");
+    const foreign = expectOk("in another farm", await plansYard(userC, "2026-12-16", { farm_id: elsewhere }));
+    check("nothing of it is done by this one", (await became(foreign)) === "to do", await became(foreign));
+  }
+
+  // 0047: each note stays --------------------------------------------------------------------------------------------
+  const noted = async () =>
+    (
+      await now.query("select notes, notes_by from public.farm_tasks where planned_item_id=$1 and farm_id=$2 and due_on='2026-12-25' and deleted_at is null", [
+        barn,
+        farmId,
+      ])
+    ).rows[0];
+  const byEach = async () => JSON.parse((await noted()).notes_by).map(({ by, text }) => `${by === userA ? "A" : by === userB ? "B" : by}: ${text}`);
+  const [one] = expectOk("one writes that the mats stay", await plansBarn(userA, "2026-12-25", { notes: "do not move the mats" }));
+  expectOk("the other one the opposite, which is a part of that", await plansBarn(userB, "2026-12-25", { notes: "move the mats" }));
+  check("both are there, whole, for an app of before as well", (await noted()).notes === "do not move the mats\nmove the mats", JSON.stringify(await noted()));
+  check("and it is known who wrote which", (await byEach()).join("; ") === "A: do not move the mats; B: move the mats", (await byEach()).join("; "));
+  expectOk("what one of them has written already", await plansBarn(userB, "2026-12-25", { notes: "do not move the mats" }));
+  check("is there once", (await byEach()).length === 2);
+  await as(userB, "update public.farm_tasks set due_at='15:00' where id=$1", [one.id]);
+  check("an hour changes none of them", (await byEach()).length === 2);
+  await as(userB, "update public.farm_tasks set notes='The mats stay' where id=$1", [one.id]);
+  check("written anew by an app of before, they are one, of whoever did that", (await byEach()).join("; ") === "B: The mats stay", (await byEach()).join("; "));
+  await as(userB, "update public.farm_tasks set notes=null where id=$1", [one.id]);
+  check("or none", (await noted()).notes === null);
+  expectError(
+    "no other task says who wrote what",
+    await adds(userB, "farm_tasks", {
+      farm_id: farmId,
+      title: "Fence",
+      kind: "general",
+      due_on: "2026-12-25",
+      notes: "Hello",
+      notes_by: '[{"plans":[],"by":null,"text":"Hello"}]',
+    }),
+    "check constraint",
+  );
+  const [next] = expectOk(
+    "and the next one of a task that comes back",
+    await plansBarn(userA, "2026-12-27", { kind: "maintenance", repeat_days: 7, notes: "Oil it" }),
+  );
+  await ends(next.id, "2026-12-27T08:00:00Z");
+  const followed = (await now.query("select notes, notes_by, planned_item_id from public.farm_tasks where id=private.following_id($1)", [next.id])).rows[0];
+  check("is a task of its own", followed.notes === "Oil it" && followed.notes_by === null && followed.planned_item_id === null, JSON.stringify(followed));
   await now.close();
 }
-// The way back: a farm that has used 0032 to 0044 is as 0031 left the database, and can go forward again.
+// The way back: a farm that has used 0032 to 0047 is as 0031 left the database, and can go forward again.
 {
   const firstNew = migrationFiles.findIndex((file) => path.basename(file).startsWith("0032_"));
-  const lastNew = migrationFiles.findIndex((file) => path.basename(file).startsWith("0044_"));
+  const lastNew = migrationFiles.findIndex((file) => path.basename(file).startsWith("0047_"));
   const never = await createDatabase(migrationFiles.slice(0, firstNew), projectDefaults.current);
   const used = await createDatabase(migrationFiles.slice(0, lastNew + 1), projectDefaults.current);
   // All that a database is made of, and who may do what with it.
@@ -6546,7 +6793,7 @@ const openedAt = async (database) => (await database.query("select now()::text a
     return outcome.result;
   };
 
-  // A farm in which each of the thirteen had something to do.
+  // A farm in which each of the sixteen had something to do.
   const [{ id: farmId }] = await as(userA, "insert into public.farms(name) values ('North') returning id");
   const [{ code }] = await as(userA, "insert into public.farm_invites(farm_id,member_name) values ($1,'Moussa') returning code", [farmId]);
   await as(userB, "select public.accept_farm_invite($1)", [code]);
@@ -6665,15 +6912,19 @@ const openedAt = async (database) => (await database.query("select now()::text a
   };
   const before = await rowsOf();
   const planned = (await used.query("select notes, deleted_at is null as is_there from public.farm_tasks where planned_item_id is not null order by 2")).rows;
-  const toldOf = (await used.query("select count(*)::int as n from public.notifications where animals = $1", [ewe])).rows[0].n;
+  const toldOf = (await used.query("select count(*)::int as n from public.notifications where animals = $1 and asked_by like $1 || '/%'", [ewe])).rows[0].n;
+  const noted = (
+    await used.query("select jsonb_array_length(notes_by::jsonb) as n from public.farm_tasks where planned_item_id is not null and deleted_at is null")
+  ).rows[0].n;
   check(
     "a farm has used all of them",
     owed === 1 &&
       before["public.sheep_washes"].length === 1 &&
       before["public.finance_entries"].length === 2 &&
       JSON.stringify(planned) === '[{"notes":"Use the new brush","is_there":false},{"notes":"Bring lime\\nUse the new brush","is_there":true}]' &&
+      noted === 2 &&
       toldOf > 0,
-    JSON.stringify([planned, toldOf]),
+    JSON.stringify([planned, noted, toldOf]),
   );
   // Only a count of nothing goes: the database of before has no place for it (see the script).
   const ofNothing = (row) => JSON.parse(row).quantity === 0;
@@ -6698,7 +6949,7 @@ const openedAt = async (database) => (await database.query("select now()::text a
   check("an app of before goes on, and so does the run of each minute", (await used.query("select * from private.notification_failures")).rows.length === 0);
   for (const file of migrationFiles.slice(firstNew, lastNew + 1)) await applyMigration(used, file);
   const whole = await createDatabase(migrationFiles.slice(0, lastNew + 1), projectDefaults.current);
-  check("and the thirteen go over it once more", JSON.stringify(await structureOf(used)) === JSON.stringify(await structureOf(whole)));
+  check("and the sixteen go over it once more", JSON.stringify(await structureOf(used)) === JSON.stringify(await structureOf(whole)));
   for (const one of [never, used, whole]) await one.close();
 }
 await db.close();
