@@ -13,7 +13,7 @@ import { PeriodSwitcher } from "../finance/period-switcher";
 import { flockExcel, flockPdf, happenedIn, hasFlock } from "./flock-report";
 import { BeforeSharing, Contents, ReportFrame } from "./report-frame";
 import { wordsIn } from "./report-words";
-import { asExcel, asPdf, useAbout, useFlockReport, useReportFile } from "./use-reports";
+import { asExcel, asPdf, useAbout, useReport, useReportOf } from "./use-reports";
 
 // The flock as it is today with what happened in a month, as a PDF or as a
 // workbook. The month is in the address (`month`). The owner and the workers
@@ -28,9 +28,10 @@ export function FlockReportScreen() {
   useOnScreenFocus(() => setToday(dayOf(new Date())));
   const thisMonth = monthOf(today);
   const month = typeof asked === "string" && /^\d{4}-\d{2}$/.test(asked) && asked < thisMonth ? asked : thisMonth;
-  const report = useFlockReport(month, today);
+  const source = useReportOf("flock", month, today);
+  const { report } = source;
   const about = useAbout();
-  const file = useReportFile(month, report);
+  const file = useReport(source);
   const show = (chosen: string) => router.setParams({ month: chosen });
   // A farm that has sold every animal still has its months.
   const canMake = report ? hasFlock(report) || report.first < thisMonth : false;

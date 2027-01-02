@@ -16,7 +16,7 @@ import { OwnerOnly } from "../finance/owner-only";
 import { PeriodSwitcher } from "../finance/period-switcher";
 import { hasMoney, moneyExcel, moneyPdf } from "./money-report";
 import { Contents, ReportFrame } from "./report-frame";
-import { asExcel, asPdf, useAbout, useMoneyReport, useReportFile } from "./use-reports";
+import { asExcel, asPdf, useAbout, useReport, useReportOf } from "./use-reports";
 
 // The money of a month or of a year, as a PDF or as a workbook: which one is in
 // the address (`period`, "2026-12" or "2026"). Before it is made, the screen
@@ -41,9 +41,10 @@ function MoneyReportPage() {
   // A period that is still to come has nothing to say.
   const period = typeof asked === "string" && /^\d{4}(-\d{2})?$/.test(asked) && asked <= thisMonth ? asked : thisMonth;
   const year = isYear(period);
-  const report = useMoneyReport(period, today);
+  const source = useReportOf("money", period, today);
+  const { report } = source;
   const about = useAbout();
-  const file = useReportFile(period, report);
+  const file = useReport(source);
   const show = (chosen: string) => router.setParams({ period: chosen });
 
   const first = year ? report?.first.slice(0, 4) : report?.first;

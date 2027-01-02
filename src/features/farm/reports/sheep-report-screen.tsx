@@ -21,7 +21,7 @@ import { AppText, Banner, Button, EmptyState, FieldGroup, Row, Screen, Segmented
 import type { Hold, Reader, SheepReport } from "./report-records";
 import { ReportFrame } from "./report-frame";
 import { sheepPdf } from "./sheep-report";
-import { asPdf, useAbout, useReportFile, useSheepReport } from "./use-reports";
+import { asPdf, useAbout, useReport, useReportOf } from "./use-reports";
 
 // The sheep whose page is made: the flock first, then those that were sold or
 // died. A press opens its page over this list, and back leads to the next one.
@@ -62,20 +62,20 @@ export function SheepReportScreen() {
   const sheepId = typeof id === "string" && id !== "" ? id : null;
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
-  const sheep = useSheepReport(sheepId, today);
+  const source = useReportOf("sheep", sheepId, today);
+  const sheep = source.report;
   const [reader, setReader] = useState<Reader>("buyer");
-  // The page that was made has no photo although the animal has one.
-  const [withoutPhoto, setWithoutPhoto] = useState(false);
   const photoOf = usePhotoOf();
   const about = useAbout();
-  const file = useReportFile(`${sheepId ?? "no animal"} ${reader}`, sheep);
+  const file = useReport(source, reader);
 
   const makePage = (animal: SheepReport) => {
     void file.make("pdf", async () => {
       const photo = await photoOf(animal);
-      setWithoutPhoto(photo === null && animal.photoPath !== null);
       const now = about();
-      return asPdf(sheepPdf(animal, { ...now, reader, photo }), now);
+      const page = asPdf(sheepPdf(animal, { ...now, reader, photo }), now);
+      // The page has no photo although the animal has one.
+      return photo === null && animal.photoPath !== null ? { ...page, note: t("sheep.photoMissing") } : page;
     });
   };
 
@@ -85,7 +85,6 @@ export function SheepReportScreen() {
       pdfLabel={t("sheep.check")}
       above="/farm/reports/sheep"
       report={file}
-      note={withoutPhoto ? t("sheep.photoMissing") : undefined}
       // Of an animal that the farm does not have, more has to be said than that something was refused.
       unsettled={sheep?.isRefused ? { ...sheep.unsettled, refused: 0 } : sheep?.unsettled}
       onPdf={sheep ? () => makePage(sheep) : undefined}>

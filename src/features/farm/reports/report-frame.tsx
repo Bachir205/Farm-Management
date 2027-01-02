@@ -12,7 +12,7 @@ import type { Waiting } from "@/lib/sync/local-changes";
 import type { Href } from "expo-router";
 
 import { ReadyFile } from "./ready-file";
-import type { useReportFile } from "./use-reports";
+import type { useReport } from "./use-reports";
 
 type ReportFrameProps = {
   title: string;
@@ -20,12 +20,10 @@ type ReportFrameProps = {
   pdfLabel?: string;
   // Where the back arrow leads when the app was opened straight on this screen.
   above: Href;
-  report: ReturnType<typeof useReportFile>;
+  report: Pick<ReturnType<typeof useReport>, "making" | "failed" | "file" | "note" | "isOutdated" | "stands">;
   // What the two buttons make. Without one its button is not there, and without any there is nothing to make yet.
   onPdf?: () => void;
   onExcel?: () => void;
-  // What there is to know of the file that was made.
-  note?: string;
   // What this phone says of these things that the farm has not taken.
   unsettled?: Waiting;
   children: ReactNode;
@@ -36,12 +34,14 @@ type ReportFrameProps = {
 // the whole farm yet makes none: a part of it would be missing, and nobody would know.
 // What was refused is not in the report: that is said before it is made, with the way to
 // settle it, and so is what no other phone has yet.
-export function ReportFrame({ title, pdfLabel, above, report, onPdf, onExcel, note, unsettled, children }: ReportFrameProps) {
+export function ReportFrame({ title, pdfLabel, above, report, onPdf, onExcel, unsettled, children }: ReportFrameProps) {
   const { t } = useTranslation("reports");
   const { t: tCommon } = useTranslation("common");
   const goBack = useGoBack(above);
   const { farm, farmIsWhole } = useFarm();
-  const { making, failed, file, isOutdated } = report;
+  const { making, failed, note, isOutdated, stands } = report;
+  // What was made of a farm that this phone may have only a part of by now is not given away either.
+  const file = farmIsWhole ? report.file : null;
   const button = (kind: FileKind) => ({ loading: making === kind, disabled: making !== null && making !== kind });
 
   return (
@@ -62,7 +62,7 @@ export function ReportFrame({ title, pdfLabel, above, report, onPdf, onExcel, no
         ) : null}
         {failed ? <Banner tone="warn" icon="alert" text={t("failed")} /> : null}
         {isOutdated ? <Banner tone="warn" icon="refresh" text={t("file.outdated")} /> : null}
-        {file ? <ReadyFile key={file.uri} file={file} note={note} /> : null}
+        {file ? <ReadyFile key={file.uri} file={file} note={note} stands={() => stands(file)} /> : null}
       </FormScrollView>
       {farmIsWhole && (onPdf || onExcel) ? (
         <ActionBar>

@@ -12,7 +12,10 @@ import { pageMargins, pageOf, type Html } from "./page";
 
 export type FileKind = "pdf" | "xlsx";
 
-export type FileContent = { name: string } & ({ kind: "pdf"; language: string; title: string; body: Html } | { kind: "xlsx"; bytes: Uint8Array });
+// `note` is what whoever makes the file has to know of it. It is not in the file.
+export type FileContent = { name: string; note?: string } & (
+  { kind: "pdf"; language: string; title: string; body: Html } | { kind: "xlsx"; bytes: Uint8Array }
+);
 
 // A file that is ready on the phone.
 export type MadeFile = { uri: string; name: string; kind: FileKind };
@@ -109,32 +112,54 @@ export async function makeFile(content: FileContent): Promise<MadeFile | null> {
   return { uri: place.uri, name: content.name, kind: content.kind };
 }
 
-// Opens the file in the app the phone has for it. False when it has none.
-export async function openFile({ uri, name, kind }: MadeFile): Promise<boolean> {
+// Whether a file may still leave the app. It is asked in the last moment, right before the phone gets
+// it: not before a folder is picked, which can take a while.
+type Stands = () => Promise<boolean>;
+
+// How a press on one of the ways to give it away ended.
+//   given   the phone has it
+//   noApp   the phone has no app for it
+//   closed  the person closed the choice of a folder
+//   stale   it no longer stands, and nothing was given
+export type Given = "given" | "noApp" | "closed" | "stale";
+
+// Opens the file in the app the phone has for it.
+export async function openFile({ uri, name, kind }: MadeFile, stands: Stands): Promise<Given> {
   const { File } = await import("expo-file-system");
   const file = new File(uri);
   if (!(await file.canPreview({ mimeType: mimeTypes[kind] }))) {
-    return false;
+    return "noApp";
+  }
+  if (!(await stands())) {
+    return "stale";
   }
   await file.preview({ title: name, mimeType: mimeTypes[kind] });
-  return true;
+  return "given";
 }
 
 // Opens the phone's own list of the apps that a file can be sent with.
-export async function sendFile({ uri, kind }: MadeFile): Promise<void> {
+export async function sendFile({ uri, kind }: MadeFile, stands: Stands): Promise<Given> {
   const { shareAsync } = await import("expo-sharing");
+  if (!(await stands())) {
+    return "stale";
+  }
   // An iPhone knows the file by its name, and would add the ending once more.
   await shareAsync(uri, Platform.OS === "android" ? { mimeType: mimeTypes[kind] } : {});
+  return "given";
 }
 
 // Opens the phone's print window, with the page in it. Closing it is no failure.
-export async function printFile({ uri }: MadeFile): Promise<void> {
+export async function printFile({ uri }: MadeFile, stands: Stands): Promise<Given> {
   const { printAsync } = await import("expo-print");
+  if (!(await stands())) {
+    return "stale";
+  }
   await printAsync({ uri }).catch((problem: unknown) => {
     if (Platform.OS !== "ios") {
       throw problem;
     }
   });
+  return "given";
 }
 
 // On an iPhone the list of "Send" has "Save to Files". Android has nothing like it in every phone.
@@ -143,15 +168,18 @@ export const canSaveFile = Platform.OS === "android";
 // Where the choice of a folder begins: the phone does not let an app write straight into its downloads.
 const documents = "content://com.android.externalstorage.documents/document/primary%3ADocuments";
 
-// Copies the file to a folder that the person picks. False when they close the choice.
-export async function saveFile({ uri, name, kind }: MadeFile): Promise<boolean> {
+// Copies the file to a folder that the person picks.
+export async function saveFile({ uri, name, kind }: MadeFile, stands: Stands): Promise<Given> {
   const { Directory, File } = await import("expo-file-system");
   const folder = await Directory.pickDirectoryAsync(documents).catch(() => null);
   if (folder === null) {
-    return false;
+    return "closed";
+  }
+  if (!(await stands())) {
+    return "stale";
   }
   await folder.createFile(name, mimeTypes[kind]).write(await new File(uri).bytes());
-  return true;
+  return "given";
 }
 
 // --- In a browser -----------------------------------------------------------------------

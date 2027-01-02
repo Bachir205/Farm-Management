@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
-import { canSaveFile, openFile, printFile, saveFile, sendFile, type MadeFile } from "@/lib/files/made-files";
+import { canSaveFile, openFile, printFile, saveFile, sendFile, type Given, type MadeFile } from "@/lib/files/made-files";
 import { AppText, Badge, Banner, BroughtIntoView, Button, Card } from "@/lib/ui";
 
 type Said = "saved" | "noApp" | "failed";
@@ -15,30 +15,29 @@ const samePress = 1000;
 // windows take over from here: the apps to send it with, the printers, the
 // folders. What came of it is said under the card: with large letters the card
 // alone fills a small phone, and its end would stay below the screen.
-export function ReadyFile({ file, note }: { file: MadeFile; note?: string }) {
+//
+// `stands` is asked right before any of them gets it. Of a file that no longer says what the farm
+// says, or that is not this person's to give any more, nothing leaves the app: the card goes, and
+// the screen says why (see useReport).
+export function ReadyFile({ file, note, stands }: { file: MadeFile; note: string | null; stands: () => Promise<boolean> }) {
   const { t } = useTranslation("reports");
   const [said, setSaid] = useState<Said | null>(null);
   const lastPress = useRef(0);
 
-  const pressed = (work: () => Promise<Said | null>) => async () => {
+  const pressed = (give: (file: MadeFile, stands: () => Promise<boolean>) => Promise<Given>, whenGiven: Said | null) => async () => {
     const now = Date.now();
     if (now - lastPress.current < samePress) {
       return;
     }
     lastPress.current = now;
     setSaid(null);
-    setSaid(await work().catch(() => "failed" as const));
+    const ended = await give(file, stands).catch(() => "failed" as const);
+    setSaid(ended === "given" ? whenGiven : ended === "noApp" || ended === "failed" ? ended : null);
   };
-  const send = pressed(async () => {
-    await sendFile(file);
-    return null;
-  });
-  const open = pressed(async () => ((await openFile(file)) ? null : "noApp"));
-  const print = pressed(async () => {
-    await printFile(file);
-    return null;
-  });
-  const save = pressed(async () => ((await saveFile(file)) ? "saved" : null));
+  const send = pressed(sendFile, null);
+  const open = pressed(openFile, null);
+  const print = pressed(printFile, null);
+  const save = pressed(saveFile, "saved");
 
   return (
     <>
