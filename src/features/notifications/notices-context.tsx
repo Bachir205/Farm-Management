@@ -8,7 +8,7 @@ import { useDatabase } from "@/lib/db/database-context";
 import { useCalendarRefresh } from "@/lib/navigation";
 
 import { readOutcomes, type Outcome } from "./notice-outcomes";
-import { isUnread, noticeTables, owedTables, readNotices, readOwed, standingOf, type Notice, type Standing } from "./notification-records";
+import { isUnread, noticeTables, owedTables, readNotices, readOwed, standingOf, withOwed, type Notice, type Standing } from "./notification-records";
 import { isPhone, loadPush, tidyShown } from "./phone-side";
 import type { Word } from "./tapped";
 
@@ -85,6 +85,15 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
       toDo = countToDo(board);
       await show();
     };
+    const hear = async () => {
+      const seen = standing;
+      const now = seen && (await withOwed(database, seen, farmId, userId, today));
+      // The board can have been read in the meantime, and that says more.
+      if (standing === seen) {
+        standing = now;
+      }
+      await show();
+    };
     // What it says is not worth a failure of the whole app: it keeps what it had.
     const quietly = (work: () => Promise<void>) => void work().catch(() => undefined);
     quietly(look);
@@ -94,7 +103,7 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
       }
       timer = setTimeout(() => quietly(look), pause);
     });
-    const stopNotices = database.onChange(noticeTables, () => quietly(show));
+    const stopNotices = database.onChange(noticeTables, () => quietly(hear));
     return () => {
       current = false;
       stopBoard();

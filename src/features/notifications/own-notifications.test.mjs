@@ -360,9 +360,16 @@ describe("what a person is to be told of", () => {
           [dayFrom(today, 1), false],
           [dayFrom(today, 6), true],
         ]) {
-          const mine = thingsToTell(reminderItems(await readBoard(phone.database, farmId, day)), preferences, person, day, ahead);
+          const items = reminderItems(await readBoard(phone.database, farmId, day));
+          const mine = thingsToTell(items, preferences, person, day, ahead);
           const { rows } = await server.query("select private.things_to_tell($1, $2, $3::date, $4) as things", [farmId, person, day, ahead]);
-          assert.deepEqual(mine, rows[0].things, `farm ${round}, choice ${choice}, ${day}`);
+          // The server says beside a care and the lambings of a day which animals they are for.
+          const forWhom = new Map(items.flatMap((item) => (item.animals === null ? [] : [[item.key, { animals: item.animals.join(" ") }]])));
+          assert.deepEqual(
+            mine.map((thing) => ({ ...thing, ...forWhom.get(thing.key) })),
+            rows[0].things,
+            `farm ${round}, choice ${choice}, ${day}`,
+          );
           compared += mine.length;
           for (const { kind, stage, priority } of mine) seen.add(`${kind} ${stage} ${priority}`);
         }

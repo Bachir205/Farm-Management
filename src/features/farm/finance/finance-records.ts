@@ -266,9 +266,11 @@ export const followUpOn = ({ day }: Pick<Sale, "day">): string => dayAfter(day, 
 // What is left of these sales, by the day that was agreed on for each: never the first day
 // beside all of it. The server tells of it by the same sums (private.money_owed).
 export type Balance = {
-  // What was to be paid before today, and since when.
+  // What was to be paid before today, the first of its days, and how many days that is. Of
+  // several, the first one is not the day of all of it.
   late: number;
   since: string | null;
+  lateDays: number;
   today: number;
   // What is still to come, one line for a day, the first one first.
   coming: { day: string; amount: number }[];
@@ -290,6 +292,7 @@ export function balanceOf(sales: readonly Sale[], today: string): Balance {
   return {
     late: toHundredths(late.reduce((sum, { amount }) => sum + amount, 0)),
     since: late[0]?.day ?? null,
+    lateDays: late.length,
     today: byDay.get(today) ?? 0,
     coming: days.filter(({ day }) => day > today),
     undated: owedInAll(undated),

@@ -8,6 +8,8 @@ import { describe, test } from "node:test";
 
 import { asRole, asUser, userA, userB } from "../../../supabase/tests/server-database.mjs";
 import { addFeedItem, addFeedMovement, addUpkeep, addUpkeepRecord, createFarm, done, newServer } from "../../lib/sync/testing/phone-and-server.mjs";
+import { readFeedOverview } from "../farm/feed/feed-records.ts";
+import { readUpkeepOverview, supplyStateOf } from "../farm/upkeep/upkeep-records.ts";
 import { readBoard } from "../tasks/task-records.ts";
 import { itemKinds, mostDaysAhead, reminderItems } from "./reminder-items.ts";
 import { dayFrom, farmAtRandom, numbers, phoneOf, refuseAtRandom } from "./testing/random-farm.mjs";
@@ -16,7 +18,9 @@ const byKey = (one, other) => (one.key < other.key ? -1 : one.key > other.key ? 
 
 async function theServersItems(server, farmId, today) {
   const { rows } = await server.query(
-    "select kind, item_key as key, day::text as day, state, pressing, person, details from private.reminder_items($1, $2::date)",
+    `select kind, item_key as key, day::text as day, state, pressing, person, details,
+       case when kind in ('care', 'lambing') then (select array_agg(a.id::text order by a.id) from unnest(animals) a(id)) end as animals
+     from private.reminder_items($1, $2::date)`,
     [farmId, today],
   );
   return rows.sort(byKey);
@@ -29,6 +33,33 @@ async function thePhonesItems(database, farmId, today) {
     .sort(byKey);
 }
 
+// What is left of every stock, and how many entries somebody has to place beside its last count: from the phone, and from the server.
+async function everyStock(server, database, farmId, today) {
+  const feeds = await readFeedOverview(database, farmId, today);
+  const supplies = await readUpkeepOverview(database, farmId, "supply", today);
+  const mine = [
+    ...[...feeds.stocks, ...feeds.stopped].map((one) => ({
+      id: one.item.id,
+      left: one.stock,
+      unplaced: one.unplaced,
+      count: one.count,
+      state: one.state.status,
+    })),
+    ...[...supplies.inUse, ...supplies.stopped].map((one) => ({
+      ...{ id: one.id, left: one.stock, unplaced: one.unplaced ?? 0, count: one.count ?? null, state: supplyStateOf(one) },
+    })),
+  ];
+  const { rows } = await server.query(
+    `select i.id, l.left_now::float8 as left, l.unplaced::int as unplaced from (
+       select id from public.feed_items where farm_id = $1 union all select id from public.upkeep_items where farm_id = $1 and kind = 'supply') i
+     cross join lateral private.stock_left(i.id) l`,
+    [farmId],
+  );
+  const words = ({ id, left, unplaced }) => `${id} ${left} ${unplaced}`;
+  assert.deepEqual(mine.map(words).sort(), rows.map(words).sort());
+  return mine;
+}
+
 describe("what the farm has to see to", () => {
   test("is the same list on the phone and on the server, whatever the farm has", async () => {
     const server = await newServer();
@@ -36,6 +67,7 @@ describe("what the farm has to see to", () => {
     const seen = Object.fromEntries(itemKinds.map((kind) => [kind, 0]));
     const pressing = {};
     let given = 0;
+    const stocks = [];
     for (let round = 0; round < 24; round += 1) {
       const random = numbers(20261227 + round);
       const farmId = await farmAtRandom(server, today, random);
@@ -43,6 +75,7 @@ describe("what the farm has to see to", () => {
       await phone.upToDate();
       const mine = await thePhonesItems(phone.database, farmId, today);
       assert.deepEqual(mine, await theServersItems(server, farmId, today), `farm ${round}`);
+      stocks.push(...(await everyStock(server, phone.database, farmId, today)));
       for (const item of mine) {
         seen[item.kind] += 1;
         if (item.pressing) pressing[item.kind] = (pressing[item.kind] ?? 0) + 1;
@@ -65,6 +98,14 @@ describe("what the farm has to see to", () => {
     for (const [kind, count] of Object.entries(seen)) assert.ok(count > 10, `${kind} came up ${count} times`);
     for (const kind of ["emergency", "feed", "supply", "repair", "task"]) assert.ok(pressing[kind] > 5, `${kind} could not wait ${pressing[kind]} times`);
     assert.ok(given > 10, `${given} tasks were for someone`);
+    // Of the stocks, enough were counted, enough had something that nobody can place, and some may not be out for that reason.
+    const came = {
+      counted: stocks.filter((one) => one.count !== null).length,
+      unplaced: stocks.filter((one) => one.unplaced > 0).length,
+      toPlace: stocks.filter((one) => one.state === "toPlace").length,
+      unknown: stocks.filter((one) => one.count !== null && one.left === null).length,
+    };
+    for (const [what, count] of Object.entries(came)) assert.ok(count > 2, `${what} came up ${count} times`);
     await server.close();
   });
 });

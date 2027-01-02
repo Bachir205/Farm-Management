@@ -41,6 +41,11 @@ export function numbers(seed) {
   return { below, one: (list) => list[below(list.length)], chance: (outOf) => below(outOf) === 0 };
 }
 
+// Where something belongs in its day: in the morning, at noon with others, in the evening, or nobody knows.
+const momentOn = (day, { one }) => one([null, `${day}T07:00:00.000Z`, `${day}T12:00:00.000Z`, `${day}T12:00:00.001Z`, `${day}T18:30:00.000Z`]);
+// What somebody saw of a stock, as the app sends it.
+const countOf = (seen) => ({ kind: "purchase", quantity: seen, counted_after: 0, on_hand: seen });
+
 let made = 0;
 const newId = () => `4e3d0000-0000-4000-8000-${String((made += 1)).padStart(12, "0")}`;
 
@@ -122,13 +127,16 @@ export async function farmAtRandom(server, today, random) {
     if (chance(5)) continue;
     const since = one([1, 3, 7, 30, 40]);
     let [used, usedToday] = [0, 0];
+    const given = [];
     for (let step = 0; step < 1 + below(4); step += 1) {
       const quantity = (1 + below(400)) / 100;
       const recorded = step === 0 ? dayFrom(today, 1 - since) : dayFrom(today, -below(since));
       // The days that count more (see usagesOf in feed-records.ts).
       used += quantity * [-29, -13, -6].filter((day) => recorded >= dayFrom(today, day)).length;
       usedToday += recorded === today ? quantity : 0;
-      await addFeedMovement(server, userB, farmId, item, { quantity, recorded_on: recorded });
+      const moment = momentOn(recorded, random);
+      given.push({ quantity, recorded, moment });
+      await addFeedMovement(server, userB, farmId, item, { quantity, recorded_on: recorded, happened_at: moment });
     }
     // What is left lasts exactly so many days, or a hundredth less or more.
     const total = (await server.query("select sum(quantity)::float8 as used from public.feed_movements where feed_item_id = $1", [item])).rows[0].used;
@@ -139,7 +147,23 @@ export async function farmAtRandom(server, today, random) {
     if (chance(6)) continue;
     const counted = chance(3) ? { counted_after: 0, ...(chance(3) ? { quantity: 0 } : {}) } : {};
     // Bought by a phone that is a day ahead, too.
-    await addFeedMovement(server, userA, farmId, item, { kind: "purchase", quantity: bought, recorded_on: dayFrom(today, one([-50, 0, 1])), ...counted });
+    await addFeedMovement(server, userA, farmId, item, {
+      ...{ kind: "purchase", quantity: bought, recorded_on: dayFrom(today, one([-50, 0, 1])), happened_at: null },
+      ...counted,
+    });
+    // Counted once more, or twice, by people who say what they saw: often so much that it lasts exactly so long.
+    for (let times = one([0, 0, 1, 2]); times > 0; times -= 1) {
+      const day = dayFrom(today, -below(Math.min(since, 5)));
+      const moment = momentOn(day, random);
+      const isAfter = (one) => one.recorded > day || (one.recorded === day && moment !== null && one.moment !== null && one.moment > moment);
+      const after = given.filter(isAfter).reduce((sum, one) => sum + one.quantity, 0);
+      const seen = one([0, Math.max(0, Math.round((after + lasts + one([0, 0.01, -0.01])) * 100) / 100)]);
+      await addFeedMovement(server, userA, farmId, item, { ...countOf(seen), recorded_on: day, happened_at: moment });
+      if (seen === 0 || chance(2)) {
+        const bags = { kind: "purchase", quantity: 2, recorded_on: day, happened_at: one([null, momentOn(day, random)]) };
+        await addFeedMovement(server, userB, farmId, item, bags);
+      }
+    }
   }
   for (let index = 0; index < 6; index += 1) {
     const kind = one(["equipment", "cleaning", "supply"]);
@@ -151,13 +175,21 @@ export async function farmAtRandom(server, today, random) {
     for (let step = below(4); step > 0; step -= 1) {
       const act = { equipment: ["done", "problem", "repair"], cleaning: ["done"], supply: ["purchase", "purchase", "usage"] }[kind];
       const what = one(act);
-      const quantity =
-        kind === "supply" ? { quantity: (1 + below(600)) / 100, ...(what === "purchase" && chance(4) ? { counted_after: 0, quantity: 0 } : {}) } : {};
       const recorded = near(4, 0);
+      const quantity =
+        kind === "supply"
+          ? {
+              quantity: (1 + below(600)) / 100,
+              happened_at: momentOn(recorded, random),
+              // Some of them were counted: by an app of before, which knew one count, or by people who say what they saw.
+              ...(what === "purchase" ? one([{}, {}, { counted_after: 0, quantity: 0 }, countOf(one([0, 3, 5.5, 9]))]) : {}),
+            }
+          : {};
       await addUpkeepRecord(server, userB, farmId, item, {
         kind: what,
         done_on: recorded,
-        created_at: `${recorded}T09:00:00.${one(["1", "12", "123456"])}+00:00`,
+        // Of some the farm heard long after.
+        created_at: `${chance(4) ? dayFrom(today, 1) : recorded}T09:00:00.${one(["1", "12", "123456"])}+00:00`,
         ...(what === "problem" ? { urgent: !chance(3) } : {}),
         ...quantity,
       });

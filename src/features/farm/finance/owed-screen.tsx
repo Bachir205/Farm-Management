@@ -75,7 +75,7 @@ function Owed() {
                   />
                 </View>
                 {/* Of one day alone the lines of the sheep say it. */}
-                {parts.length > 1 ? (
+                {parts.length > 1 || parts[0]?.note ? (
                   <View className="gap-1 pb-1">
                     <BalanceLines parts={parts} />
                   </View>

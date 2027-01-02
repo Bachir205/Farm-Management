@@ -98,13 +98,16 @@ export function dueWordsIn(t: TFunction<"finance">, sale: Pick<Sale, "day" | "du
 }
 
 // What is left to pay, part by part, what presses most first: each with its own amount, and
-// never the first day beside all of it.
-export type BalancePart = { key: string; when: "late" | "today" | "coming" | "undated"; label: string; amount: number };
+// never the first day beside all of it. What is late of several days is said in all, and the
+// oldest of them by itself, in `note`.
+export type BalancePart = { key: string; when: "late" | "today" | "coming" | "undated"; label: string; amount: number; note?: string };
 export function balancePartsIn(t: TFunction<"finance">, balance: Balance, language: string, today: string): BalancePart[] {
   const date = (day: string) => formatNearDay(day, language, today);
+  const oldest = { date: date(balance.since ?? today) };
+  const late = balance.lateDays > 1 ? { label: t("owed.parts.lateInAll"), note: t("owed.parts.oldest", oldest) } : { label: t("owed.parts.late", oldest) };
   const parts: BalancePart[] = [
     { key: "today", when: "today", label: t("owed.parts.today"), amount: balance.today },
-    { key: "late", when: "late", label: t("owed.parts.late", { date: date(balance.since ?? today) }), amount: balance.late },
+    { key: "late", when: "late", amount: balance.late, ...late },
     ...balance.coming.map(({ day, amount }): BalancePart => ({ key: day, when: "coming", label: t("owed.parts.on", { date: date(day) }), amount })),
     { key: "undated", when: "undated", label: t("owed.parts.undated"), amount: balance.undated },
   ];

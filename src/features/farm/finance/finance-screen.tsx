@@ -243,7 +243,8 @@ function StillOwed({ today }: { today: string }) {
   const now = balancePartsIn(t, balance, i18n.language, today).filter(({ when }) => when === "today" || when === "late");
   const partOf = (label: string, amount: number) => t("owed.part", { label, amount: formatMoney(amount, i18n.language) });
   const lines = [
-    ...now.slice(1).map(({ label, amount }) => partOf(label, amount)),
+    now[0]?.note,
+    ...now.slice(1).flatMap(({ label, amount, note }) => [partOf(label, amount), note]),
     now.length > 0 ? partOf(t("owed.total"), balance.total) : null,
     inOneLine([
       t("owed.sales", { count }),

@@ -1250,7 +1250,15 @@ export const en = {
       total: "Total outstanding",
       // What is owed, by its days: only a day that was agreed on makes it due or late.
       part: "{{label}}: {{amount}}",
-      parts: { today: "Due today", late: "Overdue since {{date}}", on: "Due {{date}}", undated: "No due date agreed" },
+      // What is late of several days is said in all, and the oldest of the days apart from it.
+      parts: {
+        today: "Due today",
+        late: "Overdue since {{date}}",
+        lateInAll: "Total overdue",
+        oldest: "Oldest due date: {{date}}",
+        on: "Due {{date}}",
+        undated: "No due date agreed",
+      },
       unnamed: "Buyer not named",
       since: "Sold on {{date}}",
       leftOf: "{{left}} left of {{price}}",
@@ -1685,6 +1693,9 @@ export const en = {
       // Each amount beside the day it is for ("Due today: 20,000 FCFA"), and all that is owed apart from that.
       followUp: "Suggested follow-up",
       payDay: { today: "Due today", tomorrow: "Due tomorrow", on: "Due {{date}}", late: "Overdue since {{date}}", over: "Was due {{date}}" },
+      // Of several days: "Total overdue: 70,000 FCFA · Oldest due date: Dec 1".
+      lateInAll: "Total overdue",
+      oldestDue: "Oldest due date",
       totalOwed: "Total outstanding",
       noDueDate: "No due date agreed",
       month: "Your money in {{month}}",

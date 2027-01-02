@@ -38,10 +38,20 @@ export type NoticeDetails = ItemDetails & {
   amounts?: OwedAmounts;
 };
 
-// What a buyer owes as a notification says it: what was to be paid before today and since when,
-// what is due today, what comes next and when, what nobody agreed on a day for, and all of it.
-// What is nothing is left out. The server hands the same to the sender (private.money_owed).
-export type OwedAmounts = { late?: number; since?: string; today?: number; next?: number; nextDay?: string; undated?: number; total: number };
+// What a buyer owes as a notification says it: what was to be paid before today, the first of its
+// days and how many they are, what is due today, what comes next and when, what nobody agreed on
+// a day for, and all of it. What is nothing is left out. The server hands the same to the sender
+// (private.money_owed).
+export type OwedAmounts = {
+  late?: number;
+  since?: string;
+  lateDays?: number;
+  today?: number;
+  next?: number;
+  nextDay?: string;
+  undated?: number;
+  total: number;
+};
 
 export type Notice = {
   id: string;
@@ -52,8 +62,12 @@ export type Notice = {
   key: string;
   day: string | null;
   details: NoticeDetails;
-  // When the person was told.
+  // The animals it was for, by their ids: all of them, also those that were seen to since. Null
+  // where it is of none, and where nobody can tell: the server did not always keep them.
+  animals: readonly string[] | null;
+  // When the person was told, and when it was over for the server.
   at: string;
+  overAt: string | null;
   isRead: boolean;
   // It is settled, or a later word on the same thing has taken its place.
   isOver: boolean;
@@ -68,6 +82,7 @@ type NoticeRow = {
   stage: string;
   day: string | null;
   details: string;
+  animals: string | null;
   read_at: string | null;
   opened_at: string | null;
   resolved_at: string | null;
@@ -96,14 +111,19 @@ export function isSettledHere({ kind, item_key, details }: Pick<NoticeRow, "kind
   return (itemKinds as readonly string[]).includes(kind) && !standing.items.has(item_key);
 }
 
-// What is to see to in the farm: the things by their keys, and the tasks by their ids. And
-// what buyers owe, on a phone that was told of it.
-export type Standing = { items: ReadonlySet<string>; tasks: ReadonlySet<string>; owed?: Owed };
-export const standingOf = (board: Board, owed: Owed | null = null): Standing => ({
-  items: new Set(reminderItems(board).map((item) => item.key)),
-  tasks: new Set(tasksToDo(board).map((task) => task.id)),
-  ...(owed === null ? {} : { owed }),
-});
+// What is to see to in the farm: the things by their keys, and the tasks by their ids. Of a care
+// and of the lambings of a day also for which animals it still is, by the same keys. And what
+// buyers owe, on a phone that was told of it.
+export type Standing = { items: ReadonlySet<string>; animals?: ReadonlyMap<string, readonly string[]>; tasks: ReadonlySet<string>; owed?: Owed };
+export const standingOf = (board: Board, owed: Owed | null = null): Standing => {
+  const items = reminderItems(board);
+  return {
+    items: new Set(items.map((item) => item.key)),
+    animals: new Map(items.flatMap((item) => (item.animals === null ? [] : [[item.key, item.animals] as const]))),
+    tasks: new Set(tasksToDo(board).map((task) => task.id)),
+    ...(owed === null ? {} : { owed }),
+  };
+};
 
 // By what a payment is told again: the first day that was agreed on for something of it, how far
 // that day has come, and the amounts. What nobody agreed on a day for is only a suggestion to
@@ -131,12 +151,12 @@ export async function readOwed(database: Pick<LocalDatabase, "all" | "first">, f
 export function owedOf(sales: readonly Sale[], today: string): Owed {
   return new Map(
     debtsOf(sales).flatMap((debt) => {
-      const { late, since, today: dueToday, coming, undated, followUp, total } = balanceOf(debt.sales, today);
+      const { late, since, lateDays, today: dueToday, coming, undated, followUp, total } = balanceOf(debt.sales, today);
       const [next] = coming;
       const day = since ?? (dueToday > 0 ? today : next?.day);
       const stage = since !== null ? "late" : dueToday > 0 ? "today" : "soon";
       const amounts = {
-        ...(since === null ? {} : { late, since }),
+        ...(since === null ? {} : { late, since, lateDays }),
         ...(dueToday > 0 ? { today: dueToday } : {}),
         ...(next ? { next: next.amount, nextDay: next.day } : {}),
         total,
@@ -155,6 +175,19 @@ export function owedOf(sales: readonly Sale[], today: string): Owed {
   );
 }
 
+// The first payment that a person is told of comes by itself, with nothing else of the farm changed:
+// what is owed is read then too, so that its line has the amounts from the start.
+export async function withOwed(
+  database: Pick<LocalDatabase, "all" | "first">,
+  standing: Standing,
+  farmId: string,
+  userId: string,
+  today: string,
+): Promise<Standing> {
+  const owed = standing.owed ? null : await readOwed(database, farmId, userId, today);
+  return owed === null ? standing : { ...standing, owed };
+}
+
 const isPriority = (text: string): text is Priority => (priorities as readonly string[]).includes(text);
 const isCategory = (text: string): text is Category => (categories as readonly string[]).includes(text);
 
@@ -165,7 +198,7 @@ const mostListed = 1000;
 // summary is not a line of its own: what it spoke of is there line by line.
 export async function readNotices(database: Pick<LocalDatabase, "all">, farmId: string, userId: string, standing: Standing | null): Promise<Notice[]> {
   const rows = await database.all<NoticeRow>(
-    `select id, kind, category, priority, item_key, stage, day, details, read_at, opened_at, resolved_at, created_at from notifications
+    `select id, kind, category, priority, item_key, stage, day, details, animals, read_at, opened_at, resolved_at, created_at from notifications
      where farm_id = ? and user_id = ? and dismissed_at is null and kind <> 'summary'
      order by created_at desc, case priority when 'critical' then 0 when 'high' then 1 else 2 end, day, item_key, id limit ${mostListed}`,
     [farmId, userId],
@@ -184,7 +217,9 @@ export async function readNotices(database: Pick<LocalDatabase, "all">, farmId: 
       day: row.day,
       ...now,
       details: { ...detailsIn(row.details), ...(amounts && { amounts }) },
+      animals: row.animals?.split(" ") ?? null,
       at: row.created_at,
+      overAt: row.resolved_at,
       isRead: row.read_at !== null || row.opened_at !== null,
       isOver: row.resolved_at !== null || isGone || (standing !== null && isSettledHere(row, standing)),
     };

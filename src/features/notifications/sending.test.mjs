@@ -229,12 +229,9 @@ describe("the message for one phone", () => {
     const hidden = messageOf(job(1, payment), now);
     assert.deepEqual([hidden.title, hidden.body], ["Overdue payment", "Open the app to see it · Keur Samba"]);
     assert.equal(JSON.stringify(hidden).includes("Ousmane"), false);
-    // A server of before says how much in all: nothing is said of how much of it that day is for.
+    // A server of before says how much in all, and a first day that nobody may have agreed on: only the first is said.
     const shown = messageOf(job(1, { ...payment, money_details: true, owed: 45000, language: "fr" }), now);
-    assert.deepEqual(
-      [shown.title, shown.body],
-      ["Paiement à recevoir : Ousmane", "Paiement en retard depuis le 10 déc. · Solde total : 45\u202f000\u00a0FCFA · Keur Samba"],
-    );
+    assert.deepEqual([shown.title, shown.body], ["Paiement à recevoir : Ousmane", "Solde total : 45\u202f000\u00a0FCFA · Keur Samba"]);
   });
 
   test("a summary says the first four things, and how many more", () => {

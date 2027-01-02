@@ -52,8 +52,9 @@ export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string):
     return t(day > today ? `${about}.on` : `${about}.was`, { date: formatNearDay(day, language, today) });
   };
 
-  // What a buyer owes, each amount beside the day it is for, and all of it apart from that. Without the
-  // amounts, which only the phone of the owner knows, there is the day.
+  // What a buyer owes, each amount beside the day it is for, and all of it apart from that. What is late
+  // of several days is said in all, with the oldest of them apart: it is the day of a part of it alone.
+  // Without the amounts, which only the phone of the owner knows, there is the day.
   const paymentText = ({ stage, day, details: { amounts }, isOver }: Told, today: string): string => {
     const money = (amount: number) => formatMoney(amount, language);
     const date = (of: string) => formatNearDay(of, language, today);
@@ -66,10 +67,17 @@ export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string):
       const which = day === null ? null : isOver ? "over" : day < today ? "late" : day === today ? "today" : day === dayAfter(today, 1) ? "tomorrow" : "on";
       return which === null || day === null ? "" : t(`payDay.${which}`, { date: date(day) });
     }
-    const { late, since, today: dueToday, next, nextDay, total } = amounts;
+    const { late, since, lateDays, today: dueToday, next, nextDay, total } = amounts;
     const isTomorrow = nextDay === dayAfter(today, 1);
+    const isOneDay = lateDays === 1;
     const parts = [
-      late && since ? { said: t("payDay.late", { date: date(since) }), amount: late } : null,
+      late && since
+        ? {
+            said: isOneDay ? t("payDay.late", { date: date(since) }) : t("lateInAll"),
+            amount: late,
+            note: isOneDay ? null : named(t("oldestDue"), date(since)),
+          }
+        : null,
       dueToday ? { said: t("payDay.today"), amount: dueToday } : null,
       // What comes later is said where nothing is due yet, and what is for tomorrow always.
       next && nextDay && (isTomorrow || (!late && !dueToday))
@@ -77,7 +85,10 @@ export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string):
         : null,
     ].filter((part) => part !== null);
     const isAll = parts.length === 1 && parts[0].amount === total;
-    return joined(...parts.map(({ said, amount }) => named(said, money(amount))), isAll ? null : named(t("totalOwed"), money(total)));
+    return joined(
+      ...parts.map(({ said, amount, note }: { said: string; amount: number; note?: string | null }) => joined(named(said, money(amount)), note)),
+      isAll ? null : named(t("totalOwed"), money(total)),
+    );
   };
 
   const say = (told: Told, today: string): Said => {

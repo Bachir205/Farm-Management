@@ -56,6 +56,9 @@ export type ReminderItem = {
   pressing: boolean;
   // Whom a task is for. Nobody in particular when it is null.
   person: string | null;
+  // The animals that a care and the lambings of a day are for, by their ids and in that order.
+  // Null for the others.
+  animals: readonly string[] | null;
   details: ItemDetails;
 };
 
@@ -69,7 +72,7 @@ const inOrder = (one: string, other: string) => (one < other ? -1 : one > other 
 // A cleaning or a service, by the kind of its entry.
 const dueKinds: Partial<Record<UpkeepKind, "cleaning" | "service">> = { cleaning: "cleaning", equipment: "service" };
 
-type Item = Omit<ReminderItem, "pressing" | "person"> & { pressing?: true };
+type Item = Omit<ReminderItem, "pressing" | "person" | "animals"> & { pressing?: true; animals?: readonly string[] };
 
 function itemOf(item: BoardItem): Item | null {
   if (item.source === "emergency") {
@@ -92,6 +95,7 @@ function itemOf(item: BoardItem): Item | null {
       key: `care:${care}:${day}:${product}`,
       day,
       state: "due",
+      animals: animals.map((animal) => animal.id).sort(inOrder),
       details: { care, title, count: animals.length, ...about(animals), ...(animals.length === 1 && one ? { tag: one.tag } : {}) },
     };
   }
@@ -159,6 +163,7 @@ function lambingsOf(items: readonly BoardItem[]): Item[] {
       key: `lambing:${day}`,
       day,
       state: "due",
+      animals: [...found.keys()].sort(inOrder),
       details: { count: ewes.length, tags, ...(unconfirmed > 0 ? { unconfirmed } : {}), ...which },
     };
   });
@@ -173,8 +178,9 @@ export function reminderItems(board: Board): ReminderItem[] {
     state: "due",
     pressing: isImportant,
     person: assignedTo,
+    animals: null,
     details: { id, title, ...(dueAt === null ? {} : { at: dueAt }) },
   }));
   const others = [...items.map(itemOf).filter((item) => item !== null), ...lambingsOf(items)];
-  return [...others.map((item) => ({ ...item, pressing: item.pressing ?? false, person: null })), ...tasks];
+  return [...others.map((item) => ({ ...item, pressing: item.pressing ?? false, person: null, animals: item.animals ?? null })), ...tasks];
 }
