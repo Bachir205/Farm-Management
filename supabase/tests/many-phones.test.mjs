@@ -291,6 +291,8 @@ const keptApart = new Set();
 // The presses that noted some work, each with its person, and those that were taken back (see shared-work.ts).
 const presses = new Map();
 const takenBack = new Set();
+// The same of one row: a round is noted in one press, and somebody can take back a single feeding of it.
+const takenBackThere = new Set();
 // A feeding of a round that was taken back and noted anew has another id for the same turn of the day: the farm keeps one of them.
 const turnOfDay = (id) => (id.charAt(14) === "8" ? `${id.slice(0, -4)}${id.slice(-2)}` : id);
 // The feedings that were noted together, by the turn of each of them: the farm names those of every press that it keeps as one.
@@ -333,14 +335,24 @@ function inTheHandOf(phone, db) {
           if (known || row[column] !== null) phone.decisions.set(`${name} ${column}`, { name, table, column, value: row[column] });
         }
         if (Object.keys(words).length > 0) diary.push({ at: new Date().toISOString(), who: phone.letter, name, note: `says ${JSON.stringify(words)}` });
-        const [asks, press] = words.my_word?.split(" ") ?? [];
-        if (words[signedMoments[table]] || asks === "also") doers.set(name, (doers.get(name) ?? new Set()).add(phone.user));
+        const [asks, press, ...more] = words.my_word?.split(" ") ?? [];
+        // A count that was taken back is of whoever counts anew.
+        const isAnew = Boolean(known?.deleted_at) && words.deleted_at === null && ["feed_movements", "upkeep_records"].includes(table);
+        if (words[signedMoments[table]] || asks === "also" || isAnew) doers.set(name, (doers.get(name) ?? new Set()).add(phone.user));
         // A task that is to do again has the note it had before, which is of whoever did it then.
         const isNoted = row.deleted_at === null && (table !== "farm_tasks" || row.completed_at !== null);
         for (const note of [isNoted ? words.note_id : null, asks === "also" ? press : null]) if (note) presses.set(note, phone.user);
-        // Somebody corrected what they took back, they were asked, and gave their Undo up again.
-        const [had, which] = known?.my_word?.split(" ") ?? [];
-        if (had === "back" && words.my_word === null) takenBack.delete(which);
+        // Somebody corrected what they took back, they were asked, and gave their Undo up again. Or they said it once more
+        // before the farm had heard of the Undo: they stand for it by the same press then.
+        const [had, ...which] = known?.my_word?.split(" ") ?? [];
+        const saysOtherwise = words.my_word !== undefined && asks !== "all";
+        const isStillGoing = (one) => asks === "back" && [press, ...more].includes(one);
+        for (const one of had === "back" && saysOtherwise ? which.filter((note) => !isStillGoing(note)) : []) {
+          takenBack.delete(one);
+          takenBackThere.delete(`${name} ${one}`);
+        }
+        // All that is named goes, also when it was "whatever I said of it".
+        if (asks === "back") for (const one of [press, ...more]) takenBackThere.add(`${name} ${one}`);
         for (const id of words.noted_with?.split(" ") ?? []) notedTogether.set(turnOfDay(row.id), (notedTogether.get(turnOfDay(row.id)) ?? new Set()).add(id));
         // They were told that the farm keeps a task they had removed, and left it there.
         if (table === "farm_tasks" && known?.deleted_at && row.deleted_at === null) phone.keptTasks.add(row.id);
@@ -449,7 +461,7 @@ async function mates(phone, farm) {
 async function lambs(phone, farm) {
   const mating = oneOf(
     phone,
-    (await breeding.readMatings(phone.hand, farm.id)).filter((one) => breeding.isCarrying(one)),
+    (await breeding.readMatings(phone.hand, farm.id)).filter((one) => breeding.awaitsLambing(one)),
   );
   if (!mating) return undefined;
   return breeding.recordBirth(phone.hand, {
@@ -529,9 +541,24 @@ async function movesFeed(phone, farm, kind) {
     notes: null,
   });
 }
+// What is there of a stock that nobody counted or bought any of yet: one that somebody else has made known is left to them.
+const whatIsThere = (phone) => ({ onHand: phone.chance() < 0.2 ? 0 : aQuantity(phone), day: aDay(phone) });
+async function countsFeed(phone, farm) {
+  const item = await aFeed(phone, farm);
+  return item && feed.countFeed(phone.hand, { ...mine(phone, farm), itemId: item.id, ...whatIsThere(phone) });
+}
+async function countsSupply(phone, farm) {
+  const item = await anUpkeep(phone, farm, ["supply"]);
+  return item && upkeep.countSupply(phone.hand, { ...mine(phone, farm), itemId: item.id, ...whatIsThere(phone) });
+}
 async function correctsMovement(phone, farm) {
   const movement = await aMovement(phone, farm);
   if (!movement) return undefined;
+  // A count has a form of its own, which asks what was there.
+  if (movement.isCount) {
+    const opened = await feed.readFeedMovement(phone.hand, farm.id, movement.id);
+    return opened && feed.correctCount(phone.hand, farm.id, { opened, ...whatIsThere(phone) });
+  }
   const changes = [{ quantity: aQuantity(phone) }, { day: aDay(phone) }, { notes: aText(phone) }];
   if (phone.isOwner && movement.kind === "purchase") changes.push({ cost: anAmount(phone) }, { cost: null });
   return inAForm(phone, await feed.readFeedMovement(phone.hand, farm.id, movement.id), oneOf(phone, changes), (entry) =>
@@ -598,7 +625,9 @@ async function finishes(phone, farm, task) {
   const note = randomUUID();
   if (phone.chance() < 0.2) await tasks.completeTask(phone.hand, farm.id, task.id, true, undefined, randomUUID());
   const answer = await tasks.completeTask(phone.hand, farm.id, task.id, true, undefined, note);
-  if (answer.ok) await maybeTakesThatBack(phone, note, (db) => tasks.completeTask(db, farm.id, task.id, false, undefined, note));
+  // The screen takes back the press that stands for them.
+  const press = answer.note ?? note;
+  if (answer.ok) await maybeTakesThatBack(phone, press, (db) => tasks.completeTask(db, farm.id, task.id, false, undefined, press));
   return answer;
 }
 // What was to do once for some of the sheep is done regularly from now on.
@@ -639,7 +668,8 @@ const newUpkeep = (phone, farm) => {
   const price = kind === "equipment" && phone.isOwner && { price: aPrice(phone) };
   if (kind !== "supply") return upkeep.createUpkeepItem(phone.hand, { ...values, everyDays: upTo(phone, 30), ...price });
   const openingStock = { recordId: randomUUID(), quantity: aQuantity(phone), day: aDay(phone), ...newCost(phone) };
-  return upkeep.createUpkeepItem(phone.hand, { ...values, everyDays: null, unit: "L", lowStock: maybe(phone, aQuantity(phone)), openingStock });
+  const stock = { everyDays: null, unit: "L", lowStock: maybe(phone, aQuantity(phone)), ...(phone.chance() < 0.7 && { openingStock }) };
+  return upkeep.createUpkeepItem(phone.hand, { ...values, ...stock });
 };
 const entryOf = async (phone, farm) => {
   const item = await anUpkeep(phone, farm);
@@ -668,6 +698,7 @@ async function correctsNote(phone, farm) {
   if (!record) return undefined;
   const changes = [{ day: aDay(phone) }, { notes: aText(phone) }, ...(record.quantity === null ? [] : [{ quantity: aQuantity(phone) }])];
   const opened = await upkeep.readUpkeepRecord(phone.hand, farm.id, record.id);
+  if (opened?.onHand !== undefined) return upkeep.correctSupplyCount(phone.hand, farm.id, { opened, ...whatIsThere(phone) });
   const itsCost = opened && hasCost(opened.item.kind, opened.act) && costInAForm(phone, await readCost(phone.hand, record.id));
   return inAForm(phone, opened, oneOf(phone, changes), (entry) => upkeep.correctUpkeepRecord(phone.hand, farm.id, record.id, { ...entry, ...itsCost }));
 }
@@ -918,8 +949,10 @@ habit(0.5, "removes a task", async (phone, farm) => {
 habit(1, "enters a feed", (phone, farm) => {
   const opening = { movementId: randomUUID(), quantity: aQuantity(phone), day: aDay(phone), ...(phone.isOwner && { cost: anAmount(phone) }) };
   const values = { ...mine(phone, farm), name: aText(phone), unit: "kg", species: null, lowStockDays: upTo(phone, 20), notes: null };
-  return feed.createFeedItem(phone.hand, { ...values, openingStock: opening });
+  // Some leave out what there is of it.
+  return feed.createFeedItem(phone.hand, { ...values, ...(phone.chance() < 0.6 && { openingStock: opening }) });
 });
+habit(2, "counts what there is of a feed", countsFeed);
 habit(2, "corrects a feed", async (phone, farm) => {
   const item = await aFeed(phone, farm);
   const opened = item && (await feed.readFeedItem(phone.hand, farm.id, item.id));
@@ -994,6 +1027,7 @@ habit(0.5, "removes one", async (phone, farm) => {
   return item && upkeep.removeUpkeepItem(phone.hand, farm.id, item.id);
 });
 habit(10, "notes a service, a cleaning, a purchase or a usage", notesUpkeep);
+habit(1, "counts what there is of a supply", countsSupply);
 habit(4, "says in one press that it was done", async (phone, farm) => {
   const item = await anUpkeep(phone, farm, ["equipment", "cleaning"]);
   const need = item?.kind === "equipment" ? oneOf(phone, ["done", "repair"]) : "done";
@@ -1001,7 +1035,7 @@ habit(4, "says in one press that it was done", async (phone, farm) => {
 });
 habit(2, "takes that back", async (phone, farm) => {
   const done = oneOf(phone, await upkeep.readUpkeepDone(phone.hand, farm.id, "2026-12-20"));
-  return done && upkeep.undoUpkeepDone(phone.hand, { farmId: farm.id, itemId: done.itemId, act: done.act, day: done.day });
+  return done && upkeep.undoUpkeepEntries(phone.hand, farm.id, done);
 });
 habit(5, "corrects a note", correctsNote);
 habit(2, "removes a note", removesNote);
@@ -1177,7 +1211,8 @@ async function livesUntil(phone, end) {
     try {
       const answer = await act(phone, farm);
       doings[name] ??= {};
-      count(doings[name], answer === undefined ? "nothing there" : answer.ok ? "done" : (answer.error ?? "no longer there"));
+      // Null as well: what was chosen went away in the moment before it was read whole.
+      count(doings[name], answer == null ? "nothing there" : answer.ok ? "done" : (answer.error ?? "no longer there"));
     } catch (error) {
       phone.faults.push(Object.assign(error, { message: `${phone.letter} ${name}: ${error.message}` }));
     }
@@ -1316,6 +1351,23 @@ function tellTheStory(t, name) {
     if (lineOfCare.has(id)) about.add(`farm_task_animals ${lineOfCare.get(id)}`);
     for (const line of versions.farm_task_animals) if (line.health_record_id === id) about.add(`farm_task_animals ${line.id}`);
   }
+  // The farm keeps one feeding of a turn of the day, whatever its id is.
+  if (table === "feed_movements") {
+    const all = [
+      ...versions.feed_movements.map((version) => version.id),
+      ...diary.filter((one) => one.name.startsWith(table)).map((one) => one.name.split(" ")[1]),
+    ];
+    for (const one of all) if (turnOfDay(one) === turnOfDay(id)) about.add(`${table} ${one}`);
+  }
+  // What belongs to an entry of the upkeep, the entry, and the list that it was made of.
+  const saidOf = (row, column) => phones.map((phone) => phone.decisions.get(`${row} ${column}`)?.value).find(Boolean);
+  const entry = table === "upkeep_items" ? id : saidOf(name, "item_id");
+  if (entry) {
+    about.add(`upkeep_items ${entry}`);
+    const list = saidOf(`upkeep_items ${entry}`, "from_task_id") ?? versions.upkeep_items.find((version) => version.id === entry)?.from_task_id;
+    if (list) about.add(`farm_tasks ${list}`);
+    for (const line of versions.farm_task_animals) if (line.task_id === list) about.add(`farm_task_animals ${line.id}`);
+  }
   const lines = diary.filter((one) => about.has(one.name)).map((one) => `${one.at} ${one.who}, ${one.name.split(" ")[0]}: ${one.note}`);
   for (const row of about) {
     const [of] = row.split(" ");
@@ -1324,7 +1376,7 @@ function tellTheStory(t, name) {
       lines.push(`${new Date(version.updated_at).toISOString()} the server has ${of} ${JSON.stringify(values)}`);
     }
   }
-  t.diagnostic(`The story of ${name}`);
+  t.diagnostic(`The story of ${name}${about.size > 1 ? `, with ${[...about].slice(1).join(", ")}` : ""}`);
   for (const line of lines.sort()) t.diagnostic(`  ${line}`);
 }
 
@@ -1408,12 +1460,16 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
   for (const table of tables) versions[table] = await historyOf(table);
   // The line of a list that a wash comes from, when the server wrote it: its id follows from the line's.
   const carried = new Map(there.farm_task_animals.map((line) => [followingId(line.id), line]));
-  // What this person made of a task that the farm keeps never took its place. What others make of that task once it is done
-  // has the same id, and says nothing of a task.
+  // What this person made of a task that the farm keeps never took its place: they are told so, of the task. What others make of
+  // that task later has the same id, and is of a moment of its own. And somebody can remove the task before the person has
+  // answered: the question goes with it, and what they made of it is not there (docs/STABILIZATION.md, "Limits").
   const becameNothing = (phone, entry) => {
-    const task = entry && phone.decisions.get(`upkeep_items ${entry} from_task_id`)?.value;
-    const tookItsPlace = versions.upkeep_items.some((version) => version.id === entry && version.from_task_id === task);
-    return Boolean(task) && !tookItsPlace && (phone.keptTasks.has(task) || phone.refused.has(`farm_tasks ${task}`));
+    const saidOf = (column) => phone.decisions.get(`upkeep_items ${entry} ${column}`)?.value;
+    const task = entry && saidOf("from_task_id");
+    if (!task) return false;
+    const isTheirs = (version) => version.id === entry && told("created_at", version.created_at) === told("created_at", saidOf("created_at"));
+    const wasTold = diary.some(({ who, name, note }) => who === phone.letter && name === `upkeep_items ${entry}` && note.endsWith(": the task is still there"));
+    return !versions.upkeep_items.some(isTheirs) && (phone.keptTasks.has(task) || phone.refused.has(`farm_tasks ${task}`) || wasTold);
   };
 
   await t.test("nothing was lost without a word", () => {
@@ -1457,6 +1513,13 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
       const names = (version) => value?.split(" ").every((id) => version.noted_with?.includes(id));
       return Boolean(phone.decisions.get(`${name} deleted_at`)?.value) || (column === "noted_with" && (withIt.length === 0 || withIt.some(names)));
     };
+    // Two people who saw the same of a stock on one day have counted it once: the farm keeps the words of whoever came first.
+    const countedAlike = (phone, name) => {
+      const said = (column) => phone.decisions.get(`${name} ${column}`)?.value ?? null;
+      const seenIn = (row) => JSON.stringify([Math.round((row.quantity - row.counted_after) * 100), row.recorded_on ?? row.done_on]);
+      const own = { quantity: said("quantity"), counted_after: said("counted_after"), recorded_on: said("recorded_on"), done_on: said("done_on") };
+      return (versionsOf.get(name) ?? []).some((version) => version.counted_after !== null && seenIn(version) === seenIn(own));
+    };
     let decisions = 0;
     const lost = [];
     const unclear = new Set();
@@ -1468,13 +1531,19 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
         // Its person is told, has given it up, or someone took the whole row away.
         if (phone.refused.has(name) || phone.givenUp.has(name) || removed.has(name)) continue;
         if (table === "feed_movements" && isHeardOf(phone, name, column, value)) continue;
-        // Or they took it back themselves before it ever arrived. What two people made of one task can be there all the same, as the other one's.
-        const isOfBoth = table === "upkeep_items" && isWorkedOut(name.split(" ")[1]);
+        // Or they took it back themselves before it ever arrived. What two people made of one task, or counted of one stock, can be
+        // there all the same, as the other one's.
+        const isCount = phone.decisions.get(`${name} counted_after`)?.value != null;
+        if (isCount && ["quantity", "counted_after", "created_at"].includes(column) && countedAlike(phone, name)) continue;
+        const isOfBoth = (table === "upkeep_items" || isCount) && isWorkedOut(name.split(" ")[1]);
         if ((isOfBoth || !versionsOf.has(name)) && phone.decisions.get(`${name} deleted_at`)?.value) continue;
         // Where the farm keeps a task, nothing has taken its place: they are asked about the task. And a washing that the farm never
         // had can be given up. The sheep that were washed for either were washed all the same, each by herself.
         const entry = table === "upkeep_items" ? name.split(" ")[1] : phone.decisions.get(`${name} item_id`)?.value;
         const isNone = becameNothing(phone, entry) || (table === "sheep_washes" && phone.givenUp.has(`upkeep_items ${entry}`));
+        // A list is done with the only line that has arrived of it, and to do again with the next: made regular in both moments
+        // it is one entry, and the farm keeps the first, which names no list that was done.
+        if (table === "upkeep_items" && column === "from_task_id" && versionsOf.get(name)?.some((version) => version.from_task_id === null)) continue;
         if (isNone && (table !== "sheep_washes" || column === "item_id")) continue;
         // A sale that is taken back takes its price along: the server puts the amount away.
         if (table === "sheep_prices" && value === null && versionsOf.get(name)?.some((version) => version.deleted_at !== null)) continue;
@@ -1513,9 +1582,9 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
           }
           if (table === "finance_entries" && column === "deleted_at" && there.finance_entries.some((one) => one.replaces_id === row.id)) continue;
           if (column === "noted_with" && row.noted_with.split(" ").every((id) => notedTogether.get(turnOfDay(row.id))?.has(id))) continue;
-          // And it put away the second row of one feeding, whose press is remembered on the first.
+          // And it put away the second row of one feeding, whose press is remembered on the first, as that was then.
           const isAside = (one) => one.id !== row.id && one.quantity === row.quantity && turnOfDay(one.id) === turnOfDay(row.id);
-          if (table === "feed_movements" && column === "deleted_at" && there.feed_movements.some(isAside)) continue;
+          if (table === "feed_movements" && column === "deleted_at" && versions.feed_movements.some(isAside)) continue;
           // The care of a tick is dated by the server, and can have the dates of its plan.
           if (lineOfCare.has(row.id) && ["created_at", ...datesOfCare].includes(column)) continue;
           madeUp.push(`${name} ${column} = ${JSON.stringify(row[column])}`);
@@ -1559,7 +1628,8 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
         // One that was taken back stands for nothing, unless its phone still says otherwise.
         const stands = row.deleted_at === null && (table === "feed_movements" || row.completed_at !== null);
         const refused = phones.some((phone) => phone.refused.has(name));
-        if (stands && !refused) for (const note of notes) if (takenBack.has(note)) wrong.push(`${name}: the press ${note} was taken back`);
+        const isGone = (note) => takenBack.has(note) || takenBackThere.has(`${name} ${note}`);
+        if (stands && !refused) for (const note of notes.filter(isGone)) wrong.push(`${name}: the press ${note} was taken back`);
       }
     }
     t.diagnostic(`${presses.size} presses, ${takenBack.size} of them taken back; ${shared} things were noted by several people`);
@@ -1703,18 +1773,20 @@ test("many phones that do as they please end in step, and nothing is lost", { ti
 
   await t.test("everybody sees the same, and what is left of a stock is right", async () => {
     for (const farm of farms) {
+      // Of a stock that nobody has counted or bought any of, nobody knows what is left, whatever was used of it.
       const { rows } = await server.query(`select item, sum(case kind when 'purchase' then quantity else -quantity end) as stock from (
         select feed_item_id as item, kind, quantity from public.feed_movements where farm_id = '${farm.id}' and deleted_at is null
         union all select item_id, kind, quantity from public.upkeep_records where farm_id = '${farm.id}' and deleted_at is null and quantity is not null
-      ) moved group by item`);
+      ) moved group by item having bool_or(kind = 'purchase')`);
       const left = new Map(rows.map((row) => [row.item, row.stock]));
       const views = [];
       for (const phone of phones.filter((one) => one.farms.includes(farm))) {
         const { stocks, stopped } = await feed.readFeedOverview(phone.db, farm.id, "2026-12-20");
-        for (const stock of [...stocks, ...stopped]) assert.equal(stock.stock, left.get(stock.item.id) ?? 0, `feed on phone ${phone.letter}`);
+        for (const stock of [...stocks, ...stopped]) assert.equal(stock.stock, left.get(stock.item.id) ?? null, `feed on phone ${phone.letter}`);
         const kinds = [];
         for (const kind of upkeepKinds) kinds.push(await upkeep.readUpkeepOverview(phone.db, farm.id, kind, theDay));
-        for (const supply of [...kinds[2].inUse, ...kinds[2].stopped]) assert.equal(supply.stock, left.get(supply.id) ?? 0, `supply on phone ${phone.letter}`);
+        for (const supply of [...kinds[2].inUse, ...kinds[2].stopped])
+          assert.equal(supply.stock, left.get(supply.id) ?? null, `supply on phone ${phone.letter}`);
         // Two reminders that read the same have no order between them.
         const board = Object.entries(await tasks.readBoard(phone.db, farm.id, "2026-12-20")).map(([part, list]) => [
           part,

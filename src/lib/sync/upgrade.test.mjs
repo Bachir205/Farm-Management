@@ -12,7 +12,8 @@ import * as feed from "../../features/farm/feed/feed-records.ts";
 import { createRound, givePortions, readFedOn, readFeedRound, removeFeedings } from "../../features/farm/feed/feed-rounds.ts";
 import { allDays, readMoney, readSales, recordPayment, settlePayment, totalsOf } from "../../features/farm/finance/finance-records.ts";
 import { makeRegular } from "../../features/farm/upkeep/cleaning-records.ts";
-import { removeUpkeepItem } from "../../features/farm/upkeep/upkeep-records.ts";
+import { countSupply, createUpkeepItem, readUpkeepEntry, removeUpkeepItem } from "../../features/farm/upkeep/upkeep-records.ts";
+import { readMatingEntry, recordBirth, recordMating } from "../../features/sheep/breeding-records.ts";
 import { correctHealth, readHealth, readHealthEntry, undoHealthChange } from "../../features/sheep/health-records.ts";
 import { correctSheep, readSheepEntry, readSheepProfile, putBackInFlock, recordLeaving as recordExit } from "../../features/sheep/sheep-records.ts";
 import { restoreConflict, reviewConflict } from "./conflicts.ts";
@@ -91,6 +92,9 @@ const beforeNotes = await oldApp(
   ],
   "b22f980",
 );
+// Its matings and its supplies, each apart: some of their names are those of the files above.
+const itsMatings = await oldApp(["src/features/sheep/breeding-records.ts"], "b22f980");
+const itsSupplies = await oldApp(["src/features/farm/upkeep/upkeep-records.ts"], "b22f980");
 const day = "2026-12-15";
 const files = listMigrationFiles();
 const audit = readFileSync("supabase/tests/stabilization-preflight.sql", "utf8");
@@ -369,9 +373,9 @@ test("a care question asked before 0016: named by the upgrade, and an older colu
   const short = "2026-12-22";
   const long = "2027-01-05";
   const step = files.findIndex((file) => path.basename(file).startsWith("0016_"));
-  // The phones run the app of today, which reads the column of 0021 and what 0023 to 0028 and 0031 to 0033 add: a server without them cannot answer their reading.
-  const readByTheApp = files.filter((file) => /^(0021|0023|0024|0025|0026|0027|0028|0031|0032|0033)_/.test(path.basename(file)));
-  assert.equal(readByTheApp.length, 10);
+  // The phones run the app of today, which reads the column of 0021 and what 0023 to 0028, 0031 to 0033 and 0039 add: a server without them cannot answer their reading.
+  const readByTheApp = files.filter((file) => /^(0021|0023|0024|0025|0026|0027|0028|0031|0032|0033|0039)_/.test(path.basename(file)));
+  assert.equal(readByTheApp.length, 11);
   const server = await createDatabase([...files.slice(0, step), ...readByTheApp], projectDefaults.current);
   t.after(() => server.close());
   const farm = await createFarm(server, userA, "Asked before");
@@ -839,6 +843,132 @@ test("0.7.0 gives an animal a birth after what the farm has of it: it is told no
     assert.equal((await serverRows(server, "sheep"))[0].birth_date, "2026-01-02");
     assert.deepEqual(await countWaiting(database, person), { waiting: 0, refused: 0 });
   }
+});
+
+// 0.7.0 has no word for a stock that was counted, nor for a day that was worked out: it reads a purchase, and any other day.
+test("0.7.0 beside counts and days that were worked out: it goes on with them, and its update keeps what waited as it was noted", async (t) => {
+  const { server, farm, person, old, fresh, oldSync, newSync, update } = await besideTheLastVersion(t);
+  const ewes = [];
+  for (const tag of ["E-1", "E-2", "E-3"]) ewes.push(await addSheep(server, userA, farm, { tag_number: tag }));
+  await newSync();
+
+  // The owner counts a feed and a supply, finds nothing of another feed, and records a birth without a mating.
+  const newFeed = (app, database, user, name, openingStock) => {
+    const id = randomUUID();
+    const values = { name, unit: "kg", species: null, lowStockDays: 14, notes: null, pack: null };
+    return app.createFeedItem(database, { id, farmId: farm, userId: user, ...values, ...(openingStock ? { openingStock } : {}) }).then((outcome) => {
+      assert.deepEqual(outcome, { ok: true });
+      return id;
+    });
+  };
+  const straw = await newFeed(feed, fresh, userA, "Straw", { movementId: randomUUID(), quantity: 40, day });
+  const bran = await newFeed(feed, fresh, userA, "Bran");
+  assert.deepEqual(await feed.countFeed(fresh, { farmId: farm, itemId: bran, userId: userA, onHand: 0, day }), { ok: true });
+  const newSupply = async (app, database, user, name, openingStock) => {
+    const id = randomUUID();
+    const values = { name, species: null, everyDays: null, firstDueOn: day, unit: "L", lowStock: 5, notes: null };
+    const outcome = await app.createUpkeepItem(database, {
+      id,
+      farmId: farm,
+      userId: user,
+      kind: "supply",
+      ...values,
+      ...(openingStock ? { openingStock } : {}),
+    });
+    assert.deepEqual(outcome, { ok: true });
+    return id;
+  };
+  const diesel = await newSupply({ createUpkeepItem }, fresh, userA, "Diesel", { recordId: randomUUID(), quantity: 20, day });
+  const birthOf = (eweId, tag) => ({
+    ...{ id: randomUUID(), farmId: farm, eweId, matingId: null, ramId: null, lambedOn: day, stillborn: 0, notes: null },
+    lambs: [{ id: randomUUID(), tag, sex: "female" }],
+  });
+  const first = birthOf(ewes[0], "L-1");
+  assert.deepEqual(await recordBirth(fresh, { ...first, userId: userA }), { ok: true });
+  await newSync();
+  await oldSync();
+
+  // The old app has the same stocks, and what it gives and corrects reaches the farm.
+  const stockOn = async (app, database, id) => (await app.readFeedOverview(database, farm, day)).stocks.find((stock) => stock.item.id === id).stock;
+  assert.deepEqual([await stockOn(beforeNotes, old, straw), await stockOn(beforeNotes, old, bran)], [40, 0]);
+  const supplyOn = async (app, database, id) => (await app.readUpkeepEntry(database, farm, id, day)).stock;
+  assert.equal(await supplyOn(itsSupplies, old, diesel), 20);
+  const usage = (itemId, quantity) => ({ id: randomUUID(), farmId: farm, userId: person, itemId, kind: "usage", quantity, day, species: null, notes: null });
+  assert.deepEqual(await beforeNotes.recordMovement(old, usage(straw, 5)), { ok: true });
+  const [count] = (await beforeNotes.readFeedMovements(old, farm)).filter((movement) => movement.kind === "purchase" && movement.itemId === straw);
+  assert.deepEqual(await beforeNotes.correctMovement(old, farm, count.id, { quantity: 42, day, species: null, notes: "Weighed again" }), { ok: true });
+  await oldSync();
+  await newSync();
+  const counted = (await serverRows(server, "feed_movements", `id = '${count.id}'`))[0];
+  assert.deepEqual([counted.quantity, counted.notes, counted.counted_after], [42, "Weighed again", 0], "what was counted stays a count");
+  assert.equal((await feed.readFeedMovement(fresh, farm, count.id)).onHand, 42, "of so much as they say, and the 5 were given after it");
+  assert.deepEqual([await stockOn(feed, fresh, straw), await stockOn(beforeNotes, old, straw)], [37, 37]);
+  const matingOn = async (id) => (await serverRows(server, "sheep_matings", `id = '${id}'`))[0];
+  assert.deepEqual([(await matingOn(first.id)).mated_on, (await matingOn(first.id)).mated_on_estimated], ["2026-07-18", 1]);
+
+  // Without a connection it notes a first stock, a purchase, a supply, a mating and a birth: then the app is updated.
+  const grain = await newFeed(beforeNotes, old, person, "Grain", { movementId: randomUUID(), quantity: 30, day });
+  const oil = await newSupply(itsSupplies, old, person, "Oil", { recordId: randomUUID(), quantity: 6, day });
+  const mated = randomUUID();
+  const mating = {
+    id: mated,
+    farmId: farm,
+    userId: person,
+    eweId: ewes[1],
+    ramId: null,
+    matedOn: "2026-12-01",
+    expectedOn: "2027-04-30",
+    status: "mated",
+    notes: null,
+  };
+  assert.deepEqual(await itsMatings.recordMating(old, mating), { ok: true });
+  const second = birthOf(ewes[2], "L-2");
+  assert.deepEqual(await itsMatings.recordBirth(old, { ...second, userId: person }), { ok: true });
+  assert.deepEqual(await beforeNotes.recordMovement(old, usage(grain, 4)), { ok: true });
+  const waited = await beforeNotes.countWaiting(old, person);
+  const { database, sync } = await update();
+  assert.deepEqual(await countWaiting(database, person), waited, "what waited is still there");
+  assert.equal(await stockOn(feed, database, grain), 26);
+  assert.equal((await readMatingEntry(database, farm, second.id)).dayIs, "unknown", "nobody claims to know who said a day of before");
+  for (const each of [sync, newSync, sync]) await each();
+  for (const [phone, user] of [
+    [database, person],
+    [fresh, userA],
+  ]) {
+    assert.deepEqual(await countWaiting(phone, user), { waiting: 0, refused: 0 });
+    for (const table of ["feed_items", "feed_movements", "upkeep_items", "upkeep_records", "sheep_matings", "sheep"]) {
+      assert.deepEqual(await phoneRows(phone, table), await serverRows(server, table), `${table}: also what the old app had read without all of it`);
+    }
+    assert.deepEqual([await stockOn(feed, phone, straw), await stockOn(feed, phone, bran), await stockOn(feed, phone, grain)], [37, 0, 26]);
+    assert.deepEqual([await supplyOn({ readUpkeepEntry }, phone, diesel), await supplyOn({ readUpkeepEntry }, phone, oil)], [20, 6]);
+  }
+  // What it noted is what it was called then: a purchase, and a day like any other.
+  const opening = (await serverRows(server, "feed_movements", `feed_item_id = '${grain}' and kind = 'purchase'`))[0];
+  assert.deepEqual([opening.quantity, opening.counted_after], [30, null]);
+  assert.deepEqual([(await matingOn(second.id)).mated_on_estimated, (await matingOn(mated)).mated_on_estimated], [null, null]);
+
+  // Updated, it says so of what it notes from now on.
+  const third = birthOf(ewes[1], "L-3");
+  assert.deepEqual(await recordBirth(database, { ...third, matingId: mated, lambedOn: "2027-04-28", userId: person }), { ok: true });
+  const oats = await newFeed(feed, database, person, "Oats", { movementId: randomUUID(), quantity: 12, day });
+  const grease = await newSupply({ createUpkeepItem }, database, person, "Grease");
+  assert.deepEqual(await countSupply(database, { farmId: farm, itemId: grease, userId: person, onHand: 0, day }), { ok: true });
+  const later = randomUUID();
+  assert.deepEqual(await recordMating(database, { ...mating, id: later, eweId: ewes[0], matedOn: "2027-05-01", expectedOn: "2027-09-28" }), { ok: true });
+  await sync();
+  assert.deepEqual(
+    (await serverRows(server, "feed_movements", `feed_item_id = '${oats}'`)).map((row) => [row.quantity, row.counted_after]),
+    [[12, 0]],
+  );
+  assert.deepEqual(
+    (await serverRows(server, "upkeep_records", `item_id = '${grease}'`)).map((row) => [row.quantity, row.counted_after]),
+    [[0, 0]],
+  );
+  assert.deepEqual(
+    [(await matingOn(mated)).mated_on_estimated, (await matingOn(later)).mated_on_estimated],
+    [0, 0],
+    "a mating that somebody noted has the day they said",
+  );
 });
 
 // 0.7.0 does not say of which task it made something regular (see makeRegular), so nobody can take two for one there.
