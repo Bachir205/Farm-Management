@@ -32,6 +32,7 @@ import {
 } from "@/lib/ui";
 
 import { AmountField } from "./amount-field";
+import { BesideTheCount } from "./beside-the-count";
 import { amountOf, emptyAmount, measuredOf, type AmountProblem, type Measure, type TypedAmount } from "./feed-amounts";
 import { CountCorrection } from "./feed-count-screen";
 import type { FeedPack } from "./feed-packs";
@@ -40,6 +41,7 @@ import type { GroupCounts } from "./feed-rations";
 import { highestCost, longestFeedNotes, type FeedItem, type FeedMovement, type FeedOverview, type FeedSpecies, type MovementKind } from "./feed-records";
 import type { Fed } from "./feed-rounds";
 import { useFeedWords, useLoggedWords } from "./feed-words";
+import { orderOf, placeOnDay, type Side } from "./stock-counts";
 import { TooMuchQuestion } from "./too-much";
 import { useFedOn, useFeedItems, useFeedMovementEntry, useFeedOverview, useFeedWriter, useGroupCounts, useLastGiven } from "./use-feed";
 
@@ -51,6 +53,8 @@ type Typed = {
   itemId: string | null;
   quantity: TypedAmount;
   day: DateParts;
+  // Of the day on which the feed was counted: whether it was before that or after it.
+  side: Side;
   species: SpeciesChoice;
   // Digits.
   cost: string;
@@ -61,6 +65,7 @@ type Problems = {
   item?: "itemRequired";
   quantity?: AmountProblem;
   day?: "dayRequired" | "dayInvalid" | "dayInFuture";
+  side?: "sideRequired";
   form?: "changed" | "unknown";
 };
 
@@ -110,7 +115,7 @@ export function FeedMovementFormScreen() {
   const noSuchMovement = movementId !== null && entry == null;
   const movementKind = entry?.kind ?? askedKind;
   const title = entry?.isCount
-    ? t("count.editTitle")
+    ? t(entry.isFirst ? "count.editTitle" : "count.againEditTitle")
     : movementId
       ? t(movementKind === "purchase" ? "movement.editPurchaseTitle" : "movement.editFeedingTitle")
       : t(movementKind === "purchase" ? "movement.purchaseTitle" : "movement.feedingTitle");
@@ -205,6 +210,7 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, fedThen,
         : { ...emptyAmount, measure: measureFor(chosen, emptyAmount.measure) },
       // Most often a feeding is noted the day it is given: today is there, to be changed.
       day: partsOfDay(editing ? editing.day : today),
+      side: editing?.place === "before" || editing?.place === "after" ? editing.place : "unsaid",
       species: editing ? (editing.species ?? "farm") : (chosen?.species ?? "farm"),
       cost: editing?.cost == null ? "" : String(editing.cost),
       notes: editing?.notes ?? "",
@@ -249,8 +255,12 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, fedThen,
   const loggedAlready = toHundredths(others.reduce((sum, one) => sum + one.quantity, 0));
   // What is left without this entry, which already counts when it is corrected.
   const stocked = [...overview.stocks, ...overview.stopped].find((stock) => stock.item.id === typed.itemId);
-  const counted = !editing ? 0 : editing.refused ? (editing.farmHas ?? 0) : editing.quantity;
+  const counted = !editing || editing.place !== "after" ? 0 : editing.refused ? (editing.farmHas ?? 0) : editing.quantity;
   const left = stocked?.stock == null ? null : toHundredths(stocked.stock + (kind === "usage" ? counted : -counted));
+  // What was counted had it already, or it changes what is left. An entry that nobody could place asks for an answer.
+  const lastCount = stocked?.count ?? null;
+  const isUnplaced = editing?.place === "unknown" && chosenDay === editing.day;
+  const beside = placeOnDay(lastCount, chosenDay, { side: typed.side, today: isUnplaced ? "" : today });
   const speciesSegments: Segment<SpeciesChoice>[] = [
     { value: "farm", label: t("movement.forFarm") },
     { value: "sheep", label: tSpecies("sheep"), icon: "sheep" },
@@ -278,10 +288,11 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, fedThen,
     type(
       {
         itemId,
+        side: editing ? typed.side : "unsaid",
         species: editing ? typed.species : (item?.species ?? "farm"),
         quantity: { ...typed.quantity, measure, packSize: null, amount: measure === typed.quantity.measure ? typed.quantity.amount : "" },
       },
-      ["item", "quantity"],
+      ["item", "quantity", "side"],
     );
   };
 
@@ -305,6 +316,9 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, fedThen,
       // Days written this way compare as texts.
       found.day = "dayInFuture";
     }
+    if (beside.asks && beside.place === "unknown") {
+      found.side = "sideRequired";
+    }
     if (typed.itemId === null || "problem" in amount || day === null || Object.keys(found).length > 0) {
       // The messages are at the start of the form: the keyboard would keep the screen on the field that has the cursor.
       Keyboard.dismiss();
@@ -325,8 +339,8 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, fedThen,
         return;
       }
     }
-    // More than what is left is asked about, but not when a correction makes it less.
-    if (kind === "usage" && !confirmed && left !== null && quantity > Math.max(left, 0) && quantity > (opened?.quantity ?? 0)) {
+    // More than what is left is asked about, but not when a correction makes it less, nor of what was gone before the last count.
+    if (kind === "usage" && !confirmed && beside.place === "after" && left !== null && quantity > Math.max(left, 0) && quantity > (opened?.quantity ?? 0)) {
       Keyboard.dismiss();
       setAsked(andAnother ? "another" : "one");
       return;
@@ -334,9 +348,12 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, fedThen,
 
     inFlight.current = true;
     setSaving(andAnother ? "another" : "one");
+    // A correction says where it belongs only when that is another place, or another day.
+    const isWhereItWas = opened !== undefined && day === opened.day && (!beside.asks || beside.place === opened.place);
     const values = {
       quantity,
       day,
+      ...(isWhereItWas ? {} : { order: orderOf(beside, day, today) }),
       // So much for each ewe is for the sheep, whatever the feed is for.
       species: typed.quantity.measure === "head" ? ("sheep" as const) : typed.species === "farm" ? null : typed.species,
       notes: typed.notes,
@@ -393,8 +410,8 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, fedThen,
               <DateField
                 label={t("movement.day")}
                 value={typed.day}
-                // How many were fed was said of the day before this one.
-                onChange={(day) => type({ day, quantity: { ...typed.quantity, heads: "" } }, ["day"])}
+                // How many were fed was said of the day before this one, and so was where it was beside the count.
+                onChange={(day) => type({ day, side: "unsaid", quantity: { ...typed.quantity, heads: "" } }, ["day", "side"])}
                 error={problems.day ? t(`movement.errors.${problems.day}`) : undefined}
               />
               {others.length > 0 ? (
@@ -403,6 +420,16 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, fedThen,
                 </AppText>
               ) : null}
             </View>
+            {beside.asks && lastCount ? (
+              <BesideTheCount
+                count={lastCount}
+                unit={unitWords}
+                today={today}
+                place={beside.place}
+                onChange={(side) => type({ side }, ["side"])}
+                isMissing={problems.side !== undefined}
+              />
+            ) : null}
             <AmountField
               kind={kind}
               feed={chosenItem}
@@ -411,6 +438,13 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, fedThen,
               counts={forSheep ? flock : null}
               pastDay={isPast ? formatNearDay(chosenDay, i18n.language, today) : null}
               stock={left}
+              keeps={
+                beside.place === "before" && lastCount && left !== null
+                  ? t("count.place.keeps", { left: words.quantity(left, unitWords), date: formatNearDay(lastCount.day, i18n.language, today) })
+                  : beside.place === "unknown" && left !== null
+                    ? t("movement.left", { quantity: words.both(left, unitWords, pack) })
+                    : null
+              }
               lastGiven={editing || typed.itemId === null ? undefined : lastGiven[typed.itemId]}
               problem={problems.quantity}
               // The one number this screen asks: the number keys are there when it opens, once the feed is known.

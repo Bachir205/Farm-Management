@@ -4,7 +4,9 @@ import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
+import { BesideTheCount } from "@/features/farm/feed/beside-the-count";
 import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "@/features/farm/feed/feed-quantities";
+import { orderOf, placeOnDay, type Side } from "@/features/farm/feed/stock-counts";
 import { amountFrom, amountToType, CostField } from "@/features/farm/finance/cost-field";
 import type { Cost } from "@/features/farm/finance/cost-records";
 import { useCost } from "@/features/farm/finance/use-finance";
@@ -13,7 +15,7 @@ import { QuestionAtEnd } from "@/features/sheep/question-at-end";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { newId } from "@/lib/db/new-id";
-import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
+import { decimalSignOf, formatNearDay, formatNumber } from "@/lib/i18n/format";
 import { useGoBack } from "@/lib/navigation";
 import {
   AboveKeyboard,
@@ -40,6 +42,7 @@ import { useUpkeepEntry, useUpkeepRecordEntry, useUpkeepWriter } from "./use-upk
 type Problems = {
   quantity?: "quantityRequired" | "quantityInvalid" | "quantityTooLarge";
   day?: "dayRequired" | "dayInvalid" | "dayInFuture" | "beforeProblem";
+  side?: "sideRequired";
   form?: "changed" | "unknown";
 };
 
@@ -68,7 +71,8 @@ export function UpkeepRecordScreen({ kind }: { kind: PageKind }) {
   const askedAct = askedActs[kind].find((one) => one === act) ?? askedActs[kind][0];
   const [today] = useState(() => dayOf(new Date()));
   const record = useUpkeepRecordEntry(recordId);
-  const entry = useUpkeepEntry(recordId === null ? itemId : null, today);
+  // Of a record that is corrected too: when its supply was counted last says what the record changes of what is left.
+  const entry = useUpkeepEntry(recordId === null ? itemId : record && kind === "supply" ? record.item.id : null, today);
   const cost = useCost(recordId);
   // The record is being removed from this screen: it leaves the phone a moment
   // before the screen is left, and is then not "not found".
@@ -76,7 +80,7 @@ export function UpkeepRecordScreen({ kind }: { kind: PageKind }) {
   // What the form asks for now: without a connection, the line over it says that nothing was sent.
   const [asksAlert, setAsksAlert] = useState(false);
 
-  const isReading = recordId === null ? entry === undefined : record === undefined || cost === undefined;
+  const isReading = entry === undefined || (recordId !== null && (record === undefined || cost === undefined));
   const about = recordId === null ? entry : record?.item;
   const isGone = !isReading && (about == null || about.kind !== kind);
   const name = actName(kind, record?.act ?? askedAct);
@@ -104,6 +108,7 @@ export function UpkeepRecordScreen({ kind }: { kind: PageKind }) {
           act={record?.act ?? askedAct}
           name={name}
           unit={about.unit}
+          today={today}
           supply={entry ?? null}
           editing={record ?? undefined}
           cost={cost ?? null}
@@ -120,9 +125,10 @@ type RecordFormProps = {
   itemId: string;
   act: UpkeepAct;
   name: ReturnType<typeof actName>;
-  // Of a supply: how it is counted, and what is left of it, which helps to note what comes next.
+  // Of a supply: how it is counted, and what is left of it since its last count, which helps to note what comes next.
   unit: string | null;
-  supply: Pick<UpkeepEntry, "stock" | "isEssential" | "neverStocked"> | null;
+  today: string;
+  supply: Pick<UpkeepEntry, "stock" | "count" | "isEssential" | "neverStocked"> | null;
   // The record that is corrected. Without one the form notes a new one.
   editing?: UpkeepRecordEntry;
   // What it cost, on the owner's phone.
@@ -132,8 +138,9 @@ type RecordFormProps = {
   onDone: () => void;
 };
 
-function RecordForm({ itemId, act, name, unit, supply, editing, cost, onAsksAlert, onRemoving, onDone }: RecordFormProps) {
+function RecordForm({ itemId, act, name, unit, today, supply, editing, cost, onAsksAlert, onRemoving, onDone }: RecordFormProps) {
   const { t, i18n } = useTranslation("upkeep");
+  const { t: tFeed } = useTranslation("feed");
   const { t: tNotifications } = useTranslation("notifications");
   const quantityWords = useQuantityWords();
   const { record, correctRecord, removeRecord } = useUpkeepWriter();
@@ -150,6 +157,8 @@ function RecordForm({ itemId, act, name, unit, supply, editing, cost, onAsksAler
   // As typed, with the comma or the point of the keyboard.
   const [quantity, setQuantity] = useState(() => (editing?.quantity == null ? "" : quantityToType(editing.quantity, decimalSignOf(i18n.language))));
   const [notes, setNotes] = useState(editing?.notes ?? "");
+  // Of the day on which the supply was counted: whether it was before that or after it.
+  const [side, setSide] = useState<Side>(editing?.place === "before" || editing?.place === "after" ? editing.place : "unsaid");
   // Of a problem alone.
   const [isUrgent, setUrgent] = useState(editing?.isUrgent ?? false);
   const [openedCost] = useState(cost);
@@ -160,11 +169,17 @@ function RecordForm({ itemId, act, name, unit, supply, editing, cost, onAsksAler
   // A second press that comes before the screen has drawn the first one must not save twice.
   const inFlight = useRef(false);
 
-  const left = supply?.stock ?? null;
+  const chosenDay = isEmptyDate(day) ? null : dayFromParts(day);
+  const lastCount = supply?.count ?? null;
+  // What was counted had it already, or it changes what is left. A record that nobody could place asks for an answer.
+  const isUnplaced = editing?.place === "unknown" && chosenDay === editing.day;
+  const beside = placeOnDay(lastCount, chosenDay, { side, today: isUnplaced ? "" : today });
+  const left = editing ? null : (supply?.stock ?? null);
   // An urgent breakdown is asked for once: correcting it asks nobody again. And so is a supply
   // that the farm cannot do without, with the record that says that none of it is left.
   const isKnown = opened?.isUrgent === true;
-  const isShortage = act === "usage" && supply !== null && emptiesEssential(supply, quantityFrom(quantity));
+  const usesUp = (typed: string) => act === "usage" && !editing && beside.place === "after" && supply !== null && emptiesEssential(supply, quantityFrom(typed));
+  const isShortage = usesUp(quantity);
   const alert = useAlert((act === "problem" && isUrgent && !isKnown) || isShortage);
   const sayAlert = useSayAlert();
   const shortageWords = { off: null, on: "alert.nothingLeft", offline: "alert.nothingLeftOffline", alone: "alert.nothingLeftAlone" } as const;
@@ -184,6 +199,9 @@ function RecordForm({ itemId, act, name, unit, supply, editing, cost, onAsksAler
     if (asksQuantity && (typedQuantity === null || typedQuantity > largestQuantity)) {
       found.quantity = quantity.trim() === "" ? "quantityRequired" : typedQuantity === null ? "quantityInvalid" : "quantityTooLarge";
     }
+    if (asksQuantity && beside.asks && beside.place === "unknown") {
+      found.side = "sideRequired";
+    }
     if (typedDay === null || Object.keys(found).length > 0) {
       Keyboard.dismiss();
       setProblems(found);
@@ -193,9 +211,12 @@ function RecordForm({ itemId, act, name, unit, supply, editing, cost, onAsksAler
 
     inFlight.current = true;
     setSaving(true);
+    // A correction says where it belongs only when that is another place, or another day.
+    const isWhereItWas = opened !== undefined && typedDay === opened.day && (!beside.asks || beside.place === opened.place);
     const values = {
       day: typedDay,
       quantity: typedQuantity,
+      ...(asksQuantity && !isWhereItWas ? { order: orderOf(beside, typedDay, today) } : {}),
       notes,
       ...(act === "problem" ? { isUrgent } : {}),
       ...(asksCost ? { cost: { amount: amountFrom(typedCost) } } : {}),
@@ -228,7 +249,7 @@ function RecordForm({ itemId, act, name, unit, supply, editing, cost, onAsksAler
                 const next = quantityAsTyped(typed);
                 setQuantity(next);
                 setProblems((current) => ({ day: current.day }));
-                onAsksAlert(act === "usage" && supply !== null && emptiesEssential(supply, quantityFrom(next)));
+                onAsksAlert(usesUp(next));
               }}
               placeholder="0"
               keyboardType="decimal-pad"
@@ -244,7 +265,16 @@ function RecordForm({ itemId, act, name, unit, supply, editing, cost, onAsksAler
                   {unit}
                 </AppText>
               }
-              hint={left === null ? undefined : t("left", { quantity: quantityWords(Math.max(left, 0), unit) })}
+              hint={
+                left === null
+                  ? undefined
+                  : beside.place === "before" && lastCount
+                    ? tFeed("count.place.keeps", {
+                        left: quantityWords(Math.max(left, 0), unit),
+                        date: formatNearDay(lastCount.day, i18n.language, today),
+                      })
+                    : t("left", { quantity: quantityWords(Math.max(left, 0), unit) })
+              }
               error={problems.quantity ? t(`record.errors.${problems.quantity}`, { max: formatNumber(largestQuantity, i18n.language, 2) }) : undefined}
             />
           ) : null}
@@ -254,10 +284,24 @@ function RecordForm({ itemId, act, name, unit, supply, editing, cost, onAsksAler
             value={day}
             onChange={(changed) => {
               setDay(changed);
+              setSide("unsaid");
               setProblems((current) => ({ quantity: current.quantity }));
             }}
             error={problems.day ? t(`record.errors.${problems.day}`) : undefined}
           />
+          {asksQuantity && beside.asks && lastCount ? (
+            <BesideTheCount
+              count={lastCount}
+              unit={unit ?? ""}
+              today={today}
+              place={beside.place}
+              onChange={(said) => {
+                setSide(said);
+                setProblems(({ side: _said, ...others }) => others);
+              }}
+              isMissing={problems.side !== undefined}
+            />
+          ) : null}
         </BroughtIntoView>
         {asksCost ? <CostField value={typedCost} onChange={setTypedCost} /> : null}
         <TextField

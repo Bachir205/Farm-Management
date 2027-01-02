@@ -31,6 +31,7 @@ import {
   type FeedSpecies,
   type RefusedFeed,
 } from "./feed-records.ts";
+import type { InItsDay } from "./stock-counts.ts";
 
 export const roundTables = ["feed_rounds", "feed_round_items", "feed_items", "feed_movements"] as const;
 
@@ -298,12 +299,15 @@ export function timesGiven(portions: readonly (string | Turn)[], fed: readonly (
   };
 }
 
+// A portion with where in the day it belongs, for a feed that was counted that day (see MovementValues).
+export type PlacedPortion = Portion & { order?: InItsDay };
+
 export type NewPortions = {
   farmId: string;
   // Who gives it: nothing is written when the phone is no longer theirs.
   userId: string;
   day: string;
-  portions: readonly Portion[];
+  portions: readonly PlacedPortion[];
   // The id of the press that notes them, by which all of them can be taken back.
   noteId?: string;
   // The moment by the phone's clock.
@@ -361,10 +365,10 @@ export async function givePortions(database: LocalDatabase, given: NewPortions):
     }
     const all = ids.join(" ");
     const notedWith = ids.length > 1 && all.length <= longestNotedWith ? all : null;
-    for (const [place, { itemId, quantity, species }] of given.portions.entries()) {
+    for (const [place, { itemId, quantity, species, order }] of given.portions.entries()) {
       await addMovementIn(transaction, {
         ...{ id: ids[place], farmId: given.farmId, userId: given.userId, itemId, kind: "usage", quantity, day: given.day, species, notes: null },
-        ...{ noteId: given.noteId, notedWith, at },
+        ...{ noteId: given.noteId, notedWith, at, order },
       });
     }
     return { ok: true, ids };

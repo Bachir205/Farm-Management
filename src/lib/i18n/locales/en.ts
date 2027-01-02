@@ -459,6 +459,38 @@ export const en = {
       nothing: "Confirm empty stock",
       bought: "I just bought it: log a purchase",
       saved: "Opening stock recorded: {{name}} · {{quantity}}",
+      // Of a day that has passed nobody says at what hour it was.
+      endOfDay: "Counted at the end of that day: what was used that day is already off it.",
+      // A stock that is known already, and that somebody looks at once more.
+      again: "Count",
+      againOf: "Count the stock: {{name}}",
+      againTitle: "Stock count",
+      againEditTitle: "Edit stock count",
+      now: "What is there now",
+      againText: "Enter the amount actually on hand. From now on, what is left is worked out from this count.",
+      againSave: "Record this count",
+      againSaved: "Stock counted: {{name}} · {{quantity}}",
+      // A count that an app of before noted, from which nobody can tell any more how much it was.
+      toConfirm: "quantity to confirm",
+      toConfirmText: "The quantity seen that day is no longer certain. Enter it again, or count what is there today.",
+      // Something noted for the day of a count: what was counted had it already, or it came after that.
+      place: {
+        label: "Before or after the count of {{date}}?",
+        hint: "{{quantity}} was counted that day.",
+        before: "Before",
+        after: "After",
+        required: "Say whether it was before or after the count.",
+        // What is left is what was counted, whatever is noted for the time before it.
+        keeps: "The stock stays at {{left}}: it was counted on {{date}}, after this.",
+        chip: "To check",
+        toCheck_one: "{{count}} entry of {{date}}: before or after the count? The stock does not change until you say.",
+        toCheck_other: "{{count}} entries of {{date}}: before or after the count? The stock does not change until you say.",
+        open: "Check",
+        openOf: "Check the entry: {{name}}",
+        inHistory: "To check: before or after the count?",
+        // Of a round, the feeds that were counted that day.
+        ofRound: "Counted that day: {{names}}.",
+      },
       errors: {
         quantityRequired: "Enter the quantity, or confirm that the stock is empty.",
         quantityInvalid: "Enter a quantity, with a comma or a point for the decimals.",
@@ -474,6 +506,8 @@ export const en = {
         action: "Remove this count",
         question: "Remove the opening stock of {{name}}?",
         text: "It no longer counts in the stock, on every phone of the farm. Without a purchase, what is left is unknown again.",
+        againQuestion: "Remove this stock count of {{name}}?",
+        againText: "What is left is then worked out from the count and the purchases before it, on every phone of the farm.",
       },
     },
     // The kinds of feed, by name. What became of them is said below.
@@ -994,6 +1028,8 @@ export const en = {
     left: "{{quantity}} left",
     inStock: "In stock",
     lowStock: "Low stock",
+    // Somebody has to say first whether some of it came in before it was counted or after that.
+    toPlace: "To check",
     outOfStock: "Out of stock",
     notCounted: "Not entered",
     toCheck_one: "{{count}} refused entry in its history",
@@ -1034,6 +1070,7 @@ export const en = {
       repair: "Repaired",
       purchase: "Bought",
       count: "Opening stock",
+      countAgain: "Stock count",
       usage: "Used",
     },
     // The form of an entry, where both say the same.

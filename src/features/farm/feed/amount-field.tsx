@@ -23,8 +23,10 @@ type AmountFieldProps = {
   counts: GroupCounts | null;
   // The day, as it is written, when it is one before today: how many were fed is then asked.
   pastDay?: string | null;
-  // What is left of the feed without this entry. Null while it is not known.
+  // What is left of the feed without this entry. Null while it is not known. Where the entry changes
+  // nothing of that, as it was there before the feed was counted, `keeps` says so in its place.
   stock: number | null;
+  keeps?: string | null;
   // How much of it was given the last time.
   lastGiven?: number;
   problem?: AmountProblem;
@@ -34,7 +36,20 @@ type AmountFieldProps = {
 
 // How much is bought or given: in the unit of the feed, in its packs, or for each animal, with
 // what it comes to while it is typed. A press on one of the usual quantities fills it in.
-export function AmountField({ kind, feed, typed, onType, counts, pastDay = null, stock, lastGiven, problem, autoFocus = false, inputRef }: AmountFieldProps) {
+export function AmountField({
+  kind,
+  feed,
+  typed,
+  onType,
+  counts,
+  pastDay = null,
+  stock,
+  keeps = null,
+  lastGiven,
+  problem,
+  autoFocus = false,
+  inputRef,
+}: AmountFieldProps) {
   const { t, i18n } = useTranslation("feed");
   const { t: tSheep } = useTranslation("sheep");
   const words = useFeedWords();
@@ -158,6 +173,7 @@ export function AmountField({ kind, feed, typed, onType, counts, pastDay = null,
           // What each one of the flock got on that day, today's flock does not say.
           counts={isPast ? null : counts}
           stock={stock}
+          keeps={keeps}
         />
         {kind === "usage" && feed && quick.length > 0 ? (
           <View className="flex-row flex-wrap gap-2" accessibilityLabel={t("movement.quick.label")}>
@@ -190,7 +206,7 @@ export function AmountField({ kind, feed, typed, onType, counts, pastDay = null,
   );
 }
 
-type AmountMeansProps = Pick<AmountFieldProps, "kind" | "counts" | "stock"> & {
+type AmountMeansProps = Pick<AmountFieldProps, "kind" | "counts" | "stock" | "keeps"> & {
   unit: string;
   pack: FeedPack | null;
   typed: TypedAmount;
@@ -201,7 +217,7 @@ type AmountMeansProps = Pick<AmountFieldProps, "kind" | "counts" | "stock"> & {
 
 // What the number that is being typed comes to: in the unit of the feed, for each animal, and
 // for what is left.
-function AmountMeans({ kind, unit, pack, typed, measured, quantity, counts, stock }: AmountMeansProps) {
+function AmountMeans({ kind, unit, pack, typed, measured, quantity, counts, stock, keeps }: AmountMeansProps) {
   const { t, i18n } = useTranslation("feed");
   const words = useFeedWords();
   const amount = quantityFrom(typed.amount, 3);
@@ -232,7 +248,11 @@ function AmountMeans({ kind, unit, pack, typed, measured, quantity, counts, stoc
           {line}
         </AppText>
       ))}
-      {stock === null ? null : after === null ? (
+      {keeps ? (
+        <AppText variant="description" color="muted" testID="stock-stays">
+          {keeps}
+        </AppText>
+      ) : stock === null ? null : after === null ? (
         <AppText variant="description" color="muted">
           {t("movement.left", { quantity: words.both(stock, unit, pack) })}
         </AppText>

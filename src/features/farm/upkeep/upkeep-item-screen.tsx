@@ -48,6 +48,7 @@ function BetweenRows() {
 // of them is corrected, and the entry itself is.
 export function UpkeepItemScreen({ kind }: { kind: PageKind }) {
   const { t } = useTranslation("upkeep");
+  const { t: tFeed } = useTranslation("feed");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();
   const paths = upkeepPaths[kind];
@@ -106,6 +107,16 @@ export function UpkeepItemScreen({ kind }: { kind: PageKind }) {
                 ) : null}
                 {entry.stoppedOn !== null && settled ? <StoppedCard entry={entry} today={today} /> : null}
                 {kind === "supply" ? <SupplyCard entry={entry} today={today} /> : <DueCard kind={kind} entry={entry} today={today} />}
+                {kind === "supply" && settled && entry.stoppedOn === null && supplyStateOf(entry) !== "unknown" ? (
+                  <Button
+                    className="self-start"
+                    variant="ghost"
+                    size="small"
+                    label={tFeed("count.again")}
+                    accessibilityLabel={tFeed("count.againOf", { name: entry.name })}
+                    onPress={count}
+                  />
+                ) : null}
                 <AppText variant="subtitle" accessibilityRole="header" className="pt-1">
                   {t("history")}
                 </AppText>
@@ -222,7 +233,7 @@ function DueCard({ kind, entry, today }: { kind: Exclude<PageKind, "supply">; en
 // What is left of a supply, what was used of it lately, and when the app
 // reminds to buy. Nobody is reminded of one that is no longer used.
 function SupplyCard({ entry, today }: { entry: UpkeepEntry; today: string }) {
-  const { t } = useTranslation("upkeep");
+  const { t, i18n } = useTranslation("upkeep");
   const { t: tNotifications } = useTranslation("notifications");
   const stateOf = useUpkeepState();
   const { t: tFeed } = useTranslation("feed");
@@ -232,12 +243,18 @@ function SupplyCard({ entry, today }: { entry: UpkeepEntry; today: string }) {
   const isUsed = entry.stoppedOn === null && !entry.removed;
   const reminder = entry.lowStock === null ? t("reminderAtNothing") : t("reminderAt", { quantity: quantityWords(entry.lowStock, entry.unit) });
 
+  // Of an entry that nobody can place beside the last count: it is in the history under this, to be opened.
+  const toPlace =
+    entry.toPlace && entry.count
+      ? tFeed("count.place.toCheck", { count: entry.unplaced ?? 1, date: formatNearDay(entry.count.day, i18n.language, today) })
+      : null;
+
   return (
     <StateCard
       head={{
         label: t("nowInStock"),
         value: isKnown ? quantityWords(Math.max(stock, 0), entry.unit) : tFeed("notCounted"),
-        detail: !isKnown ? tFeed("count.missing") : stock < 0 ? t("missingPurchase") : null,
+        detail: !isKnown ? tFeed("count.missing") : (toPlace ?? (stock < 0 ? t("missingPurchase") : null)),
         chip: isUsed ? stateOf(entry, today).chip : null,
       }}
       lines={[
@@ -289,9 +306,12 @@ function HistoryRow({
   const { t, i18n } = useTranslation("upkeep");
   const quantityWords = useQuantityWords();
   const { versionsOfRecord } = useRefusedVersions();
-  const name = record.isCount ? t("acts.count") : t(`acts.${actName(kind, record.act)}`);
-  const quantity = record.onHand ?? record.quantity;
-  const title = quantity === null ? name : `${name} · ${quantityWords(quantity, unit)}`;
+  const { t: tFeed } = useTranslation("feed");
+  const name = record.isCount ? t(record.isFirst ? "acts.count" : "acts.countAgain") : t(`acts.${actName(kind, record.act)}`);
+  // Of a count of an app of before nobody can always tell any more what was seen: it is to say again.
+  const quantity = record.isCount && record.onHand === null ? tFeed("count.toConfirm") : record.quantity === null ? null : quantityWords(record.quantity, unit);
+  const title = quantity === null ? name : `${name} · ${quantity}`;
+  const isUnplaced = record.place === "unknown";
   const day = formatNearDay(record.day, i18n.language, today);
 
   if (record.refused) {
@@ -300,9 +320,9 @@ function HistoryRow({
   }
   return (
     <Row
-      leading={<Badge {...(record.isCount ? countBadge : actBadges[record.act])} />}
+      leading={<Badge {...(isUnplaced ? { tone: "warn", icon: "info" } : record.isCount ? countBadge : actBadges[record.act])} />}
       title={title}
-      description={[day, by, record.notes].filter((part) => part !== null).join(" · ")}
+      description={[isUnplaced ? tFeed("count.place.inHistory") : null, day, by, record.notes].filter((part) => part !== null).join(" · ")}
       trailing={<Icon name="edit" size={20} color={colors["ink-2"]} />}
       onPress={onOpen}
     />

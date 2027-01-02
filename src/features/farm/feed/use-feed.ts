@@ -49,9 +49,10 @@ import {
   removeRound,
   roundTables,
   undoRoundChange,
-  type Portion,
+  type PlacedPortion,
   type RoundValues,
 } from "./feed-rounds";
+import type { InItsDay } from "./stock-counts";
 
 // The feed of the current farm as the Feed screen shows it on that day (see
 // readFeedOverview), read from the phone's own database and kept up to date:
@@ -239,9 +240,10 @@ export function useFeedWriter() {
         }
         return createFeedItem(database, item);
       }),
-    // Notes the first count of a feed, and takes that back right after.
-    countItem: (itemId: string, onHand: number, day: string) => written((farmId, userId) => countFeed(database, { farmId, itemId, userId, onHand, day })),
-    takeBackCount: (itemId: string) => written((farmId) => removeMovement(database, farmId, countId(itemId))),
+    // Notes a count of a feed: the first one, or one more, which has an id made on the phone. And takes it back right after.
+    countItem: (itemId: string, onHand: number, day: string, more: { id?: string; order?: InItsDay } = {}) =>
+      written((farmId, userId) => countFeed(database, { farmId, itemId, userId, onHand, day, ...more })),
+    takeBackCount: (itemId: string, id = countId(itemId)) => written((farmId) => removeMovement(database, farmId, id)),
     correctCount: (correction: Parameters<typeof correctCount>[2]) => written((farmId) => correctCount(database, farmId, correction)),
     // Corrects an item, or a movement, from what the form was opened with.
     correctItem: (itemId: string, values: FeedItemValues & { opened: FeedItemValues }) =>
@@ -260,7 +262,7 @@ export function useFeedWriter() {
         return result.ok ? { ok: true, note, ids: [id], quantities: [values.quantity], day: values.day, notes: values.notes?.trim() || null } : result;
       }),
     // Records all that is given together: every feeding, or none. Their ids are given back too.
-    give: (portions: readonly Portion[], day: string) =>
+    give: (portions: readonly PlacedPortion[], day: string) =>
       written<Noted | Failed>(async (farmId, userId) => {
         const note = newId();
         const result = await givePortions(database, { farmId, userId, day, portions, noteId: note });

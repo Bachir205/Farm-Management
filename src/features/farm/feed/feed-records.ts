@@ -1,8 +1,9 @@
 // The feed of a farm as the screens show it, read from the phone's own
 // database, and what a person enters about it there: the kinds of feed the
 // farm keeps, what it buys of them and what it gives its animals each day. The
-// stock of an item is never stored: it is the purchases minus the usage,
-// computed here, on the phone, as the server would. Like every
+// stock of an item is never stored: it is what was counted last, or bought, and what
+// came in and was used since (see stock-counts.ts), computed here, on the phone, as the
+// server would. Like every
 // "...-records.ts" file, this one is run by the tests in Node on a real SQLite:
 // it imports types with "import type", and values from files named by their
 // path with the ".ts" at the end.
@@ -18,10 +19,27 @@ import { syncedTables } from "../../../lib/sync/tables.ts";
 import { endIn } from "../../../lib/sync/take-back.ts";
 import { packWordOf, type FeedPack } from "./feed-packs.ts";
 import { largestQuantity, toHundredths } from "./feed-quantities.ts";
+import {
+  countColumns,
+  isStocked,
+  lastCounts,
+  momentIn,
+  placeSql,
+  stockIn,
+  stockOfEntry,
+  usedByThen,
+  writeCount,
+  type InItsDay,
+  type LastCount,
+  type Place,
+} from "./stock-counts.ts";
 
 // The tables the feed depends on: read it again when one of them changes. The
 // animals are among them: the cost of the feed is also given per sheep.
 export const feedTables = ["feed_items", "feed_movements", "feed_purchase_costs", "sheep"] as const;
+
+// What was bought, given and counted, as the farm has it.
+const givenRows = farmsRows("feed_movements", { table: "feed_items", by: "feed_item_id" });
 
 // Which animals a kind of feed, or a feeding, is for. Null is the whole farm.
 export type FeedSpecies = "sheep" | "poultry";
@@ -75,12 +93,14 @@ export type FeedItem = {
 // Where the stock of an item stands:
 //   unknown  nobody has counted it, nor bought any: what is left is not known,
 //            whatever was given of it
+//   toPlace  by what is known little or nothing is left, and somebody has to say
+//            first whether more came in before it was counted or after that
 //   empty    nothing is left: a purchase is due
 //   low      the days left are within the warning of the item: an order is due
 //   ok       enough for longer than that
 //   noUsage  something is in stock, and no feeding of the last days says how
 //            long it lasts
-export type StockStatus = "unknown" | "empty" | "low" | "ok" | "noUsage";
+export type StockStatus = "unknown" | "toPlace" | "empty" | "low" | "ok" | "noUsage";
 
 export type StockState = {
   status: StockStatus;
@@ -124,8 +144,15 @@ function usagesOf({ used, today, daysKnown }: { used: number; today: number; day
 
 // The state of a stock from its numbers. `usage` is what was used in how many
 // days, or a day, and null when no feeding of the last days is known. Of several
-// usages the one that leaves the fewest days counts. A stock that nobody knows is no empty one.
-export function stockStateOf(stock: number | null, usage: readonly Usage[] | Usage | number | null, lowStockDays: number, today: string): StockState {
+// usages the one that leaves the fewest days counts. A stock that nobody knows is no empty one,
+// and one that may have more, once somebody has said when that came in, is not either.
+export function stockStateOf(
+  stock: number | null,
+  usage: readonly Usage[] | Usage | number | null,
+  lowStockDays: number,
+  today: string,
+  mayHaveMore = false,
+): StockState {
   if (stock === null) {
     return { status: "unknown", daysLeft: null, runsOutOn: null, fill: null };
   }
@@ -133,14 +160,14 @@ export function stockStateOf(stock: number | null, usage: readonly Usage[] | Usa
     ({ used }) => used > 0,
   );
   if (stock <= 0) {
-    return { status: "empty", daysLeft: null, runsOutOn: null, fill: 0 };
+    return mayHaveMore ? { status: "toPlace", daysLeft: null, runsOutOn: null, fill: null } : { status: "empty", daysLeft: null, runsOutOn: null, fill: 0 };
   }
   if (usages.length === 0) {
     return { status: "noUsage", daysLeft: null, runsOutOn: null, fill: null };
   }
   const daysLeft = Math.min(...usages.map((each) => daysOfStock(stock, each)));
   return {
-    status: daysLeft <= lowStockDays ? "low" : "ok",
+    status: daysLeft > lowStockDays ? "ok" : mayHaveMore ? "toPlace" : "low",
     daysLeft,
     runsOutOn: dayAfter(today, daysLeft),
     fill: Math.min(1, daysLeft / (lowStockDays * 4)),
@@ -149,9 +176,14 @@ export function stockStateOf(stock: number | null, usage: readonly Usage[] | Usa
 
 export type FeedStock = {
   item: FeedItem;
-  // What is left: what was counted and bought, minus the usage, in the unit of the item. Null
-  // as long as nobody has counted it nor bought any.
+  // What is left: what was counted last, and what was bought and used since, in the unit of the
+  // item. Null as long as nobody has counted it nor bought any.
   stock: number | null;
+  // The last count. Null without one.
+  count: LastCount | null;
+  // How many entries of the day of that count nobody has said to be before it or after it, and one of them.
+  unplaced: number;
+  toPlace: string | null;
   // What is used a day, to a hundredth (see usagesOf). Null when nothing was
   // given in the last days (usageWindowDays).
   perDay: number | null;
@@ -242,36 +274,31 @@ function monthAround(day: string): { first: string; next: string } {
 export async function readFeedOverview(database: LocalDatabase, farmId: string, today: string): Promise<FeedOverview> {
   const [windowStart, ...countedAgainFrom] = [usageWindowDays, ...countedAgain].map((days) => dayAfter(today, -(days - 1)) ?? today);
   const month = monthAround(today);
-  // Every movement is read once, whatever is asked of it: a farm has thousands of them.
-  const rows = await database.all<
-    ItemRow & { stock: number; came_in: number | null; first_usage_day: string | null; used: number; fed_today: number; cost_this_month: number }
-  >(
+  // What was given is read once, whatever is asked of it: a farm has thousands of feedings.
+  const rows = await database.all<ItemRow & { standing: string; first_usage_day: string | null; used: number; fed_today: number; cost_this_month: number }>(
     `select ${itemColumns
       .split(", ")
       .map((column) => `i.${column}`)
       .join(", ")},
-            coalesce(moved.stock, 0) as stock, moved.came_in, moved.first_usage_day, coalesce(moved.used, 0) as used, coalesce(moved.fed_today, 0) as fed_today,
+            ${stockOfEntry("feed_movements", givenRows)} as standing,
+            given.first_usage_day, coalesce(given.used, 0) as used, coalesce(given.fed_today, 0) as fed_today,
             (select coalesce(sum(c.total_cost), 0) from ${farmsRows("feed_purchase_costs")} c join ${farmsRows("feed_movements")} m on m.id = c.movement_id
              where m.feed_item_id = i.id and m.deleted_at is null and c.deleted_at is null
                and m.kind = 'purchase' and m.recorded_on >= ? and m.recorded_on < ?) as cost_this_month
      from feed_items i left join (
-       select m.feed_item_id,
-              sum(case when m.kind = 'purchase' then m.quantity else -m.quantity end) as stock,
-              sum(case when m.kind = 'purchase' then m.quantity end) as came_in,
-              min(case when m.kind = 'usage' and m.recorded_on <= ? then m.recorded_on end) as first_usage_day,
-              sum(case when m.kind = 'usage' and m.recorded_on >= ? and m.recorded_on <= ?
-                then m.quantity * (1 + (m.recorded_on >= ?) + (m.recorded_on >= ?)) else 0 end) as used,
-              sum(case when m.kind = 'usage' and m.recorded_on = ? then m.quantity else 0 end) as fed_today
-       from ${farmsRows("feed_movements", { table: "feed_items", by: "feed_item_id" })} m
-       where m.feed_item_id in (select id from feed_items where farm_id = ?) and m.deleted_at is null
+       select m.feed_item_id, min(m.recorded_on) as first_usage_day,
+              sum(case when m.recorded_on >= ? then m.quantity * (1 + (m.recorded_on >= ?) + (m.recorded_on >= ?)) else 0 end) as used,
+              sum(case when m.recorded_on = ? then m.quantity else 0 end) as fed_today
+       from ${givenRows} m
+       where m.feed_item_id in (select id from feed_items where farm_id = ?) and m.kind = 'usage' and m.recorded_on <= ? and m.deleted_at is null
        group by m.feed_item_id
-     ) moved on moved.feed_item_id = i.id
+     ) given on given.feed_item_id = i.id
      where i.farm_id = ? and (i.deleted_at is null or i.local_state = 'refused')`,
-    [month.first, month.next, today, windowStart, today, ...countedAgainFrom, today, farmId, farmId],
+    [month.first, month.next, windowStart, ...countedAgainFrom, today, farmId, today, farmId],
   );
   const items = rows
     .map((row): FeedStock => {
-      const stock = row.came_in === null ? null : toHundredths(row.stock);
+      const { left: stock, wasThere, count, unplaced, toPlace, mayHaveMore } = stockIn(row.standing);
       const usages =
         row.first_usage_day === null
           ? []
@@ -280,10 +307,13 @@ export async function readFeedOverview(database: LocalDatabase, farmId: string, 
       const stockOf = (item: FeedItem) => ({
         item,
         stock,
+        count,
+        unplaced,
+        toPlace,
         // Less than a hundredth a day is nothing that a screen can show.
         perDay: perDay || null,
-        state: stockStateOf(stock, usages, item.lowStockDays, today),
-        ...(row.came_in === 0 ? { neverStocked: true as const } : {}),
+        state: stockStateOf(stock, usages, item.lowStockDays, today, mayHaveMore),
+        ...(stock !== null && !wasThere ? { neverStocked: true as const } : {}),
         fedToday: toHundredths(row.fed_today),
         costThisMonth: toHundredths(row.cost_this_month),
       });
@@ -555,9 +585,9 @@ export async function createFeedItem(database: LocalDatabase, item: NewFeedItem)
         farm_id: item.farmId,
         feed_item_id: item.id,
         kind: "purchase",
-        quantity: opening.quantity,
-        counted_after: isBought ? null : 0,
+        ...(isBought ? { quantity: opening.quantity, counted_after: null, on_hand: null } : countColumns(opening.quantity)),
         recorded_on: opening.day,
+        happened_at: at,
         species: null,
         notes: null,
         done_by: item.userId,
@@ -580,43 +610,21 @@ export type StockCount = {
   onHand: number;
   // The day it was counted, in the server's words.
   day: string;
+  // A stock of which something is known can be counted once more, under an id made on the phone
+  // (see newId). Without one it is the first count, which has the same id on every phone.
+  id?: string;
+  // Where in that day. Left out, it is noted as it is counted. Of a day that has passed, for
+  // which nobody knows ("unknown"), it is of its end.
+  order?: InItsDay;
   at?: string;
 };
-
-// What was used of a stock that nobody had counted, before a day and on it: the count of that
-// day finds what is left of it, and it was there before. The day is asked for twice.
-export type UsedUntil = { before: number; that_day: number; brought: number };
-export const usedUntil = (rows: string, item: string, day: string) =>
-  `select coalesce(sum(case when m.kind = 'usage' and m.${day} < ? then m.quantity end), 0) as before,
-     coalesce(sum(case when m.kind = 'usage' and m.${day} = ? then m.quantity end), 0) as that_day,
-     coalesce(sum(m.kind = 'purchase'), 0) as brought
-   from ${rows} m where m.${item} = ? and m.deleted_at is null`;
-
-// What was used before the day of a count, for its row, `of` a table that has it, or before the
-// day `on`. With what had been used on the day itself by then (counted_after) that is all that
-// the stock it started with has beside what somebody saw (see onHandOf).
-export const usedBefore = (rows: string, { item, day, of }: { item: string; day: string; of: string }, on = `${of}.${day}`) =>
-  `case when ${of}.kind = 'purchase' then (select coalesce(sum(u.quantity), 0) from ${rows} u
-     where u.${item} = ${of}.${item} and u.kind = 'usage' and u.deleted_at is null and u.${day} < ${on}) end`;
-
-// A day of a row as the farm has it, where what this phone says of it was refused.
-export const farmsDayOf = (row: string, day: string) =>
-  `case when ${row}.local_state = 'refused' then coalesce(json_extract(${row}.local_changes, '$.${day}'), ${row}.${day}) else ${row}.${day} end`;
-
-// How much there was when it was counted. Never less than nothing, whatever was noted for the days before since.
-export const onHandOf = (quantity: number, usedBefore: number, countedAfter: number) => Math.max(toHundredths(quantity - usedBefore - countedAfter), 0);
-// And the other way round: what the stock started with, for so much that was there.
-export const startedWith = (onHand: number, usedBefore: number, thatDay: number) => ({
-  quantity: toHundredths(onHand + usedBefore + thatDay),
-  counted_after: toHundredths(thatDay),
-});
 
 // known  somebody has counted it, or bought some, since the form was opened
 export type CountResult = { ok: true } | { ok: false; error: "notHere" | "known" };
 
-// Notes the first count of a feed: how much of it there was on a day, which is no purchase and
-// costs nothing. What was given before it is not taken off what was counted: the stock it
-// started with is the two together, so that what is left is what the person has seen.
+// Notes how much of a feed there was on a day, as somebody saw it, which is no purchase and
+// costs nothing. What is left from then on is that, whatever was noted before it or comes to
+// this phone later (see stock-counts.ts).
 export async function countFeed(database: LocalDatabase, count: StockCount): Promise<CountResult> {
   checkedQuantity(count.onHand, count.day, true);
   const at = count.at ?? new Date().toISOString();
@@ -628,17 +636,23 @@ export async function countFeed(database: LocalDatabase, count: StockCount): Pro
     if (!isHere) {
       return { ok: false, error: "notHere" };
     }
-    const used = await transaction.first<UsedUntil>(usedUntil(givenRows, "feed_item_id", "recorded_on"), [count.day, count.day, count.itemId]);
-    if (used === null || used.brought > 0) {
+    if (count.id === undefined && (await isStocked(transaction, "feed_movements", givenRows, count.itemId))) {
       return { ok: false, error: "known" };
     }
     await writeCount(transaction, "feed_movements", {
-      id: countId(count.itemId),
+      id: count.id ?? countId(count.itemId),
       farm_id: count.farmId,
       feed_item_id: count.itemId,
       kind: "purchase",
-      ...startedWith(count.onHand, used.before, used.that_day),
+      ...countColumns(count.onHand),
       recorded_on: count.day,
+      happened_at: await momentIn(transaction, "feed_movements", {
+        rows: givenRows,
+        itemId: count.itemId,
+        day: count.day,
+        order: count.order ?? "now",
+        now: at,
+      }),
       species: null,
       notes: null,
       done_by: count.userId,
@@ -647,23 +661,6 @@ export async function countFeed(database: LocalDatabase, count: StockCount): Pro
     });
     return { ok: true };
   });
-}
-
-// A count that was taken back is noted anew under the same id: it is one count of one stock. It
-// is of whoever counted last. The farm signs it so, and the phone shows it from now on.
-export async function writeCount(
-  transaction: DatabaseCalls,
-  tableName: "feed_movements" | "upkeep_records",
-  row: Record<string, string | number | null> & { id: string; quantity: number; counted_after: number; done_by: string },
-): Promise<void> {
-  if ((await transaction.first(`select 1 as found from ${tableName} where id = ?`, [row.id])) === null) {
-    await addRow(transaction, tableName, row);
-    return;
-  }
-  const day = tableName === "feed_movements" ? "recorded_on" : "done_on";
-  const { quantity, counted_after } = row;
-  await changeRowIn(transaction, tableName, { id: row.id }, { quantity, counted_after, [day]: row[day] ?? null, notes: null, deleted_at: null });
-  await transaction.run(`update ${tableName} set done_by = ? where id = ?`, [row.done_by, row.id]);
 }
 
 // What is said of a kind of feed, in the columns of its table.
@@ -756,13 +753,18 @@ export type FeedMovement = {
   unit: string;
   kind: MovementKind;
   quantity: number;
-  // It was counted, and not bought: what the stock started with. How much there was then, and
-  // how much of it had been given on that very day before.
+  // It was counted, and not bought. How much there was then, which is its quantity too, and how
+  // much had been given on that very day before. Of one that an app of before noted, nobody can
+  // always tell any more what was seen: then there is no amount. Of the first count of a feed.
   isCount?: true;
-  onHand?: number;
+  isFirst?: true;
+  onHand?: number | null;
   countedAfter?: number;
-  // The day, in the server's words.
+  // The day, in the server's words, and its moment there where it is known.
   day: string;
+  at: string | null;
+  // Where it belongs beside the last count of its feed (see stock-counts.ts). Not said of a count.
+  place?: Place;
   // Which animals a feeding was for; null for the farm.
   species: FeedSpecies | null;
   notes: string | null;
@@ -784,7 +786,10 @@ type MovementRow = {
   kind: string;
   quantity: number;
   counted_after: number | null;
+  on_hand: number | null;
   recorded_on: string;
+  happened_at: string | null;
+  place: Place | null;
   species: string | null;
   notes: string | null;
   done_by: string | null;
@@ -795,9 +800,8 @@ type MovementRow = {
   total_cost: number | null;
   same_quantity: number | null;
   same_by: string | null;
-  // What was used before its day, and before the day that the farm has of it.
-  used_before: number | null;
-  farms_used_before: number | null;
+  // Of a count, what had been given that day by then.
+  used_by_then: number | null;
 };
 
 // The same feeding as the farm has it, where it was refused as a new one: somebody noted it with
@@ -812,15 +816,14 @@ const sameFeeding = (column: string) => `case when m.local_state = 'refused' and
 export const notedBy = (row: string) =>
   `case when json_type(${row}.local_changes, '$.note_id') is not null then (select value from local_meta where key = 'account') else ${row}.done_by end`;
 
-const givenRows = farmsRows("feed_movements", { table: "feed_items", by: "feed_item_id" });
-const countOf = { item: "feed_item_id", day: "recorded_on", of: "m" };
-
-const movementSelect = `select m.id, m.feed_item_id, i.name as item_name, i.unit, m.kind, m.quantity, m.counted_after, m.recorded_on, m.species, m.notes,
-         ${notedBy("m")} as done_by, ${usedBefore(givenRows, countOf)} as used_before,
-         ${usedBefore(givenRows, countOf, farmsDayOf("m", "recorded_on"))} as farms_used_before,
+// The movements of one farm, whose id comes first among the values.
+const movementSelect = `select m.id, m.feed_item_id, i.name as item_name, i.unit, m.kind, m.quantity, m.counted_after, m.on_hand, m.recorded_on, m.happened_at,
+         case when m.counted_after is null then ${placeSql("feed_movements")} end as place, m.species, m.notes,
+         ${notedBy("m")} as done_by, ${usedByThen("feed_movements", givenRows)} as used_by_then,
          m.updated_at, m.deleted_at, m.local_state, m.local_changes, ${sameFeeding("quantity")} as same_quantity, ${sameFeeding("done_by")} as same_by,
          (select c.total_cost from feed_purchase_costs c where c.movement_id = m.id and c.deleted_at is null) as total_cost
-  from feed_movements m join feed_items i on i.id = m.feed_item_id`;
+  from feed_movements m join feed_items i on i.id = m.feed_item_id
+    left join ${lastCounts("feed_movements", givenRows, "k.farm_id = ?")} c on c.item_id = m.feed_item_id`;
 
 function farmHas(row: MovementRow): number | null {
   if (row.same_quantity !== null) {
@@ -830,7 +833,7 @@ function farmHas(row: MovementRow): number | null {
   if (row.updated_at === null || farms.deleted_at !== null) {
     return null;
   }
-  return farms.counted_after === null ? farms.quantity : onHandOf(farms.quantity, row.farms_used_before ?? 0, farms.counted_after);
+  return farms.counted_after === null ? farms.quantity : farms.on_hand;
 }
 
 const movementOf = (row: MovementRow): FeedMovement => ({
@@ -839,12 +842,16 @@ const movementOf = (row: MovementRow): FeedMovement => ({
   itemName: row.item_name,
   unit: row.unit,
   kind: row.kind === "purchase" ? "purchase" : "usage",
-  quantity: row.quantity,
-  // One that was given a cost since, also by an app of before, was bought.
-  ...(row.counted_after !== null && row.total_cost === null
-    ? { isCount: true as const, onHand: onHandOf(row.quantity, row.used_before ?? 0, row.counted_after), countedAfter: row.counted_after }
-    : {}),
+  quantity: row.on_hand ?? row.quantity,
+  ...(row.counted_after === null
+    ? {}
+    : {
+        ...{ isCount: true as const, onHand: row.on_hand, countedAfter: toHundredths(row.used_by_then ?? 0) },
+        ...(row.id === countId(row.feed_item_id) ? { isFirst: true as const } : {}),
+      }),
   day: row.recorded_on,
+  at: row.happened_at,
+  ...(row.place === null ? {} : { place: row.place }),
   species: speciesOf(row.species),
   notes: row.notes,
   cost: row.kind === "purchase" ? row.total_cost : null,
@@ -863,7 +870,7 @@ export async function readFeedMovements(database: LocalDatabase, farmId: string)
     `${movementSelect}
      where m.farm_id = ? and i.deleted_at is null and (m.deleted_at is null or m.local_state = 'refused')
      order by m.recorded_on desc, m.created_at desc, m.id desc`,
-    [farmId],
+    [farmId, farmId],
   );
   return rows.map(movementOf);
 }
@@ -878,7 +885,7 @@ export const movementsFor = (movements: readonly FeedMovement[], kind: MovementK
 export async function readFeedMovement(database: LocalDatabase, farmId: string, movementId: string): Promise<FeedMovement | null> {
   const row = await database.first<MovementRow>(
     `${movementSelect} where m.id = ? and m.farm_id = ? and i.deleted_at is null and (m.deleted_at is null or m.local_state = 'refused')`,
-    [movementId, farmId],
+    [farmId, movementId, farmId],
   );
   return row ? movementOf(row) : null;
 }
@@ -887,6 +894,9 @@ export type MovementValues = {
   quantity: number;
   // In the server's words ("2026-12-15"), see dayFromParts.
   day: string;
+  // Where in that day (see InItsDay). Left out, a new one is noted as it happens, and of one that
+  // is corrected it stays, unless it is for another day by now.
+  order?: InItsDay;
   species: FeedSpecies | null;
   notes: string | null;
   // What a purchase cost, from the owner's phone only: left out, the cost is
@@ -920,6 +930,9 @@ export async function addMovementIn(transaction: DatabaseCalls, movement: NewMov
     kind: movement.kind,
     quantity: movement.quantity,
     recorded_on: movement.day,
+    happened_at: await momentIn(transaction, "feed_movements", {
+      ...{ rows: givenRows, itemId: movement.itemId, day: movement.day, order: movement.order ?? "now", now: movement.at },
+    }),
     // Only a feeding is for some animals: a purchase is the farm's.
     species: movement.kind === "usage" ? movement.species : null,
     notes: movement.notes,
@@ -982,14 +995,14 @@ export async function correctMovement(
   return database.inOneTransaction((transaction) => correctMovementIn(transaction, farmId, movementId, values, at));
 }
 
-// Of a count, with what had been given on its day by then (see countFeed).
-type CountedValues = MovementValues & { countedAfter?: number };
+// As the form had it: with its moment in that day, and what was seen of a count, when it knows them.
+type OpenedValues = MovementValues & { at?: string | null; onHand?: number | null };
 
 async function correctMovementIn(
   transaction: DatabaseCalls,
   farmId: string,
   movementId: string,
-  { opened, ...values }: CountedValues & { opened?: CountedValues },
+  { opened, ...values }: MovementValues & { opened?: OpenedValues },
   at: string,
 ): Promise<FeedResult> {
   checkedQuantity(values.quantity, values.day, true);
@@ -999,8 +1012,10 @@ async function correctMovementIn(
     throw new Error(`The notes have at most ${longestFeedNotes} characters.`);
   }
 
-  const found = await transaction.first<{ kind: string; counted_after: number | null; total_cost: number | null }>(
-    `select m.kind, m.quantity, m.counted_after, m.recorded_on, m.species, m.notes, c.total_cost
+  const found = await transaction.first<
+    Pick<MovementRow, "feed_item_id" | "kind" | "quantity" | "counted_after" | "on_hand" | "recorded_on" | "happened_at" | "total_cost">
+  >(
+    `select m.feed_item_id, m.kind, m.quantity, m.counted_after, m.on_hand, m.recorded_on, m.happened_at, m.species, m.notes, c.total_cost
      from feed_movements m left join feed_purchase_costs c on c.movement_id = m.id and c.deleted_at is null
      where m.id = ? and m.farm_id = ? and m.deleted_at is null`,
     [movementId, farmId],
@@ -1009,22 +1024,37 @@ async function correctMovementIn(
     return { ok: false, error: "notHere" };
   }
   // Only what was counted can be nothing. What was paid for was bought.
-  const isCounted = found.counted_after !== null && values.cost == null;
-  checkedQuantity(values.quantity, values.day, isCounted);
+  const wasCount = found.counted_after !== null;
+  const isCount = wasCount && values.cost == null;
+  checkedQuantity(values.quantity, values.day, isCount);
+  const isMoved = values.order !== undefined || values.day !== (opened?.day ?? found.recorded_on);
+  const openedAt = opened?.at === undefined ? found.happened_at : opened.at;
+  const moment = isMoved
+    ? await momentIn(transaction, "feed_movements", {
+        ...{ rows: givenRows, itemId: found.feed_item_id, day: values.day, order: values.order ?? "now", now: at, but: movementId },
+      })
+    : openedAt;
   const seen = opened && {
-    quantity: opened.quantity,
-    counted_after: opened.countedAfter ?? found.counted_after,
+    ...(wasCount
+      ? { on_hand: opened.onHand === undefined ? opened.quantity : opened.onHand, quantity: found.quantity, counted_after: found.counted_after }
+      : { quantity: opened.quantity }),
     recorded_on: opened.day,
+    happened_at: openedAt,
     species: opened.species,
     notes: opened.notes,
   };
-  const mine = ownAnswers(found, seen, {
-    quantity: values.quantity,
-    counted_after: isCounted ? (values.countedAfter ?? found.counted_after) : null,
-    recorded_on: values.day,
-    species: found.kind === "usage" ? values.species : null,
-    notes,
-  });
+  const mine = ownAnswers(
+    found,
+    seen,
+    {
+      ...(isCount ? { on_hand: values.quantity } : { quantity: values.quantity, ...(wasCount ? { on_hand: null, counted_after: null } : {}) }),
+      recorded_on: values.day,
+      happened_at: moment,
+      species: found.kind === "usage" ? values.species : null,
+      notes,
+    },
+    [["recorded_on", "happened_at"]],
+  );
   // The cost is a row of its own, and only the owner says it.
   const cost =
     found.kind === "purchase" && values.cost !== undefined
@@ -1042,45 +1072,27 @@ async function correctMovementIn(
   return { ok: true };
 }
 
-// A count as the form that corrects it was opened with it, and what it says now.
-export type CountCorrection<Opened> = { opened: Opened; onHand: number; day: string };
+// A count as the form that corrects it was opened with it, and what it says now. `order` is where
+// it belongs in another day (see StockCount).
+export type CountCorrection<Opened> = { opened: Opened; onHand: number; day: string; order?: InItsDay };
 
-// Corrects the first count of a feed: how much there was, or the day. What was used before it is
-// added to it as it was at first (see countFeed), by what is noted now. What was given on the day
-// itself since it was counted still comes after it, unless it is for another day by now.
+// Corrects a count of a feed: how much there was, or the day. What was given on the day itself since
+// it was counted still comes after it, unless it is for another day by now.
 export async function correctCount(
   database: LocalDatabase,
   farmId: string,
-  { opened, onHand, day }: CountCorrection<Pick<FeedMovement, "id" | "itemId" | "quantity" | "onHand" | "countedAfter" | "day" | "notes">>,
+  { opened, onHand, day, order }: CountCorrection<Pick<FeedMovement, "id" | "quantity" | "onHand" | "day" | "at" | "notes">>,
 ): Promise<FeedResult> {
-  checkedQuantity(onHand, day, true);
-  return database.inOneTransaction(async (transaction): Promise<FeedResult> => {
-    const used = await transaction.first<UsedUntil>(usedUntil(givenRows, "feed_item_id", "recorded_on"), [day, day, opened.itemId]);
-    const { countedAfter = 0 } = opened;
-    const seen = { quantity: opened.quantity, countedAfter, day: opened.day, species: null, notes: opened.notes };
-    return correctMovementIn(
+  const seen = { quantity: opened.quantity, onHand: opened.onHand, day: opened.day, at: opened.at, species: null, notes: opened.notes };
+  return database.inOneTransaction((transaction) =>
+    correctMovementIn(
       transaction,
       farmId,
       opened.id,
-      { ...seen, ...countAgain(opened, { onHand, day }, used), day, opened: seen },
+      { quantity: onHand, day, ...(order === undefined ? {} : { order }), species: null, notes: opened.notes, opened: seen },
       new Date().toISOString(),
-    );
-  });
-}
-
-// What a count that is corrected starts the stock with. Left as it was, it is what it was.
-export function countAgain(
-  opened: { quantity: number | null; onHand?: number; countedAfter?: number; day: string },
-  { onHand, day }: { onHand: number; day: string },
-  used: UsedUntil | null,
-): { quantity: number; countedAfter: number } {
-  const isSameDay = day === opened.day;
-  const thatDay = isSameDay ? (opened.countedAfter ?? 0) : (used?.that_day ?? 0);
-  if (isSameDay && onHand === opened.onHand && opened.quantity !== null) {
-    return { quantity: opened.quantity, countedAfter: thatDay };
-  }
-  const { quantity, counted_after: countedAfter } = startedWith(onHand, used?.before ?? 0, thatDay);
-  return { quantity, countedAfter };
+    ),
+  );
 }
 
 // Removes a movement that was recorded by mistake. It leaves the phone's

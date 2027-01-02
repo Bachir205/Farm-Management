@@ -12,11 +12,13 @@ import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import { AboveKeyboard, AppText, BackHeader, Banner, Button, Card, DateField, EmptyState, FormScrollView, IconButton, Screen, TextField } from "@/lib/ui";
 
+import { BesideTheCount } from "./beside-the-count";
 import { amountOf, type AmountProblem } from "./feed-amounts";
 import { largestQuantity, quantityAsTyped, quantityToType, toHundredths } from "./feed-quantities";
 import type { FeedOverview } from "./feed-records";
 import { timesGiven, turnIn, type Fed, type Portion, type RoundLine } from "./feed-rounds";
 import { useFeedWords, useLoggedWords } from "./feed-words";
+import { orderOf, placeOnDay, type Side } from "./stock-counts";
 import { TooMuchQuestion, type TooMuch } from "./too-much";
 import { useFedOn, useFeedOverview, useFeedRound, useFeedWriter, useYesterday } from "./use-feed";
 
@@ -113,6 +115,9 @@ function GiveForm({ name, lines: read, notes, today, now, overview, fedToday, on
   const [day, setDay] = useState<DateParts>(() => partsOfDay(today));
   const [problems, setProblems] = useState<Record<string, AmountProblem>>({});
   const [dayProblem, setDayProblem] = useState<DayProblem | null>(null);
+  // Of a day on which one of the feeds was counted: whether the round was before that or after it.
+  const [side, setSide] = useState<Side>("unsaid");
+  const [sideMissing, setSideMissing] = useState(false);
   const [formProblem, setFormProblem] = useState<"nothing" | "unknown" | null>(null);
   const [asked, setAsked] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -130,16 +135,23 @@ function GiveForm({ name, lines: read, notes, today, now, overview, fedToday, on
   const partlyBy = given.partly?.by ? byWords([given.partly.by]) : null;
 
   // A feed can be on two lines, as yesterday had it twice: what is left goes from one to the next.
-  const stockOf = (itemId: string) => [...overview.stocks, ...overview.stopped].find((stock) => stock.item.id === itemId)?.stock ?? null;
+  const stockedOf = (itemId: string) => [...overview.stocks, ...overview.stopped].find((stock) => stock.item.id === itemId);
+  const stockOf = (itemId: string) => stockedOf(itemId)?.stock ?? null;
+  // What was counted had a feeding from before it already: only one that came after it is taken off.
+  const besideOf = (itemId: string) => placeOnDay(stockedOf(itemId)?.count ?? null, chosenDay, { side, today: now });
+  const countedThatDay = lines.filter((line) => leftOut[line.base] !== true && besideOf(line.itemId).asks);
+  const [firstCounted] = countedThatDay;
+  const itsCount = firstCounted && stockedOf(firstCounted.itemId)?.count;
   const taken = new Map<string, number>();
   const rows = lines.map((line) => {
     const out = leftOut[line.base] === true;
     const amount = amountOf(typed[line.base] ?? "", asUnit);
     const before = taken.get(line.itemId) ?? 0;
     const stock = stockOf(line.itemId);
-    const quantity = !out && "quantity" in amount ? amount.quantity : 0;
+    const isTaken = besideOf(line.itemId).place === "after";
+    const quantity = !out && isTaken && "quantity" in amount ? amount.quantity : 0;
     taken.set(line.itemId, toHundredths(before + quantity));
-    return { line, out, amount, quantity, left: stock === null ? null : toHundredths(stock - before) };
+    return { line, out, amount, quantity, isTaken, left: stock === null ? null : toHundredths(stock - before) };
   });
   const tooMuch: TooMuch[] = [...taken].flatMap(([itemId, quantity]) => {
     const stock = stockOf(itemId);
@@ -159,10 +171,12 @@ function GiveForm({ name, lines: read, notes, today, now, overview, fedToday, on
     const kept = rows.filter((row) => !row.out);
     const wrong = Object.fromEntries(kept.flatMap(({ line, amount }) => ("problem" in amount ? [[line.base, amount.problem]] : [])));
     const wrongDay = isEmptyDate(day) ? "dayRequired" : chosenDay === null ? "dayInvalid" : chosenDay > dayOf(new Date()) ? "dayInFuture" : null;
+    const isUnsaid = kept.some(({ line }) => besideOf(line.itemId).place === "unknown");
     setProblems(wrong);
     setDayProblem(wrongDay);
+    setSideMissing(isUnsaid);
     setFormProblem(kept.length === 0 ? "nothing" : null);
-    if (Object.keys(wrong).length > 0 || wrongDay !== null || chosenDay === null || kept.length === 0) {
+    if (Object.keys(wrong).length > 0 || wrongDay !== null || chosenDay === null || isUnsaid || kept.length === 0) {
       Keyboard.dismiss();
       return;
     }
@@ -186,7 +200,10 @@ function GiveForm({ name, lines: read, notes, today, now, overview, fedToday, on
     inFlight.current = true;
     setSaving(true);
     const result = await give(
-      kept.map(({ line: { base, turn, itemId, species }, quantity }) => ({ base, turn, itemId, quantity, species })),
+      kept.map(({ line: { base, turn, itemId, species }, amount }) => ({
+        ...{ base, turn, itemId, species, quantity: "quantity" in amount ? amount.quantity : 0 },
+        order: orderOf(besideOf(itemId), chosenDay, dayOf(new Date())),
+      })),
       chosenDay,
     );
     inFlight.current = false;
@@ -210,10 +227,27 @@ function GiveForm({ name, lines: read, notes, today, now, overview, fedToday, on
           onChange={(next) => {
             setDay(next);
             setDayProblem(null);
+            setSide("unsaid");
+            setSideMissing(false);
             changed();
           }}
           error={dayProblem ? t(`movement.errors.${dayProblem}`) : undefined}
         />
+        {firstCounted && itsCount ? (
+          <BesideTheCount
+            count={itsCount}
+            unit={firstCounted.unit}
+            today={now}
+            place={besideOf(firstCounted.itemId).place}
+            onChange={(said) => {
+              setSide(said);
+              setSideMissing(false);
+              changed();
+            }}
+            isMissing={sideMissing}
+            hint={t("count.place.ofRound", { names: [...new Set(countedThatDay.map((line) => line.itemName))].join(", ") })}
+          />
+        ) : null}
         {given.partly ? (
           <Banner tone="warn" icon="clock" text={logged.partly(partlyBy)} />
         ) : given.times > 0 ? (
@@ -223,7 +257,7 @@ function GiveForm({ name, lines: read, notes, today, now, overview, fedToday, on
             {notes ?? t("giving.check")}
           </AppText>
         )}
-        {rows.map(({ line, out, quantity, left }) =>
+        {rows.map(({ line, out, quantity, isTaken, left }) =>
           out ? (
             <Card key={line.base} padding="tight" className="flex-row flex-wrap items-center gap-x-3 gap-y-1" testID="give-line-out">
               <View className="min-w-[45%] flex-1">
@@ -270,7 +304,9 @@ function GiveForm({ name, lines: read, notes, today, now, overview, fedToday, on
                   hint={[
                     left === null
                       ? null
-                      : t("movement.leaves", { before: words.quantity(left, line.unit), after: words.quantity(toHundredths(left - quantity), line.unit) }),
+                      : isTaken
+                        ? t("movement.leaves", { before: words.quantity(left, line.unit), after: words.quantity(toHundredths(left - quantity), line.unit) })
+                        : t("movement.left", { quantity: words.quantity(left, line.unit) }),
                     loggedOf(line, fed, words.quantity, (already) => logged.amount(already, null)),
                   ]
                     .filter(Boolean)

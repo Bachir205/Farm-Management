@@ -432,7 +432,7 @@ describe("the feed as the Feed screen shows it", () => {
     await movementFromServer(database, hay, { quantity: 10, recorded_on: today });
     // One that this phone alone put away, and one that the farm deleted.
     const bran = await itemFromServer(database, { name: "Bran", stopped_on: today, ...refused, local_changes: '{"stopped_on":null}' });
-    await movementFromServer(database, bran, { kind: "purchase", quantity: 0, counted_after: 0, recorded_on: "2026-12-01" });
+    await movementFromServer(database, bran, { kind: "purchase", quantity: 0, counted_after: 0, on_hand: 0, recorded_on: "2026-12-01" });
     await itemFromServer(database, { name: "Grain", notes: "By hand", ...refused, local_changes: `{"notes":null,"deleted_at":"${noon}"}` });
     const overview = await readFeedOverview(database, baobab, today);
     assert.deepEqual(countedStocks(overview).map(inWords), ["Bran 0 kg, no usage, empty", "Hay 70 kg, 10 per day, low, 7 days left, out on 2026-12-22"]);
@@ -596,7 +596,7 @@ describe("the feed as the Feed screen shows it", () => {
     const gone = await itemFromServer(database, { name: "Bran", deleted_at: noon });
     await movementFromServer(database, gone, { kind: "purchase", quantity: 100, recorded_on: today });
     const hay = await itemFromServer(database, { name: "Hay" });
-    await movementFromServer(database, hay, { kind: "purchase", quantity: 0, counted_after: 0, recorded_on: today });
+    await movementFromServer(database, hay, { kind: "purchase", quantity: 0, counted_after: 0, on_hand: 0, recorded_on: today });
     const refused = await itemFromServer(database, {
       name: "Zinc blocks",
       local_state: "refused",

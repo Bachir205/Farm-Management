@@ -36,8 +36,9 @@ export function useQuantityWords() {
 
 // How the state of a supply shows: an icon and words in its tone.
 const supplyChips = {
-  // Nobody has counted it: that is no alarm.
+  // Nobody has counted it, or somebody has to say first when some came in: that is no alarm.
   unknown: { tone: "neutral", icon: "info", label: "notCounted" },
+  toPlace: { tone: "neutral", icon: "info", label: "toPlace" },
   empty: { tone: "danger", icon: "alert", label: "outOfStock" },
   low: { tone: "warn", icon: "trending-down", label: "lowStock" },
   ok: { tone: "ok", icon: "check-circle", label: "inStock" },
@@ -118,8 +119,8 @@ export function useRefusedVersions() {
     const wordsOf = (version: Upkeep, other: Upkeep) => inOneLine([itemWords(version.kind, version), ...otherWords(version, other)]);
     return compared(upkeep, upkeep.accepted && farms, (version) => wordsOf(version, version === farms ? upkeep : farms));
   };
-  const recordWords = ({ day, quantity, onHand = quantity ?? undefined, notes, isUrgent }: RecordVersion, unit: string | null, today: string) =>
-    inOneLine([isUrgent ? t("toRepairNow") : null, onHand === undefined ? null : quantityWords(onHand, unit), formatNearDay(day, i18n.language, today), notes]);
+  const recordWords = ({ day, quantity, notes, isUrgent }: RecordVersion, unit: string | null, today: string) =>
+    inOneLine([isUrgent ? t("toRepairNow") : null, quantity === null ? null : quantityWords(quantity, unit), formatNearDay(day, i18n.language, today), notes]);
 
   return {
     versionsOfItem,

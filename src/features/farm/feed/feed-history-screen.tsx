@@ -88,14 +88,14 @@ export function FeedHistoryScreen() {
   );
 }
 
-// What a movement is called: "Feeding", "Feeding · Sheep", "Purchase", "Opening stock".
+// What a movement is called: "Feeding", "Feeding · Sheep", "Purchase", "Opening stock", "Stock count".
 function useMovementWords() {
   const { t } = useTranslation("feed");
   const { t: tSpecies } = useTranslation("species");
 
   return (movement: FeedMovement) =>
     movement.isCount
-      ? t("count.title")
+      ? t(movement.isFirst ? "count.title" : "count.againTitle")
       : movement.kind === "purchase"
         ? t("purchase")
         : movement.species
@@ -103,12 +103,24 @@ function useMovementWords() {
           : t("feeding");
 }
 
+// How much of it there was, was bought or was given. Of a count from which nobody can tell any more, that it is to say again.
+function useMovementQuantity() {
+  const { t, i18n } = useTranslation("feed");
+
+  return (movement: FeedMovement) =>
+    movement.isCount && movement.onHand === null
+      ? t("count.toConfirm")
+      : t("quantity", { quantity: formatNumber(movement.quantity, i18n.language, 2), unit: movement.unit });
+}
+
 // One entry: the feed and the quantity, then what it is, the day, whoever noted it,
 // and on the owner's phone what a purchase cost.
 function Movement({ movement, who, isOwner, onOpen }: { movement: FeedMovement; who: string | null; isOwner: boolean; onOpen: () => void }) {
   const { t, i18n } = useTranslation("feed");
   const words = useMovementWords();
+  const quantity = useMovementQuantity();
   const parts = [
+    movement.place === "unknown" ? t("count.place.inHistory") : null,
     words(movement),
     formatCalendarDay(movement.day, i18n.language),
     who,
@@ -117,8 +129,14 @@ function Movement({ movement, who, isOwner, onOpen }: { movement: FeedMovement; 
 
   return (
     <Row
-      leading={<Badge tone={movement.kind === "purchase" ? "neutral" : "ok"} icon={movement.isCount || movement.kind === "usage" ? "check" : "sack"} />}
-      title={`${movement.itemName} · ${t("quantity", { quantity: formatNumber(movement.onHand ?? movement.quantity, i18n.language, 2), unit: movement.unit })}`}
+      leading={
+        movement.place === "unknown" ? (
+          <Badge tone="warn" icon="info" />
+        ) : (
+          <Badge tone={movement.kind === "purchase" ? "neutral" : "ok"} icon={movement.isCount || movement.kind === "usage" ? "check" : "sack"} />
+        )
+      }
+      title={`${movement.itemName} · ${quantity(movement)}`}
       description={parts.filter(Boolean).join(" · ")}
       trailing={<Icon name="edit" size={20} color={colors["ink-2"]} />}
       onPress={onOpen}
@@ -146,7 +164,7 @@ function RefusedMovementCard({
   const { t, i18n } = useTranslation("feed");
   const words = useMovementWords();
   const inUnit = (quantity: number) => t("quantity", { quantity: formatNumber(quantity, i18n.language, 2), unit: movement.unit });
-  const quantity = movement.onHand ?? movement.quantity;
+  const { quantity } = movement;
   const theirs = refused.removal || movement.farmHas == null || movement.farmHas === quantity ? null : inUnit(movement.farmHas);
 
   return (

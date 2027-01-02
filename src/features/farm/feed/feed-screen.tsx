@@ -110,6 +110,7 @@ export function FeedScreen() {
                         onOpen={() => openItem(stock.item.id)}
                         onFeed={() => record("usage", stock.item.id)}
                         onCount={() => router.push({ pathname: "/farm/feed/count", params: { id: stock.item.id } })}
+                        onPlace={(id) => router.push({ pathname: "/farm/feed/movement", params: { id } })}
                       />
                     )}
                   </View>

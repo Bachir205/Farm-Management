@@ -10,6 +10,7 @@ import { newId } from "@/lib/db/new-id";
 import { countId } from "@/lib/db/shared-ids";
 import { useLocalQuery } from "@/lib/db/use-local-query";
 
+import type { InItsDay } from "../feed/stock-counts";
 import type { Cost } from "../finance/cost-records";
 import {
   correctUpkeepItem,
@@ -129,8 +130,9 @@ export function useUpkeepWriter() {
         return createUpkeepItem(database, { ...values, id: newId(), farmId, userId, kind, openingStock });
       }),
     // Notes the first count of a supply, and takes that back right after.
-    countItem: (itemId: string, onHand: number, day: string) => written((farmId, userId) => countSupply(database, { farmId, itemId, userId, onHand, day })),
-    takeBackCount: (itemId: string) => written((farmId) => removeUpkeepRecord(database, farmId, countId(itemId))),
+    countItem: (itemId: string, onHand: number, day: string, more: { id?: string; order?: InItsDay } = {}) =>
+      written((farmId, userId) => countSupply(database, { farmId, itemId, userId, onHand, day, ...more })),
+    takeBackCount: (itemId: string, id = countId(itemId)) => written((farmId) => removeUpkeepRecord(database, farmId, id)),
     correctCount: (correction: Parameters<typeof correctSupplyCount>[2]) => written((farmId) => correctSupplyCount(database, farmId, correction)),
     // Corrects an entry, or a record, from what the form was opened with.
     correctItem: (itemId: string, values: UpkeepValues & { opened: UpkeepValues; picks?: PickChanges; price?: Cost; openedPrice?: Cost | null }) =>
