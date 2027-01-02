@@ -77,7 +77,8 @@ export function Button({
       disabled={disabled || loading}
       onPress={onPress}
       style={sharesLine ? { minWidth: roomForWords(label, sizeStyle.letters) * fontScale + sizeStyle.sides + (shownIcon ? iconRoom : 0) } : undefined}
-      className={`flex-row items-center justify-center gap-2 rounded-full active:opacity-80 ${variantStyle.container} ${
+      // Never wider than what holds it: among others in a row with "flex-wrap", its words go on to a second line instead.
+      className={`max-w-full flex-row items-center justify-center gap-2 rounded-full active:opacity-80 ${variantStyle.container} ${
         sizeStyle.container
       } ${disabled ? "opacity-50" : ""} ${sharesLine ? "shrink grow basis-[40%]" : ""} ${className}`}>
       {/* The spinner is for the eyes: a screen reader already hears that the button is busy. */}

@@ -10,9 +10,16 @@ import { AppText } from "./app-text";
 import { Icon } from "./icon";
 import { coming, gliding, leaving } from "./motion";
 
+// "done" for what was done, "waits" for what is on this phone alone, and "problem" for what did
+// not happen: the icon says it before the words, and never a tick for something that is not done.
+export type ToastTone = "done" | "waits" | "problem";
+
+const toneIcons = { done: "check-circle", waits: "cloud-off", problem: "alert" } as const;
+
 export type ToastContent = {
   // What was done, in a few words.
   text: string;
+  tone?: ToastTone;
   // What can still be done about it: "Undo".
   action?: { label: string; onPress: () => void };
 };
@@ -93,7 +100,9 @@ export function useRoomForToast(height: number) {
 export function ToastPlace({ above }: { above: number }) {
   const { toast, room, remove } = useContext(ToastContext);
 
-  return toast ? <Toast key={toast.key} text={toast.text} action={toast.action} bottom={above + room + 8} onGone={() => remove(toast.key)} /> : null;
+  return toast ? (
+    <Toast key={toast.key} text={toast.text} tone={toast.tone} action={toast.action} bottom={above + room + 8} onGone={() => remove(toast.key)} />
+  ) : null;
 }
 
 // How long it is there, in milliseconds: longer when there is something to press.
@@ -117,10 +126,10 @@ async function howLong(hasAction: boolean): Promise<number> {
 }
 
 // What it looks like: a dark bar over the light screens, with what was done and what can be done about it.
-export function ToastBar({ text, action }: ToastContent) {
+export function ToastBar({ text, tone = "done", action }: ToastContent) {
   return (
     <View accessibilityRole="alert" testID="toast" className="flex-row items-center gap-2.5 rounded-2xl bg-ink pl-4 pr-2 shadow-md">
-      <Icon name="check-circle" size={20} color={colors["primary-soft"]} />
+      <Icon name={toneIcons[tone]} size={20} color={colors["primary-soft"]} />
       <AppText variant="body" color="onPrimary" className="flex-1 py-3.5">
         {text}
       </AppText>
@@ -141,7 +150,7 @@ type ToastProps = ToastContent & {
   onGone: () => void;
 };
 
-function Toast({ text, action, bottom, onGone }: ToastProps) {
+function Toast({ text, tone, action, bottom, onGone }: ToastProps) {
   const shown = useSharedValue(0);
   // How far it stands from the bottom of the phone: the next screen can have a bar where this one has none.
   const up = useSharedValue(bottom);
@@ -198,6 +207,7 @@ function Toast({ text, action, bottom, onGone }: ToastProps) {
       <View className="w-full max-w-[480px]" {...push.panHandlers}>
         <ToastBar
           text={text}
+          tone={tone}
           action={
             action && {
               label: action.label,
