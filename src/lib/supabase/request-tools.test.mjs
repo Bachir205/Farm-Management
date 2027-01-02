@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { createClient } from "@supabase/supabase-js";
 
 import { toAuthErrorCode } from "../../features/auth/auth-errors.ts";
-import { fetchWithPatience } from "./request-tools.ts";
+import { fetchWithPatience, requestFailure } from "./request-tools.ts";
 
 // Long enough for a busy computer to open the connection before the limit: the server has to see each request.
 const limits = { usual: 1500, upload: 4000 };
@@ -69,4 +69,31 @@ test("a request with a limit of its own keeps it", async () => {
   const { answer, after: waited } = await ended(supabase.from("farms").select("id").abortSignal(AbortSignal.timeout(2500)).retry(false));
   assert.equal(answer.status, 0);
   assert.ok(waited >= 2450, `${waited} ms`);
+});
+
+test("a phone that reached nothing is told apart from a server that answers with an error, or not in time", async () => {
+  // As the readings of the sync ask, with a limit of their own (see fetchPageFromServer).
+  const readFrom = async (client, limit) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), limit);
+    const { answer } = await ended(client.from("farms").select("id").abortSignal(controller.signal).retry(false));
+    clearTimeout(timer);
+    return requestFailure(answer.status, controller.signal.aborted);
+  };
+  const clientOf = (port) => createClient(`http://127.0.0.1:${port}`, "sample-key", { auth: { persistSession: false, autoRefreshToken: false } });
+
+  assert.deepEqual(await readFrom(supabase, 700), { ok: false, error: "offline", gaveUp: true });
+
+  const failing = createServer((_, response) => {
+    response.writeHead(503, { "content-type": "application/json" });
+    response.end('{"message":"busy"}');
+  });
+  await new Promise((resolve) => failing.listen(0, "127.0.0.1", resolve));
+  const { port } = failing.address();
+  assert.deepEqual(await readFrom(clientOf(port), 8000), { ok: false, error: "unknown" });
+
+  // Nothing listens there any more.
+  failing.closeAllConnections();
+  await new Promise((resolve) => failing.close(resolve));
+  assert.deepEqual(await readFrom(clientOf(port), 8000), { ok: false, error: "offline" });
 });

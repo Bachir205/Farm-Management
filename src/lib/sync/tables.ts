@@ -173,6 +173,8 @@ export const syncedTables = {
       "feed_item_id",
       "kind",
       "quantity",
+      // Of what came in: it was counted there and not bought, once so much of it had been used that day.
+      "counted_after",
       "recorded_on",
       "species",
       "notes",
@@ -187,9 +189,23 @@ export const syncedTables = {
       "deleted_at",
     ],
     key: ["id"],
-    creatable: ["id", "farm_id", "feed_item_id", "kind", "quantity", "recorded_on", "species", "notes", "note_id", "noted_with", "my_word", "deleted_at"],
+    creatable: [
+      "id",
+      "farm_id",
+      "feed_item_id",
+      "kind",
+      "quantity",
+      "counted_after",
+      "recorded_on",
+      "species",
+      "notes",
+      "note_id",
+      "noted_with",
+      "my_word",
+      "deleted_at",
+    ],
     // A movement noted by mistake is corrected or removed. It stays with its item and keeps its kind.
-    changeable: ["quantity", "recorded_on", "species", "notes", "note_id", "noted_with", "my_word", "deleted_at"],
+    changeable: ["quantity", "counted_after", "recorded_on", "species", "notes", "note_id", "noted_with", "my_word", "deleted_at"],
   },
   feed_purchase_costs: {
     columns: ["movement_id", "farm_id", "total_cost", "created_at", "updated_at", "deleted_at"],
@@ -259,6 +275,8 @@ export const syncedTables = {
       "ewe_id",
       "ram_id",
       "mated_on",
+      // Whether that day was worked out from the birth. Empty, nobody can tell (see 0039_known_or_not.sql).
+      "mated_on_estimated",
       "expected_lambing_on",
       "status",
       "lambed_on",
@@ -269,9 +287,23 @@ export const syncedTables = {
       "deleted_at",
     ],
     key: ["id"],
-    creatable: ["id", "farm_id", "ewe_id", "ram_id", "mated_on", "expected_lambing_on", "status", "lambed_on", "stillborn_count", "notes", "deleted_at"],
+    creatable: [
+      "id",
+      "farm_id",
+      "ewe_id",
+      "ram_id",
+      "mated_on",
+      "mated_on_estimated",
+      "expected_lambing_on",
+      "status",
+      "lambed_on",
+      "stillborn_count",
+      "notes",
+      "deleted_at",
+    ],
     // A mating stays with its ewe: the rest of it can be corrected, and its lambing recorded.
-    changeable: ["ram_id", "mated_on", "expected_lambing_on", "status", "lambed_on", "stillborn_count", "notes", "deleted_at"],
+    changeable: ["ram_id", "mated_on", "mated_on_estimated", "expected_lambing_on", "status", "lambed_on", "stillborn_count", "notes", "deleted_at"],
+    booleans: ["mated_on_estimated"],
   },
   farm_tasks: {
     columns: [
@@ -416,13 +448,27 @@ export const syncedTables = {
     changeable: ["washed_on", "notes", "deleted_at"],
   },
   upkeep_records: {
-    columns: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "urgent", "notes", "done_by", "created_at", "updated_at", "deleted_at"],
+    columns: [
+      "id",
+      "farm_id",
+      "item_id",
+      "kind",
+      "done_on",
+      "quantity",
+      "counted_after",
+      "urgent",
+      "notes",
+      "done_by",
+      "created_at",
+      "updated_at",
+      "deleted_at",
+    ],
     key: ["id"],
     // With the moment it was noted, as for the care: of a problem and a repair
     // of one day, the last one says whether the tool is broken.
-    creatable: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "urgent", "notes", "created_at", "deleted_at"],
+    creatable: ["id", "farm_id", "item_id", "kind", "done_on", "quantity", "counted_after", "urgent", "notes", "created_at", "deleted_at"],
     // What was noted by mistake is corrected or removed. It stays with its entry.
-    changeable: ["kind", "done_on", "quantity", "urgent", "notes", "deleted_at"],
+    changeable: ["kind", "done_on", "quantity", "counted_after", "urgent", "notes", "deleted_at"],
     booleans: ["urgent"],
   },
   finance_entries: {

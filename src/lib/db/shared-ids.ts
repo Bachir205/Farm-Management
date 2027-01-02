@@ -1,8 +1,8 @@
 // Ids that two phones work out alike, without a connection. What two people can each write
 // down of one and the same thing is then one row, not two: a feed that both put in a round,
-// what a round gave on a day, what the owner says of a payment, and the washing that a list of
-// sheep becomes. An id that is drawn (new-id.ts) would make two of it, and the hay of one
-// morning would be given twice.
+// what a round gave on a day, what the owner says of a payment, the washing that a list of
+// sheep becomes, and the first count of a stock. An id that is drawn (new-id.ts) would make two
+// of it, and the hay of one morning would be given twice.
 //
 // The digit that says how an id was made is 8 for these, where it is 4 for those that are
 // drawn. The task that comes after another one has such an id too (see following.ts).
@@ -44,6 +44,13 @@ export const answerId = (paymentId: string): string => idFrom(`${paymentId} sett
 // than those of the list: that is another washing.
 export const regularId = (taskId: string, kind: "cleaning" | "washing", time: number, sheep: readonly string[] = []): string =>
   idFrom([taskId, "regular", kind, time, ...[...sheep].sort()].join(" "));
+
+// The id of what was there of a stock when it was counted first (see countFeed): one for each
+// feed and each supply, whoever counts. Two people who both do have counted it once.
+export const countId = (itemId: string): string => idFrom(`${itemId} counted`);
+
+// A mark of what was said, which does not say it: the same words have the same one.
+export const markOf = (words: string): string => idFrom(words);
 
 // One id for two things together, whichever comes first.
 export const idOfBoth = (one: string, other: string): string => idFrom([one, other].sort().join(" "));

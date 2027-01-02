@@ -774,4 +774,22 @@ export const localSchema: readonly string[] = [
   update sync_cursors set updated_at = '2026-12-29T00:00:00+00:00', row_id = null
     where table_name in ('finance_entries', 'feed_movements', 'farm_tasks', 'upkeep_items') and updated_at > '2026-12-29T00:00:00+00:00';
   `,
+  // Version 22: what is known, and what is not. Of a mating, whether its day was worked out
+  // from the birth (1) or said by a person (0). Of what came into a stock, whether it was
+  // counted there and not bought (not empty), once so much of it had been used that day: a stock
+  // that was neither counted nor bought is not known, which is another thing than an empty one.
+  //
+  // What was noted before this keeps what it says: of its matings nobody can tell any more
+  // (null), and an entry of a stock is a purchase, as it was called then.
+  //
+  // As before, a phone can have read rows that had some of it with an app that did not know
+  // it. No server had it before 31 December 2026: what changed since is read again.
+  `
+  alter table sheep_matings add column mated_on_estimated integer;
+  alter table feed_movements add column counted_after real;
+  alter table upkeep_records add column counted_after real;
+
+  update sync_cursors set updated_at = '2026-12-31T00:00:00+00:00', row_id = null
+    where table_name in ('sheep_matings', 'feed_movements', 'upkeep_records') and updated_at > '2026-12-31T00:00:00+00:00';
+  `,
 ];

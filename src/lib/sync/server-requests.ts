@@ -36,7 +36,7 @@ export const fetchPageFromServer: FetchPage = async ({ feed, columns, start, lim
     .retry(false);
   patience.done();
 
-  return error ? requestFailure(status) : { ok: true, rows: data };
+  return error ? requestFailure(status, patience.signal.aborted) : { ok: true, rows: data };
 };
 
 // One request of the push about the one row that has this key, answered with

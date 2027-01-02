@@ -6,7 +6,10 @@
 //   unknown  the server answered with an error
 export type RequestErrorCode = "offline" | "unknown";
 
-export type RequestFailure = { ok: false; error: RequestErrorCode };
+//
+// `gaveUp` is there when this phone stopped waiting for an answer. The connection may be there, and
+// slow: nobody is told then that this phone has none.
+export type RequestFailure = { ok: false; error: RequestErrorCode; gaveUp?: true };
 
 // A request without an answer is given up after this long, so that nothing
 // waits for ever on a bad connection.
@@ -21,9 +24,10 @@ export function withPatience() {
 
 // The failure a request ended with, from the status of its answer. Status 0 is
 // what supabase-js reports when there was no answer at all.
-export const requestFailure = (status: number): RequestFailure => ({
+export const requestFailure = (status: number, gaveUp = false): RequestFailure => ({
   ok: false,
   error: status === 0 ? "offline" : "unknown",
+  ...(status === 0 && gaveUp ? { gaveUp } : {}),
 });
 
 // The `fetch` of the client of the server: every request it sends is given up

@@ -38,13 +38,15 @@ export type PageRequest = {
 // offline  the request did not reach the server, or no answer came back in time
 // unknown  the server answered with an error, or with something that is not rows
 export type PullError = "offline" | "unknown";
+// `gaveUp`: no answer came back in time (see RequestFailure).
+type NoPage<Reason> = { ok: false; error: Reason; gaveUp?: true };
 
 // Fetches one page, the rows ordered by updated_at and then by the feed's own column.
-export type FetchPage = (request: PageRequest) => Promise<{ ok: true; rows: unknown } | { ok: false; error: PullError }>;
+export type FetchPage = (request: PageRequest) => Promise<{ ok: true; rows: unknown } | NoPage<PullError>>;
 
 // "stopped": the phone's database changed hands while the server was being
 // asked (someone signed out), so nothing more was written.
-export type PullResult = { ok: true } | { ok: false; error: PullError | "stopped" };
+export type PullResult = { ok: true } | NoPage<PullError | "stopped">;
 
 export type PullOptions = {
   pageSize?: number;

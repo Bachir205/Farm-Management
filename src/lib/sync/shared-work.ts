@@ -51,16 +51,22 @@ export const isNote =
 export const hasNote = (tableName: string, row: Row, note: Note): boolean => notesOf(tableName, row).some(isNote(note));
 
 // What the phone asks of the server beside the values of a row: that this person noted the
-// same, that they take back that note of theirs and nothing else, or that they looked at the
-// work and end it, whoever noted it.
-export type Word = { asks: "also" | "back"; note: string | null } | { asks: "all" } | { asks: "unbegun" };
+// same, that they take back these notes of theirs and nothing else, or that they looked at the
+// work and end it, whoever noted it. The server takes back the first of the notes that are
+// named: the phone goes on asking for the others as long as they are there (see merge.ts).
+export type Word = { asks: "also"; note: string | null } | { asks: "back"; notes: readonly (string | null)[] } | { asks: "all" } | { asks: "unbegun" };
 
-export const written = (word: Word): string => ("note" in word ? `${word.asks} ${word.note ?? "-"}` : word.asks);
+export const written = (word: Word): string =>
+  [word.asks, ...("notes" in word ? word.notes : "note" in word ? [word.note] : []).map((note) => note ?? "-")].join(" ");
 
 export function wordIn(text: SqlValue | undefined): Word | null {
-  const [asks, note] = textOf(text)?.split(" ") ?? [];
-  if (asks === "also" || asks === "back") {
-    return { asks, note: !note || note === "-" ? null : note };
+  const [asks, first, ...others] = textOf(text)?.split(" ") ?? [];
+  const noteIn = (one: string | undefined) => (!one || one === "-" ? null : one);
+  if (asks === "also") {
+    return { asks, note: noteIn(first) };
+  }
+  if (asks === "back") {
+    return { asks, notes: [first, ...others].map(noteIn) };
   }
   return asks === "all" || asks === "unbegun" ? { asks } : null;
 }

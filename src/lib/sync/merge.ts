@@ -247,12 +247,13 @@ function withNotes(meeting: Meeting, verdict: Verdict, requests: readonly Server
   }
 
   if (asked?.asks === "back") {
-    if (!isDone(tableName, theirs) || !isThere(asked.note)) {
+    const going = isDone(tableName, theirs) ? asked.notes.filter(isThere) : [];
+    if (going.length === 0) {
       // Nothing of it is there. What this phone made then never was the farm's: that is somebody else's.
       return wordPassedOn(meeting) ?? (madeHere && isFeeding ? nothingLeft() : { changes, values, refusal });
     }
-    keep("my_word", mine.my_word);
-    if (notesOf(tableName, theirs).length === 1 && !isDone(tableName, mine)) {
+    keep("my_word", written({ asks: "back", notes: going }));
+    if (notesOf(tableName, theirs).length === going.length && !isDone(tableName, mine)) {
       keep(ends, mine[ends]);
       // Somebody has corrected it since: taking the note back would take that away too.
       const isCorrected = (column: string) => !has(before, column) && ![mine, ...requests].some((row) => row[column] === theirs[column]);
@@ -291,6 +292,15 @@ function withNotes(meeting: Meeting, verdict: Verdict, requests: readonly Server
 // what others have made of it since.
 export type Sent = { values: ServerRow; revision: number; shown?: ServerRow; known?: boolean };
 
+// Of several notes that are taken back the server hears the first (see Word in shared-work.ts).
+// This is the row once it has: with those that are still to be said, or null when there is none.
+function withoutTheFirst(meeting: Meeting): Meeting | null {
+  const asked = askedIn(meeting);
+  return asked?.asks === "back" && asked.notes.length > 1
+    ? { ...meeting, mine: { ...meeting.mine, my_word: written({ asks: "back", notes: asked.notes.slice(1) }) } }
+    : null;
+}
+
 // The server's answer to what this phone sent. When the row has not changed
 // since, the server has everything. When it has, each column that no longer
 // says what was sent is a change again, for the next time: the last thing the
@@ -307,7 +317,8 @@ export function afterReply(meeting: Meeting, sent: Sent): Verdict {
     answering ? [] : madeHere ? changeable.filter((column) => has(sent.values, column) && mine[column] !== sent.values[column]) : Object.keys(before)
   ).filter((column) => !isSettledWithNotes(meeting, column));
   if (revision === sent.revision && !answering) {
-    return nothingLeft();
+    const next = withoutTheFirst(meeting);
+    return next ? withNotes(next, nothingLeft(), [sent.values]) : nothingLeft();
   }
   if (bothRemoved(meeting)) {
     return wordPassedOn(meeting) ?? nothingLeft();
@@ -418,18 +429,25 @@ function weigh(reading: Reading, asked: readonly ServerRow[], group: readonly st
 }
 
 // The column of the amount in a row that someone else can have made too: what something
-// cost, under the id of that very thing, and what a round gives, or gave on a day, under an
-// id that both phones worked out (see shared-ids.ts). Null for any other row: its id was
-// drawn here, and nobody else has made it.
+// cost, under the id of that very thing, and what a round gives, or gave on a day, or what was
+// counted of a stock, under an id that both phones worked out (see shared-ids.ts). Null for any
+// other row: its id was drawn here, and nobody else has made it.
 function amountUnderSharedKey(tableName: string, row: ServerRow): string | null {
   if (tableName === "feed_purchase_costs") {
     return "total_cost";
   }
-  if (tableName === "feed_movements" || tableName === "feed_round_items") {
+  if (tableName === "feed_movements" || tableName === "feed_round_items" || tableName === "upkeep_records") {
     return isWorkedOut(String(row.id)) ? "quantity" : null;
   }
   return tableName === "finance_entries" && [row.health_record_id, row.upkeep_record_id, row.upkeep_item_id].some((id) => id != null) ? "amount" : null;
 }
+
+// Two people who saw the same of a stock on one day have counted it once, whatever each of them knew of what had been
+// used that day: the farm keeps its own word on that.
+const isSameCount = (mine: ServerRow, theirs: ServerRow): boolean => {
+  const seenIn = ({ quantity, counted_after: after }: ServerRow) => (after == null ? null : Math.round((Number(quantity) - Number(after)) * 100));
+  return seenIn(mine) !== null && seenIn(mine) === seenIn(theirs) && mine.recorded_on === theirs.recorded_on && mine.done_on === theirs.done_on;
+};
 
 // Something that is done regularly and was made of a task: only then does it have an id that was worked out.
 const isMadeRegular = (tableName: string, row: ServerRow) => tableName === "upkeep_items" && isWorkedOut(String(row.id));
@@ -476,6 +494,9 @@ function weighNew(reading: Reading, asked: readonly ServerRow[], group: readonly
     // is the other's.
     if (asked.some(shows)) {
       return "mine";
+    }
+    if (theirs.deleted_at === null && mine.deleted_at === null && isSameCount(mine, theirs)) {
+      return "theirs";
     }
     if (asked.length === 0) {
       return theirs.deleted_at !== null ? "mine" : mine.deleted_at !== null ? "theirs" : "conflict";

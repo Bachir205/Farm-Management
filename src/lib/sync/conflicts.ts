@@ -1,6 +1,7 @@
 // Resolve a refusal in the farm where it happened. Money is never even
 // queried in the worker branch. Compare revisions again on confirmation.
 import type { DatabaseCalls, LocalDatabase } from "../db/local-database";
+import { markOf } from "../db/shared-ids.ts";
 import { acknowledge } from "./attempts.ts";
 import { dropChangesIn, tryAgainIn } from "./local-changes.ts";
 import { saleFirst } from "./merge.ts";
@@ -85,11 +86,20 @@ export const conflictTables = [
   "sheep",
 ];
 
-export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boolean): Promise<Conflict | null> {
-  const first = (query: string) => db.first<Conflict>(query + " order by 2 limit 1", [farm]);
-  const check = await first(`select 'check' as type,a.id,t.title||' · #'||s.tag_number as label,a.local_revision as revision,
+// Which rows are looked at: `except` those that the person has put off, or `only` some of them.
+export type Which = { except?: readonly string[] } | { only: readonly string[] };
+
+export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boolean, which: Which = {}): Promise<Conflict | null> {
+  const [some, ids] = "only" in which ? ["in", which.only] : ["not in", which.except ?? []];
+  const among = (id: string) => `and ${id} ${some} (select value from json_each(?))`;
+  const values = [farm, JSON.stringify(ids)];
+  const first = (query: string, id: string) => db.first<Conflict>(`${query} ${among(id)} order by 2 limit 1`, values);
+  const check = await first(
+    `select 'check' as type,a.id,t.title||' · #'||s.tag_number as label,a.local_revision as revision,
     case when json_valid(a.local_error) then json_extract(a.local_error,'$.code')='careReported' else 0 end as reported from farm_task_animals a
-    join farm_tasks t on t.id=a.task_id join sheep s on s.id=a.sheep_id where a.farm_id=? and a.local_state='refused'`);
+    join farm_tasks t on t.id=a.task_id join sheep s on s.id=a.sheep_id where a.farm_id=? and a.local_state='refused'`,
+    "a.id",
+  );
   if (check) {
     const { reported, ...conflict } = check;
     const given = await reportedCare(db, farm, { item: check.id });
@@ -111,7 +121,8 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
       `case when (${from("sale_price")}) is not null and json_extract((${from("sale_terms")}),'$.sale')=(${from("sale_id")})
         then json_extract((${from("sale_terms")}),'$.${name}') end`;
     const mine = (column: string) => `p.${column}`;
-    const price = await first(`select 'price' as type,p.sheep_id as id,'#'||s.tag_number as label,p.local_revision as revision,
+    const price = await first(
+      `select 'price' as type,p.sheep_id as id,'#'||s.tag_number as label,p.local_revision as revision,
       json_extract(p.local_error,'$.code')='saleChanged' as saleChanged, s.sale_id as currentSale,
       case when json_extract(p.local_error,'$.code')='saleChanged' or (${aboutSale}) or (p.updated_at is null and p.sale_price is not null)
         then p.sale_price else p.purchase_price end as amount,
@@ -125,20 +136,25 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
       case when ${aboutSale} then ${inTerms("received", farms)} end as serverReceived,
       case when ${aboutSale} then ${inTerms("due", mine)} end as due,
       case when ${aboutSale} then ${inTerms("due", farms)} end as serverDue
-      from sheep_prices p join sheep s on s.id=p.sheep_id where p.farm_id=? and p.local_state='refused'`);
+      from sheep_prices p join sheep s on s.id=p.sheep_id where p.farm_id=? and p.local_state='refused'`,
+      "p.sheep_id",
+    );
     if (price) {
       const { due, serverDue, ...conflict } = price;
       return { ...conflict, ...(due === serverDue ? {} : { due, serverDue }), ...(await pricesOf(db, price)) };
     }
     // A cost that was taken off is no amount, on either side.
-    const cost = await first(`select 'feed' as type,c.movement_id as id,i.name||' · '||m.recorded_on as label,c.local_revision as revision,
+    const cost = await first(
+      `select 'feed' as type,c.movement_id as id,i.name||' · '||m.recorded_on as label,c.local_revision as revision,
       case when c.deleted_at is null then c.total_cost end as amount,
       case when c.updated_at is null or json_type(c.local_changes,'$.deleted_at')='text' then null
         when json_type(c.local_changes,'$.total_cost') is not null then json_extract(c.local_changes,'$.total_cost')
         else c.total_cost end as serverAmount,
       json_extract(c.local_error,'$.code')='conflict' as choice
       from feed_purchase_costs c join feed_movements m on m.id=c.movement_id
-      join feed_items i on i.id=m.feed_item_id where c.farm_id=? and c.local_state='refused'`);
+      join feed_items i on i.id=m.feed_item_id where c.farm_id=? and c.local_state='refused'`,
+      "c.movement_id",
+    );
     if (cost) {
       return { ...cost, mine: { amount: cost.amount ?? null }, farm: { amount: cost.serverAmount ?? null } };
     }
@@ -156,8 +172,8 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
         else f.amount end as serverAmount
       from finance_entries f left join sheep_health_records h on h.id=f.health_record_id
       left join upkeep_records r on r.id=f.upkeep_record_id left join upkeep_items i on i.id=coalesce(f.upkeep_item_id,r.item_id)
-      left join sheep s on s.id=f.sheep_id where f.farm_id=? and f.local_state='refused' order by f.id limit 1`,
-      [farm],
+      left join sheep s on s.id=f.sheep_id where f.farm_id=? and f.local_state='refused' ${among("f.id")} order by f.id limit 1`,
+      values,
     );
     if (entry) {
       const { kind, category, day, farmCategory, farmDay, ...conflict } = entry;
@@ -165,18 +181,51 @@ export async function reviewConflict(db: DatabaseCalls, farm: string, owner: boo
     }
   }
   return (
-    (await first(`select 'weight' as type,w.id,'#'||s.tag_number||' · '||w.measured_on as label,w.local_revision as revision,w.sheep_id as sheep
-    from sheep_weight_records w join sheep s on s.id=w.sheep_id where w.farm_id=? and w.local_state='refused'`)) ??
-    (await first(`select 'health' as type,h.id,'#'||s.tag_number||' · '||h.title as label,h.local_revision as revision,h.sheep_id as sheep
-      from sheep_health_records h join sheep s on s.id=h.sheep_id where h.farm_id=? and h.local_state='refused'`)) ??
-    (await first(`select 'mating' as type,m.id,'#'||s.tag_number||' · '||m.mated_on as label,m.local_revision as revision,m.ewe_id as sheep
-      from sheep_matings m join sheep s on s.id=m.ewe_id where m.farm_id=? and m.local_state='refused'`)) ??
+    (await first(
+      `select 'weight' as type,w.id,'#'||s.tag_number||' · '||w.measured_on as label,w.local_revision as revision,w.sheep_id as sheep
+    from sheep_weight_records w join sheep s on s.id=w.sheep_id where w.farm_id=? and w.local_state='refused'`,
+      "w.id",
+    )) ??
+    (await first(
+      `select 'health' as type,h.id,'#'||s.tag_number||' · '||h.title as label,h.local_revision as revision,h.sheep_id as sheep
+      from sheep_health_records h join sheep s on s.id=h.sheep_id where h.farm_id=? and h.local_state='refused'`,
+      "h.id",
+    )) ??
+    (await first(
+      `select 'mating' as type,m.id,'#'||s.tag_number||' · '||m.mated_on as label,m.local_revision as revision,m.ewe_id as sheep
+      from sheep_matings m join sheep s on s.id=m.ewe_id where m.farm_id=? and m.local_state='refused'`,
+      "m.id",
+    )) ??
     // One that waits for its washing, which the server refused as well, is settled with it.
-    (await first(`select 'wash' as type,w.id,'#'||s.tag_number||' · '||w.washed_on as label,w.local_revision as revision,w.sheep_id as sheep
+    (await first(
+      `select 'wash' as type,w.id,'#'||s.tag_number||' · '||w.washed_on as label,w.local_revision as revision,w.sheep_id as sheep
       from sheep_washes w join sheep s on s.id=w.sheep_id where w.farm_id=? and w.local_state='refused'
-      and not exists(select 1 from upkeep_items i where i.id=w.item_id and i.local_state='refused')`)) ??
-    (await first(`select 'task' as type,id,title as label,local_revision as revision from farm_tasks where farm_id=? and local_state='refused'`))
+      and not exists(select 1 from upkeep_items i where i.id=w.item_id and i.local_state='refused')`,
+      "w.id",
+    )) ??
+    (await first(`select 'task' as type,id,title as label,local_revision as revision from farm_tasks where farm_id=? and local_state='refused'`, "id"))
   );
+}
+
+// What the person looked at and put off, on this phone: by the row, a mark of what both sides said
+// then, without an amount or a name in it, as it is kept beside the phone's database. It decides
+// nothing: the change stays on this phone, not applied, and the farm keeps what it has.
+export type PutOff = Readonly<Record<string, string>>;
+export const saidBy = (conflict: Conflict): string => markOf(JSON.stringify(conflict));
+// Only these are looked at in the place where they are shown: the others lead to their own page.
+export const canPutOff = ({ type }: Conflict): boolean => type === "check" || type === "price" || type === "feed" || type === "entry";
+
+// What there is to review now, and what was put off and still stands as it was then. When either
+// side says something else since, it is asked about anew.
+export async function readReviews(db: DatabaseCalls, farm: string, owner: boolean, putOff: PutOff): Promise<{ next: Conflict | null; later: Conflict[] }> {
+  const later: Conflict[] = [];
+  for (const [id, said] of Object.entries(putOff)) {
+    const conflict = await reviewConflict(db, farm, owner, { only: [id] });
+    if (conflict && canPutOff(conflict) && saidBy(conflict) === said) {
+      later.push(conflict);
+    }
+  }
+  return { next: await reviewConflict(db, farm, owner, { except: later.map(({ id }) => id) }), later };
 }
 
 // Both sides of the amounts of an animal: its sale, what it was bought for, or both.
@@ -252,7 +301,7 @@ async function stillThere(tx: DatabaseCalls, farm: string, conflict: Conflict) {
     and user_id=(select value from local_meta where key='account')`,
     [farm],
   );
-  const current = await reviewConflict(tx, farm, !!owner);
+  const current = await reviewConflict(tx, farm, !!owner, { only: [conflict.id] });
   return current && JSON.stringify(current) === JSON.stringify(conflict) ? current : null;
 }
 

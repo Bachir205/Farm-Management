@@ -6,7 +6,7 @@ import type { DatabaseCalls, SqlValue } from "../db/local-database";
 import { attempted } from "./attempts.ts";
 import { changeRowIn, dropChangesIn } from "./local-changes.ts";
 import { has, isMadeHere, readChanges, type ServerRow } from "./rows.ts";
-import { hasNote, isDone, isNote, notesOf, sharedIn, wordIn, written, type Note } from "./shared-work.ts";
+import { hasNote, isDone, isNote, notesOf, sharedIn, wordIn, written, type Note, type Word } from "./shared-work.ts";
 import { syncedTables, type SyncedTable } from "./tables.ts";
 
 type SharedTable = "feed_movements" | "farm_tasks";
@@ -83,7 +83,7 @@ export async function takeBackIn(transaction: DatabaseCalls, tableName: SharedTa
     await changeRowIn(transaction, tableName, key, {
       ...endOf(tableName, at),
       ...(isFeeding ? {} : { note_id: before.note_id ?? null }),
-      my_word: isFeeding || isAsked ? written({ asks: "back", note: own }) : null,
+      my_word: isFeeding || isAsked ? written({ asks: "back", notes: [own] }) : null,
     });
     return "gone";
   }
@@ -97,21 +97,45 @@ export async function takeBackIn(transaction: DatabaseCalls, tableName: SharedTa
   const notes = has(before, "note_id") ? [{ person: me, id: row.note_id as string | null }] : notesOf(tableName, row);
   const word = has(before, "my_word") ? wordIn(row.my_word) : null;
   const waits = word?.asks === "also" ? word.note : undefined;
-  const mine: Note = { person: me, id: note !== undefined ? note : waits !== undefined ? waits : (notes.find((one) => one.person === me)?.id ?? null) };
-  if (notes.some(isNote(mine))) {
-    const isLast = notes.length === 1;
+  const isThere = (one: string | null) => notes.some(isNote({ person: me, id: one }));
+  // The press that is named. Without one it is all that they said of it, on this phone or on another one of theirs.
+  const theirs = notes.filter(({ person }) => person === me).map((one) => one.id);
+  const named = note !== undefined ? [note] : waits !== undefined ? [...theirs, waits] : theirs;
+  // The one that waits here: the farm has not been told of it, or may have been.
+  const isWaiting = waits !== undefined && named.includes(waits);
+  const isAsked = isWaiting && (await attempted(transaction, tableName, [id])) !== null;
+  // What they took back before this waits as well, and a row has room for one word: that one names them all.
+  const earlier = word?.asks === "back" ? word.notes : [];
+  const going = [...new Set([...earlier, ...named.filter((one) => isThere(one) || (isAsked && one === waits))])];
+  if (named.some(isThere)) {
+    const isLast = notes.every(({ person, id: one }) => person === me && going.includes(one));
     if (isLast && isCorrected) {
       return "changed";
     }
-    await changeRowIn(transaction, tableName, key, { ...(isLast ? endOf(tableName, at) : {}), my_word: written({ asks: "back", note: mine.id }) });
+    await changeRowIn(transaction, tableName, key, { ...(isLast ? endOf(tableName, at) : {}), my_word: written({ asks: "back", notes: going }) });
     return isLast ? "gone" : "stays";
   }
-  if (waits !== undefined && waits === mine.id) {
-    // The farm has not been told of it, or may have been.
-    const isAsked = (await attempted(transaction, tableName, [id])) !== null;
-    await changeRowIn(transaction, tableName, key, { my_word: isAsked ? written({ asks: "back", note: mine.id }) : null });
+  if (isWaiting) {
+    await changeRowIn(transaction, tableName, key, { my_word: isAsked ? written({ asks: "back", notes: going }) : null });
   }
   return "stays";
+}
+
+// The press by which a person stands for the work once more, when they took it back and the farm
+// has not heard that yet: the same one, so that they are not there twice. Null when nothing of
+// theirs waits to go: then their new press is one of its own.
+export async function sayAgainIn(transaction: DatabaseCalls, tableName: SharedTable, id: string): Promise<string | null> {
+  const row = await rowOf(transaction, tableName, id);
+  const word = row && has(readChanges(row.local_changes, syncedTables[tableName]), "my_word") ? wordIn(row.my_word) : null;
+  const going = word?.asks === "back" ? word.notes : [];
+  const note = going.at(-1);
+  if (!note) {
+    return null;
+  }
+  // The farm hears of them one by one: only the first of them can have gone already, and it is said again then.
+  const rest: Word = going.length > 1 ? { asks: "back", notes: going.slice(0, -1) } : { asks: "also", note };
+  await changeRowIn(transaction, tableName, { id }, { my_word: written(rest) });
+  return note;
 }
 
 // Whether a row holds this very note, as far as this phone knows.
@@ -129,7 +153,7 @@ export async function takeBackElsewhereIn(transaction: DatabaseCalls, id: string
   if (!row || row.deleted_at === null || row.updated_at === null) {
     return "nothing";
   }
-  await changeRowIn(transaction, "feed_movements", { id }, { my_word: written({ asks: "back", note }) });
+  await changeRowIn(transaction, "feed_movements", { id }, { my_word: written({ asks: "back", notes: [note] }) });
   // Put away in the moment in which it came, not removed by a person.
   return row.note_id === note && row.deleted_at === row.updated_at ? "stays" : "nothing";
 }
