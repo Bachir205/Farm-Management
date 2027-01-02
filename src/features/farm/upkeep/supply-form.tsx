@@ -3,9 +3,10 @@ import { useTranslation } from "react-i18next";
 import { Keyboard, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
-import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "@/features/farm/feed/feed-quantities";
+import { countFrom, largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "@/features/farm/feed/feed-quantities";
 import { longestUnit } from "@/features/farm/feed/feed-records";
 import { amountFrom, CostField } from "@/features/farm/finance/cost-field";
+import { useAlert, useSayAlert } from "@/features/notifications/use-alert";
 import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
 import { AboveKeyboard, AppText, Banner, BroughtIntoView, Button, Card, FormScrollView, SwitchRow, TextField } from "@/lib/ui";
 
@@ -31,7 +32,7 @@ type QuantityProblem = "quantityInvalid" | "quantityTooLarge";
 type Problems = {
   name?: "nameRequired";
   unit?: "unitRequired";
-  opening?: QuantityProblem;
+  opening?: QuantityProblem | "quantityForCost";
   low?: QuantityProblem;
   form?: "changed" | "unknown";
 };
@@ -39,22 +40,23 @@ type Problems = {
 // The units most farms count these in, offered under the field: a press fills it in.
 const usualUnits = ["litres", "cans", "kilos"] as const;
 
-// What is wrong with a quantity that may be left out.
-function problemOf(typed: string): QuantityProblem | undefined {
+// What is wrong with a quantity that may be left out. What is counted can be nothing.
+function problemOf(typed: string, read = quantityFrom): QuantityProblem | undefined {
   if (typed.trim() === "") {
     return undefined;
   }
-  const quantity = quantityFrom(typed);
+  const quantity = read(typed);
   return quantity === null ? "quantityInvalid" : quantity > largestQuantity ? "quantityTooLarge" : undefined;
 }
 
 // Fuel, oil, or anything else that the farm buys and uses up: its name, how it
 // is counted, what is left of it when the app reminds to buy, and notes. A new
-// one can start with what there is of it, written as a purchase of today, with
-// what that cost on the owner's phone.
+// one can start with what there is of it, which was counted today, or bought
+// when the owner says what it cost.
 export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: EntryFormProps) {
   const { t, i18n } = useTranslation("upkeep");
   const { t: tFinance } = useTranslation("finance");
+  const { t: tNotifications } = useTranslation("notifications");
   const { farm } = useFarm();
   const { createItem, correctItem } = useUpkeepWriter();
   const language = i18n.language;
@@ -75,8 +77,16 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
   // A second press that comes before the screen has drawn the first one must not save twice.
   const inFlight = useRef(false);
 
-  // What there is as the supply is entered was paid for: the owner says how much.
-  const asksCost = farm?.role === "owner" && !editing && typed.opening.trim() !== "";
+  // Said of a supply that is out already, it asks for the alert at once. Of the others it only
+  // says what is to happen once somebody records that nothing is left.
+  const isOut = opened?.stock != null && opened.stock <= 0 && !opened.neverStocked && opened.stoppedOn === null;
+  const alert = useAlert(typed.isEssential && isOut && !opened.isEssential);
+  const sayAlert = useSayAlert();
+
+  // What there is as the supply is entered can have been paid for: the owner says how much, and of how much of it.
+  const asksCost = farm?.role === "owner" && !editing;
+  const hasCost = asksCost && typed.cost !== "";
+  const opening = countFrom(typed.opening);
 
   // A message goes away as soon as the person changes what it was about.
   const type = (change: Partial<Typed>, solved: (keyof Problems)[]) => {
@@ -94,10 +104,11 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
     if (inFlight.current) {
       return;
     }
+    const openingProblem = hasCost && !opening ? "quantityForCost" : problemOf(typed.opening, countFrom);
     const found: Problems = {
       ...(typed.name.trim() === "" ? { name: "nameRequired" } : {}),
       ...(typed.unit.trim() === "" ? { unit: "unitRequired" } : {}),
-      ...(problemOf(typed.opening) ? { opening: problemOf(typed.opening) } : {}),
+      ...(openingProblem ? { opening: openingProblem } : {}),
       ...(problemOf(typed.low) ? { low: problemOf(typed.low) } : {}),
     };
     if (Object.keys(found).length > 0) {
@@ -120,8 +131,7 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
       isEssential: typed.isEssential,
       notes: typed.notes,
     };
-    const quantity = quantityFrom(typed.opening);
-    const inStock = quantity === null ? null : { quantity, ...(asksCost ? { cost: { amount: amountFrom(typed.cost) } } : {}) };
+    const inStock = opening === null ? null : { quantity: opening, ...(hasCost ? { cost: { amount: amountFrom(typed.cost) } } : {}) };
     const result = opened
       ? await correctItem(opened.id, { ...values, opened: { ...opened, isEssential: opened.isEssential ?? false } })
       : await createItem("supply", { ...values, inStock });
@@ -131,6 +141,9 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
     if (!result.ok) {
       setProblems({ form: result.error === "changed" ? "changed" : "unknown" });
       return;
+    }
+    if (opened) {
+      void sayAlert(alert.state, "upkeep_items", opened.id);
     }
     onDone();
   };
@@ -205,14 +218,14 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
               ))}
             </View>
           </View>
-          {editing ? null : quantityField("opening", t("supply.form.opening"), t("supply.form.openingHint"))}
-          {asksCost ? <CostField label={tFinance("cost.opening")} value={typed.cost} onChange={(cost) => type({ cost }, [])} /> : null}
+          {editing ? null : quantityField("opening", t("supply.form.opening"), t(hasCost ? "supply.form.openingBought" : "supply.form.openingHint"))}
+          {asksCost ? <CostField label={tFinance("cost.opening")} value={typed.cost} onChange={(cost) => type({ cost }, ["opening"])} /> : null}
           {quantityField("low", t("supply.form.low"), t("supply.form.lowHint"))}
         </BroughtIntoView>
         <Card padding="tight">
           <SwitchRow
             title={t("supply.form.essential")}
-            description={t("supply.form.essentialText")}
+            description={alert.state === "off" ? tNotifications(typed.isEssential ? "alert.shortage" : "alert.noShortage") : alert.text}
             value={typed.isEssential}
             onChange={(isEssential) => type({ isEssential }, [])}
           />
@@ -229,7 +242,7 @@ export function SupplyForm({ today, editing, onRemoving, onDone, onRemoved }: En
         />
         {problems.form ? <Banner tone="danger" icon="alert" text={t(`form.errors.${problems.form}`)} /> : null}
         <View className="pt-1">
-          <Button label={t("form.save")} loading={saving} onPress={() => void save()} />
+          <Button label={alert.saveLabel(t("form.save"))} loading={saving} onPress={() => void save()} />
         </View>
       </AboveKeyboard>
       {editing ? <UpkeepEntryEnd entry={editing} records={editing.records.length} onRemoving={onRemoving} onDone={onDone} onRemoved={onRemoved} /> : null}

@@ -8,7 +8,10 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { userA, userB } from "../../../../supabase/tests/server-database.mjs";
+import { dayAfter } from "../../../lib/calendar-date.ts";
 import { claimFor } from "../../../lib/db/account.ts";
+import { countId } from "../../../lib/db/shared-ids.ts";
+import { followingDay } from "../../../lib/sync/following.ts";
 import { countWaiting } from "../../../lib/sync/local-changes.ts";
 import { syncAccount } from "../../../lib/sync/sync.ts";
 import {
@@ -41,11 +44,12 @@ import {
   stopUpkeepItem,
   supplyStateOf,
   takeBackUpkeep,
-  undoUpkeepDone,
+  undoUpkeepEntries,
   undoUpkeepItemChange,
   undoUpkeepRecordChange,
   upkeepFor,
   usedLately,
+  usualDays,
 } from "./upkeep-records.ts";
 
 const awa = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -128,6 +132,33 @@ describe("when something is due again", () => {
     // Noted later, for an earlier day: the last day it was done is still the 12th.
     await recordFromServer(database, shelter, { done_on: "2026-11-28" });
     assert.deepEqual((await listed(database, "cleaning")).inUse, ["Shelter A: due 2026-12-26, in 11 days, last 2026-12-12"]);
+  });
+
+  test("the numbers that are offered are days, not months: from the end of January each leads that many days further, over a leap year too", async () => {
+    const expected = {
+      "2027-01-31": { 7: "2027-02-07", 14: "2027-02-14", 30: "2027-03-02", 90: "2027-05-01", 180: "2027-07-30", 365: "2028-01-31" },
+      "2028-01-31": { 7: "2028-02-07", 14: "2028-02-14", 30: "2028-03-01", 90: "2028-04-30", 180: "2028-07-29", 365: "2029-01-30" },
+    };
+    for (const [doneOn, dueAfter] of Object.entries(expected)) {
+      const database = await phoneWithFarm();
+      for (const [of, kind] of [
+        ["service", "equipment"],
+        ["cleaning", "cleaning"],
+      ]) {
+        for (const days of usualDays[of]) {
+          const id = await itemFromServer(database, { kind, name: `${of} ${days}`, every_days: days, first_due_on: "2026-12-31" });
+          await recordFromServer(database, id, { done_on: doneOn });
+          const { inUse } = await readUpkeepOverview(database, baobab, kind, doneOn);
+          const { dueOn, daysLeft, everyDays } = inUse.find((upkeep) => upkeep.id === id);
+          assert.deepEqual({ dueOn, daysLeft, everyDays }, { dueOn: dueAfter[days], daysLeft: days, everyDays: days }, `${of}, ${days} days after ${doneOn}`);
+        }
+      }
+      // A task that comes back goes by the same days.
+      for (const days of usualDays.task) {
+        const next = dueAfter[days] ?? dayAfter(doneOn, days);
+        assert.equal(followingDay(doneOn, days, doneOn), next, `a task, ${days} days after ${doneOn}`);
+      }
+    }
   });
 
   test("a record that was taken back does not count, and the first day is there again", async () => {
@@ -659,13 +690,20 @@ describe("what the Tasks tab takes from here", () => {
     // These rows are from before the farm knew who did what.
     assert.ok(done.every((one) => one.people.length === 0));
 
-    // Taken back: both notes of that day go, and the shelter is due again from the day before it.
-    const back = (one) => ({ farmId: baobab, itemId: one.itemId, act: one.act, day: one.day, at: noon });
-    assert.deepEqual(await undoUpkeepDone(database, back(done[0])), { ok: true });
+    // One of the two notes of that day is taken back: the shelter was cleaned all the same.
+    const back = (one, entries = one.entries) => undoUpkeepEntries(database, baobab, { ...one, entries }, noon);
+    assert.deepEqual([done[0].entries.length, new Set(done[0].entries.map((entry) => entry.id)).size], [2, 2]);
+    const [first, second] = done[0].entries;
+    assert.deepEqual(await back(done[0], [first]), { ok: true });
+    assert.deepEqual((await listed(database, "cleaning")).inUse, ["Shelter A: due 2026-12-28, in 13 days, last 2026-12-14"]);
+    // And the other one: it is due again from the day before.
+    assert.deepEqual(await back(done[0], [first, second]), { ok: false, error: "changed" }, "one of them is gone: nothing is taken back");
+    assert.deepEqual(await back(done[0], [second]), { ok: true });
     assert.deepEqual((await listed(database, "cleaning")).inUse, ["Shelter A: due 2026-12-15, in 0 days, last 2026-12-01"]);
-    assert.deepEqual(await undoUpkeepDone(database, back(done[1])), { ok: true });
+    assert.deepEqual(await back(done[1]), { ok: true });
     assert.deepEqual((await listed(database, "equipment")).inUse, ["Generator: to repair, never due", "Water pump: to repair, never due"]);
-    assert.deepEqual(await undoUpkeepDone(database, back(done[1])), { ok: false, error: "notHere" });
+    assert.deepEqual(await back(done[1]), { ok: false, error: "changed" });
+    assert.deepEqual(await back(done[1], []), { ok: false, error: "notHere" });
     assert.deepEqual(
       (await readUpkeepDone(database, baobab, today))
         .filter((one) => one.name !== "Generator" && one.name !== "Store")
@@ -688,7 +726,7 @@ describe("the supplies", () => {
     }
     return id;
   };
-  const stockOf = (upkeep) => `${upkeep.name}: ${upkeep.stock} ${upkeep.unit}, ${supplyStateOf(upkeep)}`;
+  const stockOf = (upkeep) => `${upkeep.name}: ${upkeep.stock ?? "?"} ${upkeep.unit}, ${supplyStateOf(upkeep)}`;
   const inStock = async (database) => (await readUpkeepOverview(database, baobab, "supply", today)).inUse.map(stockOf);
   const typed = { farmId: baobab, userId: awa, at: noon };
   const newSupply = (values) => ({
@@ -713,7 +751,7 @@ describe("the supplies", () => {
     await supply(database, { name: "Grease", unit: "kg" }, 0.1, 0.2, -0.29);
     await supply(database, { name: "Petrol" }, 10, -10);
     await supply(database, { name: "Adblue" }, 1, -2.5);
-    // What was taken back does not count, and nothing was bought of the last one yet.
+    // What was taken back does not count, and nothing is known of the last one yet.
     const coolant = await supply(database, { name: "Coolant", low_stock: 5 }, 6);
     await recordFromServer(database, coolant, { kind: "usage", quantity: 4, deleted_at: noon });
     await supply(database, { name: "Brake fluid" });
@@ -721,9 +759,10 @@ describe("the supplies", () => {
     // Used up first, then what is at its warning or under it, then the rest, each by name.
     assert.deepEqual(await inStock(database), [
       "Adblue: -1.5 L, empty",
-      "Brake fluid: 0 L, empty",
       "Petrol: 0 L, empty",
       "Diesel: 5 L, low",
+      // Nobody has counted it: that is not nothing, and no alarm.
+      "Brake fluid: ? L, unknown",
       "Coolant: 6 L, ok",
       "Engine oil: 2 cans, ok",
       "Grease: 0.01 kg, ok",
@@ -779,7 +818,7 @@ describe("the supplies", () => {
     assert.deepEqual([record.quantity, record.item.kind, record.item.unit], [1.25, "supply", "L"]);
   });
 
-  test("is entered with what there is of it, written as a purchase of that day: both, or neither", async () => {
+  test("is entered with what there is of it, as a count of that day, or as a purchase when it has a cost: both, or neither", async () => {
     const database = await phoneWithFarm();
     const diesel = newSupply({ unit: " L ", openingStock: { recordId: nextId(), quantity: 12.5, day: today } });
     assert.deepEqual(await createUpkeepItem(database, diesel), { ok: true });
@@ -789,14 +828,25 @@ describe("the supplies", () => {
     assert.deepEqual([second.unit, second.low_stock], ["cans", null]);
     const records = await rowsOf(database, "upkeep_records");
     assert.deepEqual(
-      records.map((record) => [record.id, record.item_id, record.kind, record.done_on, record.quantity, record.created_at]),
-      [[diesel.openingStock.recordId, diesel.id, "purchase", today, 12.5, noon]],
+      records.map((record) => [record.id, record.item_id, record.kind, record.counted_after, record.done_on, record.quantity, record.created_at]),
+      [[countId(diesel.id), diesel.id, "purchase", 0, today, 12.5, noon]],
+      "it was counted: nobody said that it was bought",
     );
-    assert.deepEqual(await inStock(database), ["Oil: 0 cans, empty", "Diesel: 12.5 L, ok"]);
+    assert.deepEqual(await inStock(database), ["Diesel: 12.5 L, ok", "Oil: ? cans, unknown"]);
+    const petrol = newSupply({ name: "Petrol", openingStock: { recordId: nextId(), quantity: 5, day: today, cost: { amount: 4000 } } });
+    assert.deepEqual(await createUpkeepItem(database, petrol), { ok: true });
+    const [bought] = (await rowsOf(database, "upkeep_records")).filter((record) => record.item_id === petrol.id);
+    assert.deepEqual([bought.id, bought.kind, bought.counted_after], [petrol.openingStock.recordId, "purchase", null]);
+    const costs = await database.all("select upkeep_record_id, amount from finance_entries");
+    assert.deepEqual(
+      costs.map((row) => ({ ...row })),
+      [{ upkeep_record_id: bought.id, amount: 4000 }],
+      "one cost, of what was bought",
+    );
 
     await database.run("create trigger full before insert on upkeep_records begin select raise(abort, 'the phone is full'); end");
     await assert.rejects(createUpkeepItem(database, newSupply({ openingStock: { recordId: nextId(), quantity: 1, day: today } })), /the phone is full/);
-    assert.equal((await rowsOf(database, "upkeep_items")).length, 2, "the entry did not stay without its stock");
+    assert.equal((await rowsOf(database, "upkeep_items")).length, 3, "the entry did not stay without its stock");
   });
 
   test("refuses what the screen checks first", async () => {
@@ -806,7 +856,8 @@ describe("the supplies", () => {
     }
     for (const quantity of [0, -1, 1.005, 1_000_000, Number.NaN]) {
       await assert.rejects(createUpkeepItem(database, newSupply({ lowStock: quantity })), /quantity/, `a warning of ${quantity}`);
-      const openingStock = { recordId: nextId(), quantity, day: today };
+      // Nothing can be counted, and not be bought.
+      const openingStock = { recordId: nextId(), quantity, day: today, ...(quantity === 0 ? { cost: { amount: 5000 } } : {}) };
       await assert.rejects(createUpkeepItem(database, newSupply({ openingStock })), /quantity/, `a stock of ${quantity}`);
     }
     await assert.rejects(createUpkeepItem(database, newSupply({ everyDays: 30 })), /never due/);
@@ -1131,7 +1182,9 @@ describe("with the server", () => {
         assert.deepEqual([...done[0].people].sort(), [userA, userB], "both of them did it");
         assert.deepEqual((await readUpkeepEntry(phone.database, farmId, shelter, today)).records.map((record) => record.by).sort(), [userA, userB]);
       }
-      assert.deepEqual(await undoUpkeepDone(worker.database, { farmId, itemId: shelter, act: "done", day: "2026-12-14" }), { ok: true });
+      const [both] = await readUpkeepDone(worker.database, farmId, today);
+      assert.deepEqual(both.entries.map((entry) => entry.by).sort(), [userA, userB]);
+      assert.deepEqual(await undoUpkeepEntries(worker.database, farmId, both), { ok: true });
       await sync(worker);
       await sync(owner);
       assert.deepEqual(await seenOn(owner, farmId, "cleaning"), ["Shelter A: due 2026-12-15, in 0 days"]);
@@ -1402,7 +1455,8 @@ describe("with the server", () => {
     await markUpkeepDone(worker.database, { id: nextId(), farmId, itemId: shelter, userId: userB, need: "done", day: today });
     assert.equal((await syncAccount(worker.database, losing, userB)).ok, false);
     assert.equal((await serverRows(server, "upkeep_records")).length, 1, "it had arrived");
-    await undoUpkeepDone(worker.database, { farmId, itemId: shelter, act: "done", day: today });
+    const [noted] = await readUpkeepDone(worker.database, farmId, today);
+    assert.deepEqual(await undoUpkeepEntries(worker.database, farmId, noted), { ok: true });
     await sync(worker);
     await sync(worker);
     await sync(owner);
@@ -1438,7 +1492,7 @@ describe("with the server", () => {
     await add({ kind: "equipment", every_days: null }, ["problem", -2]);
     await add({ kind: "equipment", every_days: null }, ["problem", -2], ["repair", -1]);
     await add({ kind: "equipment", every_days: 90 }, ["problem", -2], ["done", 0]);
-    // Supplies: nothing bought, used up, at the warning, over it, and one without a warning.
+    // Supplies: one that nobody has counted nor bought, used up, at the warning, over it, and one without a warning.
     for (const [low_stock, ...quantities] of [[5], [null, 20, -20], [5, 20, -15], [5, 20, -14.99], [null, 20, -19.99]]) {
       const id = await addUpkeep(server, userA, farmId, { kind: "supply", every_days: null, unit: "L", low_stock });
       for (const quantity of quantities) {
@@ -1460,7 +1514,7 @@ describe("with the server", () => {
     };
     const summary = (await server.query("select cleaning, equipment, feed from public.daily_reminders()")).rows[0];
     assert.deepEqual({ cleaning: Number(summary.cleaning), equipment: Number(summary.equipment), feed: Number(summary.feed) }, counted);
-    assert.deepEqual(counted, { cleaning: 3, equipment: 3, feed: 3 });
+    assert.deepEqual(counted, { cleaning: 3, equipment: 3, feed: 2 });
     await server.close();
   });
 });

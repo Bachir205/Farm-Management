@@ -6,8 +6,8 @@ import { countFlock } from "@/features/sheep/sheep-records";
 import { titleOf } from "@/features/sheep/sheep-words";
 import { useCarryingEwes } from "@/features/sheep/use-breeding";
 import { useFlock } from "@/features/sheep/use-flock";
-import { boardFor, isChecklist, type BoardItem, type Task } from "@/features/tasks/task-records";
-import { reminderKey, ReminderRow, TaskRow } from "@/features/tasks/tasks-screen";
+import { attendBuckets, boardFor, countToDo, isChecklist, toAttend, type BoardItem, type Task } from "@/features/tasks/task-records";
+import { countPathOf, reminderKey, ReminderRow, TaskRow } from "@/features/tasks/tasks-screen";
 import { useBoard, useFinishTask } from "@/features/tasks/use-tasks";
 import { formatNumber } from "@/lib/i18n/format";
 import colors from "@/lib/theme/colors.json";
@@ -16,7 +16,8 @@ import { AppText, Badge, Button, Icon, Row, StatCards } from "@/lib/ui";
 import { useFarm } from "../farm-context";
 import { monthOf, totalsOf } from "../finance/finance-records";
 import { MoneyCard } from "../finance/money-card";
-import { useMoneyOf } from "../finance/use-finance";
+import { inOneLine } from "../finance/finance-words";
+import { useMissing, useMoneyOf } from "../finance/use-finance";
 import { NothingYet } from "../nothing-yet";
 import { oncePaths, upkeepPaths, washingPaths } from "../upkeep/upkeep-paths";
 
@@ -31,6 +32,7 @@ const namedLimit = 4;
 export function HomeDashboard({ today }: { today: string }) {
   const { t, i18n } = useTranslation("home");
   const { t: tFinance } = useTranslation("finance");
+  const { t: tTasks } = useTranslation("tasks");
   const { t: tSheep } = useTranslation("sheep");
   const router = useRouter();
   const { species } = useFarm();
@@ -40,6 +42,7 @@ export function HomeDashboard({ today }: { today: string }) {
   const finish = useFinishTask();
   // Nothing for a worker: their phone holds no money.
   const money = useMoneyOf(monthOf(today));
+  const missing = useMissing(monthOf(today));
 
   // The places of the three numbers are kept while the phone's database is read: they do not start at 0.
   const counts = animals && carrying ? countFlock(animals, today, carrying) : null;
@@ -48,8 +51,10 @@ export function HomeDashboard({ today }: { today: string }) {
   const [firstUnconfirmed] = unconfirmed;
   const numberOf = (count: number | undefined) => (count === undefined ? "\u00a0" : formatNumber(count, i18n.language));
   const shown = board ? boardFor(board, species) : undefined;
-  const toDo = shown ? [...shown.urgent, ...shown.late, ...shown.today, ...shown.week] : [];
+  const toDo = shown ? toAttend(shown) : [];
   const preview = toDo.slice(0, shownLimit);
+  // Under the title of its days, as in the Tasks tab: what is for tomorrow is not for today.
+  const parts = attendBuckets.map((bucket) => ({ bucket, items: preview.filter((item) => item.bucket === bucket) })).filter(({ items }) => items.length > 0);
 
   // Every destination lives in another tab's stack: `withAnchor` keeps that tab's
   // root screen underneath so Back works naturally.
@@ -74,6 +79,8 @@ export function HomeDashboard({ today }: { today: string }) {
       openElsewhere({ pathname: "/animals/sheep/profile", params: { id: item.ewe.id, tab: "breeding" } });
     } else if (item.source === "feed") {
       openElsewhere("/farm/feed");
+    } else if (item.source === "count") {
+      openElsewhere(countPathOf(item));
     } else if (item.source === "upkeep") {
       openElsewhere({ pathname: upkeepPaths[item.kind].item, params: { id: item.itemId } });
     } else if (item.source === "washing") {
@@ -114,7 +121,7 @@ export function HomeDashboard({ today }: { today: string }) {
       <View className="gap-2" testID="home-today">
         <View className="flex-row flex-wrap items-center justify-between gap-2 pt-1">
           <AppText variant="subtitle" accessibilityRole="header">
-            {t("dashboard.today")}
+            {t("dashboard.toAttend")}
           </AppText>
           <Button
             variant="ghost"
@@ -127,16 +134,45 @@ export function HomeDashboard({ today }: { today: string }) {
         {shown === undefined ? null : preview.length === 0 ? (
           <NothingYet icon="check" title={t("dashboard.allCaughtUp.title")} text={t("dashboard.allCaughtUp.text")} />
         ) : (
-          preview.map((item) =>
-            item.source === "task" ? (
-              <TaskRow key={item.task.id} item={item} task={item.task} today={today} onOpen={() => openTask(item.task)} onDone={() => void finish(item.task)} />
-            ) : (
-              <ReminderRow key={reminderKey(item)} item={item} today={today} onOpen={() => openReminder(item)} />
-            ),
-          )
+          <>
+            {countToDo(shown) === 0 ? (
+              <AppText color="muted" testID="home-nothing-today">
+                {tTasks("toDoToday", { count: 0 })}
+              </AppText>
+            ) : null}
+            {parts.map(({ bucket, items }) => (
+              <View key={bucket} className="gap-2" testID={`home-${bucket}`}>
+                <AppText variant="field" color="muted" accessibilityRole="header">
+                  {tTasks(`sections.${bucket}`)}
+                </AppText>
+                {items.map((item) =>
+                  item.source === "task" ? (
+                    <TaskRow
+                      key={item.task.id}
+                      item={item}
+                      task={item.task}
+                      today={today}
+                      onOpen={() => openTask(item.task)}
+                      onDone={() => void finish(item.task)}
+                    />
+                  ) : (
+                    <ReminderRow key={reminderKey(item)} item={item} today={today} onOpen={() => openReminder(item)} />
+                  ),
+                )}
+              </View>
+            ))}
+          </>
         )}
       </View>
-      {money ? <MoneyCard title={tFinance("thisMonth")} totals={totalsOf(money)} onPress={() => openElsewhere("/farm/finance")} /> : null}
+      {/* Always of the whole farm, whatever species is looked at, and it says so. */}
+      {money ? (
+        <MoneyCard
+          title={inOneLine([tFinance("thisMonth"), tFinance("scope.farm")])}
+          totals={totalsOf(money)}
+          note={missing && missing.length > 0 ? tFinance("missing.entry", { count: missing.length }) : undefined}
+          onPress={() => openElsewhere("/farm/finance")}
+        />
+      ) : null}
     </>
   );
 }

@@ -15,6 +15,7 @@ import { useFlock } from "@/features/sheep/use-flock";
 import { healthKinds, longestHealthTitle, type HealthKind } from "@/features/sheep/health-records";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayAfter, dayFromParts, dayOf, emptyDate, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
+import { formatCalendarDay } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import {
   AboveKeyboard,
@@ -32,6 +33,7 @@ import {
   Screen,
   ScreenPage,
   SegmentedControl,
+  SwitchRow,
   TextField,
   type Segment,
 } from "@/lib/ui";
@@ -193,7 +195,7 @@ type TaskFormProps = {
 };
 
 function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, onDone, onLeave, onBack }: TaskFormProps) {
-  const { t } = useTranslation("tasks");
+  const { t, i18n } = useTranslation("tasks");
   const { t: tCommon } = useTranslation("common");
   const { t: tSheep } = useTranslation("sheep");
   const { t: tSpecies } = useTranslation("species");
@@ -240,7 +242,8 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
   const [problems, setProblems] = useState<Problems>({});
   const [saving, setSaving] = useState(false);
   const [animalsOpen, setAnimalsOpen] = useState(reminder !== null || typed.animals.length > 0);
-  const [healthOpen, setHealthOpen] = useState(editing?.health !== null && editing?.health !== undefined);
+  // Whether its part is open says nothing of the switch in it: opened and closed, it changes nothing.
+  const [healthOpen, setHealthOpen] = useState(typed.writesHealth);
   const [picking, setPicking] = useState(false);
   const inFlight = useRef(false);
 
@@ -359,6 +362,10 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
     if (dueOn === null || Object.keys(found).length > 0) {
       Keyboard.dismiss();
       setProblems(found);
+      if (found.healthTitle || found.healthNextDueOn || found.healthWithdrawalUntil) {
+        // What is wrong is in view, also where that part was closed again.
+        setHealthOpen(true);
+      }
       return;
     }
     setProblems({});
@@ -406,10 +413,15 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
   };
 
   const animalsSaid = typed.animals.length === 0 ? t("form.animalsNone") : t("form.animalsCount", { count: typed.animals.length });
-  const healthSaid =
-    typed.writesHealth && typed.healthTitle.trim() !== ""
-      ? `${tSheep(`health.kinds.${typed.healthKind}`)} · ${typed.healthTitle.trim()}`
-      : t("form.healthHint");
+  const healthSaid = !typed.writesHealth
+    ? t("form.healthOff")
+    : typed.healthTitle.trim() === ""
+      ? t("form.healthOn")
+      : t("form.healthOnFor", { care: `${tSheep(`health.kinds.${typed.healthKind}`)} · ${typed.healthTitle.trim()}` });
+  // Said back as it counts, with its last day.
+  const heldUntil = dayFromParts(typed.healthWithdrawalUntil);
+  // Only a tick writes on a card: a task with nobody to tick writes nowhere, whatever the switch says.
+  const hasNobody = opened ? !isChecklist(opened) : typed.animals.length === 0;
 
   return (
     <>
@@ -517,58 +529,58 @@ function TaskForm({ animals, editing, reminder, start, onCleaning, onLeaving, on
               </Disclosure>
             )}
             {typed.kind === "health" ? (
-              <Disclosure
-                icon="syringe"
-                title={t("form.health")}
-                description={healthSaid}
-                open={healthOpen || typed.writesHealth}
-                onToggle={() => {
-                  setHealthOpen((open) => !open);
-                  if (!typed.writesHealth) {
-                    type({ writesHealth: true }, []);
-                  }
-                }}>
-                <BroughtIntoView className="gap-3">
-                  <FieldGroup label={t("form.healthKind")}>
-                    {/* The four kinds in view inside the card, as on the form of a health event: a row that scrolls runs past its edges. */}
-                    <SegmentedControl
-                      twoColumns
-                      accessibilityLabel={t("form.healthKind")}
-                      segments={healthSegments}
-                      value={typed.healthKind}
-                      onChange={(healthKind) => type({ healthKind }, [])}
+              <Disclosure icon="syringe" title={t("form.health")} description={healthSaid} open={healthOpen} onToggle={() => setHealthOpen((open) => !open)}>
+                <SwitchRow
+                  title={t("form.healthSwitch")}
+                  description={t(
+                    typed.writesHealth ? "form.healthHint" : (opened?.animals.done ?? 0) > 0 && opened?.health ? "form.healthKept" : "form.healthNone",
+                  )}
+                  value={typed.writesHealth}
+                  onChange={(writesHealth) => type({ writesHealth }, ["healthTitle", "healthNextDueOn", "healthWithdrawalUntil"])}
+                  testID="task-writes-health"
+                />
+                {typed.writesHealth && hasNobody ? <Banner tone="warn" icon="info" text={t(opened ? "form.healthNobodyLeft" : "form.healthNobody")} /> : null}
+                {typed.writesHealth ? (
+                  <BroughtIntoView className="gap-3">
+                    <FieldGroup label={t("form.healthKind")}>
+                      {/* The four kinds in view inside the card, as on the form of a health event: a row that scrolls runs past its edges. */}
+                      <SegmentedControl
+                        twoColumns
+                        accessibilityLabel={t("form.healthKind")}
+                        segments={healthSegments}
+                        value={typed.healthKind}
+                        onChange={(healthKind) => type({ healthKind }, [])}
+                      />
+                    </FieldGroup>
+                    <TextField
+                      label={t("form.healthTitle")}
+                      value={typed.healthTitle}
+                      onChangeText={(healthTitle) => type({ healthTitle }, ["healthTitle"])}
+                      placeholder={t("form.healthTitlePlaceholder")}
+                      autoCapitalize="sentences"
+                      autoCorrect={false}
+                      autoComplete="off"
+                      maxLength={longestHealthTitle}
+                      returnKeyType="next"
+                      error={problems.healthTitle ? t(`form.errors.${problems.healthTitle}`) : undefined}
                     />
-                  </FieldGroup>
-                  <TextField
-                    label={t("form.healthTitle")}
-                    value={typed.healthTitle}
-                    onChangeText={(healthTitle) => type({ healthTitle, writesHealth: true }, ["healthTitle"])}
-                    placeholder={t("form.healthTitlePlaceholder")}
-                    autoCapitalize="sentences"
-                    autoCorrect={false}
-                    autoComplete="off"
-                    maxLength={longestHealthTitle}
-                    returnKeyType="next"
-                    error={problems.healthTitle ? t(`form.errors.${problems.healthTitle}`) : undefined}
-                  />
-                  <DateField
-                    label={t("form.healthNextDueOn")}
-                    optional
-                    value={typed.healthNextDueOn}
-                    onChange={(healthNextDueOn) => type({ healthNextDueOn }, ["healthNextDueOn"])}
-                    error={problems.healthNextDueOn ? t(`form.errors.${problems.healthNextDueOn}`) : undefined}
-                  />
-                  <DateField
-                    label={t("form.healthWithdrawalUntil")}
-                    optional
-                    value={typed.healthWithdrawalUntil}
-                    onChange={(healthWithdrawalUntil) => type({ healthWithdrawalUntil }, ["healthWithdrawalUntil"])}
-                    error={problems.healthWithdrawalUntil ? t(`form.errors.${problems.healthWithdrawalUntil}`) : undefined}
-                  />
-                  {typed.writesHealth ? (
-                    <Button variant="ghost" size="small" label={t("form.healthOff")} onPress={() => type({ writesHealth: false }, ["healthTitle"])} />
-                  ) : null}
-                </BroughtIntoView>
+                    <DateField
+                      label={t("form.healthNextDueOn")}
+                      optional
+                      value={typed.healthNextDueOn}
+                      onChange={(healthNextDueOn) => type({ healthNextDueOn }, ["healthNextDueOn"])}
+                      error={problems.healthNextDueOn ? t(`form.errors.${problems.healthNextDueOn}`) : undefined}
+                    />
+                    <DateField
+                      label={t("form.healthWithdrawalUntil")}
+                      optional
+                      value={typed.healthWithdrawalUntil}
+                      onChange={(healthWithdrawalUntil) => type({ healthWithdrawalUntil }, ["healthWithdrawalUntil"])}
+                      hint={heldUntil === null ? undefined : tSheep("health.saleHold", { date: formatCalendarDay(heldUntil, i18n.language) })}
+                      error={problems.healthWithdrawalUntil ? t(`form.errors.${problems.healthWithdrawalUntil}`) : undefined}
+                    />
+                  </BroughtIntoView>
+                ) : null}
               </Disclosure>
             ) : null}
             {/* Made regular, it is no longer a task: none of this is said of an entry that comes again. */}

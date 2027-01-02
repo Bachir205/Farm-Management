@@ -28,8 +28,8 @@ type EntryRowProps = {
 };
 
 // One entry of the upkeep in its list: where it stands, and how often it is due
-// or what is left of it. A place to clean has its Done button, until it was done
-// today; the others have their state in a chip. One the server refused has its
+// or what is left of it. A place to clean is noted for today in one press, until it
+// was; the others have their state in a chip. One the server refused has its
 // card, to be put right.
 export function EntryRow({ entry, today, onOpen, onCorrect }: EntryRowProps) {
   const { t } = useTranslation("upkeep");
@@ -70,8 +70,9 @@ export function EntryRow({ entry, today, onOpen, onCorrect }: EntryRowProps) {
               className="ml-auto"
               variant="soft"
               size="small"
-              icon="check"
-              label={t("done")}
+              icon="plus"
+              label={t("logNow")}
+              accessibilityLabel={t("logNowOf", { name: titleOf(entry) })}
               onPress={() => void finish({ itemId: entry.id, need: "done", name: titleOf(entry) })}
             />
           ) : toCheck ? undefined : (

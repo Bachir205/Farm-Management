@@ -57,6 +57,14 @@ async function aFarm({ repeats = 7 } = {}) {
         assert.deepEqual(await completeTask(db, farm, id, true, `${day}T${at}:00.000Z`, note), ok);
         return () => completeTask(db, farm, id, false, `${day}T23:00:00.000Z`, note);
       },
+      // The same, with the press itself, or whichever stands for it, and the way to take back one press, or all that this person said.
+      presses: async (at) => {
+        const note = randomUUID();
+        const result = await completeTask(db, farm, task, true, `${day}T${at}:00.000Z`, note);
+        assert.equal(result.ok, true);
+        return result.note ?? note;
+      },
+      takesBack: (note) => completeTask(db, farm, task, false, `${day}T23:00:00.000Z`, note),
       reopens: (id = task) => reopenTask(db, farm, id),
       tasks: async () => (await readTasks(db, farm)).map(({ id, dueOn, completedAt, people }) => ({ id, dueOn, isDone: completedAt !== null, people })),
       waiting: () => countWaiting(db, user),
@@ -229,6 +237,23 @@ describe("a task that two people have done", () => {
     }
   });
 
+  test("an Undo that the farm is too busy to take: it is done once more as soon as the phone reads that somebody else did it too", async () => {
+    const found = await aFarm();
+    const [worker, owner] = [await found.phone(found.worker), await found.phone(found.owner)];
+    const undo = await worker.finishes("08:00");
+    await worker.connect();
+    await owner.finishes("08:01");
+    await owner.connect();
+    assert.deepEqual(await undo(), ok);
+    const isDone = async () => (await worker.tasks()).find(({ id }) => id === found.task).isDone;
+    assert.equal(await isDone(), false, "nobody else has done it, as far as this phone knows");
+    const unknown = { ok: false, error: "unknown" };
+    assert.deepEqual(await worker.sync(async (request) => (request.action === "change" ? unknown : worker.send(request))), unknown);
+    assert.equal(await isDone(), true);
+    await inStep(worker, owner);
+    await agree(found, [worker, owner], owner.user);
+  });
+
   test("the owner on two phones: an Undo on one of them leaves what they said on the other", async () => {
     const found = await aFarm();
     const [a, b] = [await found.phone(found.owner), await found.phone(found.owner)];
@@ -336,6 +361,97 @@ describe("a task that two people have done", () => {
       const entry = await readTaskEntry(phone.db, farm, list);
       assert.deepEqual([entry.animals, entry.completedAt !== null], [{ total: 2, done: 2 }, true]);
       assert.deepEqual(await phone.waiting(), clear);
+    }
+  });
+});
+
+// The worker did it first. The owner said the same on each of their two phones, and the second one knows all of it.
+async function pressedOnBothPhones() {
+  const found = await aFarm();
+  const [worker, a, b] = [await found.phone(found.worker), await found.phone(found.owner), await found.phone(found.owner)];
+  const undoTheWorkers = await worker.finishes("08:00");
+  await worker.connect();
+  const first = await a.presses("08:01");
+  await inStep(a, b);
+  const second = await b.presses("08:02");
+  await inStep(b, a, worker);
+  const notes = async () => (await found.rows()).find((row) => row.id === found.task).also_noted;
+  assert.equal(await notes(), `${found.owner}/${first} ${found.owner}/${second}`);
+  return { ...found, worker, a, b, first, second, undoTheWorkers, notes };
+}
+
+// A row says one thing at a time to the farm. What a person takes back before the farm has heard of the last one is not lost.
+describe("one person who said it on two phones, and takes it back on one of them", () => {
+  const ways = {
+    "one press, then all that they said": ({ b, second }) => [() => b.takesBack(second), () => b.takesBack()],
+    "all that they said": ({ b }) => [() => b.takesBack()],
+    "one press, then the other": ({ b, first, second }) => [() => b.takesBack(second), () => b.takesBack(first)],
+  };
+  for (const [way, stepsOf] of Object.entries(ways)) {
+    for (const lost of [false, true]) {
+      test(`${way}, the first answer is lost: ${lost}: nothing of it is left, and what the worker said stands`, async () => {
+        const found = await pressedOnBothPhones();
+        const { worker, a, b, notes } = found;
+        for (const step of stepsOf(found)) assert.deepEqual(await step(), stays);
+        assert.equal((await b.tasks()).length, 2, "done, with its next one, all the time");
+        if (lost) await losesTheReply(b);
+        await inStep(b, a, worker);
+        assert.equal(await notes(), null);
+        await agree(found, [worker, a, b], worker.user);
+      });
+    }
+
+    test(`${way}, while the worker takes theirs back: it is to do again, without its next one`, async () => {
+      const found = await pressedOnBothPhones();
+      const { worker, a, b, undoTheWorkers } = found;
+      for (const step of stepsOf(found)) await step();
+      assert.deepEqual(await undoTheWorkers(), stays);
+      await worker.connect();
+      await inStep(b, a, worker);
+      await agree(found, [worker, a, b], null);
+    });
+  }
+
+  test("what they said on the first phone alone stays, when only the press of the second one is taken back", async () => {
+    const found = await pressedOnBothPhones();
+    const { worker, a, b, first, second, notes } = found;
+    assert.deepEqual(await b.takesBack(second), stays);
+    await inStep(b, a, worker);
+    assert.equal(await notes(), `${found.owner}/${first}`);
+    await agree(found, [worker, a, b], worker.user);
+  });
+
+  test("done again after both were taken back, and before the farm has heard of it: one of the two stands for it", async () => {
+    const found = await pressedOnBothPhones();
+    const { worker, a, b, first, second, notes } = found;
+    for (const press of [second, first]) assert.deepEqual(await b.takesBack(press), stays);
+    assert.equal(await b.presses("08:05"), first);
+    await inStep(b, a, worker);
+    assert.equal(await notes(), `${found.owner}/${first}`);
+    await agree(found, [worker, a, b], worker.user);
+  });
+
+  test("done again before the farm has heard of the Undo: they stand for it until they take that back as well", async () => {
+    for (const heard of ["nothing", "that it is done again", "the first Undo, and the answer is lost"]) {
+      const found = await aFarm();
+      const [worker, owner] = [await found.phone(found.worker), await found.phone(found.owner)];
+      await worker.finishes("08:00");
+      await worker.connect();
+      const press = await owner.presses("08:01");
+      await inStep(owner);
+      const notes = async () => (await found.rows()).find((row) => row.id === found.task).also_noted;
+      assert.equal(await notes(), `${owner.user}/${press}`);
+      assert.deepEqual(await owner.takesBack(press), stays);
+      if (heard === "the first Undo, and the answer is lost") await losesTheReply(owner);
+      const again = await owner.presses("08:03");
+      if (heard === "that it is done again") {
+        await inStep(owner);
+        assert.equal(await notes(), `${owner.user}/${again}`, "once");
+      }
+      assert.deepEqual(await owner.takesBack(again), stays);
+      await inStep(owner, worker);
+      assert.equal(await notes(), null, heard);
+      await agree(found, [owner, worker], worker.user);
     }
   });
 });

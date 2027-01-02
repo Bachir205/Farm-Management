@@ -127,7 +127,7 @@ export function useFinishTask() {
     const note = newId();
     const result = await finish(id, note);
     if (result.ok) {
-      sayDone(t("saidDone", { title }), () => takeBack(id, note));
+      sayDone(t("saidDone", { title }), () => takeBack(id, result.note ?? note));
     }
     return result;
   };

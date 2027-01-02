@@ -8,9 +8,11 @@ import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "
 import { amountFrom, amountToType, CostField } from "@/features/farm/finance/cost-field";
 import type { Cost } from "@/features/farm/finance/cost-records";
 import { useCost } from "@/features/farm/finance/use-finance";
+import { useAlert, useSayAlert } from "@/features/notifications/use-alert";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
+import { newId } from "@/lib/db/new-id";
 import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
 import { useGoBack } from "@/lib/navigation";
 import {
@@ -29,8 +31,9 @@ import {
   TextField,
 } from "@/lib/ui";
 
+import { SupplyCountCorrection } from "./supply-count-screen";
 import { upkeepIcons, upkeepPaths } from "./upkeep-paths";
-import { longestUpkeepNotes, type UpkeepAct, type UpkeepRecordEntry } from "./upkeep-records";
+import { emptiesEssential, longestUpkeepNotes, type UpkeepAct, type UpkeepEntry, type UpkeepRecordEntry } from "./upkeep-records";
 import { actName, useQuantityWords, type PageKind } from "./upkeep-words";
 import { useUpkeepEntry, useUpkeepRecordEntry, useUpkeepWriter } from "./use-upkeep";
 
@@ -54,6 +57,7 @@ const askedActs: Record<PageKind, readonly UpkeepAct[]> = {
 // service, a repair or a purchase cost on the owner's phone, and notes.
 export function UpkeepRecordScreen({ kind }: { kind: PageKind }) {
   const { t } = useTranslation("upkeep");
+  const { t: tFeed } = useTranslation("feed");
   const { t: tCommon } = useTranslation("common");
   const router = useRouter();
   const paths = upkeepPaths[kind];
@@ -69,6 +73,8 @@ export function UpkeepRecordScreen({ kind }: { kind: PageKind }) {
   // The record is being removed from this screen: it leaves the phone a moment
   // before the screen is left, and is then not "not found".
   const [removing, setRemoving] = useState(false);
+  // What the form asks for now: without a connection, the line over it says that nothing was sent.
+  const [asksAlert, setAsksAlert] = useState(false);
 
   const isReading = recordId === null ? entry === undefined : record === undefined || cost === undefined;
   const about = recordId === null ? entry : record?.item;
@@ -77,12 +83,19 @@ export function UpkeepRecordScreen({ kind }: { kind: PageKind }) {
 
   return (
     <Screen>
-      <BackHeader title={t(`record.${name}.${recordId ? "editTitle" : "title"}`)} subtitle={about?.name} backLabel={tCommon("back")} onBack={goBack} />
-      <SyncBanner />
+      <BackHeader
+        title={record?.isCount ? tFeed("count.editTitle") : t(`record.${name}.${recordId ? "editTitle" : "title"}`)}
+        subtitle={about?.name}
+        backLabel={tCommon("back")}
+        onBack={goBack}
+      />
+      <SyncBanner alertWaits={asksAlert} />
       {isReading || (isGone && removing) ? null : isGone || !about ? (
         <EmptyState icon={upkeepIcons[kind]} title={t("record.gone.title")} text={t("record.gone.text")}>
           <Button variant="soft" label={t(`${kind}.back`)} onPress={() => router.dismissTo(paths.list)} />
         </EmptyState>
+      ) : record?.isCount ? (
+        <SupplyCountCorrection key={record.id} count={record} onRemoving={setRemoving} onDone={goBack} />
       ) : (
         // The form keeps what is typed: a new reading does not take its place.
         <RecordForm
@@ -91,9 +104,10 @@ export function UpkeepRecordScreen({ kind }: { kind: PageKind }) {
           act={record?.act ?? askedAct}
           name={name}
           unit={about.unit}
-          left={entry?.stock ?? null}
+          supply={entry ?? null}
           editing={record ?? undefined}
           cost={cost ?? null}
+          onAsksAlert={setAsksAlert}
           onRemoving={setRemoving}
           onDone={goBack}
         />
@@ -108,17 +122,19 @@ type RecordFormProps = {
   name: ReturnType<typeof actName>;
   // Of a supply: how it is counted, and what is left of it, which helps to note what comes next.
   unit: string | null;
-  left: number | null;
+  supply: Pick<UpkeepEntry, "stock" | "isEssential" | "neverStocked"> | null;
   // The record that is corrected. Without one the form notes a new one.
   editing?: UpkeepRecordEntry;
   // What it cost, on the owner's phone.
   cost: Cost | null;
+  onAsksAlert: (asks: boolean) => void;
   onRemoving: (removing: boolean) => void;
   onDone: () => void;
 };
 
-function RecordForm({ itemId, act, name, unit, left, editing, cost, onRemoving, onDone }: RecordFormProps) {
+function RecordForm({ itemId, act, name, unit, supply, editing, cost, onAsksAlert, onRemoving, onDone }: RecordFormProps) {
   const { t, i18n } = useTranslation("upkeep");
+  const { t: tNotifications } = useTranslation("notifications");
   const quantityWords = useQuantityWords();
   const { record, correctRecord, removeRecord } = useUpkeepWriter();
   // What is bought or used has a quantity: the rest is a day and a few words.
@@ -143,6 +159,16 @@ function RecordForm({ itemId, act, name, unit, left, editing, cost, onRemoving, 
   const [saving, setSaving] = useState(false);
   // A second press that comes before the screen has drawn the first one must not save twice.
   const inFlight = useRef(false);
+
+  const left = supply?.stock ?? null;
+  // An urgent breakdown is asked for once: correcting it asks nobody again. And so is a supply
+  // that the farm cannot do without, with the record that says that none of it is left.
+  const isKnown = opened?.isUrgent === true;
+  const isShortage = act === "usage" && supply !== null && emptiesEssential(supply, quantityFrom(quantity));
+  const alert = useAlert((act === "problem" && isUrgent && !isKnown) || isShortage);
+  const sayAlert = useSayAlert();
+  const shortageWords = { off: null, on: "alert.nothingLeft", offline: "alert.nothingLeftOffline", alone: "alert.nothingLeftAlone" } as const;
+  const shortage = isShortage ? shortageWords[alert.state] : null;
 
   const save = async () => {
     if (inFlight.current) {
@@ -175,7 +201,8 @@ function RecordForm({ itemId, act, name, unit, left, editing, cost, onRemoving, 
       ...(asksCost ? { cost: { amount: amountFrom(typedCost) } } : {}),
     };
     const seen = opened && { ...opened, ...(act === "problem" ? { isUrgent: opened.isUrgent ?? false } : {}) };
-    const result = seen ? await correctRecord(seen.id, { ...values, opened: seen, openedCost }) : await record(itemId, act, values);
+    const id = seen?.id ?? newId();
+    const result = seen ? await correctRecord(seen.id, { ...values, opened: seen, openedCost }) : await record(itemId, act, values, id);
     inFlight.current = false;
     setSaving(false);
 
@@ -184,6 +211,7 @@ function RecordForm({ itemId, act, name, unit, left, editing, cost, onRemoving, 
       setProblems(result.error === "beforeProblem" ? { day: "beforeProblem" } : { form: result.error === "changed" ? "changed" : "unknown" });
       return;
     }
+    void sayAlert(alert.state, "upkeep_records", id);
     onDone();
   };
 
@@ -197,8 +225,10 @@ function RecordForm({ itemId, act, name, unit, left, editing, cost, onRemoving, 
               variant="number"
               value={quantity}
               onChangeText={(typed) => {
-                setQuantity(quantityAsTyped(typed));
+                const next = quantityAsTyped(typed);
+                setQuantity(next);
                 setProblems((current) => ({ day: current.day }));
+                onAsksAlert(act === "usage" && supply !== null && emptiesEssential(supply, quantityFrom(next)));
               }}
               placeholder="0"
               keyboardType="decimal-pad"
@@ -218,6 +248,7 @@ function RecordForm({ itemId, act, name, unit, left, editing, cost, onRemoving, 
               error={problems.quantity ? t(`record.errors.${problems.quantity}`, { max: formatNumber(largestQuantity, i18n.language, 2) }) : undefined}
             />
           ) : null}
+          {shortage ? <Banner tone="warn" icon="alert" text={tNotifications(shortage)} /> : null}
           <DateField
             label={t("record.day")}
             value={day}
@@ -247,12 +278,25 @@ function RecordForm({ itemId, act, name, unit, left, editing, cost, onRemoving, 
         />
         {act === "problem" ? (
           <Card padding="tight">
-            <SwitchRow title={t("record.urgent")} description={t("record.urgentText")} value={isUrgent} onChange={setUrgent} />
+            <SwitchRow
+              title={t("record.urgent")}
+              description={isUrgent && isKnown ? t("record.urgentStill") : alert.text}
+              value={isUrgent}
+              onChange={(urgent) => {
+                setUrgent(urgent);
+                onAsksAlert(urgent && !isKnown);
+              }}
+            />
+            {alert.state === "on" ? (
+              <AppText variant="description" className="pb-1 pt-0.5">
+                {tNotifications("alert.call")}
+              </AppText>
+            ) : null}
           </Card>
         ) : null}
         {problems.form ? <Banner tone="danger" icon="alert" text={t(`record.errors.${problems.form}`)} /> : null}
         <View className="pt-1">
-          <Button label={t("record.save")} loading={saving} onPress={() => void save()} />
+          <Button label={alert.saveLabel(t("record.save"))} loading={saving} onPress={() => void save()} />
         </View>
       </AboveKeyboard>
       {editing ? (

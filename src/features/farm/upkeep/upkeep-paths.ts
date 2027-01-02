@@ -14,6 +14,8 @@ export const upkeepPaths = {
     item: "/farm/supplies/item",
     form: "/farm/supplies/form",
     record: "/farm/supplies/record",
+    // Its first count.
+    count: "/farm/supplies/count",
   },
 } as const;
 

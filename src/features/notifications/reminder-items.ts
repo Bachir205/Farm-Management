@@ -33,6 +33,8 @@ export type ItemDetails = {
   tag?: string;
   tags?: string[];
   care?: string;
+  // Of the ewes of a lambing, how many were only mated: nobody has said that they carry.
+  unconfirmed?: number;
   // The sheep of a washing.
   group?: string;
   // What is left of a stock: the days of a feed, the quantity of a supply.
@@ -136,21 +138,30 @@ function itemOf(item: BoardItem): Item | null {
   return kind === undefined || item.doneToday ? null : { kind, key: `${kind}:${id}:${day}`, day, state: "due", details: { id, name } };
 }
 
-// The lambings of one day are one line, as a care is for all the animals of its day.
+// The lambings of one day are one line, as a care is for all the animals of its day. A ewe
+// that was mated twice carries when that was said of one of the two.
 function lambingsOf(items: readonly BoardItem[]): Item[] {
-  const days = new Map<string, Map<string, string>>();
+  const days = new Map<string, Map<string, { tag: string; isConfirmed: boolean }>>();
   for (const item of items) {
     if (item.source === "lambing") {
-      days.set(item.day, (days.get(item.day) ?? new Map<string, string>()).set(item.ewe.id, item.ewe.tag));
+      const ewes = days.get(item.day) ?? new Map<string, { tag: string; isConfirmed: boolean }>();
+      const isConfirmed = item.carrying === "confirmed" || ewes.get(item.ewe.id)?.isConfirmed === true;
+      days.set(item.day, ewes.set(item.ewe.id, { tag: item.ewe.tag, isConfirmed }));
     }
   }
-  return [...days].map(([day, ewes]) => ({
-    kind: "lambing",
-    key: `lambing:${day}`,
-    day,
-    state: "due",
-    details: { count: ewes.size, tags: [...new Set(ewes.values())].sort(inOrder).slice(0, 3), ...about([...ewes.keys()].map((id) => ({ id }))) },
-  }));
+  return [...days].map(([day, found]) => {
+    const ewes = [...found.values()];
+    const unconfirmed = ewes.filter((ewe) => !ewe.isConfirmed).length;
+    const tags = [...new Set(ewes.map((ewe) => ewe.tag))].sort(inOrder).slice(0, 3);
+    const which = about([...found.keys()].map((id) => ({ id })));
+    return {
+      kind: "lambing",
+      key: `lambing:${day}`,
+      day,
+      state: "due",
+      details: { count: ewes.length, tags, ...(unconfirmed > 0 ? { unconfirmed } : {}), ...which },
+    };
+  });
 }
 
 export function reminderItems(board: Board): ReminderItem[] {

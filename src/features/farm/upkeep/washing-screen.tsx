@@ -338,17 +338,18 @@ function Actions({ washing, section, busy, today, onWash, onFinish, onAnotherDay
   }
   return (
     <ActionBar>
+      {/* It says how many sheep it is about: the whole width is for these words. */}
       <Button
-        sharesLine
+        className="w-full"
         icon="check"
         loading={busy}
         label={t(washing.washed === 0 ? "washing.markAll" : "washing.markOthers", { count: left.length })}
         onPress={() => onWash(left)}
       />
       {isUnderWay && last !== null ? (
-        <Button sharesLine variant="soft" label={t("washing.finish")} disabled={busy} onPress={() => setAskedAbout(about)} />
+        <Button className="w-full" variant="soft" label={t("washing.finish")} disabled={busy} onPress={() => setAskedAbout(about)} />
       ) : hasAnotherDay ? (
-        <Button sharesLine variant="soft" label={t("anotherDay")} disabled={busy} onPress={onAnotherDay} />
+        <Button className="w-full" variant="soft" label={t("anotherDay")} disabled={busy} onPress={onAnotherDay} />
       ) : null}
     </ActionBar>
   );

@@ -4,17 +4,17 @@ import { useTranslation } from "react-i18next";
 import { ScrollView, View } from "react-native";
 
 import { useFarm } from "@/features/farm/farm-context";
-import { usePeopleWords } from "@/features/farm/members/use-people";
 import { NothingYet } from "@/features/farm/nothing-yet";
 import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { oncePaths, upkeepIcons, upkeepPaths, washingPaths } from "@/features/farm/upkeep/upkeep-paths";
-import type { UpkeepDone, UpkeepDue } from "@/features/farm/upkeep/upkeep-records";
-import { useFinishUpkeep, useUpkeepWriter } from "@/features/farm/upkeep/use-upkeep";
-import type { WashingDone, WashingDue } from "@/features/farm/upkeep/washing-records";
+import type { UpkeepDue } from "@/features/farm/upkeep/upkeep-records";
+import { useFinishUpkeep } from "@/features/farm/upkeep/use-upkeep";
+import type { WashingDue } from "@/features/farm/upkeep/washing-records";
 import { useWashingWords } from "@/features/farm/upkeep/washing-words";
 import { Bell } from "@/features/notifications/bell";
+import { useIsAlone } from "@/features/notifications/use-alert";
+import { useAskToClose } from "@/features/sheep/close-emergency";
 import { useCareWords } from "@/features/sheep/sheep-health";
-import { useHealthWriter } from "@/features/sheep/use-health";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useSync } from "@/features/sync/sync-context";
 import { usePullToSync } from "@/features/sync/use-pull-to-sync";
@@ -24,16 +24,30 @@ import { useOnScreenFocus, useCloseAboveWhenChanged } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { AppText, Badge, Button, Card, Chip, Icon, IconButton, Row, Screen, ScreenHeader, Tabs } from "@/lib/ui";
 
-import { boardFor, countToDo, doneOf, isChecklist, samePlan, type Board, type BoardItem, type Bucket, type Standing, type Task } from "./task-records";
-import { kindIcons, useDayChip, useDoneWords, usePlanWords } from "./task-words";
-import { useBoard, useFinishTask, useTaskWriter } from "./use-tasks";
+import { DoneList } from "./done-list";
+import {
+  attendBuckets,
+  boardFor,
+  countToDo,
+  isChecklist,
+  lastDayOfWeek,
+  samePlan,
+  toAttend,
+  type Board,
+  type BoardItem,
+  type Bucket,
+  type Standing,
+  type Task,
+} from "./task-records";
+import { kindIcons, upkeepTitle, useDayChip, usePlanWords } from "./task-words";
+import { useBoard, useFinishTask } from "./use-tasks";
 
 type List = "toDo" | "upcoming" | "done";
 
-// The Tasks tab: what is late, for today and for this week, with what the
-// app reminds of by itself; then what comes later, and what was done.
+// The Tasks tab: what is late, for today and for the next seven days, with what the
+// app reminds of by itself; then what comes after them, and what was done.
 export function TasksScreen() {
-  const { t } = useTranslation("tasks");
+  const { t, i18n } = useTranslation("tasks");
   const { t: tTabs } = useTranslation("tabs");
   const router = useRouter();
   const { species, farm } = useFarm();
@@ -42,7 +56,6 @@ export function TasksScreen() {
   const { refreshControl } = usePullToSync();
   const [today, setToday] = useState(() => dayOf(new Date()));
   const { board, giveUp } = useBoard(today);
-  const { reopen } = useTaskWriter();
   const finish = useFinishTask();
   const [list, setList] = useState<List>("toDo");
 
@@ -53,7 +66,8 @@ export function TasksScreen() {
   });
 
   const shown = board ? boardFor(board, species) : undefined;
-  const toDoCount = shown ? countToDo(shown) + shown.week.length : 0;
+  // Of all that the first list holds: the next seven days are in it. The line over the title counts today alone.
+  const toDoCount = shown ? toAttend(shown).length : 0;
   // A line is kept over the title while the phone's database is read, so the title does not move.
   const eyebrow = shown === undefined ? "\u00a0" : t("toDoToday", { count: countToDo(shown) });
 
@@ -73,6 +87,8 @@ export function TasksScreen() {
       openElsewhere({ pathname: "/animals/sheep/profile", params: { id: item.ewe.id, tab: "breeding" } });
     } else if (item.source === "feed") {
       openElsewhere("/farm/feed");
+    } else if (item.source === "count") {
+      openElsewhere(countPathOf(item));
     } else if (item.source === "upkeep") {
       openUpkeep(item);
     } else if (item.source === "washing") {
@@ -112,7 +128,10 @@ export function TasksScreen() {
           <ToDo board={shown} today={today} onOpenTask={openTask} onOpenReminder={openReminder} onDone={(task) => void finish(task)} onGiveUp={giveUp} />
         ) : list === "upcoming" ? (
           shown.upcoming.length === 0 ? (
-            <NothingYet icon="calendar" title={t("empty.upcoming.title")} text={t("empty.upcoming.text")}>
+            <NothingYet
+              icon="calendar"
+              title={t("empty.upcoming.title", { date: formatNearDay(lastDayOfWeek(today), i18n.language, today) })}
+              text={t("empty.upcoming.text")}>
               <Button icon="plus" label={t("add")} onPress={() => router.push("/tasks/new")} />
             </NothingYet>
           ) : (
@@ -126,14 +145,7 @@ export function TasksScreen() {
             />
           )
         ) : (
-          <Done
-            board={shown}
-            today={today}
-            onOpenTask={openTask}
-            onToDoAgain={(task) => void reopen(task.id)}
-            onOpenUpkeep={openUpkeep}
-            onOpenWashing={openWashing}
-          />
+          <DoneList board={shown} today={today} onOpenTask={openTask} onOpenUpkeep={openUpkeep} onOpenWashing={openWashing} />
         )}
       </ScrollView>
     </Screen>
@@ -149,11 +161,11 @@ type ToDoProps = {
   onGiveUp: (taskId: string) => Promise<void>;
 };
 
-// The first list: what the server refused first, then the three parts.
+// The first list: what the server refused first, then its parts, each with the days it is for.
 function ToDo({ board, today, onOpenTask, onOpenReminder, onDone, onGiveUp }: ToDoProps) {
   const { t } = useTranslation("tasks");
   const router = useRouter();
-  const nothing = countToDo(board) + board.week.length === 0;
+  const nothing = toAttend(board).length === 0;
 
   return (
     <>
@@ -170,7 +182,7 @@ function ToDo({ board, today, onOpenTask, onOpenReminder, onDone, onGiveUp }: To
           <Button icon="plus" label={t("add")} onPress={() => router.push("/tasks/new")} />
         </NothingYet>
       ) : (
-        (["urgent", "late", "today", "week"] as const).map((bucket) =>
+        attendBuckets.map((bucket) =>
           board[bucket].length === 0 ? null : (
             <Section key={bucket} bucket={bucket} items={board[bucket]} today={today} onOpenTask={onOpenTask} onOpenReminder={onOpenReminder} onDone={onDone} />
           ),
@@ -209,6 +221,13 @@ function Section({ bucket, items, today, onOpenTask, onOpenReminder, onDone }: S
   );
 }
 
+// Where a stock is counted. Of several, where they are listed.
+export function countPathOf({ stock, items }: Extract<BoardItem, { source: "count" }>): Href {
+  const [first] = items;
+  const { count, list } = stock === "feed" ? { count: "/farm/feed/count" as const, list: "/farm/feed" as const } : upkeepPaths.supply;
+  return items.length === 1 && first ? { pathname: count, params: { id: first.id } } : list;
+}
+
 export function reminderKey(item: BoardItem): string {
   switch (item.source) {
     case "emergency":
@@ -219,6 +238,8 @@ export function reminderKey(item: BoardItem): string {
       return `lambing ${item.matingId}`;
     case "feed":
       return `feed ${item.itemId}`;
+    case "count":
+      return `count ${item.stock}`;
     case "upkeep":
       return `upkeep ${item.need} ${item.itemId}`;
     case "washing":
@@ -265,7 +286,21 @@ export function TaskRow({ item, task, today, amongItsKind = false, onOpen, onDon
         }
         title={task.title}
         description={described.length > 0 ? described.join(" · ") : t(`kinds.${task.kind}`)}
-        beside={batch ? <Chip {...chip} /> : <Button className="ml-auto" variant="soft" size="small" icon="check" label={t("done")} onPress={onDone} />}
+        beside={
+          batch ? (
+            <Chip {...chip} />
+          ) : (
+            <Button
+              className="ml-auto"
+              variant="soft"
+              size="small"
+              icon="check"
+              label={t("markDone")}
+              accessibilityLabel={t("markDoneOf", { title: task.title })}
+              onPress={onDone}
+            />
+          )
+        }
         trailing={batch ? <Icon name="chevron-right" size={20} color={colors["ink-2"]} /> : undefined}
         onPress={onOpen}
       />
@@ -280,6 +315,7 @@ export function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: s
   const { t, i18n } = useTranslation("tasks");
   const { t: tSheep } = useTranslation("sheep");
   const { t: tUpkeep } = useTranslation("upkeep");
+  const { t: tFeed } = useTranslation("feed");
   const dayChip = useDayChip();
   const chip = dayChip(item, today);
   const badgeTone = chip.tone === "danger" || chip.tone === "warn" ? chip.tone : "neutral";
@@ -303,15 +339,18 @@ export function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: s
     );
   }
   if (item.source === "lambing") {
+    // Once its day has passed someone has to look: the birth may only not have been noted.
+    const isPast = item.bucket === "late";
+    const date = formatNearDay(item.day, i18n.language, today);
+    const isPossible = item.carrying === "unconfirmed";
+    const when = isPast ? tSheep("breeding.passed", { date }) : t("reminders.lambingExpected", { date });
     return (
       <View testID="reminder-row">
         <Row
-          leading={<Badge tone={badgeTone} icon="heart" />}
-          title={t("reminders.lambing", { tag: item.ewe.tag })}
-          description={t(item.bucket === "late" ? "reminders.lambingOverdue" : "reminders.lambingExpected", {
-            date: formatNearDay(item.day, i18n.language, today),
-          })}
-          beside={<Chip {...chip} />}
+          leading={<Badge tone={isPast ? "warn" : badgeTone} icon="heart" />}
+          title={t(isPossible ? "reminders.lambingPossible" : "reminders.lambing", { tag: item.ewe.tag })}
+          description={isPossible ? `${when} · ${tSheep("breeding.unconfirmed")}` : when}
+          beside={<Chip {...(isPast ? { tone: "warn", icon: "clock", label: tSheep("breeding.review") } : chip)} />}
           trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
           onPress={onOpen}
         />
@@ -325,8 +364,37 @@ export function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: s
         <Row
           leading={<Badge tone={out ? "danger" : "warn"} icon="sack" />}
           title={t(out ? "reminders.feedOut" : "reminders.feedLow", { name: item.name })}
-          description={out || item.daysOfStock === null ? t("reminders.noStock") : t("reminders.daysOfStock", { count: item.daysOfStock })}
-          beside={out ? undefined : <Chip tone="neutral" icon="calendar" label={t("before", { date: formatNearDay(item.day, i18n.language, today) })} />}
+          description={
+            out || item.daysOfStock === null
+              ? t("reminders.noStock")
+              : item.daysOfStock === 0
+                ? t("reminders.underOneDay")
+                : t("reminders.daysOfStock", { count: item.daysOfStock })
+          }
+          beside={
+            out ? undefined : item.daysOfStock === 0 ? (
+              <Chip tone="warn" icon="clock" label={t("orderToday")} />
+            ) : (
+              <Chip tone="neutral" icon="calendar" label={t("before", { date: formatNearDay(item.day, i18n.language, today) })} />
+            )
+          }
+          trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+          onPress={onOpen}
+        />
+      </View>
+    );
+  }
+  if (item.source === "count") {
+    // Nobody knows what is left of it, which is no alarm: it waits for somebody to count it.
+    const [first] = item.items;
+    const title =
+      item.items.length === 1 && first ? t("reminders.count", { name: first.name }) : t(`reminders.counts.${item.stock}`, { count: item.items.length });
+    return (
+      <View testID="reminder-row">
+        <Row
+          leading={<Badge tone="neutral" icon={item.stock === "feed" ? "sack" : upkeepIcons.supply} />}
+          title={title}
+          description={tFeed("count.enter")}
           trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
           onPress={onOpen}
         />
@@ -355,29 +423,36 @@ export function ReminderRow({ item, today, onOpen }: { item: BoardItem; today: s
   return item.source === "upkeep" ? <UpkeepReminderRow item={item} today={today} onOpen={onOpen} /> : null;
 }
 
-// An animal that needs help now: what is wrong with it and since when. It stays there
-// until someone says that it is over; a press opens its health.
+// An animal that needs help now: its name, what is wrong with it, and the day that was
+// reported. It stays there until someone closes that emergency, which is asked first; a press
+// on the row opens its health.
 function EmergencyRow({ item, today, onOpen }: { item: Extract<BoardItem, { source: "emergency" }>; today: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation("tasks");
-  const { endEmergency } = useHealthWriter();
-  const since = item.since === today ? null : t("reminders.since", { date: formatNearDay(item.since, i18n.language, today) });
+  const { t: tSheep } = useTranslation("sheep");
+  const { t: tNotifications } = useTranslation("notifications");
+  const askToClose = useAskToClose();
+  const isAlone = useIsAlone();
+  const reported = t("reminders.since", { date: formatNearDay(item.since, i18n.language, today) });
+  const parts = [item.animal.name, item.title, reported, item.notSent && !isAlone ? tNotifications("alert.notSent") : null];
 
   return (
     <View testID="reminder-row">
       <Row
         leading={<Badge tone="danger" icon="alert" />}
         title={t("reminders.emergency", { tag: item.animal.tag })}
-        description={[item.title, since].filter((part) => part !== null).join(" · ")}
+        description={parts.filter((part) => part !== null).join(" · ")}
         beside={
           item.isRefused ? undefined : (
-            <Button
-              className="ml-auto"
-              variant="soft"
-              size="small"
-              icon="check"
-              label={t("reminders.emergencyOver")}
-              onPress={() => void endEmergency(item.recordId)}
-            />
+            // On a line of its own: what is wrong with the animal is read whole, and not in a narrow column.
+            <View className="w-full flex-row justify-end">
+              <Button
+                variant="soft"
+                size="small"
+                label={tSheep("health.emergency.close")}
+                accessibilityLabel={tSheep("health.emergency.closeOf", { tag: item.animal.tag })}
+                onPress={() => askToClose(item.recordId)}
+              />
+            </View>
           )
         }
         trailing={item.isRefused ? <Icon name="chevron-right" size={20} color={colors["ink-2"]} /> : undefined}
@@ -411,20 +486,19 @@ function WashingReminderRow({ item, today, onOpen }: { item: WashingDue & Standi
   );
 }
 
-// What a cleaning, a service or a repair is called among the tasks: "Clean: Shelter A".
-const upkeepTitle = ({ kind, need }: { kind: UpkeepDue["kind"]; need: UpkeepDone["act"] }) =>
-  need === "repair" ? "reminders.repair" : kind === "cleaning" ? "reminders.clean" : "reminders.service";
-
 type UpkeepToDo = Extract<BoardItem, { source: "upkeep"; need: "done" | "repair" }>;
 
 // A cleaning or a service due, or a tool to repair: one thing to do, done in
 // one press like a task that was entered. The next one is counted from then.
 function UpkeepReminderRow({ item, today, onOpen }: { item: UpkeepToDo; today: string; onOpen: () => void }) {
   const { t, i18n } = useTranslation("tasks");
+  const { t: tNotifications } = useTranslation("notifications");
+  const isAlone = useIsAlone();
   const dayChip = useDayChip();
   const finish = useFinishUpkeep();
   const chip = dayChip(item, today);
   const isRepair = item.need === "repair";
+  const title = t(upkeepTitle(item), { name: item.name });
   // Nothing is done twice on one day.
   const isOver = item.doneToday && !isRepair;
   const tone = isRepair ? "danger" : chip.tone === "danger" || chip.tone === "warn" ? chip.tone : "neutral";
@@ -433,111 +507,29 @@ function UpkeepReminderRow({ item, today, onOpen }: { item: UpkeepToDo; today: s
     : [item.bucket === "today" ? null : chip.label, t("reminders.every", { count: item.everyDays ?? 0 })];
   if (isRepair && item.problem?.isUrgent) {
     parts.unshift(chip.label);
+    parts.push(item.problem.notSent && !isAlone ? tNotifications("alert.notSent") : null);
   }
 
   return (
     <View testID="reminder-row">
       <Row
         leading={<Badge tone={tone} icon={upkeepIcons[item.kind]} />}
-        title={t(upkeepTitle(item), { name: item.name })}
+        title={title}
         description={parts.filter((part) => part !== null).join(" · ")}
         beside={
-          isOver ? undefined : <Button className="ml-auto" variant="soft" size="small" icon="check" label={t("done")} onPress={() => void finish(item)} />
+          isOver ? undefined : (
+            <Button
+              className="ml-auto"
+              variant="soft"
+              size="small"
+              icon={isRepair ? "wrench" : "check"}
+              label={t(isRepair ? "markRepaired" : "markDone")}
+              accessibilityLabel={t(isRepair ? "markRepairedOf" : "markDoneOf", { title })}
+              onPress={() => void finish(item)}
+            />
+          )
         }
         trailing={isOver ? <Icon name="chevron-right" size={20} color={colors["ink-2"]} /> : undefined}
-        onPress={onOpen}
-      />
-    </View>
-  );
-}
-
-type DoneProps = {
-  board: Board;
-  today: string;
-  onOpenTask: (task: Task) => void;
-  onToDoAgain: (task: Task) => void;
-  onOpenUpkeep: (done: UpkeepDone) => void;
-  onOpenWashing: (done: WashingDone) => void;
-};
-
-// The last list: what was done, the latest first, each with its day and whoever did it.
-function Done({ board, today, onOpenTask, onToDoAgain, onOpenUpkeep, onOpenWashing }: DoneProps) {
-  const { t } = useTranslation("tasks");
-  const { byWords } = usePeopleWords();
-  const doneWords = useDoneWords();
-  const done = doneOf(board);
-
-  if (done.length === 0) {
-    return <NothingYet icon="check" title={t("empty.done.title")} text={t("empty.done.text")} />;
-  }
-  return (
-    <View className="gap-2" testID="tasks-done">
-      {done.map((item) => {
-        const says = doneWords(item.day, byWords(item.source === "task" ? item.task.people : item.people), today);
-        return item.source === "task" ? (
-          <DoneRow key={item.task.id} task={item.task} says={says} onOpen={() => onOpenTask(item.task)} onToDoAgain={() => onToDoAgain(item.task)} />
-        ) : item.source === "upkeep" ? (
-          <UpkeepDoneRow key={`${item.act} ${item.itemId} ${item.day}`} done={item} says={says} onOpen={() => onOpenUpkeep(item)} />
-        ) : (
-          <WashingDoneRow key={`washing ${item.itemId} ${item.day}`} done={item} says={says} onOpen={() => onOpenWashing(item)} />
-        );
-      })}
-    </View>
-  );
-}
-
-// A cleaning, a service or a repair that was done: when and by whom, and the way to take it back while nothing was done since.
-function UpkeepDoneRow({ done, says, onOpen }: { done: UpkeepDone; says: string; onOpen: () => void }) {
-  const { t } = useTranslation("tasks");
-  const { toDoAgain } = useUpkeepWriter();
-
-  return (
-    <View testID="task-row">
-      <Row
-        done
-        leading={<Badge tone="ok" icon="check" />}
-        title={t(upkeepTitle({ kind: done.kind, need: done.act }), { name: done.name })}
-        description={says}
-        beside={done.last ? <Button className="ml-auto" variant="ghost" size="small" label={t("toDoAgain")} onPress={() => void toDoAgain(done)} /> : undefined}
-        trailing={done.last ? undefined : <Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
-        onPress={onOpen}
-      />
-    </View>
-  );
-}
-
-// A washing that was over: its page has the sheep, and is where one is taken back.
-function WashingDoneRow({ done, says, onOpen }: { done: WashingDone; says: string; onOpen: () => void }) {
-  const { titleOf } = useWashingWords();
-
-  return (
-    <View testID="task-row">
-      <Row
-        done
-        leading={<Badge tone="ok" icon="check" />}
-        title={titleOf(done)}
-        description={says}
-        trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
-        onPress={onOpen}
-      />
-    </View>
-  );
-}
-
-// A task that was done: when and by whom, and the way to do it again.
-function DoneRow({ task, says, onOpen, onToDoAgain }: { task: Task; says: string; onOpen: () => void; onToDoAgain: () => void }) {
-  const { t } = useTranslation("tasks");
-  const hasList = isChecklist(task);
-
-  return (
-    <View testID="task-row">
-      <Row
-        done
-        leading={<Badge tone="ok" icon="check" />}
-        title={task.title}
-        description={task.noEligibleAnimals ? t("batch.noneLeft") : says}
-        beside={hasList ? undefined : <Button className="ml-auto" variant="ghost" size="small" label={t("toDoAgain")} onPress={onToDoAgain} />}
-        trailing={hasList ? <Icon name="chevron-right" size={20} color={colors["ink-2"]} /> : undefined}
         onPress={onOpen}
       />
     </View>

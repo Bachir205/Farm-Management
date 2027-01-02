@@ -3,15 +3,10 @@ import { View } from "react-native";
 
 import { AppText, Button, TextField } from "@/lib/ui";
 
-import { mostEveryDays } from "./upkeep-records";
+import { mostEveryDays, usualDays } from "./upkeep-records";
 
-// The numbers of days most farms go by, offered under the field: a press fills it in.
-const usualDays = { day: 1, week: 7, twoWeeks: 14, month: 30, threeMonths: 90, sixMonths: 180, year: 365 } as const;
-const offered = {
-  service: ["month", "threeMonths", "sixMonths", "year"],
-  cleaning: ["week", "twoWeeks", "month"],
-  task: ["day", "week", "twoWeeks", "month"],
-} as const;
+// Exact weeks have a word of their own. Every other number is said in days.
+const weeks: Partial<Record<number, "week" | "twoWeeks">> = { 7: "week", 14: "twoWeeks" };
 
 export type EveryProblem = "daysRequired" | "daysInvalid";
 
@@ -26,16 +21,21 @@ type EveryFieldProps = {
   hint: string;
   optional?: boolean;
   // Which numbers are offered.
-  of: keyof typeof offered;
+  of: keyof typeof usualDays;
   // As typed: digits.
   value: string;
   onChange: (days: string) => void;
   problem?: EveryProblem;
 };
 
-// After how many days something is due again: the number, or one that is usual.
+// After how many days something is due again: the number, or one that is usual (see usualDays):
+// a press fills it in.
 export function EveryField({ label, hint, optional = false, of, value, onChange, problem }: EveryFieldProps) {
   const { t } = useTranslation("upkeep");
+  const wordsOf = (days: number) => {
+    const inWeeks = weeks[days];
+    return inWeeks ? t(`form.usual.${inWeeks}`) : t("form.usual.days", { count: days });
+  };
 
   return (
     <View className="gap-2">
@@ -60,8 +60,8 @@ export function EveryField({ label, hint, optional = false, of, value, onChange,
         error={problem ? t(`form.errors.${problem}`, { max: mostEveryDays }) : undefined}
       />
       <View className="flex-row flex-wrap gap-2">
-        {offered[of].map((usual) => (
-          <Button key={usual} variant="soft" size="small" label={t(`form.usual.${usual}`)} onPress={() => onChange(String(usualDays[usual]))} />
+        {usualDays[of].map((days) => (
+          <Button key={days} variant="soft" size="small" label={wordsOf(days)} onPress={() => onChange(String(days))} />
         ))}
       </View>
     </View>

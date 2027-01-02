@@ -148,8 +148,8 @@ describe("who is taken to know of what is urgent", () => {
     assert.deepEqual(await toldWords(owner), ["critical feed empty, over"]);
   });
 
-  test("also where a purchase is taken back or corrected, a feeding is noted of what was never bought, or a stopped feed is used again", async () => {
-    const back = await withHay(0);
+  test("also where a purchase is taken back or corrected, or a stopped feed is used again, and never of a feed that nobody has counted nor bought", async () => {
+    const back = await withHay(5);
     const bought = await back.buys(owner, 40);
     await back.feeds(worker, 20);
     await back.tick(at("10:00"));
@@ -163,7 +163,12 @@ describe("who is taken to know of what is urgent", () => {
     await none.change(owner, "feed_items", none.hay, { notes: "To buy" });
     await none.feeds(worker, 5);
     await none.tick(at("10:01"));
-    assert.deepEqual(await none.messages(at("10:01")), ["owner: Hay is out | Nothing is left"], "it was only empty until then");
+    assert.deepEqual(await none.messages(at("10:01")), [], "nobody knows how much of it there was");
+    // Bought in the evening, and used up: now it has run out.
+    await none.buys(owner, 20);
+    await none.feeds(worker, 15);
+    await none.tick(at("10:02"));
+    assert.deepEqual(await none.messages(at("10:02")), ["owner: Hay is out | Nothing is left"]);
 
     const stopped = await withHay();
     await stopped.feeds(worker, 40);
@@ -334,7 +339,7 @@ describe("what waits for the end of the quiet hours", () => {
       },
     ],
     "a lambing": [
-      "Lambing: #E-3",
+      "Possible lambing: #E-3",
       async ({ farm, change }) => {
         const ewe = await addSheep(server, owner, farm, { tag_number: "E-3" });
         const mating = await addMating(server, owner, farm, ewe, { expected_lambing_on: day });
@@ -349,7 +354,7 @@ describe("what waits for the end of the quiet hours", () => {
       },
     ],
     "a payment": [
-      "Payment to receive",
+      "Payment due today",
       async (found) => {
         await found.prefer(owner, { money: true });
         const { pays } = await sold(found);
@@ -1079,9 +1084,9 @@ describe("what waits for the end of the quiet hours", () => {
       };
       for (const [changes, expected] of [
         [{}, ["08:00 1 thing to see to"]],
-        [{ "07:00": off }, ["08:00 Lambing: #E-7"]],
-        [{ "just before 08:00": off }, ["08:00 Lambing: #E-7"]],
-        [{ "07:00": to("09:00") }, ["08:00 Lambing: #E-7", "09:00 1 thing to see to"]],
+        [{ "07:00": off }, ["08:00 Possible lambing: #E-7"]],
+        [{ "just before 08:00": off }, ["08:00 Possible lambing: #E-7"]],
+        [{ "07:00": to("09:00") }, ["08:00 Possible lambing: #E-7", "09:00 1 thing to see to"]],
         [{ "07:00": to("06:00") }, ["08:00 1 thing to see to"]],
       ]) {
         const went = await plays(await lambing(), changes);
@@ -1324,7 +1329,7 @@ describe("what waits for the end of the quiet hours", () => {
       for (const [due, bell, words] of [
         ["2026-12-18", [["2026-12-18", "soon", "normal"]], "Due Dec 18"],
         ["2026-12-15", [["2026-12-15", "today", "normal"]], "Due today"],
-        ["2026-12-13", [["2026-12-13", "late", "high"]], "Was due Dec 13"],
+        ["2026-12-13", [["2026-12-13", "late", "high"]], "Overdue since Dec 13"],
         ["2027-02-01", [], null],
       ]) {
         const found = await aFarm({ quiet: money });
@@ -1334,7 +1339,7 @@ describe("what waits for the end of the quiet hours", () => {
         await tick(at("07:00"));
         assert.deepEqual((await everywhere(found)).bell, [["2026-12-16", "soon", "normal"]]);
         await says({ due });
-        const text = words && `owner: 1 thing to see to | Payment to receive · Ousmane still owes you · 45,000\u00a0FCFA · ${words}`;
+        const text = words && `owner: 1 thing to see to | Payment to receive: Ousmane · ${words}: 45,000\u00a0FCFA`;
         assert.deepEqual(await messages(at("08:00"), owner), text ? [text] : [], due);
         await tick(at("08:01"));
         assert.deepEqual(await everywhere(found), { bell, debts: [[due, 45000]] }, due);
@@ -1395,7 +1400,7 @@ describe("what waits for the end of the quiet hours", () => {
       ]);
       await first.pays(20000);
       assert.deepEqual(await messages(at("08:00"), owner), [
-        "owner: 2 things to see to | Payment to receive · Ousmane still owes you · 55,000\u00a0FCFA · Was due Dec 14 | Payment to receive · Awa still owes you · 5,000\u00a0FCFA · Due tomorrow",
+        "owner: 2 things to see to | Payment to receive: Ousmane · Overdue since Dec 14: 25,000\u00a0FCFA · Total outstanding: 55,000\u00a0FCFA | Payment to receive: Awa · Due tomorrow: 5,000\u00a0FCFA",
       ]);
       await first.pays(25000);
       await tick(at("09:00"));
@@ -1405,16 +1410,16 @@ describe("what waits for the end of the quiet hours", () => {
       ]);
       await tick(at("07:00", dayFrom(1)));
       assert.deepEqual(await messages(at("08:00", dayFrom(1)), owner), [
-        "owner: 2 things to see to | Payment to receive · Awa still owes you · 5,000\u00a0FCFA · Due today | Payment to receive · Ousmane still owes you · 30,000\u00a0FCFA · Due tomorrow",
+        "owner: 2 things to see to | Payment to receive: Awa · Due today: 5,000\u00a0FCFA | Payment to receive: Ousmane · Due tomorrow: 30,000\u00a0FCFA",
       ]);
     });
 
     test("names and amounts are for an owner who asked for them, in each language, and are written down nowhere", async () => {
       for (const [language, details, words] of [
-        ["en", true, "Payment to receive · Ousmane still owes you · 1,234,500\u00a0FCFA · Due today"],
-        ["fr", true, "Paiement à recevoir · Ousmane vous doit encore de l'argent · 1\u202f234\u202f500\u00a0FCFA · À faire aujourd'hui"],
-        ["en", false, "Payment to receive · Open the app to see it"],
-        ["fr", false, "Paiement à recevoir · Ouvrez l'appli pour le voir"],
+        ["en", true, "Payment to receive: Ousmane · Due today: 1,234,500\u00a0FCFA"],
+        ["fr", true, "Paiement à recevoir : Ousmane · Paiement dû aujourd'hui : 1\u202f234\u202f500\u00a0FCFA"],
+        ["en", false, "Payment due today · Open the app to see it"],
+        ["fr", false, "Paiement dû aujourd'hui · Ouvrez l'appli pour le voir"],
       ]) {
         const found = await aFarm();
         const { begins, tick, claim, prefer, told } = found;
@@ -1436,7 +1441,7 @@ describe("what waits for the end of the quiet hours", () => {
         assert.equal(/Ousmane|1234500/.test(JSON.stringify(message.data)), false);
         if (!details) assert.equal(/1234500/.test(JSON.stringify(jobs)), false, "nor is it handed over where nobody asked");
         const [summary] = await told(owner, "kind = 'summary'");
-        assert.equal(/1234500|1254500|owed/.test(JSON.stringify([summary.details, (await told(owner, "kind = 'payment'"))[0].details])), false);
+        assert.equal(/1234500|1254500|owed|amounts/.test(JSON.stringify([summary.details, (await told(owner, "kind = 'payment'"))[0].details])), false);
         // By itself it says the same as in a summary.
         const line = JSON.parse(jobs[0].details).lines[0];
         const alone = say({ kind: "payment", stage: line.stage, day: line.day, details: line.details }, "", day, language, { shown: details, owed: line.owed });
@@ -1446,7 +1451,7 @@ describe("what waits for the end of the quiet hours", () => {
 
     test("the names and the amounts go the moment the owner takes that back, and with the whole subject", async () => {
       for (const [change, said] of [
-        [{ money_details: false }, ["owner: 1 thing to see to | Payment to receive · Open the app to see it"]],
+        [{ money_details: false }, ["owner: 1 thing to see to | Payment due today · Open the app to see it"]],
         [{ money: false }, []],
       ]) {
         const found = await aFarm({ quiet: money });
@@ -1468,8 +1473,8 @@ describe("what waits for the end of the quiet hours", () => {
       const [message] = await found.messages(at("08:00"), owner);
       assert.ok(message.startsWith("owner: 2 things to see to | "), message);
       assert.deepEqual(message.split(" | ").slice(1).sort(), [
-        "Payment to receive · #R-3 · 1,000\u00a0FCFA · Due today",
-        "Payment to receive · Ousmane still owes you · 50,000\u00a0FCFA · Due today",
+        "Payment to receive: #R-3 · Due today: 1,000\u00a0FCFA",
+        "Payment to receive: Ousmane · Due today: 50,000\u00a0FCFA",
       ]);
     });
   });

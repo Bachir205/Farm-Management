@@ -135,8 +135,11 @@ export async function farmAtRandom(server, today, random) {
     const days = [30, 14, 7].reduce((sum, length) => sum + Math.min(length, since), 0);
     const lasts = Math.max(used / days, days > 3 ? (used - 3 * usedToday) / (days - 3) : 0) * one([7, 8, 14, 15]);
     const bought = Math.max(0.01, Math.round((total + lasts + one([0, 0, 0.01, -0.01, -5])) * 100) / 100);
+    // Of some that were given nobody knows what there was. Of others somebody counted it, and of these some found nothing.
+    if (chance(6)) continue;
+    const counted = chance(3) ? { counted_after: 0, ...(chance(3) ? { quantity: 0 } : {}) } : {};
     // Bought by a phone that is a day ahead, too.
-    await addFeedMovement(server, userA, farmId, item, { kind: "purchase", quantity: bought, recorded_on: dayFrom(today, one([-50, 0, 1])) });
+    await addFeedMovement(server, userA, farmId, item, { kind: "purchase", quantity: bought, recorded_on: dayFrom(today, one([-50, 0, 1])), ...counted });
   }
   for (let index = 0; index < 6; index += 1) {
     const kind = one(["equipment", "cleaning", "supply"]);
@@ -148,7 +151,8 @@ export async function farmAtRandom(server, today, random) {
     for (let step = below(4); step > 0; step -= 1) {
       const act = { equipment: ["done", "problem", "repair"], cleaning: ["done"], supply: ["purchase", "purchase", "usage"] }[kind];
       const what = one(act);
-      const quantity = kind === "supply" ? { quantity: (1 + below(600)) / 100 } : {};
+      const quantity =
+        kind === "supply" ? { quantity: (1 + below(600)) / 100, ...(what === "purchase" && chance(4) ? { counted_after: 0, quantity: 0 } : {}) } : {};
       const recorded = near(4, 0);
       await addUpkeepRecord(server, userB, farmId, item, {
         kind: what,

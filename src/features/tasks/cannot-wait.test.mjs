@@ -21,9 +21,11 @@ import {
 import { notifiedFarm, owner, worker } from "../notifications/testing/notified-farm.mjs";
 import {
   correctHealth,
+  emergenciesOf,
   emergencyOf,
   endEmergency,
   healthFlagOf,
+  readIncident,
   readHealth,
   readHealthEntry,
   readHealthFlags,
@@ -109,9 +111,9 @@ describe("an animal that needs help", () => {
     assert.deepEqual(await mine.urgent(), ["0231: Snake bite since 2026-12-15", "repair Water pump: No water"]);
     assert.deepEqual(await endEmergency(mine.database, farm, event.id), { ok: true });
     assert.deepEqual(await mine.urgent(), ["repair Water pump: No water"]);
-    // A second press says nothing more.
+    // A second press says nothing more, and knows it.
     const waiting = await countWaiting(mine.database, owner);
-    assert.deepEqual(await endEmergency(mine.database, farm, event.id), { ok: true });
+    assert.deepEqual(await endEmergency(mine.database, farm, event.id), { ok: true, already: true });
     assert.deepEqual(await countWaiting(mine.database, owner), waiting);
     await mine.settle();
     await theirs.settle();
@@ -181,6 +183,74 @@ describe("an animal that needs help", () => {
       await server.close();
     });
   }
+
+  test("is closed by itself: another report of the same animal stays open, on both phones", async () => {
+    const { server, farm, mine, theirs } = await farmWithPhones();
+    const ewe = await addSheep(server, owner, farm, { tag_number: "0231", name: "Awa" });
+    const report = (values) => addHealthRecord(server, worker, farm, ewe, { kind: "treatment", recorded_on: day, emergency: "open", ...values });
+    const bite = await report({ title: "Snake bite", recorded_on: "2026-12-14" });
+    const bleeding = await report({ title: "Bleeding" });
+    await mine.settle();
+    await theirs.settle();
+    const onItsPage = async (phone) => emergenciesOf(await readHealth(phone.database, farm, ewe)).map(({ title }) => title);
+    assert.deepEqual(await onItsPage(mine), ["Bleeding", "Snake bite"], "a card for each");
+    // What the question before it shows, of the one that was pressed.
+    const asked = { recordId: bite, animal: { id: ewe, tag: "0231", name: "Awa" }, title: "Snake bite", day: "2026-12-14", state: "open" };
+    assert.deepEqual(await readIncident(mine.database, farm, bite), asked);
+    // Asked, and answered with no: nothing was written.
+    assert.deepEqual(await countWaiting(mine.database, owner), { waiting: 0, refused: 0 });
+
+    assert.deepEqual(await endEmergency(mine.database, farm, bite), { ok: true });
+    assert.deepEqual(await mine.urgent(), ["0231: Bleeding since 2026-12-15"]);
+    assert.deepEqual(await readIncident(mine.database, farm, bite), { ...asked, state: "over" });
+    assert.deepEqual(await theirs.urgent(), ["0231: Bleeding since 2026-12-15", "0231: Snake bite since 2026-12-14"], "the farm does not know yet");
+    await mine.settle();
+    await theirs.settle();
+    for (const phone of [mine, theirs]) {
+      assert.deepEqual(await phone.urgent(), ["0231: Bleeding since 2026-12-15"]);
+      assert.deepEqual(await onItsPage(phone), ["Bleeding"]);
+    }
+    assert.equal((await readIncident(theirs.database, farm, bleeding)).state, "open");
+    // Both reports are on the health card, whatever became of them.
+    assert.deepEqual(
+      (await readHealth(theirs.database, farm, ewe)).map(({ title, emergency }) => [title, emergency]),
+      [
+        ["Bleeding", "open"],
+        ["Snake bite", "over"],
+      ],
+    );
+    await server.close();
+  });
+
+  test("the question knows what happened meanwhile: closed by somebody else, removed, sold, or refused", async () => {
+    const { server, farm, mine, theirs } = await farmWithPhones();
+    const ewe = await addSheep(server, owner, farm, { tag_number: "0231" });
+    const ram = await addSheep(server, owner, farm, { tag_number: "0150", sex: "male" });
+    const report = (sheepId, values) =>
+      addHealthRecord(server, worker, farm, sheepId, { kind: "treatment", title: "Snake bite", recorded_on: day, emergency: "open", ...values });
+    const [closed, removed, sold, refusedOne] = [await report(ewe), await report(ewe), await report(ram), await report(ewe)];
+    await mine.settle();
+    await theirs.settle();
+    const stateOf = async (id) => (await readIncident(mine.database, farm, id))?.state;
+    assert.deepEqual([await stateOf(closed), await stateOf(removed), await stateOf(sold)], ["open", "open", "open"]);
+
+    await endEmergency(theirs.database, farm, closed);
+    await removeHealth(theirs.database, farm, removed, at);
+    await recordLeaving(theirs.database, farm, ram, { kind: "sold", day });
+    await theirs.settle();
+    await mine.settle();
+    assert.deepEqual([await stateOf(closed), await stateOf(removed), await stateOf(sold)], ["over", "gone", "gone"]);
+    assert.deepEqual(await endEmergency(mine.database, farm, closed), { ok: true, already: true });
+    assert.deepEqual(await endEmergency(mine.database, farm, removed), { ok: false, error: "notHere" });
+    assert.equal(await readIncident(mine.database, farm, "ca11ed00-ffff-4000-8000-000000000000"), null);
+    assert.deepEqual(await countWaiting(mine.database, owner), { waiting: 0, refused: 0 }, "none of it wrote anything");
+
+    // What the server refused of it is settled first: a yes would send all of that again.
+    await setRow(mine.database, "sheep_health_records", refusedOne, { title: "Bite", ...refused, local_changes: '{"title":"Snake bite"}' });
+    assert.deepEqual(await endEmergency(mine.database, farm, refusedOne), { ok: false, error: "review" });
+    assert.deepEqual(await countWaiting(mine.database, owner), { waiting: 0, refused: 1 });
+    await server.close();
+  });
 
   test("goes by the word of the farm where this phone's was refused, on the board, on its page and in the list alike", async () => {
     const { server, farm, mine } = await farmWithPhones();

@@ -11,9 +11,9 @@ import { useStageWords } from "@/features/sheep/sheep-words";
 import { dayOf } from "@/lib/calendar-date";
 import { formatCalendarDay, formatNearDay, formatTime } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
-import { ActionBar, AppText, BackHeader, Banner, Button, Card, CheckRow, Chip, EmptyState, IconButton, ProgressBar, Screen } from "@/lib/ui";
+import { ActionBar, AppText, BackHeader, Banner, Button, Card, CheckRow, Chip, EmptyState, IconButton, ProgressBar, Screen, type ChipProps } from "@/lib/ui";
 
-import { otherWithdrawalOf, standsOn, type SaleDay, type TaskAnimal, type TaskEntry } from "./task-records";
+import { careProgressOf, otherWithdrawalOf, standsOn, type CareProgress, type SaleDay, type TaskAnimal, type TaskEntry } from "./task-records";
 import { useDayChip } from "./task-words";
 import { useTaskEntry, useTaskWriter } from "./use-tasks";
 
@@ -25,8 +25,9 @@ function BetweenRows() {
 // The checklist of a task for several animals: how far it is, then one row
 // per animal, ticked with a press and unticked with another, with whoever
 // ticked it. When the task says what to write on the health cards, each tick
-// records it on the animal's card, and what there is to check about a card is
-// said under its animal. The bar at the bottom ticks all the others at once.
+// records it on the animal's card: how many cards have it is then what the list
+// counts, and what there is to check about one is said under its animal. The bar
+// at the bottom ticks all the others at once.
 // Opened from the tasks or, for a cleaning, from the page of the cleaning (`place`).
 export function TaskBatchScreen({ place }: { place: OpenedFrom }) {
   const { t, i18n } = useTranslation("tasks");
@@ -52,7 +53,8 @@ export function TaskBatchScreen({ place }: { place: OpenedFrom }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const writing = useRef(false);
-  const pending = task?.list.filter((animal) => !animal.doneAt).map((animal) => animal.id) ?? [];
+  // Not one whose undo the farm has refused: it is ticked there, and somebody decides on it first.
+  const pending = task?.list.filter((animal) => !animal.doneAt && animal.care !== "review").map((animal) => animal.id) ?? [];
   const left = pending.length;
   const selection = JSON.stringify([taskId, task?.health, pending]);
   const confirming = confirmation === selection;
@@ -155,10 +157,17 @@ export function TaskBatchScreen({ place }: { place: OpenedFrom }) {
             <View className="flex-row flex-wrap gap-2">
               {confirming ? <Button className="grow" variant="soft" label={tCommon("back")} onPress={() => setConfirmation(null)} /> : null}
               <Button
-                className="grow"
+                // Alone, it has the whole line, and its words go on to a second one on a narrow phone.
+                className={confirming ? "grow" : "w-full"}
                 icon="check"
                 loading={busy}
-                label={confirming ? t("batch.record") : t(left === task.list.length ? "batch.markAll" : "batch.markOthers", { count: left })}
+                label={
+                  confirming
+                    ? t("batch.record")
+                    : task.health
+                      ? t(left === task.list.length ? "batch.care.logAll" : "batch.care.logOthers", { count: left })
+                      : t(left === task.list.length ? "batch.markAll" : "batch.markOthers", { count: left })
+                }
                 onPress={tickOthers}
               />
             </View>
@@ -177,17 +186,28 @@ function CardNotice({ task, animal, today, onOpen }: { task: TaskEntry; animal: 
   const { t, i18n } = useTranslation("tasks");
   const { t: tSheep } = useTranslation("sheep");
   const careWords = useCareWords();
+  const router = useRouter();
   if (animal.reviewDates) {
     return <Banner tone="warn" icon="alert" text={tSheep("health.reviewTitle")} onPress={onOpen} />;
   }
+  if (animal.care === "review" && (task.health || animal.healthRecordId)) {
+    return <Banner tone="danger" icon="alert" text={t("batch.care.refused")} onPress={() => router.push("/")} />;
+  }
   const other = otherWithdrawalOf(task, animal, today);
   if (other === null) {
-    return null;
+    return task.health && (animal.care === "missing" || animal.care === "notHere") ? (
+      <Banner
+        tone={animal.care === "missing" ? "warn" : "neutral"}
+        icon={animal.care === "missing" ? "alert" : "clock"}
+        text={t(animal.care === "missing" ? "batch.care.unwritten" : "batch.care.onItsWay")}
+        onPress={onOpen}
+      />
+    ) : null;
   }
   // Two products of one kind are told apart by their names.
   const sameKind = other.card?.kind === other.task.kind;
   const says = ({ until, kind, title }: SaleDay) => {
-    const day = until === null ? t("batch.otherDay.noDay") : formatCalendarDay(until, i18n.language);
+    const day = until === null ? t("batch.otherDay.noDay") : t("batch.otherDay.through", { date: formatCalendarDay(until, i18n.language) });
     return title === undefined ? day : `${sameKind ? title : careWords(kind, title)} · ${day}`;
   };
   return (
@@ -204,41 +224,83 @@ function CardNotice({ task, animal, today, onOpen }: { task: TaskEntry; animal: 
   );
 }
 
-// How far the task is: the animals done out of all, the bar, and the day. And
-// for how many of them the card has another day than the task: in a long list
+// How far the task is, the bar, and the day. Of a task that writes on the health cards, how many
+// cards have the care, and by itself all that keeps the others from having it: a tick alone is
+// no care. And for how many of them the card has another day than the task: in a long list
 // they are further down.
 function Progress({ task, today }: { task: TaskEntry; today: string }) {
-  const { t } = useTranslation("tasks");
+  const { t, i18n } = useTranslation("tasks");
+  const { t: tSheep } = useTranslation("sheep");
   const dayChip = useDayChip();
+  const careWords = useCareProgressWords();
   const total = task.list.length;
-  const done = task.list.filter((animal) => animal.doneAt !== null).length;
-  const allDone = task.noEligibleAnimals || (total > 0 && done === total);
-  const chip = allDone ? { tone: "ok" as const, icon: "check-circle" as const, label: t("done") } : dayChip(standsOn(task.dueOn, today), today);
-  const progress = task.noEligibleAnimals ? t("batch.noneLeft") : t("progress", { done, total });
+  const care = careProgressOf(task);
+  const done = care ? care.onCards : task.list.filter((animal) => animal.doneAt !== null).length;
+  const allDone = total > 0 && done === total;
+  // Everyone is ticked, and yet a card does not have the care, or somebody has to decide on it.
+  const isToReview = care !== null && !allDone && total > 0 && care.left === 0;
+  const chip: ChipProps | null = task.noEligibleAnimals
+    ? null
+    : allDone
+      ? { tone: "ok", icon: "check-circle", label: t("done") }
+      : isToReview
+        ? { tone: "warn", icon: "alert", label: t("batch.care.toReview") }
+        : dayChip(standsOn(task.dueOn, today), today);
+  const { progress, lines } = care && total > 0 ? careWords(care) : { progress: t("progress", { done, total }), lines: [] };
   const others = task.list.map((animal) => otherWithdrawalOf(task, animal, today)).filter((other) => other !== null);
   const early = others.some((other) => other.early);
+  // What a tick holds the animal to, as long as that day is not over.
+  const until = task.health?.withdrawalUntil ?? null;
+  const hold = until !== null && until >= today ? tSheep("health.saleHold", { date: formatNearDay(until, i18n.language, today) }) : null;
 
   return (
     <View className="pb-3">
       <Card className="gap-2.5" testID="task-progress">
         <View className="flex-row flex-wrap items-start gap-x-3 gap-y-1.5">
           <View className="min-w-[45%] flex-1">
-            <AppText variant="strong">{progress}</AppText>
-            {task.health && others.every((other) => other.card !== null) ? (
-              <AppText variant="description" color="muted">
-                {t("batch.savedOnCards")}
+            <AppText variant="strong">{task.noEligibleAnimals ? t("batch.noneLeft") : progress}</AppText>
+            {lines.map((line) => (
+              <AppText key={line} variant="description" color="muted">
+                {line}
               </AppText>
-            ) : null}
+            ))}
+            {hold === null ? null : <AppText variant="description">{hold}</AppText>}
           </View>
-          <Chip {...chip} />
+          {chip ? <Chip {...chip} /> : null}
         </View>
         {others.length > 0 ? (
           <View className="flex-row">
             <Chip tone={early ? "warn" : "neutral"} icon={early ? "alert" : "info"} label={t("batch.otherDay.count", { count: others.length })} />
           </View>
         ) : null}
-        <ProgressBar value={total === 0 ? 0 : done / total} tone={allDone ? "ok" : chip.tone === "danger" ? "danger" : "warn"} accessibilityLabel={progress} />
+        {total === 0 ? null : (
+          <ProgressBar value={done / total} tone={allDone ? "ok" : chip?.tone === "danger" ? "danger" : "warn"} accessibilityLabel={progress} />
+        )}
       </Card>
     </View>
   );
+}
+
+// "Care recorded for 1 of 2 animals", then what is left to do, or that every card has it, which is
+// only said when it is so; and each thing that waits, by itself.
+function useCareProgressWords() {
+  const { t } = useTranslation("tasks");
+
+  return (care: CareProgress): { progress: string; lines: string[] } => {
+    const { total, left, onCards, others } = care;
+    const isWhole = onCards === total;
+    const ticked = total - left;
+    const exceptions = (["waits", "review", "missing", "notHere"] as const).flatMap((state) =>
+      care[state] > 0 ? [t(`batch.care.${state}`, { count: care[state] })] : [],
+    );
+    return {
+      progress: total === 1 ? t(isWhole ? "batch.care.onlyOne.done" : "batch.care.onlyOne.toDo") : t("batch.care.onCards", { count: onCards, total }),
+      lines: [
+        ...(ticked === 0 ? [t("batch.care.start")] : left > 0 ? [t("batch.care.left", { count: left })] : []),
+        ...(isWhole && others === 0 ? [t("batch.care.all", { count: total })] : []),
+        ...(others > 0 ? [t("batch.care.others", { count: others })] : []),
+        ...exceptions,
+      ],
+    };
+  };
 }

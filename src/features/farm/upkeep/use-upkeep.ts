@@ -7,6 +7,7 @@ import { useSync } from "@/features/sync/sync-context";
 import { dayOf } from "@/lib/calendar-date";
 import { useDatabase } from "@/lib/db/database-context";
 import { newId } from "@/lib/db/new-id";
+import { countId } from "@/lib/db/shared-ids";
 import { useLocalQuery } from "@/lib/db/use-local-query";
 
 import type { Cost } from "../finance/cost-records";
@@ -14,6 +15,8 @@ import {
   correctUpkeepItem,
   correctUpkeepRecord,
   countRefusedUpkeep,
+  correctSupplyCount,
+  countSupply,
   createUpkeepItem,
   markUpkeepDone,
   readUpkeepEntry,
@@ -25,7 +28,7 @@ import {
   resumeUpkeepItem,
   stopUpkeepItem,
   takeBackUpkeep,
-  undoUpkeepDone,
+  undoUpkeepEntries,
   undoUpkeepItemChange,
   undoUpkeepRecordChange,
   upkeepTables,
@@ -80,14 +83,13 @@ export function useUpkeepRecordEntry(recordId: string | null) {
 
 const noneRefused: Record<UpkeepKind, number> = { equipment: 0, cleaning: 0, supply: 0, washing: 0 };
 
-// How many entries and records of the current farm the server refused and that wait for someone, of each kind.
-export function useRefusedUpkeepCount(): Record<UpkeepKind, number> {
+// How many entries and records of the current farm the server refused and that wait for someone, of each
+// kind. Undefined while they are counted.
+export function useRefusedUpkeepCount(): Record<UpkeepKind, number> | undefined {
   const { farm } = useFarm();
   const farmId = farm?.id ?? null;
 
-  return (
-    useLocalQuery(upkeepTables, (local) => (farmId ? countRefusedUpkeep(local, farmId) : Promise.resolve(noneRefused)), farmId ?? "no farm").data ?? noneRefused
-  );
+  return useLocalQuery(upkeepTables, (local) => (farmId ? countRefusedUpkeep(local, farmId) : Promise.resolve(noneRefused)), farmId ?? "no farm").data;
 }
 
 // What the screens write about the upkeep. All of it is written on this
@@ -99,9 +101,9 @@ export function useUpkeepWriter() {
   const { farm } = useFarm();
   const { syncAfterChange } = useSync();
 
-  const written = async <Result extends UpkeepResult>(
+  const written = async <Result extends { ok: boolean }>(
     write: (farmId: string, userId: string) => Promise<Result>,
-  ): Promise<Result | Extract<UpkeepResult, { ok: false }>> => {
+  ): Promise<Result | { ok: false; error: "notHere" }> => {
     if (!farm || !user) {
       return { ok: false, error: "notHere" };
     }
@@ -120,12 +122,16 @@ export function useUpkeepWriter() {
   };
 
   return {
-    // Enters a tool, something to clean or a supply, under an id made here that it keeps on the server. What there is of a supply is bought today.
+    // Enters a tool, something to clean or a supply, under an id made here that it keeps on the server. What there is of a supply is counted today, or was bought when it has a cost.
     createItem: (kind: UpkeepKind, { inStock, ...values }: UpkeepValues & { inStock?: { quantity: number; cost?: Cost } | null; price?: Cost }) =>
       written((farmId, userId) => {
         const openingStock = inStock ? { ...inStock, recordId: newId(), day: dayOf(new Date()) } : undefined;
         return createUpkeepItem(database, { ...values, id: newId(), farmId, userId, kind, openingStock });
       }),
+    // Notes the first count of a supply, and takes that back right after.
+    countItem: (itemId: string, onHand: number, day: string) => written((farmId, userId) => countSupply(database, { farmId, itemId, userId, onHand, day })),
+    takeBackCount: (itemId: string) => written((farmId) => removeUpkeepRecord(database, farmId, countId(itemId))),
+    correctCount: (correction: Parameters<typeof correctSupplyCount>[2]) => written((farmId) => correctSupplyCount(database, farmId, correction)),
     // Corrects an entry, or a record, from what the form was opened with.
     correctItem: (itemId: string, values: UpkeepValues & { opened: UpkeepValues; picks?: PickChanges; price?: Cost; openedPrice?: Cost | null }) =>
       written((farmId) => correctUpkeepItem(database, farmId, itemId, values)),
@@ -135,16 +141,15 @@ export function useUpkeepWriter() {
     removeItem: (itemId: string) => written((farmId) => removeUpkeepItem(database, farmId, itemId)),
     // Gives up what the server refused of an entry: a change is taken back, and an entry the server never had leaves the phone.
     giveUpItem: (itemId: string) => undoUpkeepItemChange(database, itemId),
-    // Notes a service, a cleaning, a problem, a repair, a purchase or a usage, under an id made here.
-    record: (itemId: string, act: UpkeepAct, values: UpkeepRecordValues & { cost?: Cost }) =>
-      written((farmId, userId) => recordUpkeep(database, { ...values, id: newId(), farmId, itemId, act, userId })),
+    // Notes a service, a cleaning, a problem, a repair, a purchase or a usage, under an id made on this phone.
+    record: (itemId: string, act: UpkeepAct, values: UpkeepRecordValues & { cost?: Cost }, id: string = newId()) =>
+      written((farmId, userId) => recordUpkeep(database, { ...values, id, farmId, itemId, act, userId })),
     // The same in one press: done, or repaired. The record it makes has the `id` that is given. Then that press, taken back.
     markDone: ({ id, itemId, need, day }: { id: string; itemId: string; need: "done" | "repair"; day: string }) =>
       written((farmId, userId) => markUpkeepDone(database, { id, farmId, itemId, userId, need, day })),
     takeBack: (noted: { id: string; day: string }) => written((farmId) => takeBackUpkeep(database, farmId, noted)),
-    // Takes that back, from the list of what was done.
-    toDoAgain: ({ itemId, act, day }: Pick<UpkeepDone, "itemId" | "act" | "day">) =>
-      written((farmId) => undoUpkeepDone(database, { farmId, itemId, act, day })),
+    // Takes back the records that were chosen among those of a day, from the list of what was done.
+    undoEntries: (chosen: Pick<UpkeepDone, "itemId" | "act" | "day" | "entries">) => written((farmId) => undoUpkeepEntries(database, farmId, chosen)),
     correctRecord: (recordId: string, values: UpkeepRecordValues & { opened: UpkeepRecordValues; cost?: Cost; openedCost?: Cost | null }) =>
       written((farmId) => correctUpkeepRecord(database, farmId, recordId, values)),
     removeRecord: (recordId: string) => written((farmId) => removeUpkeepRecord(database, farmId, recordId)),

@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/features/auth/auth-context";
 import { useMembers } from "@/features/farm/members/members-context";
+import type { UpkeepDone, UpkeepDue } from "@/features/farm/upkeep/upkeep-records";
 import { formatClock, formatNearDay } from "@/lib/i18n/format";
 import type { ChipProps, IconName } from "@/lib/ui";
 
@@ -17,7 +18,11 @@ export const kindIcons: Record<TaskKind, IconName> = {
   general: "tasks",
 };
 
-// The chip of a day: how late it is, that it is today, or how far it is.
+// What a cleaning, a service or a repair is called among the tasks: "Clean: Shelter A".
+export const upkeepTitle = ({ kind, need }: { kind: UpkeepDue["kind"]; need: UpkeepDone["act"] }) =>
+  need === "repair" ? "reminders.repair" : kind === "cleaning" ? "reminders.clean" : "reminders.service";
+
+// The chip of a day: how late it is, that it is today or tomorrow, or how far it is.
 export function useDayChip() {
   const { t, i18n } = useTranslation("tasks");
 
@@ -30,7 +35,7 @@ export function useDayChip() {
       case "today":
         return { tone: "warn", icon: "clock", label: t("dueToday") };
       case "week":
-        return { tone: "neutral", icon: "calendar", label: t("inDays", { count: daysLeft }) };
+        return { tone: "neutral", icon: "calendar", label: daysLeft === 1 ? t("tomorrow") : t("inDays", { count: daysLeft }) };
       default:
         return { tone: "neutral", icon: "calendar", label: t("on", { date: formatNearDay(day, i18n.language, today) }) };
     }

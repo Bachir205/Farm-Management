@@ -88,6 +88,7 @@ async function farmWithEverything() {
   await addFeedMovement(server, owner, farm, hay, { kind: "purchase", quantity: 5, recorded_on: "2026-12-31" });
   await addFeedMovement(server, owner, farm, hay, { quantity: 5, recorded_on: "2026-12-31" });
   const diesel = await addUpkeep(server, owner, farm, { kind: "supply", name: "Diesel", unit: "L", low_stock: 10, every_days: null });
+  await addUpkeepRecord(server, owner, farm, diesel, { kind: "purchase", quantity: 5, done_on: "2026-12-31" });
   const pump = await addUpkeep(server, owner, farm, { kind: "equipment", name: "Water pump", first_due_on: day });
   const tractor = await addUpkeep(server, owner, farm, { kind: "equipment", name: "Tractor", every_days: null });
   await addUpkeepRecord(server, owner, farm, tractor, { kind: "problem", done_on: "2026-12-31", notes: "Flat tyre" });

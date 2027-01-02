@@ -261,6 +261,10 @@ function useEquipmentTileWords() {
     if (tools.length > 0) {
       return { section: "equipment", words: { status: t("equipment.tile.items", { count: tools.length }), statusTone: "ok", statusIcon: "check-circle" } };
     }
+    const uncounted = inStock.find((supply) => supplyStateOf(supply) === "unknown");
+    if (uncounted) {
+      return { section: "supply", words: { status: t("supply.tile.notCounted", { name: uncounted.name }), statusTone: "neutral", statusIcon: "info" } };
+    }
     return inStock.length > 0
       ? { section: "supply", words: { status: t("supply.tile.items", { count: inStock.length }), statusTone: "ok", statusIcon: "check-circle" } }
       : { section: "equipment", words: none(t("equipment.tile.none")) };

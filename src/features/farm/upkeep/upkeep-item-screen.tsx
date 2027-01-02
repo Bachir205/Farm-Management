@@ -6,6 +6,7 @@ import { FlatList, View } from "react-native";
 import { useFarm } from "@/features/farm/farm-context";
 import { usageWindowDays } from "@/features/farm/feed/feed-records";
 import { usePeopleWords } from "@/features/farm/members/use-people";
+import { useIsAlone } from "@/features/notifications/use-alert";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayOf } from "@/lib/calendar-date";
 import { formatNearDay } from "@/lib/i18n/format";
@@ -65,6 +66,7 @@ export function UpkeepItemScreen({ kind }: { kind: PageKind }) {
 
   const correct = () => router.push({ pathname: paths.form, params: { id: itemId ?? "" } });
   const note = (act: UpkeepAct) => router.push({ pathname: paths.record, params: { item: itemId ?? "", act } });
+  const count = () => router.push({ pathname: upkeepPaths.supply.count, params: { id: itemId ?? "" } });
   const settled = entry ? entry.refused === null && !entry.removed : false;
 
   return (
@@ -128,7 +130,7 @@ export function UpkeepItemScreen({ kind }: { kind: PageKind }) {
               </AppText>
             }
           />
-          {settled && entry.stoppedOn === null ? <Actions entry={entry} today={today} onNote={note} /> : null}
+          {settled && entry.stoppedOn === null ? <Actions entry={entry} today={today} onNote={note} onCount={count} /> : null}
         </>
       )}
     </Screen>
@@ -175,6 +177,8 @@ function DueCard({ kind, entry, today }: { kind: Exclude<PageKind, "supply">; en
   const { t, i18n } = useTranslation("upkeep");
   const { t: tTasks } = useTranslation("tasks");
   const { t: tSpecies } = useTranslation("species");
+  const { t: tNotifications } = useTranslation("notifications");
+  const isAlone = useIsAlone();
   const stateOf = useUpkeepState();
   const { dueOn, everyDays } = entry;
   const isUsed = entry.stoppedOn === null && !entry.removed;
@@ -188,7 +192,9 @@ function DueCard({ kind, entry, today }: { kind: Exclude<PageKind, "supply">; en
           tone="danger"
           icon="alert"
           title={t(problem.isUrgent ? "toRepairNow" : "toRepair")}
-          text={[t("reported", { date: date(problem.day) }), problem.notes].filter((part) => part !== null).join(" · ")}
+          text={[t("reported", { date: date(problem.day) }), problem.notes, problem.notSent && !isAlone ? tNotifications("alert.notSent") : null]
+            .filter((part) => part !== null)
+            .join(" · ")}
         />
       ) : null}
       <StateCard
@@ -217,9 +223,12 @@ function DueCard({ kind, entry, today }: { kind: Exclude<PageKind, "supply">; en
 // reminds to buy. Nobody is reminded of one that is no longer used.
 function SupplyCard({ entry, today }: { entry: UpkeepEntry; today: string }) {
   const { t } = useTranslation("upkeep");
+  const { t: tNotifications } = useTranslation("notifications");
   const stateOf = useUpkeepState();
+  const { t: tFeed } = useTranslation("feed");
   const quantityWords = useQuantityWords();
   const stock = entry.stock ?? 0;
+  const isKnown = supplyStateOf(entry) !== "unknown";
   const isUsed = entry.stoppedOn === null && !entry.removed;
   const reminder = entry.lowStock === null ? t("reminderAtNothing") : t("reminderAt", { quantity: quantityWords(entry.lowStock, entry.unit) });
 
@@ -227,8 +236,8 @@ function SupplyCard({ entry, today }: { entry: UpkeepEntry; today: string }) {
     <StateCard
       head={{
         label: t("nowInStock"),
-        value: quantityWords(Math.max(stock, 0), entry.unit),
-        detail: stock < 0 ? t("missingPurchase") : null,
+        value: isKnown ? quantityWords(Math.max(stock, 0), entry.unit) : tFeed("notCounted"),
+        detail: !isKnown ? tFeed("count.missing") : stock < 0 ? t("missingPurchase") : null,
         chip: isUsed ? stateOf(entry, today).chip : null,
       }}
       lines={[
@@ -238,7 +247,7 @@ function SupplyCard({ entry, today }: { entry: UpkeepEntry; today: string }) {
           value: quantityWords(usedLately(entry.records, today, entry.refused?.isNew), entry.unit),
         },
         ...(isUsed ? [{ name: "reminder", label: t("reminder"), value: reminder }] : []),
-        ...(isUsed && entry.isEssential ? [{ name: "essential", label: t("supply.form.essential"), value: t("supply.form.essentialText") }] : []),
+        ...(isUsed && entry.isEssential ? [{ name: "essential", label: t("supply.form.essential"), value: tNotifications("alert.shortage") }] : []),
         ...(entry.notes === null ? [] : [{ name: "notes", label: t("notes"), value: entry.notes }]),
       ]}
     />
@@ -253,6 +262,9 @@ const actBadges: Record<UpkeepAct, Pick<BadgeProps, "tone" | "icon">> = {
   purchase: { tone: "ok", icon: "plus" },
   usage: { tone: "neutral", icon: "fuel" },
 };
+
+// What was counted came in as well, and nobody bought it.
+const countBadge: Pick<BadgeProps, "tone" | "icon"> = { tone: "neutral", icon: "check" };
 
 // One line of the history: what was done, broken, bought or used, the day, by
 // whom, and what was said of it. A press opens it to be corrected.
@@ -277,8 +289,9 @@ function HistoryRow({
   const { t, i18n } = useTranslation("upkeep");
   const quantityWords = useQuantityWords();
   const { versionsOfRecord } = useRefusedVersions();
-  const name = t(`acts.${actName(kind, record.act)}`);
-  const title = record.quantity === null ? name : `${name} · ${quantityWords(record.quantity, unit)}`;
+  const name = record.isCount ? t("acts.count") : t(`acts.${actName(kind, record.act)}`);
+  const quantity = record.onHand ?? record.quantity;
+  const title = quantity === null ? name : `${name} · ${quantityWords(quantity, unit)}`;
   const day = formatNearDay(record.day, i18n.language, today);
 
   if (record.refused) {
@@ -287,7 +300,7 @@ function HistoryRow({
   }
   return (
     <Row
-      leading={<Badge {...actBadges[record.act]} />}
+      leading={<Badge {...(record.isCount ? countBadge : actBadges[record.act])} />}
       title={title}
       description={[day, by, record.notes].filter((part) => part !== null).join(" · ")}
       trailing={<Icon name="edit" size={20} color={colors["ink-2"]} />}
@@ -299,8 +312,9 @@ function HistoryRow({
 // What can be noted of the entry. A cleaning is done in one press; what was
 // done of a tool, or what broke, is said in words, and what was bought or used
 // of a supply with its quantity.
-function Actions({ entry, today, onNote }: { entry: UpkeepEntry; today: string; onNote: (act: UpkeepAct) => void }) {
+function Actions({ entry, today, onNote, onCount }: { entry: UpkeepEntry; today: string; onNote: (act: UpkeepAct) => void; onCount: () => void }) {
   const { t } = useTranslation("upkeep");
+  const { t: tFeed } = useTranslation("feed");
   const finish = useFinishUpkeep();
   const [failed, setFailed] = useState(false);
 
@@ -322,8 +336,17 @@ function Actions({ entry, today, onNote }: { entry: UpkeepEntry; today: string; 
     );
   }
   if (entry.kind === "supply") {
-    // Once nothing is left, the next thing to note is a purchase.
-    const isEmpty = supplyStateOf(entry) === "empty";
+    // Once nothing is left, the next thing to note is a purchase. Of one that nobody has counted, that comes first.
+    const state = supplyStateOf(entry);
+    const isEmpty = state === "empty";
+    if (state === "unknown") {
+      return (
+        <ActionBar>
+          <Button sharesLine icon="edit" label={tFeed("count.enter")} onPress={onCount} />
+          <Button sharesLine variant="soft" icon="fuel" label={t("noteUsage")} onPress={() => onNote("usage")} />
+        </ActionBar>
+      );
+    }
     const used = <Button key="usage" sharesLine variant={isEmpty ? "soft" : "primary"} label={t("noteUsage")} icon="fuel" onPress={() => onNote("usage")} />;
     const bought = (
       <Button key="purchase" sharesLine variant={isEmpty ? "primary" : "soft"} label={t("notePurchase")} icon="plus" onPress={() => onNote("purchase")} />
@@ -339,7 +362,8 @@ function Actions({ entry, today, onNote }: { entry: UpkeepEntry; today: string; 
         </View>
       ) : null}
       <ActionBar>
-        <Button sharesLine icon="check" label={t("doneToday")} disabled={entry.lastDoneOn === today} onPress={() => void clean()} />
+        {/* Once it is noted for today, the card over the history says so: there is nothing left to press for it. */}
+        {entry.lastDoneOn === today ? null : <Button sharesLine icon="plus" label={t("logToday")} onPress={() => void clean()} />}
         <Button sharesLine variant="soft" label={t("anotherDay")} onPress={() => onNote("done")} />
       </ActionBar>
     </>

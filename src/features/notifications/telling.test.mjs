@@ -636,7 +636,7 @@ describe("who is told", () => {
     await done(await as(owner, paid, [farm, 15000, dayFrom(1), ram, terms.id]));
     await tick(at("08:00", dayFrom(1)));
     assert.equal((await told(owner, "kind = 'payment' and resolved_at is null")).length, 1, "a part of it");
-    assert.equal(Number((await server.query("select owed from private.money_owed($1)", [farm])).rows[0].owed), 30000);
+    assert.equal(Number((await server.query("select owed from private.money_owed($1, $2)", [farm, day])).rows[0].owed), 30000);
     await done(await as(owner, paid, [farm, 30000, dayFrom(1), ram, terms.id]));
     await tick(at("09:00", dayFrom(1)));
     assert.equal((await told(owner, "kind = 'payment' and resolved_at is null")).length, 0);

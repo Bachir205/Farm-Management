@@ -36,6 +36,8 @@ export function useQuantityWords() {
 
 // How the state of a supply shows: an icon and words in its tone.
 const supplyChips = {
+  // Nobody has counted it: that is no alarm.
+  unknown: { tone: "neutral", icon: "info", label: "notCounted" },
   empty: { tone: "danger", icon: "alert", label: "outOfStock" },
   low: { tone: "warn", icon: "trending-down", label: "lowStock" },
   ok: { tone: "ok", icon: "check-circle", label: "inStock" },
@@ -44,6 +46,7 @@ const supplyChips = {
 // Where an entry stands: in a chip, and in the line of words of its row. Never by the colour alone.
 export function useUpkeepState() {
   const { t, i18n } = useTranslation("upkeep");
+  const { t: tFeed } = useTranslation("feed");
   const dueChip = useCountedDayChip();
   const quantityWords = useQuantityWords();
 
@@ -51,18 +54,21 @@ export function useUpkeepState() {
     const { kind, problem, dueOn, daysLeft, lastDoneOn } = upkeep;
     const count = upkeep.everyDays ?? 0;
     const date = (day: string) => formatNearDay(day, i18n.language, today);
+    // Nobody reported a fault, which is all that is known: it does not say that somebody looked at the tool.
+    const noFault: ChipProps = { tone: "neutral", icon: "info", label: t("noFault") };
 
     const stock = supplyStateOf(upkeep);
     if (stock !== null) {
       const { tone, icon, label } = supplyChips[stock];
       // Of a supply that more was used of than bought, there is nothing left, not less.
-      return { chip: { tone, icon, label: t(label) }, line: t("left", { quantity: quantityWords(Math.max(upkeep.stock ?? 0, 0), upkeep.unit) }) };
+      const line = stock === "unknown" ? tFeed("count.missing") : t("left", { quantity: quantityWords(Math.max(upkeep.stock ?? 0, 0), upkeep.unit) });
+      return { chip: { tone, icon, label: t(label) }, line };
     }
     if (problem) {
       return { chip: { tone: "danger", icon: "alert", label: t("toRepair") }, line: problem.notes ?? t("reported", { date: date(problem.day) }) };
     }
     if (dueOn === null || daysLeft === null) {
-      return { chip: { tone: "ok", icon: "check-circle", label: t("works") }, line: t("noService") };
+      return { chip: noFault, line: t("noService") };
     }
     // The day itself is in the words beside the chip, which counts the days however far it is.
     const due = dueChip(dueOn, today);
@@ -75,7 +81,7 @@ export function useUpkeepState() {
       // A service that is near has the tone of what is to do before its day comes.
       return { chip: { ...due, tone: daysLeft < 0 ? "danger" : "warn" }, line: t("serviceEvery", { count }) };
     }
-    return { chip: { tone: "ok", icon: "check-circle", label: t("works") }, line: t("nextService", { date: date(dueOn) }) };
+    return { chip: noFault, line: t("nextService", { date: date(dueOn) }) };
   };
 }
 
@@ -112,8 +118,8 @@ export function useRefusedVersions() {
     const wordsOf = (version: Upkeep, other: Upkeep) => inOneLine([itemWords(version.kind, version), ...otherWords(version, other)]);
     return compared(upkeep, upkeep.accepted && farms, (version) => wordsOf(version, version === farms ? upkeep : farms));
   };
-  const recordWords = ({ day, quantity, notes, isUrgent }: RecordVersion, unit: string | null, today: string) =>
-    inOneLine([isUrgent ? t("toRepairNow") : null, quantity === null ? null : quantityWords(quantity, unit), formatNearDay(day, i18n.language, today), notes]);
+  const recordWords = ({ day, quantity, onHand = quantity ?? undefined, notes, isUrgent }: RecordVersion, unit: string | null, today: string) =>
+    inOneLine([isUrgent ? t("toRepairNow") : null, onHand === undefined ? null : quantityWords(onHand, unit), formatNearDay(day, i18n.language, today), notes]);
 
   return {
     versionsOfItem,

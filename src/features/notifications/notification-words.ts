@@ -95,7 +95,14 @@ export function noticeWordsIn(texts: Pick<i18n, "getFixedT">, language: string):
       }
       case "lambing": {
         const [first] = details.tags ?? [];
-        return { title: named(t("lambing"), count === 1 && first ? `#${first}` : t("ewes", { count })), text: when(told, today, "expected") ?? "" };
+        const unconfirmed = details.unconfirmed ?? 0;
+        // Of none of them has anyone said that she carries: the lambing is only possible.
+        const isPossible = unconfirmed > 0 && unconfirmed >= count;
+        const mated = unconfirmed === 0 ? null : count === 1 ? t("onlyMated") : t("unconfirmed", { count: unconfirmed });
+        return {
+          title: named(t(isPossible ? "lambingPossible" : "lambing"), count === 1 && first ? `#${first}` : t("ewes", { count })),
+          text: joined(when(told, today, "expected"), mated),
+        };
       }
       case "feed":
       case "supply": {

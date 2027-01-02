@@ -23,7 +23,7 @@ import {
   pagesFor,
   serverRows,
 } from "../../lib/sync/testing/phone-and-server.mjs";
-import { correctHealth, readHealth, readHealthEntry, recordHealth } from "../sheep/health-records.ts";
+import { correctHealth, holdsSeen, readHealth, readHealthEntry, recordHealth, saleHoldsOn } from "../sheep/health-records.ts";
 import { recordLeaving } from "../sheep/sheep-records.ts";
 import {
   boardFor,
@@ -300,6 +300,7 @@ describe("the board of the farm", () => {
     await feedMovement(database, hay, { quantity: 10, recorded_on: "2026-12-08" });
     await feedMovement(database, hay, { quantity: 10, recorded_on: today });
     const grain = await feedItem(database, { name: "Grain", species: "poultry" });
+    await feedMovement(database, grain, { kind: "purchase", quantity: 5, recorded_on: "2026-12-01" });
     await feedMovement(database, grain, { quantity: 5, recorded_on: today });
     const salt = await feedItem(database, { name: "Salt" });
     await feedMovement(database, salt, { kind: "purchase", quantity: 1000, recorded_on: "2026-12-01" });
@@ -361,21 +362,23 @@ describe("the board of the farm", () => {
     assert.deepEqual(done(boardFor(after, "sheep")), ["task Buy hay", `upkeep done Shelter A ${today}`, "task Count the flock"]);
   });
 
-  test("does not ask again today for what was done today, even when it is due again within the week", async () => {
+  test("does not ask again today for what was done today: the next time is among the days to come, by its own day", async () => {
     const database = await phoneWithFarm();
     const troughs = await upkeepItem(database, { name: "Troughs", every_days: 7, first_due_on: "2026-12-07" });
     const coop = await upkeepItem(database, { name: "Coop", every_days: 1, first_due_on: today });
     await upkeepRecord(database, troughs, {});
     await upkeepRecord(database, coop, {});
     const board = await readBoard(database, baobab, today);
-    assert.deepEqual([said(board.late), said(board.today), said(board.week)], [[], [], []]);
+    assert.deepEqual([said(board.late), said(board.today), said(board.upcoming)], [[], [], []]);
     assert.deepEqual(
-      board.upcoming.map((item) => [item.name, item.day, item.daysLeft, item.doneToday]),
+      board.week.map((item) => [item.name, item.day, item.daysLeft, item.doneToday]),
       [
         ["Coop", "2026-12-10", 1, true],
         ["Troughs", "2026-12-16", 7, true],
       ],
+      "from tomorrow to the seventh day",
     );
+    assert.equal(countToDo(board), 0);
     // The next day each is where its day puts it.
     const tomorrow = await readBoard(database, baobab, "2026-12-10");
     assert.deepEqual([said(tomorrow.today), said(tomorrow.week)], [["upkeep done Coop"], ["upkeep done Troughs"]]);
@@ -445,8 +448,9 @@ describe("the board of the farm", () => {
     await upkeepRecord(database, everyone, { done_by: awa });
     await database.run("update upkeep_items set every_days = 3 where id = ?", [everyone]);
     const later = await readBoard(database, baobab, today);
-    assert.deepEqual(said(later.late), []);
-    assert.deepEqual(said(later.upcoming), ["washing all 0/2", "washing Before the feast 0/2"]);
+    assert.deepEqual([said(later.late), said(later.today)], [[], []]);
+    assert.deepEqual(said(later.week), ["washing all 0/2", "washing ewes 0/1"], "in three days, and in five");
+    assert.deepEqual(said(later.upcoming), ["washing Before the feast 0/2"]);
     assert.deepEqual(
       doneOf(later).map((item) => [item.source, item.day, item.washed, item.people]),
       [["washing", today, 2, [moussa, awa]]],
@@ -1003,7 +1007,11 @@ describe("a task whose withdrawal day is changed after an animal was ticked", ()
     const { database, ewe, plan, said } = await halfDone(treatment(short));
     await plan(treatment(long));
     assert.notEqual((await said())[0], null);
-    assert.ok((await recordLeaving(database, baobab, ewe, { kind: "sold", day: today })).ok);
+    // Sold while the treatment still held it back, which is written once the person has looked at that.
+    const sale = { kind: "sold", day: today };
+    assert.deepEqual(await recordLeaving(database, baobab, ewe, sale), { ok: false, error: "hold" });
+    const holds = saleHoldsOn(await readHealth(database, baobab, ewe), today);
+    assert.ok((await recordLeaving(database, baobab, ewe, { ...sale, holdsSeen: holdsSeen(holds) })).ok);
     assert.equal((await said())[0], null);
   });
 
