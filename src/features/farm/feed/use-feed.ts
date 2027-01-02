@@ -4,12 +4,15 @@ import { useSync } from "@/features/sync/sync-context";
 import { dayOf } from "@/lib/calendar-date";
 import { useDatabase } from "@/lib/db/database-context";
 import { newId } from "@/lib/db/new-id";
+import { countId } from "@/lib/db/shared-ids";
 import { useLocalQuery } from "@/lib/db/use-local-query";
 
 import { nobody, rationTables, readGroupCounts } from "./feed-rations";
 import {
   correctFeedItem,
   correctMovement,
+  correctCount,
+  countFeed,
   countRefusedFeed,
   createFeedItem,
   feedTables,
@@ -74,11 +77,12 @@ export function useHasFeedItems(): boolean | undefined {
 const refusableTables = [...feedTables, "feed_rounds", "feed_round_items"] as const;
 
 // How many items, movements and rounds of the current farm the server refused and that wait for someone.
-export function useRefusedFeedCount(): number {
+// Undefined while they are counted.
+export function useRefusedFeedCount(): number | undefined {
   const { farm } = useFarm();
   const farmId = farm?.id ?? null;
 
-  return useLocalQuery(refusableTables, (local) => (farmId ? countRefusedFeed(local, farmId) : Promise.resolve(0)), farmId ?? "no farm").data ?? 0;
+  return useLocalQuery(refusableTables, (local) => (farmId ? countRefusedFeed(local, farmId) : Promise.resolve(0)), farmId ?? "no farm").data;
 }
 
 // How much of each feed was given the last time, and on the owner's phone what one unit of it cost the last time.
@@ -204,11 +208,11 @@ export function useFeedWriter() {
   const isOwner = farm?.role === "owner";
 
   type Failed = Extract<FeedResult, { ok: false }>;
-  const written = async <Written extends { ok: true }>(write: (farmId: string, userId: string) => Promise<Written | Failed>): Promise<Written | Failed> => {
+  const written = async <Result extends { ok: boolean }>(write: (farmId: string, userId: string) => Promise<Result>): Promise<Result | Failed> => {
     if (!farm || !user) {
       return { ok: false, error: "notHere" };
     }
-    let result: Written | Failed;
+    let result: Result;
     try {
       result = await write(farm.id, user.id);
     } catch {
@@ -224,6 +228,8 @@ export function useFeedWriter() {
   const costOf = (cost: number | null | undefined) => (isOwner ? cost : undefined);
 
   return {
+    // What a day has already, for a form that is saved before its screen could read that.
+    fedOn: (day: string) => (farm ? readFedOn(database, farm.id, day) : Promise.resolve([])),
     // Enters a kind of feed, under an id made here that it keeps on the server, with its opening stock if there is one.
     createItem: (values: FeedItemValues, openingStock?: OpeningStock) =>
       written((farmId, userId) => {
@@ -233,6 +239,10 @@ export function useFeedWriter() {
         }
         return createFeedItem(database, item);
       }),
+    // Notes the first count of a feed, and takes that back right after.
+    countItem: (itemId: string, onHand: number, day: string) => written((farmId, userId) => countFeed(database, { farmId, itemId, userId, onHand, day })),
+    takeBackCount: (itemId: string) => written((farmId) => removeMovement(database, farmId, countId(itemId))),
+    correctCount: (correction: Parameters<typeof correctCount>[2]) => written((farmId) => correctCount(database, farmId, correction)),
     // Corrects an item, or a movement, from what the form was opened with.
     correctItem: (itemId: string, values: FeedItemValues & { opened: FeedItemValues }) =>
       written((farmId) => correctFeedItem(database, farmId, itemId, values)),
@@ -244,14 +254,14 @@ export function useFeedWriter() {
     giveUpItem: (itemId: string) => undoFeedItemChange(database, itemId),
     // Records a purchase, or what was given on a day, under an id made here, which is given back to take it away again.
     record: (itemId: string, kind: MovementKind, values: MovementValues) =>
-      written<Noted>(async (farmId, userId) => {
+      written<Noted | Failed>(async (farmId, userId) => {
         const [id, note] = [newId(), newId()];
         const result = await recordMovement(database, { ...values, cost: costOf(values.cost), id, farmId, itemId, kind, userId, noteId: note });
         return result.ok ? { ok: true, note, ids: [id], quantities: [values.quantity], day: values.day, notes: values.notes?.trim() || null } : result;
       }),
     // Records all that is given together: every feeding, or none. Their ids are given back too.
     give: (portions: readonly Portion[], day: string) =>
-      written<Noted>(async (farmId, userId) => {
+      written<Noted | Failed>(async (farmId, userId) => {
         const note = newId();
         const result = await givePortions(database, { farmId, userId, day, portions, noteId: note });
         return result.ok ? { ...result, note, quantities: portions.map(({ quantity }) => quantity), day, notes: null } : result;

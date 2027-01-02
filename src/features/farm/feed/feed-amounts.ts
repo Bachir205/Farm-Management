@@ -1,9 +1,9 @@
 // A quantity as a person types it on a form of the feed: in the unit of the feed ("120" kg),
 // in packs of it ("2,5" bags), or for each animal ("0,4" kg a head). Whatever the way, what is
 // kept is the quantity in the unit of the feed, to a hundredth.
-import { heldBy } from "./feed-packs.ts";
+import { heldBy, type FeedPack } from "./feed-packs.ts";
 import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "./feed-quantities.ts";
-import { forAll } from "./feed-rations.ts";
+import { forAll, nobody, type FeedGroup, type GroupCounts } from "./feed-rations.ts";
 
 export type Measure = "unit" | "pack" | "head";
 
@@ -12,8 +12,9 @@ export type Measured = {
   measure: Measure;
   // What one pack holds, for "pack". Null while nobody has said it.
   packSize: number | null;
-  // How many animals it is for, for "head".
-  animals: number;
+  // How many animals it is for, for "head". Null while nobody has said how many ate on a day that
+  // has passed: the flock of today is not that of then.
+  animals: number | null;
 };
 
 // quantityRequired  nothing was typed
@@ -21,7 +22,16 @@ export type Measured = {
 // quantityTooLarge  more than one entry can say
 // packRequired      what one pack holds is not known
 // nobodyToFeed      there is no animal in the group
-export type AmountProblem = "quantityRequired" | "quantityInvalid" | "quantityTooLarge" | "packRequired" | "nobodyToFeed";
+// headsRequired     how many were fed that day is not known
+export type AmountProblem = "quantityRequired" | "quantityInvalid" | "quantityTooLarge" | "packRequired" | "nobodyToFeed" | "headsRequired";
+
+// How many animals were fed, as it was typed: a whole number of them, at least one.
+const mostHeads = 99_999;
+export const headsAsTyped = (text: string): string => text.replace(/\D/g, "").slice(0, String(mostHeads).length);
+export function headsFrom(typed: string): number | null {
+  const heads = Number(typed);
+  return typed.trim() !== "" && Number.isInteger(heads) && heads >= 1 && heads <= mostHeads ? heads : null;
+}
 
 // For each animal down to a gram of a kilogram, as for minerals; else to a hundredth.
 export const decimalsOf = (measure: Measure): number => (measure === "head" ? 3 : 2);
@@ -40,10 +50,10 @@ export function amountOf(typed: string, { measure, packSize, animals }: Measured
   if (measure === "pack" && packSize === null) {
     return { problem: "packRequired" };
   }
-  if (measure === "head" && animals === 0) {
-    return { problem: "nobodyToFeed" };
+  if (measure === "head" && !animals) {
+    return { problem: animals === null ? "headsRequired" : "nobodyToFeed" };
   }
-  const quantity = measure === "pack" ? heldBy(amount, packSize ?? 0) : measure === "head" ? forAll(amount, animals) : amount;
+  const quantity = measure === "pack" ? heldBy(amount, packSize ?? 0) : measure === "head" ? forAll(amount, animals ?? 0) : amount;
   if (quantity === null || quantity > largestQuantity) {
     return { problem: amount > 1 ? "quantityTooLarge" : "quantityInvalid" };
   }
@@ -67,3 +77,30 @@ export function amountIn(typed: string, before: Measured, after: Measured, decim
   const again = amountOf(amount, after);
   return "quantity" in again && again.quantity === said.quantity ? amount : "";
 }
+
+// What stands in the field, and how it is to be read.
+export type TypedAmount = {
+  // As typed, with the comma or the point of the keyboard.
+  amount: string;
+  measure: Measure;
+  // For whom, when it is typed for each animal.
+  group: FeedGroup;
+  // And how many of them were fed, on a day that has passed: it is asked, whatever the flock has today.
+  heads: string;
+  // What one pack holds this time, as typed. Null: what the feed says.
+  packSize: string | null;
+};
+
+export const emptyAmount: TypedAmount = { amount: "", measure: "unit", group: "all", heads: "", packSize: null };
+
+// `isPast`: it is of a day before today, for which the flock of today says nothing.
+export const measuredOf = (
+  { measure, group, heads, packSize }: TypedAmount,
+  pack: FeedPack | null,
+  counts: GroupCounts = nobody,
+  isPast: boolean = false,
+): Measured => ({
+  measure,
+  packSize: packSize === null ? (pack?.size ?? null) : quantityFrom(packSize),
+  animals: isPast ? headsFrom(heads) : counts[group],
+});

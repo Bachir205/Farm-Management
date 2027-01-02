@@ -6,13 +6,15 @@ import { Keyboard, View } from "react-native";
 import { useFarm } from "@/features/farm/farm-context";
 import { NothingYet } from "@/features/farm/nothing-yet";
 import { QuestionAtEnd } from "@/features/sheep/question-at-end";
+import { usePeopleWords } from "@/features/farm/members/use-people";
 import { useSayDone } from "@/features/shell/use-say-done";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
-import { decimalSignOf } from "@/lib/i18n/format";
-import { useGoBack } from "@/lib/navigation";
+import { decimalSignOf, formatNearDay } from "@/lib/i18n/format";
+import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import {
   AboveKeyboard,
+  AppText,
   BackHeader,
   Banner,
   BroughtIntoView,
@@ -29,15 +31,17 @@ import {
   type TextFieldInput,
 } from "@/lib/ui";
 
-import { AmountField, emptyAmount, measuredOf, type TypedAmount } from "./amount-field";
-import { amountOf, type AmountProblem, type Measure } from "./feed-amounts";
+import { AmountField } from "./amount-field";
+import { amountOf, emptyAmount, measuredOf, type AmountProblem, type Measure, type TypedAmount } from "./feed-amounts";
+import { CountCorrection } from "./feed-count-screen";
 import type { FeedPack } from "./feed-packs";
 import { quantityToType, toHundredths } from "./feed-quantities";
 import type { GroupCounts } from "./feed-rations";
 import { highestCost, longestFeedNotes, type FeedItem, type FeedMovement, type FeedOverview, type FeedSpecies, type MovementKind } from "./feed-records";
-import { useFeedWords } from "./feed-words";
+import type { Fed } from "./feed-rounds";
+import { useFeedWords, useLoggedWords } from "./feed-words";
 import { TooMuchQuestion } from "./too-much";
-import { useFeedItems, useFeedMovementEntry, useFeedOverview, useFeedWriter, useGroupCounts, useLastGiven } from "./use-feed";
+import { useFedOn, useFeedItems, useFeedMovementEntry, useFeedOverview, useFeedWriter, useGroupCounts, useLastGiven } from "./use-feed";
 
 // Which animals a feeding is for, as the choice names it: the whole farm, or one species.
 type SpeciesChoice = "farm" | FeedSpecies;
@@ -89,22 +93,27 @@ export function FeedMovementFormScreen() {
   const onDone = then === "feed" ? () => router.replace("/farm/feed") : goBack;
   const items = useFeedItems();
   const entry = useFeedMovementEntry(movementId);
-  // The day the form was opened on: what is left and who is in the flock are of today.
-  const [today] = useState(() => dayOf(new Date()));
+  // What is left and who is in the flock are of today, and so is what the form calls today.
+  const [today, setToday] = useState(() => dayOf(new Date()));
+  useOnScreenFocus(() => setToday(dayOf(new Date())));
   const overview = useFeedOverview(today);
   const lastGiven = useLastGiven(today);
   const flock = useGroupCounts(today);
+  // What the day the form opens with has already.
+  const fedThen = useFedOn(entry?.day ?? today);
   // The movement is being removed from this screen: it leaves the phone a
   // moment before the screen is left, and is then not "not found".
   const [removing, setRemoving] = useState(false);
 
   // The form comes with all it says: a line that came a moment later would move the rest under the finger.
-  const reading = !items || !overview || !lastGiven || !flock || (movementId !== null && entry === undefined);
+  const reading = !items || !overview || !lastGiven || !flock || !fedThen || (movementId !== null && entry === undefined);
   const noSuchMovement = movementId !== null && entry == null;
   const movementKind = entry?.kind ?? askedKind;
-  const title = movementId
-    ? t(movementKind === "purchase" ? "movement.editPurchaseTitle" : "movement.editFeedingTitle")
-    : t(movementKind === "purchase" ? "movement.purchaseTitle" : "movement.feedingTitle");
+  const title = entry?.isCount
+    ? t("count.editTitle")
+    : movementId
+      ? t(movementKind === "purchase" ? "movement.editPurchaseTitle" : "movement.editFeedingTitle")
+      : t(movementKind === "purchase" ? "movement.purchaseTitle" : "movement.feedingTitle");
 
   return (
     <Screen>
@@ -119,6 +128,8 @@ export function FeedMovementFormScreen() {
         <NothingYet icon="sack" title={t("movement.noItems.title")} text={t("movement.noItems.text")}>
           <Button icon="plus" label={t("movement.noItems.button")} onPress={() => router.replace("/farm/feed/item")} />
         </NothingYet>
+      ) : entry?.isCount ? (
+        <CountCorrection key={entry.id} count={entry} onRemoving={setRemoving} onDone={onDone} />
       ) : (
         // The form keeps what is typed: a new reading does not take its place.
         <MovementForm
@@ -129,6 +140,7 @@ export function FeedMovementFormScreen() {
           overview={overview}
           lastGiven={lastGiven}
           flock={flock}
+          fedThen={fedThen}
           editing={entry ?? undefined}
           presetItemId={presetItemId}
           onRemoving={setRemoving}
@@ -148,6 +160,8 @@ type MovementFormProps = {
   overview: FeedOverview;
   lastGiven: Record<string, number>;
   flock: GroupCounts;
+  // What was given on the day the form opens with.
+  fedThen: readonly Fed[];
   // The movement that is corrected. Without one the form records a new one.
   editing?: FeedMovement;
   presetItemId: string | null;
@@ -158,7 +172,7 @@ type MovementFormProps = {
 // A feed as the form needs it: one that is gone from the choice is known by its movement alone.
 type Choice = Pick<FeedItem, "id" | "name" | "unit"> & { pack: FeedPack | null; species: FeedSpecies | null };
 
-function MovementForm({ kind, items, today, overview, lastGiven, flock, editing, presetItemId, onRemoving, onDone }: MovementFormProps) {
+function MovementForm({ kind, items, today, overview, lastGiven, flock, fedThen, editing, presetItemId, onRemoving, onDone }: MovementFormProps) {
   const { t, i18n } = useTranslation("feed");
   const { t: tSpecies } = useTranslation("species");
   const { t: tCommon } = useTranslation("common");
@@ -166,7 +180,7 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, editing,
   const { farm } = useFarm();
   // What a purchase cost is the owner's: a worker neither sees nor types it.
   const isOwner = farm?.role === "owner";
-  const { record, takeBack, correctMovement, removeMovement } = useFeedWriter();
+  const { fedOn, record, takeBack, correctMovement, removeMovement } = useFeedWriter();
   const sayDone = useSayDone();
   // The sign a person of this language types between the units and their hundredths.
   const decimalSign = decimalSignOf(i18n.language);
@@ -220,12 +234,23 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, editing,
   const pack = chosenItem?.pack ?? null;
   const unitWords = chosenItem?.unit ?? "?";
   const forSheep = kind === "usage" && chosenItem?.species !== "poultry" && typed.species !== "poultry";
-  const measured = measuredOf(typed.quantity, pack, flock);
+  // What is said beside the fields is of the day that was chosen. While it is typed, nothing is.
+  const chosenDay = isEmptyDate(typed.day) ? null : dayFromParts(typed.day);
+  const isPast = chosenDay !== null && chosenDay < today;
+  const measured = measuredOf(typed.quantity, pack, flock, isPast);
   const amount = amountOf(typed.quantity.amount, measured);
+  // What that day has of the feed already, but for the feeding that is corrected here.
+  const thatDay = useFedOn(chosenDay ?? today) ?? (chosenDay === (editing?.day ?? today) ? fedThen : undefined);
+  const ofThisFeed = (fed: readonly Fed[]) => fed.filter((one) => one.itemId === typed.itemId && one.id !== editing?.id);
+  const others = kind === "usage" && chosenDay !== null ? ofThisFeed(thatDay ?? []) : [];
+  const logged = useLoggedWords(chosenDay ?? today, today);
+  const { byWords } = usePeopleWords();
+  const givers = [...new Set(others.map((one) => one.doneBy))].filter((by) => by !== null);
+  const loggedAlready = toHundredths(others.reduce((sum, one) => sum + one.quantity, 0));
   // What is left without this entry, which already counts when it is corrected.
   const stocked = [...overview.stocks, ...overview.stopped].find((stock) => stock.item.id === typed.itemId);
   const counted = !editing ? 0 : editing.refused ? (editing.farmHas ?? 0) : editing.quantity;
-  const left = stocked ? toHundredths(stocked.stock + (kind === "usage" ? counted : -counted)) : null;
+  const left = stocked?.stock == null ? null : toHundredths(stocked.stock + (kind === "usage" ? counted : -counted));
   const speciesSegments: Segment<SpeciesChoice>[] = [
     { value: "farm", label: t("movement.forFarm") },
     { value: "sheep", label: tSpecies("sheep"), icon: "sheep" },
@@ -288,6 +313,18 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, editing,
     }
     setProblems({});
     const { quantity } = amount;
+    // What that day has is read a moment after the day was chosen, and a press that comes before waits for it. When
+    // the feed was given that day already nothing is saved: the screen says so now, and the button is another one.
+    if (kind === "usage" && !opened && thatDay === undefined) {
+      inFlight.current = true;
+      setSaving(andAnother ? "another" : "one");
+      const already = await fedOn(day);
+      inFlight.current = false;
+      setSaving(null);
+      if (ofThisFeed(already).length > 0) {
+        return;
+      }
+    }
     // More than what is left is asked about, but not when a correction makes it less.
     if (kind === "usage" && !confirmed && left !== null && quantity > Math.max(left, 0) && quantity > (opened?.quantity ?? 0)) {
       Keyboard.dismiss();
@@ -317,12 +354,12 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, editing,
     }
     if (andAnother) {
       // The feed, the day, the animals and the way to count stay: the next entry is often the same but for its quantity.
-      setTyped((current) => ({ ...current, quantity: { ...current.quantity, amount: "", packSize: null }, cost: "", notes: "" }));
+      setTyped((current) => ({ ...current, quantity: { ...current.quantity, amount: "", heads: "", packSize: null }, cost: "", notes: "" }));
       setSaved((before) => ({ words: `${chosenItem?.name ?? ""} ${words.quantity(quantity, unitWords)}`, times: (before?.times ?? 0) + 1 }));
       return;
     }
     if (noted?.ok) {
-      sayDone(t("noted", { name: chosenItem?.name ?? "", quantity: words.quantity(quantity, unitWords) }), () => takeBack(noted));
+      sayDone(logged.noted(chosenItem?.name ?? "", words.quantity(quantity, unitWords)), () => takeBack(noted));
     }
     onDone();
   };
@@ -351,24 +388,34 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, editing,
                 onChange={chooseItem}
               />
             </FieldGroup>
+            {/* The day comes before the quantity: who was fed, and what was noted already, are of that day. */}
+            <View className="gap-1.5">
+              <DateField
+                label={t("movement.day")}
+                value={typed.day}
+                // How many were fed was said of the day before this one.
+                onChange={(day) => type({ day, quantity: { ...typed.quantity, heads: "" } }, ["day"])}
+                error={problems.day ? t(`movement.errors.${problems.day}`) : undefined}
+              />
+              {others.length > 0 ? (
+                <AppText variant="description" testID="logged-already">
+                  {logged.amount(words.quantity(loggedAlready, unitWords), byWords(givers))}
+                </AppText>
+              ) : null}
+            </View>
             <AmountField
               kind={kind}
               feed={chosenItem}
               typed={typed.quantity}
               onType={(change) => type({ quantity: { ...typed.quantity, ...change } }, ["quantity"])}
               counts={forSheep ? flock : null}
+              pastDay={isPast ? formatNearDay(chosenDay, i18n.language, today) : null}
               stock={left}
               lastGiven={editing || typed.itemId === null ? undefined : lastGiven[typed.itemId]}
               problem={problems.quantity}
               // The one number this screen asks: the number keys are there when it opens, once the feed is known.
               autoFocus={!editing && typed.itemId !== null}
               inputRef={quantityInput}
-            />
-            <DateField
-              label={t("movement.day")}
-              value={typed.day}
-              onChange={(day) => type({ day }, ["day"])}
-              error={problems.day ? t(`movement.errors.${problems.day}`) : undefined}
             />
           </BroughtIntoView>
           {kind === "usage" && typed.quantity.measure !== "head" ? (
@@ -425,7 +472,13 @@ function MovementForm({ kind, items, today, overview, lastGiven, flock, editing,
             />
           ) : (
             <View className="gap-1 pt-1">
-              <Button label={t("movement.save")} loading={saving === "one"} disabled={saving === "another"} onPress={() => void save(false)} />
+              {/* A second feeding of a day is one more, and a correction is none: the button says which it is. */}
+              <Button
+                label={!editing && others.length > 0 ? logged.another : t("movement.save")}
+                loading={saving === "one"}
+                disabled={saving === "another"}
+                onPress={() => void save(false)}
+              />
               {editing ? null : (
                 <Button
                   variant="ghost"

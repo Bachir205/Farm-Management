@@ -37,5 +37,11 @@ export function quantityFrom(typed: string, decimals = 2): number | null {
   return quantity > 0 ? quantity : null;
 }
 
+// What was counted, as it was typed: nothing is a count too, once somebody says so ("0"). Null
+// for what is no quantity.
+export function countFrom(typed: string): number | null {
+  return /^0+(?:[.,]0{0,2})?$/.test(typed.trim()) ? 0 : quantityFrom(typed);
+}
+
 // A quantity as a person types it again, with the decimal sign of their language.
 export const quantityToType = (quantity: number, decimalSign: string) => String(quantity).replace(".", decimalSign);

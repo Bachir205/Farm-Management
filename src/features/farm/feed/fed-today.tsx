@@ -12,8 +12,9 @@ import { useFeedWords } from "./feed-words";
 // As many as show at once: the rest is one press away.
 const shownFirst = 4;
 
-// What was given today, the last first: how much of what, for whom, and by whom, so that two
-// people do not feed the same animals. A press on one corrects it.
+// What was noted today, the last first: how much of what, for whom, and by whom, so that two
+// people do not feed the same animals. It is a log: one entry says nothing of the rest of the
+// flock, and nothing here is ever "done". A press on one corrects it.
 export function FedToday({ feedings, onOpen }: { feedings: readonly Fed[]; onOpen: (id: string) => void }) {
   const { t } = useTranslation("feed");
   const { t: tSpecies } = useTranslation("species");
@@ -25,16 +26,14 @@ export function FedToday({ feedings, onOpen }: { feedings: readonly Fed[]; onOpe
   return (
     <Card padding="none" testID="fed-today">
       <View className="flex-row items-center gap-3 px-3.5 py-2.5">
-        <Badge tone={feedings.length > 0 ? "ok" : "neutral"} icon={feedings.length > 0 ? "check" : "clock"} />
+        <Badge tone="neutral" icon="sack" />
         <View className="flex-1">
           <AppText variant="strong" accessibilityRole="header">
             {t("fedToday")}
           </AppText>
-          {feedings.length === 0 ? (
-            <AppText variant="description" color="muted">
-              {t("fedNothing")}
-            </AppText>
-          ) : null}
+          <AppText variant="description" color="muted">
+            {feedings.length === 0 ? t("fedNothing") : t("fedCount", { count: feedings.length })}
+          </AppText>
         </View>
       </View>
       {shown.map((feeding) => (

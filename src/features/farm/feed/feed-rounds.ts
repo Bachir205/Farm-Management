@@ -260,29 +260,41 @@ export async function readYesterday(
 // them last. They count as given when one of them was, for as long as all that was noted
 // with it is here: somebody can leave a feed out, and says so. Until then nobody knows
 // whether the rest was given: `partly` says so, and it does not count.
-export type Given = { times: number; by: string | null; partly?: { by: string | null } };
+//
+// `short` is there when one of those times had fewer portions than there are: a feed was left
+// out, or the round has more of them by now. Then only the `complete` ones had all of it, and
+// where none did, the best of them had `given` of `of`.
+export type Given = {
+  times: number;
+  by: string | null;
+  partly?: { by: string | null };
+  short?: { complete: number; given: number; of: number };
+};
 
 export function timesGiven(portions: readonly (string | Turn)[], fed: readonly (Pick<Fed, "id" | "doneBy"> & { awaits?: number })[], day: string): Given {
   const lines = new Map(
     portions.map((portion) => (typeof portion === "string" ? { line: portion, every: 1 } : portion)).map(({ line, every }) => [line, every]),
   );
-  const given = new Map<number, { by: string | null; isWhole: boolean }>();
+  const given = new Map<number, { by: string | null; isWhole: boolean; portions: number }>();
   for (const { id, doneBy, awaits = 0 } of fed) {
     for (const [line, every] of lines) {
       const time = timeOnDay(id, line, day);
       if (time !== null) {
         const round = Math.floor((turnOf(time) - 1) / every);
-        given.set(round, { by: doneBy, isWhole: awaits === 0 && given.get(round)?.isWhole !== false });
+        const before = given.get(round);
+        given.set(round, { by: doneBy, isWhole: awaits === 0 && before?.isWhole !== false, portions: (before?.portions ?? 0) + 1 });
         break;
       }
     }
   }
   const last = (isWhole: boolean) => Math.max(...[...given].filter(([, round]) => round.isWhole === isWhole).map(([place]) => place));
-  const times = [...given.values()].filter((round) => round.isWhole).length;
+  const whole = [...given.values()].filter((round) => round.isWhole).map((round) => round.portions);
+  const [times, complete] = [whole.length, whole.filter((count) => count >= portions.length).length];
   return {
     times,
     by: given.get(last(true))?.by ?? null,
     ...(times < given.size ? { partly: { by: given.get(last(false))?.by ?? null } } : {}),
+    ...(complete < times ? { short: { complete, given: Math.max(...whole), of: portions.length } } : {}),
   };
 }
 

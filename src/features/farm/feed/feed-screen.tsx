@@ -109,6 +109,7 @@ export function FeedScreen() {
                         price={prices?.[stock.item.id]}
                         onOpen={() => openItem(stock.item.id)}
                         onFeed={() => record("usage", stock.item.id)}
+                        onCount={() => router.push({ pathname: "/farm/feed/count", params: { id: stock.item.id } })}
                       />
                     )}
                   </View>

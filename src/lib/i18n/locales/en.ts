@@ -367,10 +367,14 @@ export const en = {
     perDay: "{{quantity}} per day",
     daysLeft_one: "{{count}} day left",
     daysLeft_other: "{{count}} days left",
+    // Less than a whole day is not nothing: there is still some.
+    underOneDay: "Under 1 day left",
+    orderToday: "Estimated under one day left. Order today.",
     outOfStock: "Out of stock",
+    // Nobody has counted it, nor bought any: what is left is not known.
+    notCounted: "Not entered",
     inStockChip: "In stock",
-    orderBefore: "Order before {{date}}",
-    enoughUntil: "Enough until {{date}}",
+    enoughUntil: "Estimated to last until {{date}}",
     // Of a stock that runs low: enough whole bags for a month or more.
     orderPacks: "Order about {{packs}} to last {{days}} days",
     // On the owner's phone, in the last purchase: "Last price: 300 FCFA / kg · 15,000 FCFA / bag".
@@ -380,16 +384,24 @@ export const en = {
     giveOf: "Feed: {{name}}",
     editItem: "Edit {{name}}",
     nothingLeft: "Nothing left: record a purchase.",
+    orderBefore_one: "{{count}}-day threshold reached. Order before {{date}} (estimate).",
+    orderBefore_other: "{{count}}-day threshold reached. Order before {{date}} (estimate).",
     noUsage: "Record a feeding to know how many days are left.",
     // What was given today, each with whoever gave it, so that nobody feeds twice.
-    fedToday: "Fed today",
+    fedToday: "Today's feeding log",
     fedNothing: "Nothing noted yet today.",
+    fedCount_one: "{{count}} feeding recorded",
+    fedCount_other: "{{count}} feedings recorded",
     fedAll: "Show all {{count}}",
     fedFewer: "Show fewer",
     // Said for a moment once something is noted: "Hay: 23 kg noted", "Morning round: 3 feedings noted".
     noted: "{{name}}: {{quantity}} noted",
     roundNoted_one: "{{name}}: {{count}} feeding noted",
     roundNoted_other: "{{name}}: {{count}} feedings noted",
+    // The same of a day that is not today.
+    notedOn: "{{name}}: {{quantity}} noted on {{date}}",
+    roundNotedOn_one: "{{name}}: {{count}} feeding noted on {{date}}",
+    roundNotedOn_other: "{{name}}: {{count}} feedings noted on {{date}}",
     // What is given together each day.
     rounds: {
       title: "Daily rounds",
@@ -402,6 +414,8 @@ export const en = {
       given: "Given today",
       givenTimes_one: "Given {{count}} time today",
       givenTimes_other: "Given {{count}} times today",
+      // A feed of the round was left out: it was given, and not all of it.
+      givenSome: "{{given}} of {{of}} given today",
       // Somebody gave it, and not all of their feedings are on this phone yet.
       partly: "Not all received yet",
       yesterday: "Same as yesterday",
@@ -417,6 +431,45 @@ export const en = {
       items_one: "{{count}} kind of feed",
       items_other: "{{count}} kinds of feed",
       soonestOut: "{{name}}: {{state}}",
+      notCounted: "stock not entered",
+      toCount_one: "{{count}} stock not entered",
+      toCount_other: "{{count}} stocks not entered",
+    },
+    // The first count of a stock, of a feed or of a supply.
+    count: {
+      title: "Opening stock",
+      editTitle: "Edit opening stock",
+      missing: "Opening stock not entered.",
+      enter: "Enter opening stock",
+      enterOf: "Enter opening stock: {{name}}",
+      first: "First count",
+      counted: "What was counted",
+      text: "Enter the amount actually on hand.",
+      quantity: "Quantity on hand",
+      placeholder: "Quantity",
+      day: "Count date",
+      leaves: "{{used}} used since that day: {{left}} left now.",
+      noPurchase: "This is a count, not a purchase. It adds no expense.",
+      save: "Record opening stock",
+      nothing: "Confirm empty stock",
+      bought: "I just bought it: log a purchase",
+      saved: "Opening stock recorded: {{name}} · {{quantity}}",
+      errors: {
+        quantityRequired: "Enter the quantity, or confirm that the stock is empty.",
+        quantityInvalid: "Enter a quantity, with a comma or a point for the decimals.",
+        quantityTooLarge: "At most {{max}} for one entry.",
+        dayRequired: "Enter the day.",
+        dayInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
+        dayInFuture: "The day cannot be after today.",
+        known: "Someone has entered this stock meanwhile. Nothing was saved: go back and look at it.",
+        changed: "Someone changed this count while it was open. Nothing was saved. Go back and open it again.",
+        unknown: "Something went wrong. Try again.",
+      },
+      remove: {
+        action: "Remove this count",
+        question: "Remove the opening stock of {{name}}?",
+        text: "It no longer counts in the stock, on every phone of the farm. Without a purchase, what is left is unknown again.",
+      },
     },
     // The kinds of feed, by name. What became of them is said below.
     item: {
@@ -438,13 +491,18 @@ export const en = {
       packHintNoUnit: "What is left stays counted in the unit above. A purchase can say another weight.",
       species: "For",
       forFarm: "Whole farm",
-      lowStockDays: "Warn me when less than",
+      lowStockDays: "Low stock threshold",
       lowStockUnit: "days",
-      lowStockHint: "The days of stock left under which an order is due.",
+      lowStockHint_one: "Warn at {{count}} day of stock or fewer.",
+      lowStockHint_other: "Warn at {{count}} days of stock or fewer.",
       notes: "Notes",
       notesPlaceholder: "Supplier, price per bag, where it is kept",
       opening: "Stock today",
-      openingText: "Counted as a purchase of today",
+      openingText: "What there is of it, if you know",
+      // What it will be saved as.
+      openingCounted: "Counted as what is there today, not as a purchase.",
+      openingNothing: "Counted as an empty stock today.",
+      openingBought: "Counted as a purchase of today, with this cost.",
       openingQuantity: "Quantity",
       openingCost: "What it cost",
       costPlaceholder: "For example 96000",
@@ -457,6 +515,7 @@ export const en = {
         lowStockInvalid: "Between 1 and {{max}} days.",
         quantityInvalid: "Enter a quantity, with a comma or a point for the decimals.",
         quantityTooLarge: "At most {{max}} for one entry.",
+        quantityForCost: "Enter a quantity to save this cost, or clear the cost.",
         packWordRequired: "Say what the pack is called, or empty what one holds.",
         packSizeRequired: "Say what one holds, or empty the name of the pack.",
         changed: "Someone changed this feed while it was open. Nothing was saved. Go back and open it again.",
@@ -507,6 +566,14 @@ export const en = {
       countIn: "Count in",
       eachQuantity: "For each animal",
       group: "For which sheep",
+      // On a day that has passed: how many ate, which the flock of today does not say.
+      heads: {
+        label: "Sheep fed on {{date}}",
+        placeholder: "Enter a number",
+        hint: "Current count: {{count}}. It may have changed since.",
+        unconfirmed: "Confirm the headcount to see the total.",
+        total: "Total to deduct: {{quantity}}",
+      },
       groups: { all: "All sheep", ewes: "Ewes", matedOrPregnant: "Mated or pregnant", lambs: "Lambs", rams: "Rams" },
       // Of one purchase, when its bags hold something else than usual.
       packSize: "Quantity per {{pack}}",
@@ -550,6 +617,7 @@ export const en = {
         quantityTooLarge: "At most {{max}} for one entry.",
         packRequired: "Say how much one holds.",
         nobodyToFeed: "There is no animal in this group.",
+        headsRequired: "How many were fed that day? Enter their number, or type the total.",
         dayRequired: "Enter the day.",
         dayInvalid: "This date does not exist. Type the day, the month and the 4 digits of the year.",
         dayInFuture: "The day cannot be after today.",
@@ -603,11 +671,6 @@ export const en = {
     giving: {
       yesterday: "Same as yesterday",
       check: "Check each quantity, then save all of it at once.",
-      alreadyBy: "Already given today, {{by}}. Saving notes it once more.",
-      already: "Already given today. Saving notes it once more.",
-      partlyBy: "Noted today, {{by}}, but a part of it has not reached this phone yet. Wait for it before you note it again.",
-      partly: "Noted today, but a part of it has not reached this phone yet. Wait for it before you note it again.",
-      today: "Today already: {{quantity}}",
       leaveOut: "Leave {{name}} out",
       leftOut: "Left out this time",
       putBack: "Put back",
@@ -615,6 +678,29 @@ export const en = {
       saveAll: "Save all",
       errors: { nothing: "Nothing is left to give. Put a feed back.", unknown: "Something went wrong. Try again." },
       empty: { title: "Nothing to give", text: "Its feeds are no longer in use, or were deleted.", back: "Back to the feed" },
+    },
+    // What the day that was chosen has already. "Today" is said of today alone.
+    logged: {
+      already: {
+        today: "Already logged today.",
+        todayBy: "Already logged today, {{by}}.",
+        on: "Already logged on {{date}}.",
+        onBy: "Already logged on {{date}}, {{by}}.",
+      },
+      again: { today: "Saving will add another feeding.", on: "Saving will add another feeding on that date." },
+      partly: {
+        today: "Logged today, but a part of it has not reached this phone yet. Wait for it before you note it again.",
+        todayBy: "Logged today, {{by}}, but a part of it has not reached this phone yet. Wait for it before you note it again.",
+        on: "Logged on {{date}}, but a part of it has not reached this phone yet. Wait for it before you note it again.",
+        onBy: "Logged on {{date}}, {{by}}, but a part of it has not reached this phone yet. Wait for it before you note it again.",
+      },
+      amount: {
+        today: "Logged today: {{quantity}}",
+        todayBy: "Logged today: {{quantity}}, {{by}}",
+        on: "Logged on {{date}}: {{quantity}}",
+        onBy: "Logged on {{date}}: {{quantity}}, {{by}}",
+      },
+      another: { today: "Add another feeding today", on: "Add another feeding on {{date}}" },
     },
     historyScreen: {
       title: "History",

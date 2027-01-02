@@ -265,6 +265,7 @@ describe("what is given in a round", () => {
     await gives(database, portions, { day: yesterday });
     const fed = async () => readFedOn(database, baobab, today);
     assert.deepEqual([(await fed()).length, timesGiven(bases, await fed(), today).times], [3, 2]);
+    assert.deepEqual(timesGiven(bases, await fed(), today).short, { complete: 1, given: 2, of: 2 }, "the second time had the hay alone");
     assert.equal((await readFedOn(database, baobab, yesterday)).length, 2);
     assert.deepEqual(await removeFeedings(database, baobab, first.ids), ok);
     assert.deepEqual([(await fed()).length, timesGiven(bases, await fed(), today).times], [1, 1]);
@@ -272,6 +273,81 @@ describe("what is given in a round", () => {
     assert.equal(new Set([...first.ids, ...second.ids, ...third.ids]).size, 5, "a feeding that was taken back is not brought back");
     assert.equal(timesGiven(bases, await fed(), today).times, 2);
     assert.deepEqual(await removeFeedings(database, baobab, first.ids), ok, "taken back already");
+  });
+
+  test("is over once all of it was given, together or one after the other, and never by one feed alone", async () => {
+    const { database, Hay, Grain, Bran } = await phoneWithFeed();
+    const id = await keeps(database, [
+      { itemId: Hay, quantity: 10 },
+      { itemId: Grain, quantity: 5 },
+    ]);
+    const [hay, grain] = portionsOf(await readFeedRound(database, baobab, id));
+    const bases = async () => portionsOf(await readFeedRound(database, baobab, id)).map((portion) => portion.base);
+    const given = async (day = today) => timesGiven(await bases(), await readFedOn(database, baobab, day), day);
+    assert.deepEqual(await given(), { times: 0, by: null });
+    // A feeding of the same feed that is of no round says nothing of it.
+    await recordMovement(database, {
+      ...{ id: randomUUID(), farmId: baobab, userId: awa, itemId: Hay, kind: "usage", quantity: 10, day: today, species: null, notes: null },
+      at: "2026-12-15T06:00:00.000Z",
+    });
+    assert.deepEqual(await given(), { times: 0, by: null });
+    const first = await gives(database, [hay]);
+    assert.deepEqual(await given(), { times: 1, by: awa, short: { complete: 0, given: 1, of: 2 } });
+    const second = await gives(database, [grain]);
+    assert.deepEqual(await given(), { times: 1, by: awa }, "the rest came later: now it was all given");
+    // A feed that the round has only since then was not given.
+    const opened = await readFeedRound(database, baobab, id);
+    const lines = [...opened.lines.map((line) => ({ id: line.id, itemId: line.itemId, quantity: line.quantity })), { id: null, itemId: Bran, quantity: 1 }];
+    assert.deepEqual(await correctRound(database, baobab, id, { ...opened, opened, lines }), ok);
+    assert.deepEqual((await given()).short, { complete: 0, given: 2, of: 3 });
+    // Taken back, it is as before; and yesterday knows nothing of today.
+    assert.deepEqual(await removeFeedings(database, baobab, second.ids), ok);
+    assert.deepEqual((await given()).short, { complete: 0, given: 1, of: 3 });
+    assert.deepEqual(await removeFeedings(database, baobab, first.ids), ok);
+    assert.deepEqual(
+      [await given(), await given(yesterday)],
+      [
+        { times: 0, by: null },
+        { times: 0, by: null },
+      ],
+    );
+  });
+
+  test("is asked about on the day that was chosen: 10 kg yesterday are not 10 kg today", async () => {
+    const { database, Hay } = await phoneWithFeed();
+    const id = await keeps(database, [{ itemId: Hay, quantity: 10 }]);
+    const portions = portionsOf(await readFeedRound(database, baobab, id));
+    const says = async (day) => {
+      const fed = await readFedOn(database, baobab, day);
+      return [
+        timesGiven(
+          portions.map((portion) => portion.base),
+          fed,
+          day,
+        ).times,
+        fed.reduce((sum, one) => sum + one.quantity, 0),
+      ];
+    };
+    const late = await gives(database, portions, { day: yesterday });
+    assert.deepEqual(
+      [await says(yesterday), await says(today)],
+      [
+        [1, 10],
+        [0, 0],
+      ],
+    );
+    // On purpose once more, for the same day, and that one taken back.
+    const again = await gives(database, portions, { day: yesterday });
+    assert.notDeepEqual(again.ids, late.ids);
+    assert.deepEqual(
+      [await says(yesterday), await says(today)],
+      [
+        [2, 20],
+        [0, 0],
+      ],
+    );
+    assert.deepEqual(await removeFeedings(database, baobab, again.ids), ok);
+    assert.deepEqual(await says(yesterday), [1, 10]);
   });
 
   test("yesterday is given again as it was, but for a feed that is not in use", async () => {

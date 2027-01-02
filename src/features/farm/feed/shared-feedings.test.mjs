@@ -254,6 +254,33 @@ describe("Undo of a round that somebody else gave too", () => {
     await agree(found, [a, b], { left: 77, by: found.owner });
   });
 
+  test("the owner takes back on one phone what they noted on both: the worker's stays, and with theirs it was not given", async () => {
+    for (const [isNamed, lost] of [
+      [true, false],
+      [true, true],
+      [false, false],
+      [false, true],
+    ]) {
+      const found = await aFarm();
+      const [worker, a, b] = [await found.phone(found.worker), await found.phone(found.owner), await found.phone(found.owner)];
+      const theirs = await worker.givesRound(2);
+      await worker.connect();
+      const [one, two] = [await a.givesRound(2), await b.givesRound(2)];
+      await inStep(a, b);
+      assert.deepEqual(await b.undoes(two), { ok: true, stays: true });
+      // Before the farm has heard of that: the other press by its name, or whatever they noted of it.
+      assert.equal((await b.undoes(isNamed ? one : { ids: two.ids })).ok, true);
+      assert.equal(await b.stock(), 77, "the worker has given it all the time");
+      if (lost) await losesTheReply(b);
+      await inStep(b, a, worker);
+      await agree(found, [worker, a, b], { left: 77, by: found.worker });
+      assert.deepEqual([...new Set((await found.given()).map((row) => row.also_noted))], [null]);
+      assert.deepEqual(await worker.undoes(theirs), ok);
+      await inStep(worker, a, b);
+      await agree(found, [worker, a, b], { left: 100 });
+    }
+  });
+
   test("three people: it goes with the last word on it", async () => {
     const found = await aFarm();
     const third = randomUUID();
@@ -643,7 +670,8 @@ describe("a round of which only a part has arrived", () => {
     const [hay] = await giver.portionsOf(2);
     await giver.gives([hay]);
     await inStep(giver, other);
-    assert.deepEqual(await other.times(2), { times: 1, by: found.worker });
+    // Nothing of it is still to come. That it was one feed of two is said all the same.
+    assert.deepEqual(await other.times(2), { times: 1, by: found.worker, short: { complete: 0, given: 1, of: 2 } });
     assert.equal((await found.given()).length, 1);
   });
 
@@ -655,7 +683,8 @@ describe("a round of which only a part has arrived", () => {
     // Taken out before it was sent: the others learn of it with the rest.
     assert.deepEqual(await removeMovement(giver.db, farm, ids[1]), ok);
     await inStep(giver, other);
-    assert.deepEqual(await other.times(2), { times: 1, by: found.worker });
+    const short = { complete: 0, given: 1, of: 2 };
+    assert.deepEqual(await other.times(2), { times: 1, by: found.worker, short });
 
     // The farm refuses a feeding: a part of the round is missing until whoever gave it has settled that.
     const later = await giver.gives(await giver.portionsOf(2));
@@ -671,7 +700,7 @@ describe("a round of which only a part has arrived", () => {
     }
     assert.equal(await undoMovementChange(giver.db, later.ids[1]), true);
     await inStep(giver, other);
-    for (const phone of [giver, other]) assert.deepEqual([await phone.times(2), await phone.waiting()], [{ times: 2, by: found.worker }, clear]);
+    for (const phone of [giver, other]) assert.deepEqual([await phone.times(2), await phone.waiting()], [{ times: 2, by: found.worker, short }, clear]);
     assert.equal((await found.given()).filter((row) => row.feed_item_id === hay).length, 2);
   });
 

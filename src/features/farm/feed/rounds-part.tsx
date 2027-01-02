@@ -75,9 +75,11 @@ type RoundCardProps = {
   onEdit?: () => void;
 };
 
-function RoundCard({ name, what, given: { times, partly }, onGive, onEdit }: RoundCardProps) {
+function RoundCard({ name, what, given: { times, partly, short }, onGive, onEdit }: RoundCardProps) {
   const { t } = useTranslation("feed");
   const press = usePressScale();
+  // As often as all of it was given.
+  const complete = short ? short.complete : times;
   const title = (
     <View className="flex-row flex-wrap items-start gap-x-3 gap-y-1.5">
       <View className="min-w-[45%] flex-1">
@@ -89,8 +91,11 @@ function RoundCard({ name, what, given: { times, partly }, onGive, onEdit }: Rou
       {partly ? (
         // Never green: nobody knows yet whether all of it was given.
         <Chip tone="warn" icon="clock" label={t("rounds.partly")} />
-      ) : times > 0 ? (
-        <Chip tone="ok" icon="check-circle" label={times === 1 ? t("rounds.given") : t("rounds.givenTimes", { count: times })} />
+      ) : complete > 0 ? (
+        <Chip tone="ok" icon="check-circle" label={complete === 1 ? t("rounds.given") : t("rounds.givenTimes", { count: complete })} />
+      ) : short ? (
+        // Some of it was given, and the rest was left out: that round is not over.
+        <Chip tone="neutral" icon="clock" label={t("rounds.givenSome", { given: short.given, of: short.of })} />
       ) : null}
     </View>
   );
@@ -110,7 +115,7 @@ function RoundCard({ name, what, given: { times, partly }, onGive, onEdit }: Rou
           {onGive ? (
             <Button
               // Given already: it can be given again, and is no longer the thing to do.
-              variant={times > 0 || partly ? "ghost" : "soft"}
+              variant={complete > 0 || partly ? "ghost" : "soft"}
               size="small"
               icon="check"
               label={t("rounds.open")}

@@ -9,14 +9,14 @@ import { useSayDone } from "@/features/shell/use-say-done";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayFromParts, dayOf, isEmptyDate, partsOfDay, type DateParts } from "@/lib/calendar-date";
 import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
-import { useGoBack } from "@/lib/navigation";
+import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import { AboveKeyboard, AppText, BackHeader, Banner, Button, Card, DateField, EmptyState, FormScrollView, IconButton, Screen, TextField } from "@/lib/ui";
 
 import { amountOf, type AmountProblem } from "./feed-amounts";
 import { largestQuantity, quantityAsTyped, quantityToType, toHundredths } from "./feed-quantities";
 import type { FeedOverview } from "./feed-records";
 import { timesGiven, turnIn, type Fed, type Portion, type RoundLine } from "./feed-rounds";
-import { useFeedWords } from "./feed-words";
+import { useFeedWords, useLoggedWords } from "./feed-words";
 import { TooMuchQuestion, type TooMuch } from "./too-much";
 import { useFedOn, useFeedOverview, useFeedRound, useFeedWriter, useYesterday } from "./use-feed";
 
@@ -38,6 +38,9 @@ export function FeedGiveScreen() {
   const roundId = typeof asked === "string" && asked !== "" ? asked : null;
   // The day the page was opened on: what yesterday had does not change under the finger at midnight.
   const [today] = useState(() => dayOf(new Date()));
+  // The day it is: only of that one the page says "today".
+  const [now, setNow] = useState(today);
+  useOnScreenFocus(() => setNow(dayOf(new Date())));
   const round = useFeedRound(roundId);
   const yesterday = useYesterday(today);
   const overview = useFeedOverview(today);
@@ -64,6 +67,7 @@ export function FeedGiveScreen() {
           lines={lines}
           notes={round?.notes ?? null}
           today={today}
+          now={now}
           overview={overview}
           fedToday={fedToday}
           onDone={() => {
@@ -82,7 +86,9 @@ type GiveFormProps = {
   lines: readonly Line[];
   // What the round says of itself: water first, slowly.
   notes: string | null;
+  // The day the page was opened on, which it is for unless another is chosen, and the day it is.
   today: string;
+  now: string;
   // What is left of each feed, and what today had already.
   overview: FeedOverview;
   fedToday: readonly Fed[];
@@ -91,11 +97,11 @@ type GiveFormProps = {
 
 type DayProblem = "dayRequired" | "dayInvalid" | "dayInFuture";
 
-function GiveForm({ name, lines: read, notes, today, overview, fedToday, onDone }: GiveFormProps) {
+function GiveForm({ name, lines: read, notes, today, now, overview, fedToday, onDone }: GiveFormProps) {
   const { t, i18n } = useTranslation("feed");
   const words = useFeedWords();
   const { byWords } = usePeopleWords();
-  const { give, takeBack } = useFeedWriter();
+  const { fedOn, give, takeBack } = useFeedWriter();
   const sayDone = useSayDone();
   const decimalSign = decimalSignOf(i18n.language);
   // The lines as the page was opened with them: someone who corrects the round meanwhile moves nothing under the finger.
@@ -113,10 +119,12 @@ function GiveForm({ name, lines: read, notes, today, overview, fedToday, onDone 
   // A second press that comes before the screen has drawn the first one must not save twice.
   const inFlight = useRef(false);
 
+  // All that is said of what was noted already is of the day that was chosen. While it is typed, nothing is.
   const chosenDay = isEmptyDate(day) ? null : dayFromParts(day);
-  const thatDay = useFedOn(chosenDay ?? today);
-  const fed = thatDay ?? ((chosenDay ?? today) === today ? fedToday : []);
+  const thatDay = useFedOn(chosenDay ?? today) ?? (chosenDay === today ? fedToday : undefined);
+  const fed = chosenDay === null ? [] : (thatDay ?? []);
   const given = timesGiven(lines.map(turnIn), fed, chosenDay ?? today);
+  const logged = useLoggedWords(chosenDay ?? today, now);
   const by = given.by === null ? null : byWords([given.by]);
   // Somebody gave it, and some of what they gave has not reached this phone.
   const partlyBy = given.partly?.by ? byWords([given.partly.by]) : null;
@@ -158,6 +166,18 @@ function GiveForm({ name, lines: read, notes, today, overview, fedToday, onDone 
       Keyboard.dismiss();
       return;
     }
+    // What that day has is read a moment after the day was chosen, and a press that comes before waits for it. When
+    // this was given that day already nothing is saved: the screen says so now, and the button is another one.
+    if (thatDay === undefined) {
+      inFlight.current = true;
+      setSaving(true);
+      const already = timesGiven(lines.map(turnIn), await fedOn(chosenDay), chosenDay);
+      inFlight.current = false;
+      setSaving(false);
+      if (already.times > 0 || already.partly) {
+        return;
+      }
+    }
     if (!confirmed && tooMuch.length > 0) {
       Keyboard.dismiss();
       setAsked(true);
@@ -176,17 +196,28 @@ function GiveForm({ name, lines: read, notes, today, overview, fedToday, onDone 
       setFormProblem("unknown");
       return;
     }
-    sayDone(t("roundNoted", { name, count: result.ids.length }), () => takeBack(result));
+    sayDone(logged.roundNoted(name, result.ids.length), () => takeBack(result));
     onDone();
   };
 
   return (
     <FormScrollView aboveTabBar contentContainerClassName="px-5 pb-6 pt-1.5">
       <AboveKeyboard className="gap-3">
+        {/* The day comes first: what is said of the feeds under it is of that day. */}
+        <DateField
+          label={t("movement.day")}
+          value={day}
+          onChange={(next) => {
+            setDay(next);
+            setDayProblem(null);
+            changed();
+          }}
+          error={dayProblem ? t(`movement.errors.${dayProblem}`) : undefined}
+        />
         {given.partly ? (
-          <Banner tone="warn" icon="clock" text={partlyBy ? t("giving.partlyBy", { by: partlyBy }) : t("giving.partly")} />
+          <Banner tone="warn" icon="clock" text={logged.partly(partlyBy)} />
         ) : given.times > 0 ? (
-          <Banner tone="warn" icon="alert" text={by ? t("giving.alreadyBy", { by }) : t("giving.already")} />
+          <Banner tone="warn" icon="alert" text={logged.already(by)} />
         ) : (
           <AppText variant="description" color="muted">
             {notes ?? t("giving.check")}
@@ -240,7 +271,7 @@ function GiveForm({ name, lines: read, notes, today, overview, fedToday, onDone 
                     left === null
                       ? null
                       : t("movement.leaves", { before: words.quantity(left, line.unit), after: words.quantity(toHundredths(left - quantity), line.unit) }),
-                    todayOf(line, fed, words.quantity, (already) => t("giving.today", { quantity: already })),
+                    loggedOf(line, fed, words.quantity, (already) => logged.amount(already, null)),
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -263,22 +294,13 @@ function GiveForm({ name, lines: read, notes, today, overview, fedToday, onDone 
             </View>
           ),
         )}
-        <DateField
-          label={t("movement.day")}
-          value={day}
-          onChange={(next) => {
-            setDay(next);
-            setDayProblem(null);
-            changed();
-          }}
-          error={dayProblem ? t(`movement.errors.${dayProblem}`) : undefined}
-        />
         {formProblem ? <Banner tone="danger" icon="alert" text={t(`giving.errors.${formProblem}`)} /> : null}
         {asked ? (
           <TooMuchQuestion feeds={tooMuch} saving={saving} onChange={() => setAsked(false)} onConfirm={() => void save(true)} />
         ) : (
           <View className="pt-1">
-            <Button icon="check" label={t("giving.saveAll")} loading={saving} onPress={() => void save()} />
+            {/* Whoever notes it once more means to: the button says what it does. */}
+            <Button icon="check" label={given.times > 0 || given.partly ? logged.another : t("giving.saveAll")} loading={saving} onPress={() => void save()} />
           </View>
         )}
       </AboveKeyboard>
@@ -287,7 +309,7 @@ function GiveForm({ name, lines: read, notes, today, overview, fedToday, onDone 
 }
 
 // What the day already has of the feed of a line, from any round or by itself.
-function todayOf(
+function loggedOf(
   line: Line,
   fed: readonly { itemId: string; quantity: number }[],
   inWords: (quantity: number, unit: string) => string,

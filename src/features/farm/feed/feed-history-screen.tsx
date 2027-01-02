@@ -88,13 +88,19 @@ export function FeedHistoryScreen() {
   );
 }
 
-// What a movement is called: "Feeding", "Feeding · Sheep", "Purchase".
+// What a movement is called: "Feeding", "Feeding · Sheep", "Purchase", "Opening stock".
 function useMovementWords() {
   const { t } = useTranslation("feed");
   const { t: tSpecies } = useTranslation("species");
 
   return (movement: FeedMovement) =>
-    movement.kind === "purchase" ? t("purchase") : movement.species ? t("historyScreen.feedingFor", { species: tSpecies(movement.species) }) : t("feeding");
+    movement.isCount
+      ? t("count.title")
+      : movement.kind === "purchase"
+        ? t("purchase")
+        : movement.species
+          ? t("historyScreen.feedingFor", { species: tSpecies(movement.species) })
+          : t("feeding");
 }
 
 // One entry: the feed and the quantity, then what it is, the day, whoever noted it,
@@ -111,8 +117,8 @@ function Movement({ movement, who, isOwner, onOpen }: { movement: FeedMovement; 
 
   return (
     <Row
-      leading={<Badge tone={movement.kind === "purchase" ? "neutral" : "ok"} icon={movement.kind === "purchase" ? "sack" : "check"} />}
-      title={`${movement.itemName} · ${t("quantity", { quantity: formatNumber(movement.quantity, i18n.language, 2), unit: movement.unit })}`}
+      leading={<Badge tone={movement.kind === "purchase" ? "neutral" : "ok"} icon={movement.isCount || movement.kind === "usage" ? "check" : "sack"} />}
+      title={`${movement.itemName} · ${t("quantity", { quantity: formatNumber(movement.onHand ?? movement.quantity, i18n.language, 2), unit: movement.unit })}`}
       description={parts.filter(Boolean).join(" · ")}
       trailing={<Icon name="edit" size={20} color={colors["ink-2"]} />}
       onPress={onOpen}
@@ -140,14 +146,15 @@ function RefusedMovementCard({
   const { t, i18n } = useTranslation("feed");
   const words = useMovementWords();
   const inUnit = (quantity: number) => t("quantity", { quantity: formatNumber(quantity, i18n.language, 2), unit: movement.unit });
-  const theirs = refused.removal || movement.farmHas == null || movement.farmHas === movement.quantity ? null : inUnit(movement.farmHas);
+  const quantity = movement.onHand ?? movement.quantity;
+  const theirs = refused.removal || movement.farmHas == null || movement.farmHas === quantity ? null : inUnit(movement.farmHas);
 
   return (
     <Card className="gap-3">
       <View className="flex-row items-center gap-3">
         <Badge tone="danger" icon="alert" />
         <View className="flex-1">
-          <AppText variant="strong">{`${movement.itemName} · ${inUnit(movement.quantity)} · ${words(movement)}`}</AppText>
+          <AppText variant="strong">{`${movement.itemName} · ${inUnit(quantity)} · ${words(movement)}`}</AppText>
           <AppText variant="description" color="danger">
             {t(refused.removal ? "refused.movementRemoval" : "refused.movement")}
           </AppText>

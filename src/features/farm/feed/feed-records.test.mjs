@@ -129,7 +129,7 @@ const sheepFromServer = (database, values) =>
 // A stock in a few words: "Hay 420 kg, 46 per day, low, 9 days left, out on 2026-12-24".
 const inWords = (stock) =>
   [
-    `${stock.item.name} ${stock.stock} ${stock.item.unit}`,
+    `${stock.item.name} ${stock.stock ?? "?"} ${stock.item.unit}`,
     stock.perDay === null ? "no usage" : `${stock.perDay} per day`,
     stock.state.status,
     stock.state.daysLeft === null ? "" : `${stock.state.daysLeft} days left`,
@@ -257,7 +257,8 @@ describe("the feed as the Feed screen shows it", () => {
     const overview = await readFeedOverview(database, baobab, today);
 
     assert.deepEqual(overview.stocks.map(inWords), [
-      "Concentrate 0 kg, no usage, empty",
+      // Its one purchase was removed: nobody knows of any.
+      "Concentrate ? kg, no usage, unknown",
       "Hay 408 kg, 46.05 per day, low, 8 days left, out on 2026-12-23",
       "mineral blocks 12 blocks, no usage, noUsage",
     ]);
@@ -430,7 +431,8 @@ describe("the feed as the Feed screen shows it", () => {
     await movementFromServer(database, hay, { kind: "purchase", quantity: 80, recorded_on: "2026-12-01" });
     await movementFromServer(database, hay, { quantity: 10, recorded_on: today });
     // One that this phone alone put away, and one that the farm deleted.
-    await itemFromServer(database, { name: "Bran", stopped_on: today, ...refused, local_changes: '{"stopped_on":null}' });
+    const bran = await itemFromServer(database, { name: "Bran", stopped_on: today, ...refused, local_changes: '{"stopped_on":null}' });
+    await movementFromServer(database, bran, { kind: "purchase", quantity: 0, counted_after: 0, recorded_on: "2026-12-01" });
     await itemFromServer(database, { name: "Grain", notes: "By hand", ...refused, local_changes: `{"notes":null,"deleted_at":"${noon}"}` });
     const overview = await readFeedOverview(database, baobab, today);
     assert.deepEqual(countedStocks(overview).map(inWords), ["Bran 0 kg, no usage, empty", "Hay 70 kg, 10 per day, low, 7 days left, out on 2026-12-22"]);
@@ -593,7 +595,8 @@ describe("the feed as the Feed screen shows it", () => {
     const database = await phoneWithFarm();
     const gone = await itemFromServer(database, { name: "Bran", deleted_at: noon });
     await movementFromServer(database, gone, { kind: "purchase", quantity: 100, recorded_on: today });
-    await itemFromServer(database, { name: "Hay" });
+    const hay = await itemFromServer(database, { name: "Hay" });
+    await movementFromServer(database, hay, { kind: "purchase", quantity: 0, counted_after: 0, recorded_on: today });
     const refused = await itemFromServer(database, {
       name: "Zinc blocks",
       local_state: "refused",
@@ -744,7 +747,7 @@ describe("what the forms write", () => {
     await assert.rejects(createFeedItem(database, newItem({ lowStockDays: 366 })), /warning/);
     await assert.rejects(createFeedItem(database, newItem({ lowStockDays: 1.5 })), /warning/);
     await assert.rejects(createFeedItem(database, newItem({ notes: "x".repeat(1001) })), /notes/);
-    await assert.rejects(createFeedItem(database, newItem({ openingStock: { movementId: nextId(), quantity: 0, day: today } })), /quantity/);
+    await assert.rejects(createFeedItem(database, newItem({ openingStock: { movementId: nextId(), quantity: 0, day: today, cost: 5000 } })), /quantity/);
     await assert.rejects(createFeedItem(database, newItem({ openingStock: { movementId: nextId(), quantity: largestQuantity + 1, day: today } })), /quantity/);
     await assert.rejects(createFeedItem(database, newItem({ openingStock: { movementId: nextId(), quantity: 1.005, day: today } })), /quantity/);
     await assert.rejects(createFeedItem(database, newItem({ openingStock: { movementId: nextId(), quantity: 1, day: "2026-02-30" } })), /day/);

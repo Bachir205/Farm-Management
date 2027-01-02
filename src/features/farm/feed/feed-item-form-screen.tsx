@@ -29,7 +29,7 @@ import {
 } from "@/lib/ui";
 
 import { packsIn, packWordOf, type FeedPack } from "./feed-packs";
-import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "./feed-quantities";
+import { countFrom, largestQuantity, quantityAsTyped, quantityFrom, quantityToType } from "./feed-quantities";
 import {
   highestCost,
   longestFeedName,
@@ -68,7 +68,7 @@ type Problems = {
   packWord?: "packWordRequired";
   packSize?: "packSizeRequired" | "quantityInvalid" | "quantityTooLarge";
   lowStockDays?: "lowStockRequired" | "lowStockInvalid";
-  openingQuantity?: "quantityInvalid" | "quantityTooLarge";
+  openingQuantity?: "quantityInvalid" | "quantityTooLarge" | "quantityForCost";
   form?: "changed" | "unknown";
 };
 
@@ -82,8 +82,8 @@ const costDigits = String(highestCost).length;
 
 // A kind of feed: a new one, or one that is corrected, with its id in the
 // address. Its name, how it is counted and what it comes in, which animals it is
-// for, the days of stock under which the app warns, and notes. A new one can start with
-// the stock there is, which is written as a purchase of today. The form that
+// for, the days of stock from which the app warns, and notes. A new one can start with
+// the stock there is, which was counted today, or bought when it has a cost. The form that
 // corrects one is also where the farm stops using it, or uses it again, and
 // where one entered by mistake is deleted.
 export function FeedItemFormScreen() {
@@ -172,7 +172,9 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
     typed.packWord.trim() === "" || packSize === null || packSize > largestQuantity
       ? null
       : { unit: opened?.pack && typed.packWord === openedPackWord ? opened.pack.unit : packWordOf(typed.packWord), size: packSize };
-  const openingQuantity = quantityFrom(typed.openingQuantity);
+  // Nothing can be counted too. What was paid for is some of it.
+  const openingQuantity = countFrom(typed.openingQuantity);
+  const hasCost = isOwner && typed.openingCost !== "";
   const speciesSegments: Segment<SpeciesChoice>[] = [
     { value: "farm", label: t("item.forFarm") },
     { value: "sheep", label: tSpecies("sheep"), icon: "sheep" },
@@ -219,7 +221,10 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
     } else if (packSize !== null && packSize > largestQuantity) {
       found.packSize = "quantityTooLarge";
     }
-    if (typed.openingQuantity.trim() !== "" && openingQuantity === null) {
+    if (hasCost && !openingQuantity) {
+      // The cost would be saved nowhere: the person says how much that was, or takes it out.
+      found.openingQuantity = "quantityForCost";
+    } else if (typed.openingQuantity.trim() !== "" && openingQuantity === null) {
       found.openingQuantity = "quantityInvalid";
     } else if (openingQuantity !== null && openingQuantity > largestQuantity) {
       found.openingQuantity = "quantityTooLarge";
@@ -252,9 +257,7 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
       ? await correctItem(opened.id, { ...values, opened })
       : await createItem(
           values,
-          openingQuantity === null
-            ? undefined
-            : { quantity: openingQuantity, day: dayOf(new Date()), cost: isOwner && typed.openingCost !== "" ? Number(typed.openingCost) : null },
+          openingQuantity === null ? undefined : { quantity: openingQuantity, day: dayOf(new Date()), cost: hasCost ? Number(typed.openingCost) : null },
         );
     inFlight.current = false;
     setSaving(false);
@@ -391,7 +394,7 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
                 {t("item.lowStockUnit")}
               </AppText>
             }
-            hint={t("item.lowStockHint")}
+            hint={t("item.lowStockHint", { count: Number(typed.lowStockDays) || usualLowStockDays })}
             error={problems.lowStockDays ? t(`item.errors.${problems.lowStockDays}`, { max: mostLowStockDays }) : undefined}
           />
         </BroughtIntoView>
@@ -432,7 +435,7 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
                   </AppText>
                 }
                 hint={
-                  pack && unitWords && openingQuantity !== null
+                  pack && unitWords && openingQuantity
                     ? t("movement.comesTo", {
                         amount: words.quantity(openingQuantity, unitWords),
                         quantity: words.packs(packsIn(openingQuantity, pack), pack),
@@ -449,7 +452,7 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
                   optional
                   value={typed.openingCost}
                   // Digits only: a cost is a whole number of the farm's money.
-                  onChangeText={(cost) => type({ openingCost: cost.replace(/\D/g, "").slice(0, costDigits) }, [])}
+                  onChangeText={(cost) => type({ openingCost: cost.replace(/\D/g, "").slice(0, costDigits) }, ["openingQuantity"])}
                   placeholder={t("item.costPlaceholder")}
                   hint={t("item.costHint")}
                   keyboardType="number-pad"
@@ -459,6 +462,11 @@ function FeedItemForm({ editing, onRemoving, onDone }: FeedItemFormProps) {
                   returnKeyType="done"
                   maxLength={costDigits}
                 />
+              ) : null}
+              {hasCost || openingQuantity !== null ? (
+                <AppText variant="description" color="muted" testID="opening-is">
+                  {t(hasCost ? "item.openingBought" : openingQuantity === 0 ? "item.openingNothing" : "item.openingCounted")}
+                </AppText>
               ) : null}
             </BroughtIntoView>
           </Disclosure>

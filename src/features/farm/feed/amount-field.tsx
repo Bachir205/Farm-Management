@@ -6,31 +6,12 @@ import { decimalSignOf, formatNumber } from "@/lib/i18n/format";
 import colors from "@/lib/theme/colors.json";
 import { AppText, Button, FilterChips, Icon, SegmentedControl, TextField, type TextFieldInput } from "@/lib/ui";
 
-import { amountAsTyped, amountIn, amountOf, type AmountProblem, type Measure, type Measured } from "./feed-amounts";
+import { amountAsTyped, amountIn, amountOf, headsAsTyped, measuredOf, type AmountProblem, type Measure, type Measured, type TypedAmount } from "./feed-amounts";
 import type { FeedPack } from "./feed-packs";
 import { largestQuantity, quantityAsTyped, quantityFrom, quantityToType, toHundredths } from "./feed-quantities";
-import { eachOf, feedGroups, nobody, type FeedGroup, type GroupCounts } from "./feed-rations";
+import { eachOf, feedGroups, nobody, type GroupCounts } from "./feed-rations";
 import type { MovementKind } from "./feed-records";
 import { useFeedWords } from "./feed-words";
-
-// What stands in the field, and how it is to be read.
-export type TypedAmount = {
-  // As typed, with the comma or the point of the keyboard.
-  amount: string;
-  measure: Measure;
-  // For whom, when it is typed for each animal.
-  group: FeedGroup;
-  // What one pack holds this time, as typed. Null: what the feed says.
-  packSize: string | null;
-};
-
-export const emptyAmount: TypedAmount = { amount: "", measure: "unit", group: "all", packSize: null };
-
-export const measuredOf = ({ measure, group, packSize }: TypedAmount, pack: FeedPack | null, counts: GroupCounts = nobody): Measured => ({
-  measure,
-  packSize: packSize === null ? (pack?.size ?? null) : quantityFrom(packSize),
-  animals: counts[group],
-});
 
 type AmountFieldProps = {
   kind: MovementKind;
@@ -38,8 +19,10 @@ type AmountFieldProps = {
   feed: { unit: string; pack: FeedPack | null } | null;
   typed: TypedAmount;
   onType: (change: Partial<TypedAmount>) => void;
-  // The flock, group by group. Null for a feed that is not for the sheep.
+  // The flock of today, group by group. Null for a feed that is not for the sheep.
   counts: GroupCounts | null;
+  // The day, as it is written, when it is one before today: how many were fed is then asked.
+  pastDay?: string | null;
   // What is left of the feed without this entry. Null while it is not known.
   stock: number | null;
   // How much of it was given the last time.
@@ -51,24 +34,28 @@ type AmountFieldProps = {
 
 // How much is bought or given: in the unit of the feed, in its packs, or for each animal, with
 // what it comes to while it is typed. A press on one of the usual quantities fills it in.
-export function AmountField({ kind, feed, typed, onType, counts, stock, lastGiven, problem, autoFocus = false, inputRef }: AmountFieldProps) {
+export function AmountField({ kind, feed, typed, onType, counts, pastDay = null, stock, lastGiven, problem, autoFocus = false, inputRef }: AmountFieldProps) {
   const { t, i18n } = useTranslation("feed");
+  const { t: tSheep } = useTranslation("sheep");
   const words = useFeedWords();
   const decimalSign = decimalSignOf(i18n.language);
   const unit = feed?.unit ?? "?";
   const pack = feed?.pack ?? null;
-  const measured = measuredOf(typed, pack, counts ?? nobody);
+  const isPast = pastDay !== null;
+  const measuredWith = (amount: TypedAmount) => measuredOf(amount, pack, counts ?? nobody, isPast);
+  const measured = measuredWith(typed);
   const said = amountOf(typed.amount, measured);
   const quantity = "quantity" in said ? said.quantity : null;
-  const canCountHeads = kind === "usage" && counts !== null && counts.all > 0;
+  // Of a day that has passed there were animals, whatever the flock has now.
+  const canCountHeads = kind === "usage" && counts !== null && (counts.all > 0 || isPast);
   const forEach = typed.measure === "head";
 
   // The same quantity stays when it is counted another way, or for another group.
   const changeTo = (change: Partial<Pick<TypedAmount, "measure" | "group">>) => {
     const next = { ...typed, ...change };
-    // So much for each ewe is what a person types: it stays when they look at the lambs.
-    const amount = typed.measure === next.measure ? typed.amount : amountIn(typed.amount, measured, measuredOf(next, pack, counts ?? nobody), decimalSign);
-    onType({ ...change, amount });
+    // So much for each ewe is what a person types: it stays when they look at the lambs. How many ate is of the ewes alone.
+    const amount = typed.measure === next.measure ? typed.amount : amountIn(typed.amount, measured, measuredWith(next), decimalSign);
+    onType({ ...change, amount, ...(next.group === typed.group ? {} : { heads: "" }) });
   };
   const fill = (measure: Measure, amount: number) => onType({ measure, amount: quantityToType(amount, decimalSign), packSize: null });
 
@@ -106,6 +93,27 @@ export function AmountField({ kind, feed, typed, onType, counts, stock, lastGive
             value={typed.group}
             onChange={(group) => changeTo({ group })}
           />
+          {typed.group === "matedOrPregnant" && counts.matedOrPregnant > 0 ? (
+            <AppText variant="description" color="muted" testID="who-carries">
+              {`${tSheep("breeding.confirmedCount", { count: counts.carrying.confirmed })} · ${tSheep("breeding.unconfirmedCount", { count: counts.carrying.unconfirmed })}`}
+            </AppText>
+          ) : null}
+          {isPast ? (
+            <TextField
+              label={t("movement.heads.label", { date: pastDay })}
+              variant="number"
+              value={typed.heads}
+              onChangeText={(text) => onType({ heads: headsAsTyped(text) })}
+              placeholder={t("movement.heads.placeholder")}
+              keyboardType="number-pad"
+              inputMode="numeric"
+              autoCorrect={false}
+              autoComplete="off"
+              returnKeyType="done"
+              hint={t("movement.heads.hint", { count: counts[typed.group] })}
+              error={problem === "headsRequired" ? t("movement.errors.headsRequired") : undefined}
+            />
+          ) : null}
         </View>
       ) : pack ? (
         <SegmentedControl
@@ -138,9 +146,19 @@ export function AmountField({ kind, feed, typed, onType, counts, stock, lastGive
               {typed.measure === "pack" && pack ? words.countedIn(pack) : unit}
             </AppText>
           }
-          error={problem ? t(`movement.errors.${problem}`, { max: formatNumber(largestQuantity, i18n.language, 2) }) : undefined}
+          error={problem && problem !== "headsRequired" ? t(`movement.errors.${problem}`, { max: formatNumber(largestQuantity, i18n.language, 2) }) : undefined}
         />
-        <AmountMeans kind={kind} unit={unit} pack={pack} typed={typed} measured={measured} quantity={quantity} counts={counts} stock={stock} />
+        <AmountMeans
+          kind={kind}
+          unit={unit}
+          pack={pack}
+          typed={typed}
+          measured={measured}
+          quantity={quantity}
+          // What each one of the flock got on that day, today's flock does not say.
+          counts={isPast ? null : counts}
+          stock={stock}
+        />
         {kind === "usage" && feed && quick.length > 0 ? (
           <View className="flex-row flex-wrap gap-2" accessibilityLabel={t("movement.quick.label")}>
             {quick.map(({ key, label, press }) => (
@@ -195,9 +213,15 @@ function AmountMeans({ kind, unit, pack, typed, measured, quantity, counts, stoc
     quantity !== null && amount !== null && typed.measure === "pack" && pack
       ? t("movement.comesTo", { amount: words.packs(amount, pack), quantity: words.quantity(quantity, unit) })
       : null,
-    quantity !== null && amount !== null && typed.measure === "head"
-      ? t("movement.eachComesTo", { each: small(amount), count: measured.animals, quantity: words.quantity(quantity, unit) })
-      : null,
+    typed.measure !== "head" || amount === null
+      ? null
+      : quantity !== null && measured.animals !== null
+        ? t("movement.eachComesTo", { each: small(amount), count: measured.animals, quantity: words.quantity(quantity, unit) })
+        : measured.animals === null
+          ? t("movement.heads.unconfirmed")
+          : null,
+    // On a day that has passed the number of animals was typed: what is taken off the stock is said in full.
+    typed.measure === "head" && typed.heads !== "" && quantity !== null ? t("movement.heads.total", { quantity: words.quantity(quantity, unit) }) : null,
     each !== null && counts ? t("movement.average", { quantity: small(each), count: counts.all }) : null,
   ].filter((line) => line !== null);
 

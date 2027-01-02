@@ -13,7 +13,8 @@ import colors from "@/lib/theme/colors.json";
 import { Badge, Icon, Row, Screen, ScreenHeader, Tile, type IconName, type TileProps } from "@/lib/ui";
 
 import { useFarm } from "./farm-context";
-import { countedStocks, soonestOut, type FeedOverview } from "./feed/feed-records";
+import { countedStocks, soonestOut, stocksToCount, type FeedOverview } from "./feed/feed-records";
+import { useDaysLeftWords } from "./feed/stock-card";
 import { useFeedOverview } from "./feed/use-feed";
 import { monthOf, totalsOf, type MoneyLine } from "./finance/finance-records";
 import { useMoneyOf } from "./finance/use-finance";
@@ -185,6 +186,7 @@ export function FarmScreen() {
 function useFeedTileWords() {
   const { t } = useTranslation("feed");
   const none = useNoneWords();
+  const daysWords = useDaysLeftWords();
 
   return (feed: FeedOverview): TileWords => {
     const stocks = countedStocks(feed);
@@ -193,13 +195,23 @@ function useFeedTileWords() {
     }
     const soonest = soonestOut(feed);
     if (soonest === null) {
+      // That all is well is only said of stocks that somebody has counted.
+      const uncounted = stocksToCount(feed);
+      const [first] = uncounted;
+      if (first) {
+        const status =
+          uncounted.length === 1
+            ? t("tile.soonestOut", { name: first.item.name, state: t("tile.notCounted") })
+            : t("tile.toCount", { count: uncounted.length });
+        return { status, statusTone: "neutral", statusIcon: "info" };
+      }
       return { status: t("tile.items", { count: stocks.length }), statusTone: "ok", statusIcon: "check-circle" };
     }
     if (soonest.state.status === "empty") {
       return { status: t("tile.soonestOut", { name: soonest.item.name, state: t("outOfStock") }), statusTone: "danger", statusIcon: "alert" };
     }
     return {
-      status: t("tile.soonestOut", { name: soonest.item.name, state: t("daysLeft", { count: soonest.state.daysLeft ?? 0 }) }),
+      status: t("tile.soonestOut", { name: soonest.item.name, state: daysWords(soonest.state.daysLeft) }),
       statusTone: "warn",
       statusIcon: "clock",
     };

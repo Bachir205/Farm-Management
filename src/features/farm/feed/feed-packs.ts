@@ -51,7 +51,7 @@ export const daysOrderedFor = (lowStockDays: number): number => Math.max(30, low
 // Null when there is no hurry, when nobody knows what is used a day, or without a pack.
 export function packsToOrder(stock: {
   item: { pack: FeedPack | null; lowStockDays: number };
-  stock: number;
+  stock: number | null;
   perDay: number | null;
   state: { status: string };
 }): { packs: number; days: number } | null {
@@ -61,6 +61,6 @@ export function packsToOrder(stock: {
   }
   const days = daysOrderedFor(item.lowStockDays);
   // A stock under zero had a purchase that nobody noted: it is counted from nothing.
-  const missing = toHundredths(perDay * days - Math.max(stock.stock, 0));
+  const missing = toHundredths(perDay * days - Math.max(stock.stock ?? 0, 0));
   return { packs: Math.max(1, Math.ceil(missing / item.pack.size)), days };
 }
