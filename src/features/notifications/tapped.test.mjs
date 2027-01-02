@@ -97,7 +97,9 @@ async function farmWithEverything() {
   const gate = await addTask(server, owner, farm, { title: "Fix the gate", due_on: day });
   const feet = await addTask(server, owner, farm, { title: "Check the feet", due_on: day });
   await addTaskAnimal(server, owner, farm, feet, ewes[0]);
-  const milk = await addTask(server, owner, farm, { title: "Milk the goats", due_on: day, due_at: "09:00", remind_before: 60 });
+  // Entered the day before, whatever day it is as this runs: nobody is reminded of what was entered after its moment.
+  const entered = { created_at: "2026-12-31T08:00:00Z" };
+  const milk = await addTask(server, owner, farm, { title: "Milk the goats", due_on: day, due_at: "09:00", remind_before: 60, ...entered });
   const letter = await addTask(server, owner, farm, { title: "Post the letter", due_on: "2027-01-09" });
   await done(await as(owner, "update public.sheep set status = 'sold', sale_date = '2026-12-10' where id = $1", [ram]));
   const sale = (await server.query("select sale_id from public.sheep where id = $1", [ram])).rows[0].sale_id;

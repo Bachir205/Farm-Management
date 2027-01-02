@@ -1358,7 +1358,12 @@ describe("a phone that is looked at while it reads", () => {
     const ram = await addSheep(server, userA, farmId, { tag_number: `${tag}2`, sex: "male" });
     await addWeight(server, userB, farmId, ewe, { measured_on: "2026-12-01", weight_kg: 54 });
     await setPrices(server, userA, farmId, ewe, { purchase_price: 350000 });
-    await addHealthRecord(server, userB, farmId, ewe, { kind: "treatment", title: "Oxytetracycline", withdrawal_until: "2027-01-05" });
+    await addHealthRecord(server, userB, farmId, ewe, {
+      kind: "treatment",
+      title: "Oxytetracycline",
+      recorded_on: "2026-12-20",
+      withdrawal_until: "2027-01-05",
+    });
     await addMating(server, userB, farmId, ewe, { ram_id: ram });
     const task = await addTask(server, userA, farmId, { title: `Hooves ${tag}`, kind: "health" });
     await addTaskAnimal(server, userA, farmId, task, ewe);
