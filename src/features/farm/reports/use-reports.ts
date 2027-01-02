@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/features/auth/auth-context";
@@ -6,8 +6,9 @@ import { useFarm } from "@/features/farm/farm-context";
 import { dayOf } from "@/lib/calendar-date";
 import { useDatabase } from "@/lib/db/database-context";
 import { useLocalQuery } from "@/lib/db/use-local-query";
-import { makeFile, type FileContent, type FileKind, type MadeFile } from "@/lib/files/made-files";
+import { goesOutByItself, makeFile, type FileContent, type FileKind, type MadeFile } from "@/lib/files/made-files";
 import { workbookOf } from "@/lib/files/workbook";
+import { useIsInView } from "@/lib/navigation";
 import { lastSyncOf, lastSyncTables } from "@/lib/sync/sync";
 
 import { financeTables } from "../finance/finance-records";
@@ -78,7 +79,8 @@ type Making<Report> = {
 // `of` names what is on the screen, and for whom. A file stands for as long as the screen shows what
 // it was made of. About something else, in another language, or once the report is gone or says
 // something else, as this phone or another one has noted something since, it is let go: for good,
-// also when the same comes back, and also when it is ready only then.
+// also when the same comes back, and also when it is ready only then. So is the press that it was
+// being made for: `press` is the one that the screen waits for, and each press is another one.
 export function useReportFile<Report>(of: string, report: Report | null | undefined) {
   const { i18n } = useTranslation();
   const about = `${of} ${i18n.language}`;
@@ -92,52 +94,82 @@ export function useReportFile<Report>(of: string, report: Report | null | undefi
     setLast(now);
   }
 
-  // `stands` is asked once all of it is put together, right before the file is made: a browser hands it over at once.
-  const make = async (kind: FileKind, content: () => FileContent | Promise<FileContent>, stands: () => Promise<boolean> = () => Promise.resolve(true)) => {
+  // `stands` is asked of this very press once all of it is put together, and by the file itself in the
+  // last moment (see makeFile): a browser hands it over at once.
+  const make = async (
+    kind: FileKind,
+    content: () => FileContent | Promise<FileContent>,
+    stands: (press: object) => Promise<boolean> = () => Promise.resolve(true),
+  ) => {
     const press = {};
+    const isWanted = () => stands(press);
     const ends = (end: Partial<Making<Report>>) => setLast((latest) => (latest.press === press ? { ...nothing, said: report ?? null, ...end } : latest));
     setLast({ ...nothing, said: report ?? null, making: kind, press });
     // The button shows that it is busy first: a long report takes the phone a moment, in which it draws nothing.
     await new Promise((resolve) => setTimeout(resolve, 50));
     try {
       const made = await content();
-      ends((await stands()) ? { file: await makeFile(made), note: made.note ?? null } : { isOutdated: true });
+      const file = (await isWanted()) ? await makeFile(made, isWanted) : "stale";
+      ends(file === "stale" ? { isOutdated: true } : { file, note: made.note ?? null });
     } catch {
       ends({ failed: true });
     }
   };
-  const letGo = () => setLast({ ...nothing, isOutdated: true });
+  const letGo = (isChanged: boolean) => setLast({ ...nothing, isOutdated: isChanged });
 
   // Of a report that is not there, or that is being read, nothing is ready, and there is nothing to make again.
   return { ...now, file: report == null ? null : now.file, isOutdated: report != null && now.isOutdated, make, letGo };
 }
 
-// The same, with what is asked before a file leaves the app: whether it is the one on the screen,
-// and whether the farm still says the same to this person. Where it does not, the file is let go.
+// The same, with what is asked before a file leaves the app: whether it is the one that the screen
+// waits for, or has there, and whether the farm still says the same to this person. Somebody can choose
+// another reader, go back and forth, ask anew or leave the screen while a file is made, and while the
+// farm is read once more: so the screen is asked before that, and after it again.
 export function useReport<Report>({ report, about, readNow }: Source<Report>, reader = "") {
   const { make, letGo, ...shown } = useReportFile(`${about} ${reader}`, report);
-  // What is on the screen by now, for a press that was made on what was there before.
-  const latest = useRef({ shown, letGo });
-  useEffect(() => {
-    latest.current = { shown, letGo };
+  const { press, file, said } = shown;
+  const isInView = useIsInView();
+  // What is on the screen by now, for what was asked for on what was there before: written down as it is
+  // drawn, and not a moment later. Nothing once the screen is gone.
+  const latest = useRef<{ press: object | null; file: MadeFile | null; said: Report | null; letGo: (isChanged: boolean) => void } | null>(null);
+  useLayoutEffect(() => {
+    latest.current = { press, file, said, letGo };
   });
-  const isStill = async (said: Report | null | undefined): Promise<boolean> => {
+  useLayoutEffect(
+    () => () => {
+      latest.current = null;
+    },
+    [],
+  );
+  const isStill = async (isOnScreen: () => boolean, was: Report | null | undefined): Promise<boolean> => {
+    if (was == null || !isOnScreen()) {
+      return false;
+    }
     const now = await readNow();
-    return said != null && now !== null && isSameReport(said, now);
+    return now !== null && isSameReport(was, now) && isOnScreen();
   };
 
   return {
     ...shown,
-    make: (kind: FileKind, content: () => FileContent | Promise<FileContent>) => make(kind, content, () => isStill(report)),
-    stands: async (file: MadeFile): Promise<boolean> => {
-      const isShown = () => latest.current.shown.file === file;
-      if (isShown() && (await isStill(latest.current.shown.said)) && isShown()) {
-        return true;
+    make: (kind: FileKind, content: () => FileContent | Promise<FileContent>) =>
+      make(kind, content, async (asked) => {
+        const isAsked = () => latest.current?.press === asked;
+        // What goes out by itself would open over the screen that is in front by then. It is not made for
+        // that one, and whoever comes back here asks for it again: the farm has not changed.
+        const isHidden = () => goesOutByItself && !isInView();
+        const stands = await isStill(() => isAsked() && !isHidden(), report);
+        if (isAsked() && isHidden()) {
+          latest.current?.letGo(false);
+        }
+        return stands;
+      }),
+    stands: async (ready: MadeFile): Promise<boolean> => {
+      const isShown = () => latest.current?.file === ready;
+      const stands = await isStill(isShown, latest.current?.said);
+      if (!stands && isShown()) {
+        latest.current?.letGo(true);
       }
-      if (isShown()) {
-        latest.current.letGo();
-      }
-      return false;
+      return stands;
     },
   };
 }

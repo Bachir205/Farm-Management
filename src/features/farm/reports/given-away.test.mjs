@@ -3,191 +3,38 @@
 // another reader, farm, period or language, not by a press that comes too late, nor by a file that
 // is ready too late. The screens of the app themselves, on the phones of an owner and of a worker
 // with the sync between them. The windows of the phone (to open, send, print and save) are played:
-// they note what they are handed. Run with: npm run test:local
+// they note what they are handed. What a browser is handed is in given-to-the-browser.test.mjs.
+// Run with: npm run test:local
 import assert from "node:assert/strict";
-import { Buffer } from "node:buffer";
-import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 
-import { chooseFarm, farmTables, readMyFarms } from "../farm-records.ts";
-import { wordsOf } from "../../../lib/files/testing/read-files.mjs";
+import { chooseFarm, readMyFarms } from "../farm-records.ts";
 import { textsIn } from "../../notifications/testing/app-texts.mjs";
-import { farmWithPhones, ok } from "../../../lib/sync/testing/farm-with-phones.mjs";
-import { addHealthRecord, addSheep, addWeight, createFarm, done, newServer, removeMember, setPrices } from "../../../lib/sync/testing/phone-and-server.mjs";
+import { addHealthRecord, addSheep, addWeight, createFarm, done, newServer, removeMember } from "../../../lib/sync/testing/phone-and-server.mjs";
 import { asUser } from "../../../../supabase/tests/server-database.mjs";
-import { removeSheep } from "../../sheep/sheep-records.ts";
-import { openScreen, standIn, worldOf } from "../../../lib/ui/testing/screens-in-node.mjs";
+import {
+  aFarm as aFarmOn,
+  aWait,
+  hasBegun,
+  keptFiles,
+  leftPages,
+  nothingIsLeft,
+  phone,
+  playScreens,
+  price,
+  someTimePasses,
+  vetNote,
+  ways,
+} from "./testing/report-screens.mjs";
 
-// --- The phone, as far as a report goes ----------------------------------------------------------
-
-const disk = new Map();
-const phone = { handed: [], printing: null, picking: null };
-const nameIn = (uri) => uri.split("/").at(-1);
-const hands = (how, uri) => {
-  phone.handed.push({ how, name: nameIn(uri), page: wordsOf(disk.get(uri) ?? "") });
-};
-class Directory {
-  constructor(...parts) {
-    this.uri = parts.map((part) => part.uri ?? part).join("/");
-  }
-  get name() {
-    return nameIn(this.uri);
-  }
-  create() {}
-  delete() {}
-  list() {
-    return [];
-  }
-  createFile(name) {
-    return { write: async (content) => phone.handed.push({ how: "save", name, page: wordsOf(Buffer.from(content).toString("utf8")) }) };
-  }
-  static async pickDirectoryAsync() {
-    await phone.picking;
-    return new Directory("the folder of the person");
-  }
-}
-class File extends Directory {
-  async write(content, { encoding } = {}) {
-    disk.set(this.uri, encoding === "base64" ? Buffer.from(content, "base64").toString("utf8") : Buffer.from(content).toString("latin1"));
-  }
-  async bytes() {
-    return Buffer.from(disk.get(this.uri), "utf8");
-  }
-  async canPreview() {
-    return true;
-  }
-  async preview() {
-    hands("open", this.uri);
-  }
-}
-standIn("expo-file-system", { Directory, File, Paths: { cache: { uri: "cache" } } });
-standIn("expo-print", {
-  printToFileAsync: async ({ html }) => {
-    await phone.printing;
-    return { base64: Buffer.from(html, "utf8").toString("base64") };
-  },
-  printAsync: async ({ uri }) => hands("print", uri),
-});
-standIn("expo-sharing", { shareAsync: async (uri) => hands("send", uri) });
-standIn("react-native", { Platform: { OS: "android" }, View: "View", useWindowDimensions: () => ({ width: 360, height: 720, fontScale: 1 }) });
-
-// --- The app around the screen ---------------------------------------------------------------------
-
-const inWords = Object.fromEntries(["en", "fr"].map((language) => [language, { language, getFixedT: (...of) => textsIn.getFixedT(...of) }]));
-standIn("react-i18next", {
-  useTranslation: (of) => ({ t: textsIn.getFixedT(worldOf().language, of), i18n: inWords[worldOf().language] }),
-});
-standIn("expo-router", {
-  Redirect: "Redirect",
-  useLocalSearchParams: () => worldOf().params,
-  useRouter: () => ({ push: () => undefined, replace: () => undefined, setParams: worldOf().goes }),
-});
-standIn("@/lib/navigation", { useGoBack: () => () => undefined, useOnScreenFocus: () => undefined });
-standIn("@/lib/db/new-id", { newId: randomUUID });
-standIn("@/lib/db/database-context", { useDatabase: () => worldOf().db });
-standIn("@/features/auth/auth-context", { useAuth: () => ({ user: { id: worldOf().user } }) });
-standIn("@/features/sync/sync-context", { useSync: () => ({ lastResult: { ok: true } }) });
-standIn("@/features/sync/sync-banner", { SyncBanner: "SyncBanner" });
-standIn("@/features/farm/refused-changes", { RefusedChanges: "RefusedChanges" });
-standIn("@/features/sheep/photo-storage", { pictureInPage: async () => null });
-standIn("@/features/sheep/sheep-picker", { SheepPicker: "SheepPicker" });
-standIn("@/features/sheep/use-flock", { useFlock: () => ({ animals: [] }) });
-standIn("@/features/sheep/use-sheep-photo-uri", { useSheepPhotoUri: () => null });
-const { useLocalQuery } = await import("../../../lib/db/use-local-query.ts");
-standIn("@/features/farm/farm-context", {
-  // As the app does: the farm of whoever is signed in, read again when that changes on the phone.
-  useFarm: () => {
-    const { user, farmIsWhole } = worldOf();
-    const mine = useLocalQuery(farmTables, (local) => readMyFarms(local, user), user).data;
-    return { farm: mine?.farm ?? null, farmIsWhole };
-  },
-});
-
-// --- What the tests go through -----------------------------------------------------------------------
-
-const vetNote = "Kept apart: the neighbour's ram";
-const price = "85000";
-const ways = ["open", "send", "print", "save"];
+await playScreens("android");
 
 let server;
 before(async () => {
   server = await newServer();
 });
 after(() => server.close());
-
-// A second press right after the first one counts as the same: between two of a test some time goes by.
-const clock = Date.now;
-let gone = 0;
-Date.now = () => clock() + gone;
-
-async function aFarm() {
-  const found = await farmWithPhones(server);
-  const { farm, owner } = found;
-  const samba = await addSheep(server, owner, farm, { tag_number: "014", name: "Samba", sex: "male" });
-  await addWeight(server, owner, farm, samba, { weight_kg: 41.5, measured_on: "2026-12-01" });
-  await addHealthRecord(server, owner, farm, samba, { kind: "vaccination", title: "PPR", recorded_on: "2026-11-02", notes: "Batch 7" });
-  await addHealthRecord(server, owner, farm, samba, { kind: "treatment", title: "Oxytetracycline", recorded_on: "2026-11-20", notes: vetNote });
-  await setPrices(server, owner, farm, samba, { purchase_price: Number(price) });
-  const [mine, theirs] = [await found.phone(owner), await found.phone(found.worker)];
-  phone.handed = [];
-  phone.printing = null;
-  phone.picking = null;
-
-  // A report on a phone, with what its buttons say in the language of that phone.
-  const opens = async (name, { db, user }, { language = "en", ...params } = {}) => {
-    const module = { SheepReportScreen: "sheep-report-screen", FlockReportScreen: "flock-report-screen", MoneyReportScreen: "money-report-screen" }[name];
-    const world = { db, user, language, params, farmIsWhole: true };
-    const screen = await openScreen(`@/features/farm/reports/${module}`, name, world);
-    world.goes = (change) => {
-      world.params = { ...world.params, ...change };
-      screen.draw();
-    };
-    const words = () => textsIn.getFixedT(world.language, "reports");
-    const makes = () => screen.button(name === "SheepReportScreen" ? words()("sheep.check") : words()("pdf"));
-    const isReady = () => screen.all("BroughtIntoView").some((node) => node.props.testID === "ready-file");
-    const button = (how) => screen.button(words()(`file.${how}`));
-    const presses = async (how) => {
-      gone += 5000;
-      await button(how).props.onPress();
-      await screen.settle();
-    };
-    return {
-      ...screen,
-      isReady,
-      presses,
-      // The four ways to give it away, as the buttons of this moment: a press can come once they are gone.
-      buttons: () => Object.fromEntries(ways.map((how) => [how, button(how)?.props.onPress])),
-      offers: () => ways.filter((how) => button(how) !== null),
-      isOutdated: () => screen.says(words()("file.outdated")),
-      begins: async () => {
-        await screen.until(() => makes() !== null, "its button");
-        makes().props.onPress();
-      },
-      makes: async () => {
-        await screen.until(() => makes() !== null, "its button");
-        makes().props.onPress();
-        await screen.until(isReady, "the file");
-      },
-      reads: async (reader) => {
-        await screen.until(() => screen.all("SegmentedControl").length > 0, "whom it is for");
-        screen.all("SegmentedControl")[0].props.onChange(reader);
-        await screen.settle();
-      },
-      // Every press that was still under way: none of them may hand anything over.
-      pressesLate: async (buttons) => {
-        const before = phone.handed.length;
-        for (const how of ways) {
-          gone += 5000;
-          await buttons[how]?.();
-        }
-        await screen.settle();
-        assert.deepEqual(phone.handed.slice(before), [], "nothing leaves the app");
-      },
-    };
-  };
-  const removes = async (id = samba) => ok(removeSheep(mine.db, farm, id));
-  return { ...found, samba, mine, theirs, opens, removes };
-}
+const aFarm = () => aFarmOn(server);
 
 describe("a report that is still what the screen shows", () => {
   for (const language of ["en", "fr"]) {
@@ -275,7 +122,7 @@ describe("a report whose animal is gone", () => {
     phone.picking = new Promise((resolve) => {
       picks = resolve;
     });
-    gone += 5000;
+    someTimePasses();
     const saving = screen.buttons().save();
     await removes();
     await inStep(mine, theirs);
@@ -290,13 +137,11 @@ describe("a report whose animal is gone", () => {
     for (const isMaking of [false, true]) {
       const { samba, mine, theirs, opens, inStep } = await aFarm();
       const screen = await opens("SheepReportScreen", theirs, { id: samba });
-      let prints;
+      const printing = aWait();
       if (isMaking) {
-        phone.printing = new Promise((resolve) => {
-          prints = resolve;
-        });
+        phone.printing = printing.wait;
         await screen.begins();
-        await new Promise((resolve) => setTimeout(resolve, 90));
+        await hasBegun(printing);
       } else {
         await screen.makes();
       }
@@ -308,7 +153,8 @@ describe("a report whose animal is gone", () => {
       await removed(null);
       await inStep(mine, theirs);
       await screen.settle();
-      prints?.();
+      printing.comes();
+      if (isMaking) await screen.until(nothingIsLeft, "the end of the one that was being made");
       await screen.settle(40);
       assert.deepEqual([screen.isReady(), screen.offers()], [false, []], isMaking ? "it was ready too late" : "it is not the file of before");
       // Asked for again, it is there again.
@@ -323,15 +169,14 @@ describe("a report whose animal is gone", () => {
   test("while it is made, is never ready", async () => {
     const { samba, mine, theirs, opens, removes, inStep } = await aFarm();
     const screen = await opens("SheepReportScreen", theirs, { id: samba });
-    let prints;
-    phone.printing = new Promise((resolve) => {
-      prints = resolve;
-    });
+    const printing = aWait();
+    phone.printing = printing.wait;
     await screen.begins();
-    await new Promise((resolve) => setTimeout(resolve, 90));
+    await hasBegun(printing);
     await removes();
     await inStep(mine, theirs);
-    prints();
+    printing.comes();
+    await screen.until(nothingIsLeft, "the end of it");
     await screen.settle(40);
     assert.deepEqual([screen.isReady(), screen.offers()], [false, []]);
     screen.close();
@@ -416,6 +261,82 @@ describe("a report that the screen shows otherwise by now", () => {
       screen.close();
     }
     sheep.close();
+  });
+});
+
+describe("a report that is asked for, and is not wanted any more before it is ready", () => {
+  for (const language of ["en", "fr"]) {
+    test(`is never ready and leaves nothing of itself on the phone, and the one after it is made in peace (${language})`, async () => {
+      const { samba, theirs, opens } = await aFarm();
+      const screen = await opens("SheepReportScreen", theirs, { id: samba, language });
+      const [first, second] = [aWait(), aWait()];
+      await screen.reads("vet");
+      phone.printing = first.wait;
+      await screen.begins();
+      await hasBegun(first);
+      await screen.reads("buyer");
+      assert.ok(screen.isIdle(), "the one for the buyer can be asked for at once");
+      phone.printing = second.wait;
+      await screen.begins();
+      await hasBegun(second);
+      const pages = leftPages();
+      assert.equal(pages.length, 2);
+
+      first.comes();
+      await screen.until(() => leftPages().length === 1 && keptFiles().length === 0, "the end of the one for the vet");
+      await screen.settle();
+      assert.deepEqual([screen.isReady(), screen.isIdle()], [false, false], "only the newer one is being made");
+      assert.deepEqual([keptFiles(), leftPages()], [[], [pages[1]]], "nothing for the vet is left, and the page for the buyer was not taken away");
+      second.comes();
+      await screen.until(screen.isReady, "the file for the buyer");
+      assert.deepEqual([keptFiles().length, leftPages()], [1, []]);
+      await screen.presses("send");
+      assert.deepEqual(
+        phone.handed.map(({ how, title, page }) => [how, title, page.includes(vetNote)]),
+        [["send", `#014 · Samba, ${textsIn.getFixedT(language, "reports")("sheep.versions.buyer")}`, false]],
+      );
+      screen.close();
+    });
+  }
+
+  test("is not ready either when the same is chosen once more, nor when its screen was left", async () => {
+    const { samba, theirs, opens } = await aFarm();
+    for (const isLeft of [false, true]) {
+      const screen = await opens("SheepReportScreen", theirs, { id: samba });
+      const printing = aWait();
+      await screen.reads("vet");
+      phone.printing = printing.wait;
+      await screen.begins();
+      await hasBegun(printing);
+      if (isLeft) {
+        screen.close();
+      } else {
+        await screen.reads("buyer");
+        await screen.reads("vet");
+      }
+      printing.comes();
+      await screen.until(nothingIsLeft, "the end of it");
+      await screen.settle();
+      if (!isLeft) assert.deepEqual([screen.isReady(), screen.isIdle()], [false, true]);
+      assert.deepEqual([keptFiles(), leftPages(), phone.handed], [[], [], []], isLeft ? "left" : "chosen once more");
+      screen.close();
+    }
+  });
+
+  test("but waits on its screen for whoever looked at something else meanwhile", async () => {
+    const { samba, theirs, opens } = await aFarm();
+    const screen = await opens("SheepReportScreen", theirs, { id: samba });
+    const printing = aWait();
+    phone.printing = printing.wait;
+    await screen.begins();
+    await hasBegun(printing);
+    screen.world.isInView = false;
+    printing.comes();
+    await screen.until(screen.isReady, "its file");
+    screen.world.isInView = true;
+    await screen.presses("open");
+    assert.equal(phone.handed.length, 1);
+    screen.close();
   });
 });
 

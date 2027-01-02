@@ -43,6 +43,14 @@ export function useOnScreenFocus(work: () => void) {
   }, [navigation]);
 }
 
+// Whether this screen is the one in view at the moment that is asked: not behind another one of
+// its pile, nor in a tab that the person has left. It says so without drawing anything again.
+export function useIsInView(): () => boolean {
+  const navigation = useNavigation();
+
+  return () => navigation.isFocused();
+}
+
 // What the back button of a screen does: back to where the user came from, or
 // to the screen above this one when the app was opened straight on it.
 export function useGoBack(fallback: Href) {
