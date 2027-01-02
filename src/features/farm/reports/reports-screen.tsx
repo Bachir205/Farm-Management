@@ -7,7 +7,9 @@ import { RefusedChanges } from "@/features/farm/refused-changes";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { useGoBack } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { AppText, BackHeader, Badge, Icon, Row, Screen, type IconName } from "@/lib/ui";
+import { BackHeader, Badge, Icon, Row, Screen, type IconName } from "@/lib/ui";
+
+import { BeforeSharing } from "./report-frame";
 
 type ReportKind = "money" | "flock" | "sheep";
 
@@ -45,11 +47,7 @@ export function ReportsScreen() {
               onPress={() => router.push(href)}
             />
           ))}
-        {isOwner ? (
-          <AppText variant="description" color="muted" className="px-1 pt-1">
-            {t("noPrices")}
-          </AppText>
-        ) : null}
+        <BeforeSharing />
       </ScrollView>
     </Screen>
   );

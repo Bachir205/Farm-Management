@@ -6,8 +6,8 @@ import { figuresOf, html, noteOf, sectionOf, tableOf, type Html, type PageRow } 
 import type { Sheet, SheetRow } from "../../../lib/files/workbook.ts";
 import { formatCalendarDay, formatMoney, formatMonthTitle, formatNearDay, formatSigned, formatSignedMoney } from "../../../lib/i18n/format.ts";
 import { titleOf } from "../../sheep/sheep-words.ts";
-import { byCategory, monthOf, owedInAll, totalsOf, type MoneyKind, type MoneyLine, type MonthTotals } from "../finance/finance-records.ts";
-import { categoryWordsIn, detailsOfLine, inOneLine, missingWordsIn, partsOfLine, periodTitle } from "../finance/finance-words.ts";
+import { byCategory, monthOf, owedInAll, totalsOf, type MoneyKind, type MoneyLine, type MonthTotals, type Sale } from "../finance/finance-records.ts";
+import { categoryWordsIn, detailsOfLine, inOneLine, missingWordsIn, partsOfLine, periodTitle, scopeWordsIn } from "../finance/finance-words.ts";
 import type { MoneyReport } from "./report-records.ts";
 import {
   amountIn,
@@ -28,6 +28,8 @@ export const hasMoney = ({ lines, debts, missing }: MoneyReport) => lines.length
 
 const salesOf = (report: MoneyReport) => report.debts.flatMap((debt) => debt.sales);
 const namesOf = (about: About, period: string) => [about.words.t("money.title"), periodTitle(period, about.words.language)];
+// Which days it is of, and that it is always of the whole farm, whatever species its owner was looking at.
+const scopeOf = (about: About, period: string) => inOneLine([periodWords(about, period), scopeWordsIn(about.words.tFinance, "all")]);
 
 // --- On paper ---------------------------------------------------------------------------
 
@@ -60,11 +62,12 @@ export function moneyPdf(report: MoneyReport, about: About): PdfContent {
   const { lines, totals, months, debts, missing } = report;
   const today = dayOf(about.at);
   const body = html`
-    ${headOf(about, t("money.title"), periodWords(about, report.period), madeWords(about, report.unsettled))} ${refusedNote(report.unsettled, words)}
+    ${headOf(about, t("money.title"), scopeOf(about, report.period), madeWords(about, report.unsettled))} ${refusedNote(report.unsettled, words)}
     <section>
       ${figuresOf([
         {
-          label: totals.result === 0 ? t("money.result") : tFinance(totals.result > 0 ? "profit" : "loss"),
+          // What came in less what went out. What buyers still owe is not in it, and stands below, on its own day.
+          label: tFinance("cashFlow"),
           value: formatSignedMoney(totals.result, language),
           tone: totals.result > 0 ? "ok" : totals.result < 0 ? "danger" : undefined,
         },
@@ -80,9 +83,16 @@ export function moneyPdf(report: MoneyReport, about: About): PdfContent {
       </section>`
     }
     ${months.length > 0 && sectionOf(tFinance("year.months"), monthByMonth(report, words))}
-    ${debts.length > 0 && sectionOf(t("money.debts", { date: formatCalendarDay(today, language) }), stillOwed(report, words))}
     ${missing.length > 0 && sectionOf(tFinance("missing.title"), toComplete(report, words, today))}
-    ${lines.length > 0 && sectionOf(tFinance("entries"), everyEntry(report, words))}
+    ${
+      debts.length > 0 &&
+      sectionOf(
+        t("money.debts", { date: formatCalendarDay(today, language) }),
+        html`<p class="muted">${t("money.anyDate")}</p>
+          ${stillOwed(report, words, today)}`,
+      )
+    }
+    ${lines.length > 0 && sectionOf(`${tFinance("entries")} · ${periodTitle(report.period, language)}`, everyEntry(report, words))}
   `;
   return { name: nameFor(about, namesOf(about, report.period), "pdf"), title: namesOf(about, report.period).join(", "), body };
 }
@@ -111,17 +121,26 @@ function monthByMonth({ months, totals }: MoneyReport, { language, t }: Words): 
   );
 }
 
-function stillOwed(report: MoneyReport, { language, t, tFinance }: Words): Html {
+// By when each is to be paid: only a day that was agreed on makes it due, or late.
+function stillOwed(report: MoneyReport, { language, t, tFinance }: Words, today: string): Html {
   const inColumn = (amount: number) => amountIn(amount, language);
   const sales = salesOf(report);
+  const dueOf = ({ due }: Sale) => {
+    if (due === undefined) {
+      return tFinance("owed.parts.undated");
+    }
+    const day = formatCalendarDay(due, language);
+    return due > today ? day : html`<span class="${due < today && "danger"}">${day} · ${due < today ? t("money.late") : tFinance("owed.parts.today")}</span>`;
+  };
   return tableOf(
     [
       { title: t("money.buyer") },
       { title: t("money.sheep") },
-      { title: t("money.soldOn"), width: 15 },
-      { title: t("money.price"), end: true, width: 16 },
-      { title: t("money.received"), end: true, width: 16 },
-      { title: t("money.owed"), end: true, width: 16 },
+      { title: t("money.soldOn"), width: 13 },
+      { title: t("money.due"), width: 17 },
+      { title: t("money.price"), end: true, width: 14 },
+      { title: t("money.received"), end: true, width: 14 },
+      { title: t("money.owed"), end: true, width: 14 },
     ],
     [
       ...sales.map((sale) => ({
@@ -129,12 +148,13 @@ function stillOwed(report: MoneyReport, { language, t, tFinance }: Words): Html 
           sale.buyer?.trim() || tFinance("owed.unnamed"),
           titleOf(sale.sheep),
           formatCalendarDay(sale.day, language),
+          dueOf(sale),
           inColumn(sale.price ?? 0),
           inColumn((sale.price ?? 0) - sale.owed),
           html`<strong>${inColumn(sale.owed)}</strong>`,
         ],
       })),
-      { cells: [t("page.total"), "", "", "", "", inColumn(owedInAll(sales))], look: "total" },
+      { cells: [t("page.total"), "", "", "", "", "", inColumn(owedInAll(sales))], look: "total" },
     ],
   );
 }
@@ -195,10 +215,10 @@ export function moneyExcel(report: MoneyReport, about: About): ExcelContent {
     name: t("page.summary"),
     widths: [38, 18, 18, 18],
     rows: [
-      ...headRows(about, t("money.title"), periodWords(about, report.period), report.unsettled),
+      ...headRows(about, t("money.title"), scopeOf(about, report.period), report.unsettled),
       { cells: [tFinance("income"), money(totals.income)] },
       { cells: [tFinance("expenses"), money(totals.expenses)] },
-      { cells: [totals.result === 0 ? t("money.result") : tFinance(totals.result > 0 ? "profit" : "loss"), money(totals.result)], look: "strong" },
+      { cells: [tFinance("cashFlow"), money(totals.result)], look: "strong" },
       ...(missing.length > 0 ? [{ cells: [tFinance("missing.entry", { count: missing.length })] }] : []),
       ...(["income", "expense"] as const).flatMap((kind): SheetRow[] =>
         totalsOf(lines)[kind === "income" ? "income" : "expenses"] === 0
@@ -217,6 +237,15 @@ export function moneyExcel(report: MoneyReport, about: About): ExcelContent {
             ...months.map((month) => ({
               cells: [formatMonthTitle(month.month, language, false), money(month.income), money(month.expenses), money(month.result)],
             })),
+          ]),
+      // What is owed is of the day the workbook is made, and not of its period.
+      ...(sales.length === 0
+        ? []
+        : [
+            { cells: [] },
+            heading(tFinance("asOf", { date: formatCalendarDay(dayOf(about.at), language) }), t("money.amount")),
+            { cells: [tFinance("owed.title"), money(owedInAll(sales))] },
+            { cells: [t("money.anyDate")] },
           ]),
     ],
   };
@@ -256,16 +285,17 @@ export function moneyExcel(report: MoneyReport, about: About): ExcelContent {
         ? []
         : [
             table(
-              t("money.sheets.debts"),
-              [26, 26, 13, 17, 17, 21],
-              [t("money.buyer"), t("money.sheep"), t("money.soldOn"), t("money.price"), t("money.received"), t("money.owed")],
+              t("money.sheets.debts", { date: formatCalendarDay(dayOf(about.at), language) }),
+              [26, 26, 13, 24, 17, 17, 21],
+              [t("money.buyer"), t("money.sheep"), t("money.soldOn"), t("money.due"), t("money.price"), t("money.received"), t("money.owed")],
               sales.map((sale) => ({
                 cells: [
                   ...[sale.buyer?.trim() || tFinance("owed.unnamed"), titleOf(sale.sheep), { day: sale.day }],
+                  sale.due === undefined ? tFinance("owed.parts.undated") : { day: sale.due },
                   ...[money(sale.price ?? 0), money((sale.price ?? 0) - sale.owed), money(sale.owed)],
                 ],
               })),
-              { cells: [t("page.total"), null, null, null, null, { sum: owedInAll(sales) }], look: "strong" },
+              { cells: [t("page.total"), null, null, null, null, null, { sum: owedInAll(sales) }], look: "strong" },
             ),
           ]),
       ...(missing.length === 0

@@ -4,13 +4,14 @@ import { useTranslation } from "react-i18next";
 
 import { NothingYet } from "@/features/farm/nothing-yet";
 import { dayOf } from "@/lib/calendar-date";
+import { formatCalendarDay } from "@/lib/i18n/format";
 import { useOnScreenFocus } from "@/lib/navigation";
 
 import { monthBeside, monthOf } from "../finance/finance-records";
 import { periodTitle } from "../finance/finance-words";
 import { PeriodSwitcher } from "../finance/period-switcher";
 import { flockExcel, flockPdf, happenedIn, hasFlock } from "./flock-report";
-import { Contents, ReportFrame } from "./report-frame";
+import { BeforeSharing, Contents, ReportFrame } from "./report-frame";
 import { wordsIn } from "./report-words";
 import { asExcel, asPdf, useAbout, useFlockReport, useReportFile } from "./use-reports";
 
@@ -20,6 +21,7 @@ import { asExcel, asPdf, useAbout, useFlockReport, useReportFile } from "./use-r
 export function FlockReportScreen() {
   const { t, i18n } = useTranslation("reports");
   const { t: tCommon } = useTranslation("common");
+  const { t: tFinance } = useTranslation("finance");
   const router = useRouter();
   const { month: asked } = useLocalSearchParams<{ month?: string | string[] }>();
   const [today, setToday] = useState(() => dayOf(new Date()));
@@ -60,12 +62,18 @@ export function FlockReportScreen() {
             onNext={month < thisMonth ? () => show(monthBeside(month, 1)) : undefined}
           />
           <Contents
+            title={tFinance("during", { period: periodTitle(month, i18n.language) })}
+            lines={happenedIn(report, wordsIn(i18n)).map(({ label, count }) => ({ label, value: String(count) }))}
+          />
+          {/* The flock and the care that comes are of today, whatever month was chosen. */}
+          <Contents
+            title={tFinance("asOf", { date: formatCalendarDay(today, i18n.language) })}
             lines={[
               { label: t("flock.inFlock"), value: String(report.counts.all) },
-              ...happenedIn(report, wordsIn(i18n)).map(({ label, count }) => ({ label, value: String(count) })),
               { label: t("flock.counts.toCome"), value: String(report.toCome.length) },
             ]}
           />
+          <BeforeSharing />
         </>
       )}
     </ReportFrame>

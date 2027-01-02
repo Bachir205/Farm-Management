@@ -12,7 +12,7 @@ import colors from "@/lib/theme/colors.json";
 import { ActionBar, AppText, BackHeader, Badge, Button, Card, Chip, EmptyState, Icon, ProgressBar, Row, Screen } from "@/lib/ui";
 
 import type { Sale } from "./finance-records";
-import { inOneLine, refusalOfLine } from "./finance-words";
+import { dueWordsIn, inOneLine, refusalOfLine } from "./finance-words";
 import { OwnerOnly } from "./owner-only";
 import { useSales } from "./use-finance";
 
@@ -53,7 +53,7 @@ function OneSale() {
             <AppText variant="description" color="muted">
               {inOneLine([
                 sale.buyer ? t("sale.soldTo", { date: date(sale.day), buyer: sale.buyer }) : t("sale.soldOn", { date: date(sale.day) }),
-                sale.due === undefined || sale.owed <= 0 ? null : t(sale.due < today ? "owed.wasDue" : "owed.dueBy", { date: date(sale.due) }),
+                sale.owed <= 0 ? null : dueWordsIn(t, sale, i18n.language, today),
               ])}
             </AppText>
             <SaleCard sale={sale} />

@@ -9,10 +9,9 @@ import { SyncBanner } from "@/features/sync/sync-banner";
 import { dayOf } from "@/lib/calendar-date";
 import { formatMoney, formatSignedMoney } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
-import { AppText, BackHeader, Badge, Button, Card, Chip, EmptyState, Row, Screen } from "@/lib/ui";
+import { AppText, BackHeader, Badge, Button, Card, EmptyState, Row, Screen } from "@/lib/ui";
 
 import type { AnimalMoney } from "./finance-records";
-import { useResultChip } from "./finance-words";
 import { MoneyLines } from "./money-lines";
 import { OwnerOnly } from "./owner-only";
 import { useAllMoney, useMoneyByAnimal } from "./use-finance";
@@ -20,8 +19,9 @@ import { useAllMoney, useMoneyByAnimal } from "./use-finance";
 // How many animals a list shows before "Show all".
 const shownFirst = 30;
 
-// What each animal cost and brought in: those that left, the last one first,
-// then those of the flock, with what they cost so far. The feed is not in it.
+// What each animal cost and brought in: the estimated margin of those that left, the last one
+// first, then those of the flock, with what they cost so far. The feed is not in it, and what a
+// buyer still owes is: both are said beside the amounts.
 export function AnimalsMoney() {
   const { t } = useTranslation("finance");
   const animals = useMoneyByAnimal();
@@ -34,9 +34,14 @@ export function AnimalsMoney() {
   }
   return (
     <>
-      <AppText variant="description" color="muted">
-        {t("animals.feedNote")}
-      </AppText>
+      <View className="gap-0.5">
+        <AppText variant="subtitle" accessibilityRole="header">
+          {t("animals.margin")}
+        </AppText>
+        <AppText variant="description" color="muted">
+          {t("animals.marginText")}
+        </AppText>
+      </View>
       <Animals title={t("animals.gone")} animals={animals.filter((animal) => animal.status !== "alive")} />
       <Animals title={t("animals.flock")} animals={animals.filter((animal) => animal.status === "alive")} />
     </>
@@ -60,7 +65,7 @@ function Animals({ title, animals }: { title: string; animals: readonly AnimalMo
       </AppText>
       {shown.map((animal) => {
         // Sold without its price: nobody knows what is left of it.
-        const unknown = animal.status === "sold" && animal.sold === null;
+        const unknown = animal.missing.includes("sold");
         return (
           <Row
             key={animal.sheep.id}
@@ -70,8 +75,8 @@ function Animals({ title, animals }: { title: string; animals: readonly AnimalMo
             description={
               [
                 leftWords({ sex: animal.sex, status: animal.status, leftOn: animal.leftOn }),
-                unknown && t("animals.priceUnknown"),
-                animal.owed > 0 && `${t("sale.left")} ${formatMoney(animal.owed, i18n.language)}`,
+                ...animal.missing.map((price) => t(`animals.missing.${price}`)),
+                animal.owed > 0 && t("animals.includesOwed", { amount: formatMoney(animal.owed, i18n.language) }),
               ]
                 .filter(Boolean)
                 .join("\n") || undefined
@@ -92,6 +97,10 @@ function Animals({ title, animals }: { title: string; animals: readonly AnimalMo
   );
 }
 
+// What the amount of an animal is. It is an estimate at best, and says so when a price is not known.
+const resultWords = ({ status, missing }: AnimalMoney) =>
+  status === "alive" ? ("animals.costSoFar" as const) : missing.length > 0 ? ("animals.marginPart" as const) : ("animals.marginOf" as const);
+
 // One animal: what was got for it and what was taken off, then the entries behind it.
 export function AnimalMoneyScreen() {
   return (
@@ -109,13 +118,11 @@ function OneAnimal() {
   const { id } = useLocalSearchParams<{ id?: string | string[] }>();
   const animals = useMoneyByAnimal();
   const lines = useAllMoney();
-  const resultChip = useResultChip();
   const leftWords = useLeftWords();
   const [today, setToday] = useState(() => dayOf(new Date()));
   useOnScreenFocus(() => setToday(dayOf(new Date())));
 
   const animal = animals?.find((one) => one.sheep.id === id);
-  const chip = animal && animal.status !== "alive" ? resultChip(animal.result) : null;
   const parts: [string, number | null][] = animal
     ? [
         [t("animals.sold"), animal.sold],
@@ -137,15 +144,17 @@ function OneAnimal() {
       ) : (
         <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5">
           <Card className="gap-2.5" testID="money-animal">
-            <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
-              <AppText variant="number" testID="money-result">
-                {formatSignedMoney(animal.result, i18n.language)}
+            <View className="gap-0.5">
+              <AppText variant="caption" color="muted" testID="money-what">
+                {t(resultWords(animal))}
               </AppText>
-              {chip ? <Chip {...chip} /> : null}
+              <AppText variant="number" testID="money-result">
+                {animal.missing.includes("sold") ? t("animals.unknown") : formatSignedMoney(animal.result, i18n.language)}
+              </AppText>
+              <AppText variant="description" color="muted">
+                {leftWords({ sex: animal.sex, status: animal.status, leftOn: animal.leftOn }) ?? t("animals.inFlock")}
+              </AppText>
             </View>
-            <AppText variant="description" color="muted">
-              {leftWords({ sex: animal.sex, status: animal.status, leftOn: animal.leftOn }) ?? t("animals.flock")}
-            </AppText>
             <View className="gap-1.5 border-t border-line pt-2">
               {parts.map(([label, amount]) =>
                 amount === null ? null : (
@@ -158,19 +167,24 @@ function OneAnimal() {
                 ),
               )}
               {animal.owed > 0 && animal.sold !== null ? (
-                <AppText variant="description" color="warn">
-                  {t("owed.leftOf", { left: formatMoney(animal.owed, i18n.language), price: formatMoney(animal.sold, i18n.language) })}
-                </AppText>
+                <View testID="money-owed">
+                  <AppText variant="strong" color="warn">
+                    {t("animals.includesOwed", { amount: formatMoney(animal.owed, i18n.language) })}
+                  </AppText>
+                  <AppText variant="description" color="muted">
+                    {t("animals.onlyReceived", { amount: formatMoney(animal.sold - animal.owed, i18n.language) })}
+                  </AppText>
+                </View>
               ) : null}
-              {animal.status === "sold" && animal.sold === null ? (
-                <AppText variant="description" color="danger">
-                  {t("animals.priceUnknown")}
+              {animal.missing.map((price) => (
+                <AppText key={price} variant="description" color="danger">
+                  {t(`animals.missing.${price}`)}
                 </AppText>
-              ) : null}
+              ))}
             </View>
           </Card>
           <AppText variant="description" color="muted">
-            {t("animals.feedNote")}
+            {t("animals.directOnly")}
           </AppText>
           <AppText variant="subtitle" accessibilityRole="header" className="pt-1">
             {t("entries")}

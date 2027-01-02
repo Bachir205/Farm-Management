@@ -4,11 +4,12 @@
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
-import type { ChipProps, IconName } from "@/lib/ui";
+import type { IconName } from "@/lib/ui";
 
 import { formatMoney, formatMonthTitle, formatNearDay } from "../../../lib/i18n/format.ts";
 import { titleOf } from "../../sheep/sheep-words.ts";
-import { isYear, type Category, type Missing, type MoneyKind, type MoneyLine } from "./finance-records.ts";
+import type { FeedFilter } from "../feed/feed-records.ts";
+import { followUpOn, isYear, type Balance, type Category, type Missing, type MoneyKind, type MoneyLine, type Sale } from "./finance-records.ts";
 
 const icons: Record<Category, IconName> = {
   animals: "sheep",
@@ -45,13 +46,13 @@ export function useCategoryWords() {
   return (kind: MoneyKind, category: Category): string => categoryWordsIn(t, kind, category);
 }
 
-// A profit or a loss, never by its colour alone. Nothing when both sides are even.
-export function useResultChip() {
-  const { t } = useTranslation("finance");
+// What an amount is of: all of the farm, or one species alone. It stands beside every total, as
+// what is of no species counts only in the first.
+export const scopeWordsIn = (t: TFunction<"finance">, species: FeedFilter): string => t(species === "all" ? "scope.farm" : `scope.${species}`);
 
-  return (result: number): ChipProps | null =>
-    result > 0 ? { tone: "ok", icon: "trending-up", label: t("profit") } : result < 0 ? { tone: "danger", icon: "trending-down", label: t("loss") } : null;
-}
+// What the money of a month or of a year is called: what came in less what went out, which is
+// neither a profit nor a loss, with what it is of.
+export const cashFlowWordsIn = (t: TFunction<"finance">, species: FeedFilter): string => inOneLine([t("cashFlow"), scopeWordsIn(t, species)]);
 
 // What a line of money says: what it is called, its category, and who bought
 // the animal of a sale. The buyer is not its title: the line is about the sale.
@@ -83,6 +84,31 @@ export function useLineWords() {
     title: partsOfLine(t, line).title,
     description: inOneLine([refusalOfLine(t, line), formatNearDay(line.day, i18n.language, today), ...detailsOfLine(t, line)]),
   });
+}
+
+// By when what is left of a sale is to be paid. Only a day that was agreed on makes it due or
+// late. Without one it is suggested to ask, from a month after the sale on.
+export function dueWordsIn(t: TFunction<"finance">, sale: Pick<Sale, "day" | "due">, language: string, today: string): string {
+  const date = (day: string) => formatNearDay(day, language, today);
+  if (sale.due === undefined) {
+    const followUp = followUpOn(sale);
+    return followUp <= today ? t("owed.followUp") : t("owed.noDay", { date: date(followUp) });
+  }
+  return sale.due === today ? t("owed.dueToday") : t(sale.due < today ? "owed.wasDue" : "owed.dueBy", { date: date(sale.due) });
+}
+
+// What is left to pay, part by part, what presses most first: each with its own amount, and
+// never the first day beside all of it.
+export type BalancePart = { key: string; when: "late" | "today" | "coming" | "undated"; label: string; amount: number };
+export function balancePartsIn(t: TFunction<"finance">, balance: Balance, language: string, today: string): BalancePart[] {
+  const date = (day: string) => formatNearDay(day, language, today);
+  const parts: BalancePart[] = [
+    { key: "today", when: "today", label: t("owed.parts.today"), amount: balance.today },
+    { key: "late", when: "late", label: t("owed.parts.late", { date: date(balance.since ?? today) }), amount: balance.late },
+    ...balance.coming.map(({ day, amount }): BalancePart => ({ key: day, when: "coming", label: t("owed.parts.on", { date: date(day) }), amount })),
+    { key: "undated", when: "undated", label: t("owed.parts.undated"), amount: balance.undated },
+  ];
+  return parts.filter(({ amount }) => amount > 0);
 }
 
 // What there is to complete, and about what: "Hay", over "Bought on Dec 3. What did it cost?".

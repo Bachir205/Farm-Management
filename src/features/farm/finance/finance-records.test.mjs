@@ -479,6 +479,27 @@ describe("a sale that was not paid whole", () => {
       ["R-2", 60000],
     ]);
   });
+
+  test("whoever agreed on a day comes first, by that day, and then those who did not, by their oldest sale", async () => {
+    const database = await phoneWithFarm();
+    for (const [tag, day, buyer, due] of [
+      ["R-1", "2026-10-01", "Aminata", null],
+      ["R-2", "2026-11-20", "Fatou", "2027-01-15"],
+      ["R-3", "2026-12-01", "Ousmane", "2027-02-01"],
+      ["R-4", "2026-12-02", "Ousmane", "2026-12-10"],
+      ["R-5", "2026-09-01", null, null],
+      ["R-6", "2026-12-03", "Awa", "2026-12-15"],
+    ]) {
+      const id = await soldSheep(database, tag, day);
+      await soldFor(database, id, 50000, { received: 10000, buyer });
+      if (due) await database.run("update sheep_prices set sale_terms = json_set(sale_terms, '$.due', ?) where sheep_id = ?", [due, id]);
+    }
+    const debts = debtsOf((await readSales(database, baobab)).sales);
+    assert.deepEqual(
+      debts.map((debt) => debt.buyer ?? debt.sales[0].sheep.tag),
+      ["Ousmane", "Awa", "Fatou", "R-5", "Aminata"],
+    );
+  });
 });
 
 describe("what is missing", () => {
@@ -560,6 +581,79 @@ describe("by animal", () => {
         ["E-2", "alive", null, 0, 30000, 0, 0, 9000, -21000],
       ],
     );
+  });
+
+  test("an animal appears with the first amount that names it, and none before", async () => {
+    const database = await phoneWithFarm();
+    const ewe = await sheep(database, "E-1");
+    await sheep(database, "E-2");
+    await entry(database, { category: "feed", amount: 45000, species: "sheep" });
+    assert.deepEqual(await readMoneyByAnimal(database, baobab), [], "two sheep are there, and no amount is of one of them");
+    await entry(database, { category: "transport", amount: 1200, species: "sheep", sheep_id: ewe });
+    assert.deepEqual(
+      (await readMoneyByAnimal(database, baobab)).map((one) => [one.sheep.tag, one.spent, one.result]),
+      [["E-1", 1200, -1200]],
+    );
+  });
+});
+
+describe("what came in less what went out, and what an animal is estimated to leave", () => {
+  const animalOf = async (database, id) => (await readMoneyByAnimal(database, baobab)).find((one) => one.sheep.id === id);
+  const monthOfCash = async (database, month) => totalsOf(await readMoney(database, baobab, periodOfMonth(month)));
+
+  test("a sale that is paid in two parts: the money of each month, and one estimate with what is owed beside it", async () => {
+    const database = await phoneWithFarm();
+    const ram = await soldSheep(database, "R-1", "2026-12-08", { purchase_date: "2026-12-01" });
+    const terms = await soldFor(database, ram, 80000, { received: 20000, buyer: "Ousmane" }, { purchase_price: 35000 });
+    assert.deepEqual(await monthOfCash(database, "2026-12"), { income: 20000, expenses: 35000, result: -15000 });
+    const before = await animalOf(database, ram);
+    assert.deepEqual([before.result, before.owed, before.missing], [45000, 60000, []]);
+
+    // The rest comes in January: it is of that month, and the estimate is the same without anything owed.
+    await payment(database, ram, terms, 60000, "2027-01-10");
+    assert.deepEqual(await monthOfCash(database, "2026-12"), { income: 20000, expenses: 35000, result: -15000 });
+    assert.deepEqual(await monthOfCash(database, "2027-01"), { income: 60000, expenses: 0, result: 60000 });
+    const after = await animalOf(database, ram);
+    assert.deepEqual([after.result, after.owed, after.missing], [45000, 0, []]);
+  });
+
+  test("a price that nobody has said is named with the estimate, whichever it is, and the estimate changes once it is said", async () => {
+    const database = await phoneWithFarm();
+    // Sold, and nobody has said for how much; bought, and nobody has said for how much; and both.
+    const noSale = await soldSheep(database, "A", "2026-12-08", { purchase_date: "2026-03-01" });
+    await prices(database, noSale, { purchase_price: 30000 });
+    const noPurchase = await soldSheep(database, "B", "2026-12-08", { purchase_date: "2026-03-01" });
+    await soldFor(database, noPurchase, 60000);
+    const neither = await soldSheep(database, "C", "2026-12-08", { purchase_date: "2026-03-01" });
+    await entry(database, { category: "transport", amount: 500, species: "sheep", sheep_id: neither });
+    // Born here: there is no purchase whose price could be missing.
+    const born = await soldSheep(database, "D", "2026-12-08", { birth_date: "2025-01-01" });
+    await soldFor(database, born, 50000);
+    // Still in the flock: it has no sale, so no price of one is missing.
+    const here = await sheep(database, "E", { purchase_date: "2026-03-01" });
+    await prices(database, here, { purchase_price: 25000 });
+    const missing = [];
+    for (const id of [noSale, noPurchase, neither, born, here]) {
+      missing.push((await animalOf(database, id)).missing);
+    }
+    assert.deepEqual(missing, [["sold"], ["bought"], ["sold", "bought"], [], []]);
+    // What the month asks to complete are the same prices.
+    assert.deepEqual((await missingOf(database)).length + (await missingOf(database, periodOfMonth("2026-03"))).length, 4);
+    await database.run("update sheep_prices set purchase_price = 20000 where sheep_id = ?", [noPurchase]);
+    const said = await animalOf(database, noPurchase);
+    assert.deepEqual([said.result, said.missing], [40000, []]);
+  });
+
+  test("of the whole farm and of one species: what is of no species counts in the first alone, by month and by year", async () => {
+    const database = await phoneWithFarm();
+    await entry(database, { kind: "income", category: "other", amount: 100000, entered_on: "2026-12-03" });
+    await entry(database, { category: "care", amount: 73000, entered_on: "2026-12-04", species: "sheep" });
+    for (const period of ["2026-12", "2026"]) {
+      const lines = await readMoney(database, baobab, daysOf(period));
+      const results = (filter) => totalsOf(linesFor(lines, filter)).result;
+      assert.deepEqual([results("all"), results("sheep"), results("poultry")], [27000, -73000, 0], period);
+      assert.deepEqual(totalsOf(linesOfTheFarm(lines)), { income: 100000, expenses: 0, result: 100000 }, "what one species alone leaves out");
+    }
   });
 });
 

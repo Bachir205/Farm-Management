@@ -17,7 +17,7 @@
 // values from files named by their path with the ".ts" at the end.
 import type { DatabaseCalls, LocalDatabase } from "@/lib/db/local-database";
 
-import { dayFromParts, partsOfDay, shiftMonth } from "../../../lib/calendar-date.ts";
+import { dayAfter, dayFromParts, partsOfDay, shiftMonth } from "../../../lib/calendar-date.ts";
 import { belongsTo, ownsFarm } from "../../../lib/db/account.ts";
 import { answerId } from "../../../lib/db/shared-ids.ts";
 import { farmsRows, refusedNewRows } from "../../../lib/sync/farms-rows.ts";
@@ -234,9 +234,11 @@ export async function readSales(calls: Pick<DatabaseCalls, "all">, farmId: strin
   return { sales, loose };
 }
 
-// Those who still owe something, with their sales, the oldest one first. A name
-// is one buyer whatever its capitals. A buyer who was not named is one for each sale.
+// Those who still owe something, each with their sales, the oldest one first. Whoever agreed on a
+// day comes first, by that day: what is late or due today is on top. The others follow, by their
+// oldest sale. A name is one buyer whatever its capitals. A buyer who was not named is one for each sale.
 export type Debt = { key: string; buyer: string | null; owed: number; sales: Sale[] };
+export const saleKey = (sale: Pick<Sale, "buyer" | "sheep">): string => (sale.buyer === null ? `#${sale.sheep.id}` : sale.buyer.trim().toLocaleLowerCase());
 
 export function debtsOf(sales: readonly Sale[]): Debt[] {
   const debts = new Map<string, Debt>();
@@ -244,16 +246,57 @@ export function debtsOf(sales: readonly Sale[]): Debt[] {
     if (sale.owed <= 0) {
       continue;
     }
-    const key = sale.buyer === null ? `#${sale.sheep.id}` : sale.buyer.trim().toLocaleLowerCase();
+    const key = saleKey(sale);
     const debt = debts.get(key) ?? { key, buyer: sale.buyer, owed: 0, sales: [] };
     debt.owed = toHundredths(debt.owed + sale.owed);
     debt.sales.push(sale);
     debts.set(key, debt);
   }
-  return [...debts.values()];
+  const firstDue = (debt: Debt) => debt.sales.flatMap(({ due }) => due ?? []).sort(inOrder)[0] ?? allDays.to;
+  return [...debts.values()].sort((one, other) => inOrder(firstDue(one), firstDue(other)));
 }
 
 export const owedInAll = (sales: readonly Sale[]) => toHundredths(sales.reduce((sum, sale) => sum + Math.max(sale.owed, 0), 0));
+
+// Where nobody agreed on a day, it is suggested to ask a month after the sale. That is no day on
+// which anything is due, and none of it is ever late.
+const followUpDays = 30;
+export const followUpOn = ({ day }: Pick<Sale, "day">): string => dayAfter(day, followUpDays) ?? day;
+
+// What is left of these sales, by the day that was agreed on for each: never the first day
+// beside all of it. The server tells of it by the same sums (private.money_owed).
+export type Balance = {
+  // What was to be paid before today, and since when.
+  late: number;
+  since: string | null;
+  today: number;
+  // What is still to come, one line for a day, the first one first.
+  coming: { day: string; amount: number }[];
+  // What nobody agreed on a day for, and from which day on it is suggested to ask.
+  undated: number;
+  followUp: string | null;
+  total: number;
+};
+
+export function balanceOf(sales: readonly Sale[], today: string): Balance {
+  const left = sales.filter((sale) => sale.owed > 0);
+  const byDay = new Map<string, number>();
+  for (const { due, owed } of left) {
+    if (due !== undefined) byDay.set(due, toHundredths((byDay.get(due) ?? 0) + owed));
+  }
+  const days = [...byDay.entries()].map(([day, amount]) => ({ day, amount })).sort((one, other) => inOrder(one.day, other.day));
+  const late = days.filter(({ day }) => day < today);
+  const undated = left.filter((sale) => sale.due === undefined);
+  return {
+    late: toHundredths(late.reduce((sum, { amount }) => sum + amount, 0)),
+    since: late[0]?.day ?? null,
+    today: byDay.get(today) ?? 0,
+    coming: days.filter(({ day }) => day > today),
+    undated: owedInAll(undated),
+    followUp: undated.map(followUpOn).sort(inOrder)[0] ?? null,
+    total: owedInAll(left),
+  };
+}
 
 // What one amount pays of these sales: the oldest first, each up to what is owed of it.
 export function shareOut(amount: number, sales: readonly Sale[]): { sale: Sale; amount: number }[] {
@@ -445,7 +488,8 @@ export async function readMissing(calls: Pick<DatabaseCalls, "all">, farmId: str
     `select m.id, i.name as what, m.recorded_on as day
      from ${farmsRows("feed_movements")} m join ${farmsRows("feed_items")} i on i.id = m.feed_item_id
        left join ${farmsRows("feed_purchase_costs")} c on c.movement_id = m.id and c.deleted_at is null
-     where m.farm_id = ? and m.recorded_on >= ? and m.recorded_on < ? and m.kind = 'purchase' and m.deleted_at is null and i.deleted_at is null and c.movement_id is null
+     where m.farm_id = ? and m.recorded_on >= ? and m.recorded_on < ? and m.kind = 'purchase' and m.counted_after is null and m.deleted_at is null and i.deleted_at is null
+       and c.movement_id is null
      order by m.recorded_on desc, m.id`,
   );
   const supplies = await purchases(
@@ -453,7 +497,7 @@ export async function readMissing(calls: Pick<DatabaseCalls, "all">, farmId: str
     `select r.id, i.name as what, r.done_on as day
      from ${farmsRows("upkeep_records")} r join ${farmsRows("upkeep_items")} i on i.id = r.item_id
        left join ${farmsRows("finance_entries")} f on f.id = r.id and f.deleted_at is null
-     where r.farm_id = ? and r.done_on >= ? and r.done_on < ? and r.kind = 'purchase' and r.deleted_at is null and i.deleted_at is null and f.id is null
+     where r.farm_id = ? and r.done_on >= ? and r.done_on < ? and r.kind = 'purchase' and r.counted_after is null and r.deleted_at is null and i.deleted_at is null and f.id is null
      order by r.done_on desc, r.id`,
   );
   const animals = await calls.all<NamedRow & { sheep_id: string; tag_number: string; day: string | null; price: number | null }>(
@@ -502,8 +546,11 @@ export type AnimalMoney = {
   care: number;
   spent: number;
   got: number;
-  // What is left once everything is taken off. For an animal of the flock, what it cost so far.
+  // The price of its sale less what was noted of its costs: an estimate, as the feed is not in it,
+  // and as not all of the price may be paid. For an animal of the flock, what it cost so far.
   result: number;
+  // The prices that nobody has said, of a sale or of a purchase that there was: without them it is not whole.
+  missing: ("sold" | "bought")[];
 };
 
 // The animals that cost or brought in something: those that left, the last one
@@ -519,13 +566,14 @@ export async function readMoneyByAnimal(database: LocalDatabase, farmId: string)
       status: string;
       sale_date: string | null;
       death_date: string | null;
+      purchase_date: string | null;
       purchase_price: number | null;
       care: number;
       spent: number;
       got: number;
     }
   >(
-    `select ${itsName}, s.sex, s.status, s.sale_date, s.death_date, p.purchase_price,
+    `select ${itsName}, s.sex, s.status, s.sale_date, s.death_date, s.purchase_date, p.purchase_price,
        (select coalesce(sum(f.amount), 0) from ${farmsRows("sheep_health_records")} h join ${farmsRows("finance_entries")} f on f.id = h.id
         where h.sheep_id = s.id and f.deleted_at is null and h.deleted_at is null) as care,
        ${typed("expense")} as spent, ${typed("income")} as got
@@ -551,6 +599,10 @@ export async function readMoneyByAnimal(database: LocalDatabase, farmId: string)
         spent: toHundredths(row.spent),
         got: toHundredths(row.got),
         result: toHundredths((sale?.price ?? 0) + row.got - (row.purchase_price ?? 0) - row.care - row.spent),
+        missing: [
+          ...(status === "sold" && (sale?.price ?? null) === null ? (["sold"] as const) : []),
+          ...(row.purchase_date !== null && row.purchase_price === null ? (["bought"] as const) : []),
+        ],
       };
     })
     .filter((animal) => animal.sold !== null || animal.bought || animal.care || animal.spent || animal.got)

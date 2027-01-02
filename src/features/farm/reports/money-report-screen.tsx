@@ -4,13 +4,13 @@ import { useTranslation } from "react-i18next";
 
 import { NothingYet } from "@/features/farm/nothing-yet";
 import { dayOf } from "@/lib/calendar-date";
-import { formatMoney } from "@/lib/i18n/format";
+import { formatCalendarDay, formatMoney } from "@/lib/i18n/format";
 import { useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
 import { Badge, Icon, Row, SegmentedControl } from "@/lib/ui";
 
 import { isYear, monthBeside, monthOf, owedInAll } from "../finance/finance-records";
-import { periodTitle } from "../finance/finance-words";
+import { cashFlowWordsIn, periodTitle } from "../finance/finance-words";
 import { MoneyCard } from "../finance/money-card";
 import { OwnerOnly } from "../finance/owner-only";
 import { PeriodSwitcher } from "../finance/period-switcher";
@@ -89,12 +89,10 @@ function MoneyReportPage() {
         <NothingYet icon="wallet" title={t("noMoney.title")} text={t("noMoney.text")} />
       ) : (
         <>
-          <MoneyCard totals={report.totals} />
+          <MoneyCard title={cashFlowWordsIn(tFinance, "all")} totals={report.totals} />
           <Contents
-            lines={[
-              { label: t("entries"), value: String(report.lines.length) },
-              ...(sales.length > 0 ? [{ label: tFinance("owed.title"), value: formatMoney(owedInAll(sales), i18n.language) }] : []),
-            ]}
+            title={tFinance("during", { period: periodTitle(period, i18n.language) })}
+            lines={[{ label: t("entries"), value: String(report.lines.length) }]}
           />
           {report.missing.length > 0 ? (
             <Row
@@ -103,6 +101,14 @@ function MoneyReportPage() {
               description={tFinance("missing.entryText")}
               trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
               onPress={() => router.push({ pathname: "/farm/finance/missing", params: { month: period } })}
+            />
+          ) : null}
+          {/* What is owed today is no part of a month that is over: it has its own day. */}
+          {sales.length > 0 ? (
+            <Contents
+              title={tFinance("asOf", { date: formatCalendarDay(today, i18n.language) })}
+              lines={[{ label: tFinance("owed.title"), value: formatMoney(owedInAll(sales), i18n.language) }]}
+              note={t("money.anyDate")}
             />
           ) : null}
         </>

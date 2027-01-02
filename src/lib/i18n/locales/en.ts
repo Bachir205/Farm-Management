@@ -1018,12 +1018,16 @@ export const en = {
     views: { label: "View", month: "Month", year: "Year", animals: "By animal" },
     previousYear: "Previous year",
     nextYear: "Next year",
-    profit: "Profit",
-    loss: "Loss",
     income: "Income",
     expenses: "Expenses",
+    // What came in less what went out, of what, and of when: a period that was chosen, or the day it is.
+    cashFlow: "Net cash flow",
+    scope: { farm: "Whole farm", sheep: "Sheep only", poultry: "Poultry only" },
+    reportOf: "Report · {{scope}}",
+    during: "During the selected period: {{period}}",
+    asOf: "As of {{date}}",
     // The card on Home, and the tile of the Farm tab.
-    thisMonth: "Money this month",
+    thisMonth: "Monthly cash flow",
     tile: { month: "{{amount}} this month", none: "Nothing this month" },
     // Under one species, what is of none is left out.
     wholeFarm: "What is for the whole farm counts under All: {{amount}}.",
@@ -1060,18 +1064,28 @@ export const en = {
     year: { months: "Month by month", empty: { title: "Nothing in {{year}}", text: "The months show here once there is an expense or an income." } },
     // What each animal cost and brought in.
     animals: {
-      feedNote: "The feed is not counted: nobody knows what each animal ate.",
       gone: "Sold or dead",
-      flock: "In the flock, cost so far",
+      // The price of a sale less the recorded costs. It is an estimate, and never called a profit.
+      inFlock: "In the flock",
+      margin: "Estimated animal margin",
+      marginText: "The full sale price less the direct costs that were recorded, also when a part is still owed. Feed is not in it: the flock shares it.",
+      marginOf: "Estimated margin · excludes feed",
+      marginPart: "Incomplete margin · excludes feed",
+      costSoFar: "Recorded costs so far · excludes feed",
+      unknown: "Not known yet",
+      includesOwed: "Includes {{amount}} still owed",
+      onlyReceived: "Only {{amount}} received.",
+      directOnly: "Recorded direct costs only. Feed is not counted: nobody knows what each animal ate.",
+      missing: { sold: "Sale price not entered", bought: "Purchase price not entered" },
+      flock: "In the flock, costs so far",
       sold: "Sale price",
       bought: "Purchase price",
       care: "Vet and medicine",
       spent: "Other expenses",
       got: "Other income",
-      priceUnknown: "Sale price not entered",
       open: "Open its page",
       title: "What it brought in",
-      empty: { title: "No animal yet", text: "An animal shows here once it has a price, a treatment with its cost, or an expense." },
+      empty: { title: "No financial entries linked to an animal", text: "An animal shows here once it has a price, a treatment with its cost, or an expense." },
     },
     // Who has not paid everything.
     owed: {
@@ -1079,11 +1093,17 @@ export const en = {
       entry: "Still owed to you: {{amount}}",
       sales_one: "{{count}} sheep sold",
       sales_other: "{{count}} sheep sold",
-      total: "In all",
+      total: "Total outstanding",
+      // What is owed, by its days: only a day that was agreed on makes it due or late.
+      part: "{{label}}: {{amount}}",
+      parts: { today: "Due today", late: "Overdue since {{date}}", on: "Due {{date}}", undated: "No due date agreed" },
       unnamed: "Buyer not named",
       since: "Sold on {{date}}",
       leftOf: "{{left}} left of {{price}}",
       dueBy: "To be paid by {{date}}",
+      dueToday: "To be paid today",
+      followUp: "Suggested follow-up · No due date agreed",
+      noDay: "No due date agreed · Follow-up suggested from {{date}}",
       wasDue: "Was to be paid by {{date}}",
       pay: "Payment",
       empty: { title: "Nobody owes you anything", text: "When a buyer does not pay everything, choose “Not all yet” as you record the sale." },
@@ -1154,7 +1174,7 @@ export const en = {
       title: "To complete",
       entry_one: "{{count}} thing to complete",
       entry_other: "{{count}} things to complete",
-      entryText: "Until then the result is not whole.",
+      entryText: "Until then the amounts are not final.",
       cost: "Bought on {{date}}. What did it cost?",
       bought: "Bought on {{date}}. At what price?",
       sold: "Sold on {{date}}. At what price?",
@@ -1237,17 +1257,16 @@ export const en = {
     tile: "PDF and Excel",
     // What each report is, in the list of them.
     kinds: {
-      money: { title: "Money", text: "Profit or loss, every entry, and who still owes you" },
-      flock: { title: "Flock", text: "Every sheep, what happened in the month, and the care due next" },
+      money: { title: "Money", text: "Income, expenses and payments, for the whole farm" },
+      flock: { title: "Flock", text: "What happened in a month, then the flock and the care to come as of today" },
       sheep: { title: "One sheep", text: "A page for a buyer or the vet" },
     },
+    sharing: { title: "Before sharing", text: "Flock and sheep reports exclude the price fields. Review notes before sharing." },
     // Under the list, on the owner's phone.
-    noPrices: "The flock and the page of one sheep never show a price: you can give them to anyone.",
     period: { label: "Period", month: "Month", year: "Year" },
     // A month or a year that is not over: "December 2026, so far".
     soFar: "{{period}}, so far",
     // What the report will have in it, before it is made.
-    holds: "In this report",
     // Nothing to put in a report about the money of these days.
     noMoney: { title: "Nothing to report", text: "There is no amount in this period. Choose another one with the arrows." },
     noFlock: { title: "No sheep yet", text: "Enter your sheep first: the report is made from them." },
@@ -1263,7 +1282,7 @@ export const en = {
     },
     // The file that was made, and what can be done with it.
     file: {
-      ready: "Ready. What do you want to do with it?",
+      ready: "Ready. Open it to check, then send, print or save it.",
       open: "Open",
       send: "Send",
       print: "Print",
@@ -1295,12 +1314,12 @@ export const en = {
     },
     money: {
       title: "Money report",
-      notWhole_one: "{{count}} thing is still to complete, so this result is not whole: see “To complete”.",
-      notWhole_other: "{{count}} things are still to complete, so this result is not whole: see “To complete”.",
+      notWhole_one: "{{count}} thing is still to complete, so these amounts are not final: see “To complete”.",
+      notWhole_other: "{{count}} things are still to complete, so these amounts are not final: see “To complete”.",
       // The heads of the columns. The amounts under them have no currency of their own.
       income: "Income (FCFA)",
       expenses: "Expenses (FCFA)",
-      result: "Result (FCFA)",
+      result: "Net cash flow (FCFA)",
       amount: "Amount (FCFA)",
       price: "Price (FCFA)",
       received: "Received (FCFA)",
@@ -1312,9 +1331,12 @@ export const en = {
       sheep: "Sheep",
       buyer: "Buyer",
       soldOn: "Sold on",
+      due: "Due",
+      late: "Overdue",
       // Whose debts these are, on the day the report is made.
-      debts: "Still owed by buyers on {{date}}",
-      sheets: { entries: "Entries", debts: "Still owed", missing: "To complete" },
+      debts: "As of {{date}} · Still owed by buyers",
+      anyDate: "All outstanding sales, whatever their date.",
+      sheets: { entries: "Entries", debts: "Still owed as of {{date}}", missing: "To complete" },
     },
     flock: {
       title: "Flock report",
@@ -1352,7 +1374,8 @@ export const en = {
         kilograms: "Last weight (kg)",
         weighedOn: "Weighed on",
         lambing: "Lambing expected",
-        hold: "Do not sell until",
+        gestation: "Pregnancy",
+        hold: "Do not sell through (inclusive)",
         toCheck: "To check",
         care: "Care",
         product: "Product or reason",
@@ -1361,7 +1384,10 @@ export const en = {
         dam: "Dam",
         sheep: "Sheep",
       },
-      sheets: { flock: "Flock", events: "What happened", care: "Care given", toCome: "Care due" },
+      // Of a lambing: whether anyone has said that the ewe carries.
+      gestation: { confirmed: "Confirmed", unconfirmed: "Unconfirmed mating" },
+      possible: "possible",
+      sheets: { flock: "Flock as of {{date}}", events: "What happened", care: "Care given", toCome: "Care due as of {{date}}" },
     },
     sheep: {
       title: "Sheep page",
@@ -1371,8 +1397,12 @@ export const en = {
       entryText: "To print or to send, for a buyer or the vet",
       reader: "Who is it for?",
       readers: { buyer: "A buyer", vet: "The vet" },
+      versions: { buyer: "Buyer report", vet: "Vet report" },
+      check: "Preview PDF",
+      notesTitle: "Review notes before sharing",
+      notesText: "This version includes the care records and their notes. A note is free text: it can hold something private.",
       holds: {
-        buyer: "Its photo, its age, its parents, its weights and its vaccines.",
+        buyer: "Photo, age, parents, weights and vaccines.",
         vet: "The same, with every treatment and visit, the notes on them, and what is due next.",
       },
       // Under "Do not sell before ...", on the screen that makes the page.
@@ -1380,6 +1410,7 @@ export const en = {
       photoMissing: "It was made without the photo, which is not on this phone yet. Connect to the internet, then make it again.",
       made: "Page made by {{farm}} on {{date}}",
       lastWeight: "Last weight",
+      lambingPossible: "Possible {{date}} (unconfirmed mating)",
       weightOn: "{{weight}} on {{date}}",
       // The last weighings alone are listed when there are many.
       lastWeights: "The last {{count}}, of {{total}}",

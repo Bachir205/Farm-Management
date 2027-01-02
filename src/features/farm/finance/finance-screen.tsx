@@ -10,13 +10,14 @@ import { SpeciesSwitcher } from "@/features/farm/species-switcher";
 import { SyncBanner } from "@/features/sync/sync-banner";
 import { usePullToSync } from "@/features/sync/use-pull-to-sync";
 import { dayOf } from "@/lib/calendar-date";
-import { formatMonthTitle, formatMoney, formatSignedMoney } from "@/lib/i18n/format";
+import { formatCalendarDay, formatMonthTitle, formatMoney, formatSignedMoney } from "@/lib/i18n/format";
 import { useGoBack, useOnScreenFocus } from "@/lib/navigation";
 import colors from "@/lib/theme/colors.json";
-import { ActionBar, AppText, BackHeader, Badge, Button, Card, FilterChips, Icon, IconButton, ProgressBar, Row, Screen, Tabs } from "@/lib/ui";
+import { ActionBar, AppText, BackHeader, Badge, Button, Card, FilterChips, Icon, ProgressBar, Row, Screen, Tabs } from "@/lib/ui";
 
 import { AnimalsMoney } from "./animals-money";
 import {
+  balanceOf,
   byCategory,
   byMonth,
   debtsOf,
@@ -25,13 +26,12 @@ import {
   linesOfTheFarm,
   monthBeside,
   monthOf,
-  owedInAll,
   totalsOf,
   type Missing,
   type MoneyKind,
   type MoneyLine,
 } from "./finance-records";
-import { iconOf, inOneLine, useCategoryWords } from "./finance-words";
+import { balancePartsIn, cashFlowWordsIn, iconOf, inOneLine, useCategoryWords } from "./finance-words";
 import { MoneyCard } from "./money-card";
 import { MoneyLines } from "./money-lines";
 import { OwnerOnly } from "./owner-only";
@@ -56,7 +56,6 @@ export function FinanceScreen() {
 function Finance() {
   const { t } = useTranslation("finance");
   const { t: tCommon } = useTranslation("common");
-  const { t: tReports } = useTranslation("reports");
   const router = useRouter();
   const goBack = useGoBack("/farm");
   const { farm, species } = useFarm();
@@ -76,22 +75,7 @@ function Finance() {
 
   return (
     <Screen>
-      <BackHeader
-        title={t("title")}
-        subtitle={farm?.name}
-        backLabel={tCommon("back")}
-        onBack={goBack}
-        trailing={
-          // What is shown, as a file to print or to send.
-          view === "animals" ? undefined : (
-            <IconButton
-              icon="file"
-              accessibilityLabel={tReports("money.title")}
-              onPress={() => router.push({ pathname: "/farm/reports/money", params: { period: view === "year" ? month.slice(0, 4) : month } })}
-            />
-          )
-        }
-      />
+      <BackHeader title={t("title")} subtitle={farm?.name} backLabel={tCommon("back")} onBack={goBack} />
       <SyncBanner />
       <ScrollView contentContainerClassName="gap-3 px-5 pb-6 pt-1.5" refreshControl={refreshControl}>
         <RefusedChanges />
@@ -107,6 +91,7 @@ function Finance() {
         ) : view === "year" ? (
           <YearView
             lines={shown}
+            all={lines}
             missing={missing}
             year={Number(month.slice(0, 4))}
             first={first}
@@ -163,7 +148,12 @@ function MonthView({ lines, all, month, first, today, onMonth }: MonthViewProps)
   const [filter, setFilter] = useState<"all" | MoneyKind>("all");
   const inMonth = (line: MoneyLine) => monthOf(line.day) === month;
   const own = lines.filter(inMonth);
-  const leftOut = species === "all" ? [] : linesOfTheFarm(all).filter(inMonth);
+  // The choice is only there where the month has both. Once it has none of the kind that was
+  // chosen, of another species or as the last one was taken back, it is all of them again: nobody
+  // is left before an empty list by a choice that is no longer in view.
+  if (filter !== "all" && !own.some((line) => line.kind === filter)) {
+    setFilter("all");
+  }
   const listed = own.filter((line) => filter === "all" || line.kind === filter);
 
   return (
@@ -176,15 +166,12 @@ function MonthView({ lines, all, month, first, today, onMonth }: MonthViewProps)
           onPrevious={month > first ? () => onMonth(monthBeside(month, -1)) : undefined}
           onNext={month < monthOf(today) ? () => onMonth(monthBeside(month, 1)) : undefined}
         />
-        <MoneyCard totals={totalsOf(own)} />
+        <MoneyCard title={cashFlowWordsIn(t, species)} totals={totalsOf(own)} />
       </View>
-      {leftOut.length > 0 ? (
-        <AppText variant="description" color="muted">
-          {t("wholeFarm", { amount: formatSignedMoney(totalsOf(leftOut).result, i18n.language) })}
-        </AppText>
-      ) : null}
-      <StillOwed />
+      <LeftOut lines={all.filter(inMonth)} />
       <ToComplete period={month} />
+      <StillOwed today={today} />
+      <ReportOf period={month} />
       {own.length === 0 ? (
         <NothingYet icon="wallet" title={t("empty.title")} text={t("empty.text")} />
       ) : (
@@ -209,8 +196,40 @@ function MonthView({ lines, all, month, first, today, onMonth }: MonthViewProps)
   );
 }
 
-// What the buyers still owe, whatever the month, with the way to who they are.
-function StillOwed() {
+// Under one species, what is of none is left out of every total: how much that is, and where it counts.
+function LeftOut({ lines }: { lines: readonly MoneyLine[] }) {
+  const { t, i18n } = useTranslation("finance");
+  const { species } = useFarm();
+  const leftOut = species === "all" ? [] : linesOfTheFarm(lines);
+
+  return leftOut.length === 0 ? null : (
+    <AppText variant="description" color="muted" testID="money-left-out">
+      {t("wholeFarm", { amount: formatSignedMoney(totalsOf(leftOut).result, i18n.language) })}
+    </AppText>
+  );
+}
+
+// These days as a file to print or to send. It is always of the whole farm, whatever species is
+// looked at: that is said before anybody opens it.
+function ReportOf({ period }: { period: string }) {
+  const { t } = useTranslation("finance");
+  const router = useRouter();
+
+  return (
+    <Button
+      variant="ghost"
+      size="small"
+      icon="file"
+      className="self-start"
+      label={t("reportOf", { scope: t("scope.farm") })}
+      onPress={() => router.push({ pathname: "/farm/reports/money", params: { period } })}
+    />
+  );
+}
+
+// What the buyers still owe today, whatever the month that is looked at, with the way to who they
+// are. What is due today comes first, and all that is owed has its own words.
+function StillOwed({ today }: { today: string }) {
   const { t, i18n } = useTranslation("finance");
   const router = useRouter();
   const read = useSales();
@@ -220,21 +239,34 @@ function StillOwed() {
     return null;
   }
   const count = debts.reduce((sum, debt) => sum + debt.sales.length, 0);
+  const balance = balanceOf(read.sales, today);
+  const now = balancePartsIn(t, balance, i18n.language, today).filter(({ when }) => when === "today" || when === "late");
+  const partOf = (label: string, amount: number) => t("owed.part", { label, amount: formatMoney(amount, i18n.language) });
+  const lines = [
+    ...now.slice(1).map(({ label, amount }) => partOf(label, amount)),
+    now.length > 0 ? partOf(t("owed.total"), balance.total) : null,
+    inOneLine([
+      t("owed.sales", { count }),
+      debts
+        .map((debt) => debt.buyer?.trim())
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(", "),
+    ]),
+  ];
   return (
-    <Row
-      leading={<Badge tone="warn" icon="clock" />}
-      title={t("owed.entry", { amount: formatMoney(owedInAll(read.sales), i18n.language) })}
-      description={inOneLine([
-        t("owed.sales", { count }),
-        debts
-          .map((debt) => debt.buyer?.trim())
-          .filter(Boolean)
-          .slice(0, 3)
-          .join(", "),
-      ])}
-      trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
-      onPress={() => router.push("/farm/finance/owed")}
-    />
+    <View className="gap-1.5" testID="still-owed">
+      <AppText variant="field" color="muted" accessibilityRole="header">
+        {t("asOf", { date: formatCalendarDay(today, i18n.language) })}
+      </AppText>
+      <Row
+        leading={<Badge tone={balance.late > 0 ? "danger" : now.length > 0 ? "warn" : "neutral"} icon={balance.late > 0 ? "alert" : "clock"} />}
+        title={now.length > 0 ? partOf(now[0].label, now[0].amount) : t("owed.entry", { amount: formatMoney(balance.total, i18n.language) })}
+        description={lines.filter(Boolean).join("\n")}
+        trailing={<Icon name="chevron-right" size={20} color={colors["ink-2"]} />}
+        onPress={() => router.push("/farm/finance/owed")}
+      />
+    </View>
   );
 }
 
@@ -296,7 +328,9 @@ function Categories({ title, lines, kind }: { title: string; lines: readonly Mon
 }
 
 type YearViewProps = {
+  // The lines of the species that was chosen, and all of them.
   lines: readonly MoneyLine[];
+  all: readonly MoneyLine[];
   // All that is to complete, of every year.
   missing: readonly Missing[];
   year: number;
@@ -308,9 +342,11 @@ type YearViewProps = {
 
 // The months of a year, the last one first, each with what was left of it and what is
 // still to complete. A press opens one.
-function YearView({ lines, missing, year, first, last, onOpen }: YearViewProps) {
+function YearView({ lines, all, missing, year, first, last, onOpen }: YearViewProps) {
   const { t, i18n } = useTranslation("finance");
-  const ofYear = lines.filter((line) => line.day.startsWith(`${year}-`));
+  const { species } = useFarm();
+  const inYear = (line: MoneyLine) => line.day.startsWith(`${year}-`);
+  const ofYear = lines.filter(inYear);
   const missingIn = (period: string) => missing.filter((one) => "day" in one && one.day.startsWith(`${period}-`)).length;
   const months = byMonth(ofYear, year, last).filter((month) => month.month >= first);
   // The same month of another year, or the first or the last one there is.
@@ -329,9 +365,11 @@ function YearView({ lines, missing, year, first, last, onOpen }: YearViewProps) 
           onPrevious={year > Number(first.slice(0, 4)) ? () => onOpen({ month: beside(-1) }) : undefined}
           onNext={year < Number(last.slice(0, 4)) ? () => onOpen({ month: beside(1) }) : undefined}
         />
-        <MoneyCard totals={totalsOf(ofYear)} />
+        <MoneyCard title={cashFlowWordsIn(t, species)} totals={totalsOf(ofYear)} />
       </View>
+      <LeftOut lines={all.filter(inYear)} />
       <ToComplete period={String(year)} />
+      <ReportOf period={String(year)} />
       {ofYear.length === 0 && missingIn(String(year)) === 0 ? (
         <NothingYet icon="wallet" title={t("year.empty.title", { year })} text={t("year.empty.text")} />
       ) : (

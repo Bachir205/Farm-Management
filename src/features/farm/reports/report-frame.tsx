@@ -16,6 +16,8 @@ import type { useReportFile } from "./use-reports";
 
 type ReportFrameProps = {
   title: string;
+  // What the button of the PDF says, where it is more than the name of the file.
+  pdfLabel?: string;
   // Where the back arrow leads when the app was opened straight on this screen.
   above: Href;
   report: ReturnType<typeof useReportFile>;
@@ -34,7 +36,7 @@ type ReportFrameProps = {
 // the whole farm yet makes none: a part of it would be missing, and nobody would know.
 // What was refused is not in the report: that is said before it is made, with the way to
 // settle it, and so is what no other phone has yet.
-export function ReportFrame({ title, above, report, onPdf, onExcel, note, unsettled, children }: ReportFrameProps) {
+export function ReportFrame({ title, pdfLabel, above, report, onPdf, onExcel, note, unsettled, children }: ReportFrameProps) {
   const { t } = useTranslation("reports");
   const { t: tCommon } = useTranslation("common");
   const goBack = useGoBack(above);
@@ -64,7 +66,7 @@ export function ReportFrame({ title, above, report, onPdf, onExcel, note, unsett
       </FormScrollView>
       {farmIsWhole && (onPdf || onExcel) ? (
         <ActionBar>
-          {onPdf ? <Button sharesLine icon="file" label={t("pdf")} {...button("pdf")} onPress={onPdf} /> : null}
+          {onPdf ? <Button sharesLine icon="file" label={pdfLabel ?? t("pdf")} {...button("pdf")} onPress={onPdf} /> : null}
           {onExcel ? <Button sharesLine variant="soft" icon="table" label={t("excel")} {...button("xlsx")} onPress={onExcel} /> : null}
         </ActionBar>
       ) : null}
@@ -72,14 +74,13 @@ export function ReportFrame({ title, above, report, onPdf, onExcel, note, unsett
   );
 }
 
-// What the report will have in it, one thing a line with how much there is of it.
-export function Contents({ lines }: { lines: readonly { label: string; value: string }[] }) {
-  const { t } = useTranslation("reports");
-
+// What the report will have in it, one thing a line with how much there is of it. The title says
+// of when: what happened in the period that was chosen is never beside what is so today.
+export function Contents({ title, lines, note }: { title: string; lines: readonly { label: string; value: string }[]; note?: string }) {
   return (
     <Card className="gap-2" testID="report-holds">
       <AppText variant="strong" accessibilityRole="header">
-        {t("holds")}
+        {title}
       </AppText>
       {lines.map(({ label, value }) => (
         <View key={label} className="flex-row flex-wrap items-baseline justify-between gap-x-3">
@@ -91,6 +92,19 @@ export function Contents({ lines }: { lines: readonly { label: string; value: st
           </AppText>
         </View>
       ))}
+      {note ? (
+        <AppText variant="description" color="muted">
+          {note}
+        </AppText>
+      ) : null}
     </Card>
   );
+}
+
+// What the reports without a price leave out, and what they do not: a note can say anything.
+// Whoever gives one away reads it first.
+export function BeforeSharing() {
+  const { t } = useTranslation("reports");
+
+  return <Banner tone="neutral" icon="info" title={t("sharing.title")} text={t("sharing.text")} />;
 }
