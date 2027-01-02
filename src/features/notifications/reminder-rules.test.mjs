@@ -67,6 +67,7 @@ describe("what the farm has to see to", () => {
     const seen = Object.fromEntries(itemKinds.map((kind) => [kind, 0]));
     const pressing = {};
     let given = 0;
+    const both = { cleaning: 0, service: 0 };
     const stocks = [];
     for (let round = 0; round < 24; round += 1) {
       const random = numbers(20261227 + round);
@@ -80,6 +81,7 @@ describe("what the farm has to see to", () => {
         seen[item.kind] += 1;
         if (item.pressing) pressing[item.kind] = (pressing[item.kind] ?? 0) + 1;
         if (item.person !== null) given += 1;
+        if (item.details.also) both[item.details.also] += 1;
       }
 
       // Another day, without anything new: some of it is late by then.
@@ -98,6 +100,7 @@ describe("what the farm has to see to", () => {
     for (const [kind, count] of Object.entries(seen)) assert.ok(count > 10, `${kind} came up ${count} times`);
     for (const kind of ["emergency", "feed", "supply", "repair", "task"]) assert.ok(pressing[kind] > 5, `${kind} could not wait ${pressing[kind]} times`);
     assert.ok(given > 10, `${given} tasks were for someone`);
+    for (const [kind, count] of Object.entries(both)) assert.ok(count > 2, `${count} tasks stood for a ${kind} as well`);
     // Of the stocks, enough were counted, enough had something that nobody can place, and some may not be out for that reason.
     const came = {
       counted: stocks.filter((one) => one.count !== null).length,
@@ -144,6 +147,8 @@ describe("the morning summary of the server", () => {
       const items = reminderItems({ ...board, upcoming: [] });
       const within = (item, days) => item.day <= dayFrom(today, days);
       const of = (kinds, days) => items.filter((item) => kinds.includes(item.kind) && (days === null || within(item, days)));
+      // A cleaning or a service that somebody planned as a task is counted as what it is.
+      const planned = (kind, days) => items.filter((item) => item.details.also === kind && within(item, days));
       const cared = toDo.filter((item) => item.source === "health" && item.daysLeft <= 3);
       assert.deepEqual(
         await summary(server),
@@ -152,8 +157,9 @@ describe("the morning summary of the server", () => {
           births: of(["lambing"], 7).reduce((sum, item) => sum + item.details.count, 0),
           // A feed that is low shows on the day it runs out, which can be later than this week.
           feed: reminderItems(board).filter((item) => ["feed", "supply"].includes(item.kind)).length,
-          cleaning: of(["cleaning", "washing"], 0).length,
-          equipment: new Set([...of(["repair"], null), ...of(["service"], 3)].map((item) => item.details.id)).size,
+          cleaning: of(["cleaning", "washing"], 0).length + planned("cleaning", 0).length,
+          equipment: new Set([...of(["repair"], null), ...of(["service"], 3), ...planned("service", 3)].map((item) => item.details.entry ?? item.details.id))
+            .size,
         },
         `farm ${round}`,
       );

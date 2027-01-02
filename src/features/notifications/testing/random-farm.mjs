@@ -228,12 +228,51 @@ export async function farmAtRandom(server, today, random) {
       await done(await asUser(server, userB, () => server.query("update public.farm_tasks set completed_at = now() where id = $1", [task])));
     }
   }
+  await planAtRandom(server, farmId, random);
   // Someone who leaves the farm: what they had to do is everyone's.
   if (chance(2)) await removeMember(server, userA, farmId, userC);
   // Two animals that leave the flock.
   await done(await asUser(server, userA, () => server.query("update public.sheep set status = 'sold', sale_date = $2 where id = $1", [herd[4].id, today])));
   if (chance(2)) await done(await asUser(server, userA, () => server.query("update public.sheep set deleted_at = now() where id = $1", [herd[5].id])));
   return farmId;
+}
+
+// What somebody planned of a cleaning or of a service: for the day on which it comes back by itself, as often as
+// not, or for one beside it. Some of it is done, early or late, by the app, which notes it of the entry as well, or
+// by an app of before, which does not.
+async function planAtRandom(server, farmId, { below, one, chance }) {
+  const { rows } = await server.query(
+    `select i.id, i.kind, i.every_days as every, i.first_due_on::text as first, max(r.done_on)::text as last
+     from public.upkeep_items i left join public.upkeep_records r on r.item_id = i.id and r.kind = 'done' and r.deleted_at is null
+     where i.farm_id = $1 and i.kind in ('equipment', 'cleaning') and i.every_days is not null group by i.id order by i.name`,
+    [farmId],
+  );
+  for (const { id: entry, kind, every, first, last } of rows) {
+    let due = last === null ? first : dayFrom(last, every);
+    const planned = new Set();
+    for (let times = below(4); times > 0; times -= 1) {
+      const day = dayFrom(due, one([0, 0, 0, 1, -1]));
+      // One of a work and a day is to do at a time (0044).
+      const act = chance(5) ? "repair" : "done";
+      if (planned.has(`${act} ${day}`)) continue;
+      planned.add(`${act} ${day}`);
+      const task = await addTask(server, userA, farmId, {
+        ...{ title: `Planned ${planned.size}`, kind: kind === "cleaning" ? "cleaning" : "maintenance", due_on: day },
+        ...{ planned_item_id: entry, planned_act: act, plan_id: newId() },
+        ...{ due_at: one([null, null, "15:00"]), important: chance(4), assigned_to: one([null, null, userB, userC]) },
+      });
+      if (chance(2)) continue;
+      const doneOn = dayFrom(day, one([-every, -1, 0, 0, 1, 3]));
+      const note = newId();
+      await done(
+        await asUser(server, userB, () =>
+          server.query("update public.farm_tasks set completed_at = $2, note_id = $3 where id = $1", [task, `${doneOn}T12:00:00Z`, chance(2) ? note : null]),
+        ),
+      );
+      if (act === "done" && chance(3)) await addUpkeepRecord(server, userB, farmId, entry, { id: note, done_on: doneOn });
+      due = dayFrom(due, every);
+    }
+  }
 }
 
 // Things that this phone says and that the server refuses: corrections, removals and new rows.

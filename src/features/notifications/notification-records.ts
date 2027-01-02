@@ -14,7 +14,7 @@ import { changeRowIn } from "../../lib/sync/local-changes.ts";
 import { balanceOf, debtsOf, readSales, type Sale } from "../farm/finance/finance-records.ts";
 import { tasksToDo, type Board } from "../tasks/task-records.ts";
 import { tagOf } from "./notification-names.ts";
-import { itemKinds, reminderItems, type ItemDetails } from "./reminder-items.ts";
+import { itemKinds, reminderItems, turnKeyOf, type ItemDetails } from "./reminder-items.ts";
 
 // The table the list depends on: read it again when it changes. Whether something is
 // settled is in the tables of the board (see taskTables).
@@ -65,6 +65,9 @@ export type Notice = {
   // The animals it was for, by their ids: all of them, also those that were seen to since. Null
   // where it is of none, and where nobody can tell: the server did not always keep them.
   animals: readonly string[] | null;
+  // The entry of each of them that asked for it, by the id of the animal: the event with that next
+  // day, or the matings that a lambing was expected of. Null where nobody can tell.
+  askedBy: Readonly<Record<string, readonly string[]>> | null;
   // When the person was told, and when it was over for the server.
   at: string;
   overAt: string | null;
@@ -83,6 +86,7 @@ type NoticeRow = {
   day: string | null;
   details: string;
   animals: string | null;
+  asked_by: string | null;
   read_at: string | null;
   opened_at: string | null;
   resolved_at: string | null;
@@ -99,6 +103,16 @@ function detailsIn(text: string): NoticeDetails {
   }
 }
 
+// "animal/entry animal/entry", as the server writes it (private.with_entries).
+function entriesIn(text: string): Record<string, string[]> {
+  const entries: Record<string, string[]> = {};
+  for (const one of text.split(" ")) {
+    const [animal = "", entry = ""] = one.split("/");
+    entries[animal] = [...(entries[animal] ?? []), entry];
+  }
+  return entries;
+}
+
 // Whether what a notification speaks of is still to see to, by what this phone knows of
 // the farm. Someone who has just cleaned a shelter is not asked to read that it is due,
 // although the server says so only with the next sync. Null as long as the board has
@@ -113,14 +127,16 @@ export function isSettledHere({ kind, item_key, details }: Pick<NoticeRow, "kind
 
 // What is to see to in the farm: the things by their keys, and the tasks by their ids. Of a care
 // and of the lambings of a day also for which animals it still is, by the same keys. And what
-// buyers owe, on a phone that was told of it.
+// buyers owe, on a phone that was told of it. A cleaning that is a task by now, as somebody had
+// planned it for that day, is still to see to under its own key too: that is what was told before.
 export type Standing = { items: ReadonlySet<string>; animals?: ReadonlyMap<string, readonly string[]>; tasks: ReadonlySet<string>; owed?: Owed };
 export const standingOf = (board: Board, owed: Owed | null = null): Standing => {
   const items = reminderItems(board);
+  const tasks = tasksToDo(board);
   return {
-    items: new Set(items.map((item) => item.key)),
+    items: new Set([...items.map((item) => item.key), ...tasks.map(turnKeyOf).filter((key) => key !== null)]),
     animals: new Map(items.flatMap((item) => (item.animals === null ? [] : [[item.key, item.animals] as const]))),
-    tasks: new Set(tasksToDo(board).map((task) => task.id)),
+    tasks: new Set(tasks.map((task) => task.id)),
     ...(owed === null ? {} : { owed }),
   };
 };
@@ -198,7 +214,7 @@ const mostListed = 1000;
 // summary is not a line of its own: what it spoke of is there line by line.
 export async function readNotices(database: Pick<LocalDatabase, "all">, farmId: string, userId: string, standing: Standing | null): Promise<Notice[]> {
   const rows = await database.all<NoticeRow>(
-    `select id, kind, category, priority, item_key, stage, day, details, animals, read_at, opened_at, resolved_at, created_at from notifications
+    `select id, kind, category, priority, item_key, stage, day, details, animals, asked_by, read_at, opened_at, resolved_at, created_at from notifications
      where farm_id = ? and user_id = ? and dismissed_at is null and kind <> 'summary'
      order by created_at desc, case priority when 'critical' then 0 when 'high' then 1 else 2 end, day, item_key, id limit ${mostListed}`,
     [farmId, userId],
@@ -218,6 +234,7 @@ export async function readNotices(database: Pick<LocalDatabase, "all">, farmId: 
       ...now,
       details: { ...detailsIn(row.details), ...(amounts && { amounts }) },
       animals: row.animals?.split(" ") ?? null,
+      askedBy: row.asked_by === null ? null : entriesIn(row.asked_by),
       at: row.created_at,
       overAt: row.resolved_at,
       isRead: row.read_at !== null || row.opened_at !== null,

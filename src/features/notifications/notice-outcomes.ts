@@ -5,12 +5,14 @@
 //
 // And they have to show it of the very thing that was asked for: of each animal that it was for,
 // and of that turn. That something alike was done, to another animal or at another time, is no
-// answer to it.
+// answer to it. What asked is kept with the notification: the entry of each animal that named that
+// day. Another entry that names the same day, an old one that somebody adds years later, did not
+// ask for anything.
 //
 // Like the "...-records.ts" files, this one is run by the tests in Node on a real SQLite.
 import type { LocalDatabase } from "@/lib/db/local-database";
 
-import { dayAfter, dayOf } from "../../lib/calendar-date.ts";
+import { dayAfter, dayOf, daysBetween } from "../../lib/calendar-date.ts";
 import { farmsRows } from "../../lib/sync/farms-rows.ts";
 import { momentInOrder, momentInOrderSql } from "../../lib/sync/server-time.ts";
 import { readSales, saleKey } from "../farm/finance/finance-records.ts";
@@ -50,21 +52,32 @@ type Rows = Pick<LocalDatabase, "all">;
 const isIn = "in (select value from json_each(?))";
 const listed = (values: Iterable<string | undefined>) => JSON.stringify([...new Set(values)].filter((value) => value !== undefined));
 
-// Whether each of the animals of a notification has what it asked for, by `has`. It was for all of
-// them, also those that left it since: where nobody can tell for whom it was, it was for nobody.
-const forEach = ({ animals }: Notice, has: (animal: string) => boolean): boolean => animals !== null && animals.length > 0 && animals.every(has);
+// Whether each of the animals of a notification has what its entries asked for, by `has`. It was for all
+// of them, also those that left it since: where nobody can tell for whom it was, or what asked, it is not.
+const forEach = ({ animals, askedBy }: Notice, has: (animal: string, entries: readonly string[]) => boolean): boolean =>
+  animals !== null && animals.length > 0 && askedBy !== null && animals.every((animal) => has(animal, askedBy[animal] ?? []));
 
-type Care = { sheep_id: string; kind: string; title: string; day: string; next_due_on: string | null; to_check: number };
+type Care = { id: string; sheep_id: string; kind: string; title: string; day: string; next_due_on: string | null; to_check: number };
 
-// Of the vaccinations and dewormings: of each animal that it was for, the event that asked for this
-// very product on this very day still does, and a later one gave it. An event of another day, of
-// another animal or of another product is none of it, and nor is one that somebody has to check.
+// Whether what was given on `day` is for the turn that an event of `before` named for `dueOn`: where it is
+// nearer to that one than to the turn before it, which is that event, and than to the one after it. Weeks
+// early or late it still is, as with a wash (see washing-records.ts). Once it is nearer to another turn nobody can tell.
+function isOfTurn(day: string, before: string, dueOn: string): boolean {
+  const turn = daysBetween(before, dueOn) ?? 0;
+  const beside = daysBetween(dueOn, day) ?? Infinity;
+  return Math.abs(beside) * 2 <= turn;
+}
+
+// Of the vaccinations and dewormings: of each animal that it was for, the event that asked still does, for
+// this very product and this very day, and the animal got it after that, in that turn. Two people can have
+// noted one care: what is of the same day as the one that asked is that one. What was moved, taken back or is
+// another product by now asks for nothing there any more, and an event that somebody has to check says nothing yet.
 async function cared(database: Rows, farmId: string, notices: readonly Notice[]): Promise<Notice[]> {
   if (notices.length === 0) {
     return [];
   }
   const rows = await database.all<Care>(
-    `select h.sheep_id, h.kind, h.title, h.recorded_on as day, h.next_due_on, coalesce(json_type(h.plan_review, '$.wasKind') is not null, 0) as to_check
+    `select h.id, h.sheep_id, h.kind, h.title, h.recorded_on as day, h.next_due_on, coalesce(json_type(h.plan_review, '$.wasKind') is not null, 0) as to_check
      from ${farmsRows("sheep_health_records")} h join ${farmsRows("sheep")} s on s.id = h.sheep_id
      where h.farm_id = ? and s.farm_id = h.farm_id and s.deleted_at is null and h.deleted_at is null and h.kind in ('vaccination', 'deworming') and h.sheep_id ${isIn}
      order by h.recorded_on, ${momentInOrderSql("h.created_at")}, h.id`,
@@ -78,27 +91,35 @@ async function cared(database: Rows, farmId: string, notices: readonly Notice[])
     given.set(key, [...(given.get(key) ?? []), row]);
   }
   return notices.filter((notice) =>
-    forEach(notice, (animal) => {
-      const events = given.get(`${animal} ${productOf(notice.details.care, notice.details.title)}`) ?? [];
-      const asked = events.findLastIndex((event) => event.next_due_on === notice.day);
-      return asked >= 0 && events.slice(asked + 1).some((event) => !event.to_check);
+    forEach(notice, (animal, [entry]) => {
+      const events = (given.get(`${animal} ${productOf(notice.details.care, notice.details.title)}`) ?? []).filter((event) => !event.to_check);
+      const asked = events.find((event) => event.id === entry);
+      const { day } = notice;
+      return (
+        asked !== undefined && day !== null && asked.next_due_on === day && events.some((event) => event.day > asked.day && isOfTurn(event.day, asked.day, day))
+      );
     }),
   );
 }
 
-// Of the lambings expected on a day: each ewe that it was about has lambed, from a mating of which
-// that very day was expected. That others did says nothing of her.
+// Of the lambings expected on a day: each ewe that it was about has lambed, from one of the matings that
+// it was said of, and that day is still the one of that mating. That others did says nothing of her, nor
+// does an old mating that somebody enters since.
 async function lambed(database: Rows, farmId: string, notices: readonly Notice[]): Promise<Notice[]> {
   if (notices.length === 0) {
     return [];
   }
-  const rows = await database.all<{ ewe_id: string; day: string; lambed: number; waiting: number }>(
-    `select ewe_id, expected_lambing_on as day, sum(status = 'lambed') as lambed, sum(status in ('mated', 'pregnant')) as waiting
-     from ${farmsRows("sheep_matings")} where farm_id = ? and deleted_at is null and ewe_id ${isIn} group by ewe_id, expected_lambing_on`,
-    [farmId, listed(notices.flatMap((notice) => notice.animals ?? []))],
+  const rows = await database.all<{ id: string; ewe_id: string; day: string; status: string }>(
+    `select id, ewe_id, expected_lambing_on as day, status from ${farmsRows("sheep_matings")}
+     where farm_id = ? and deleted_at is null and id ${isIn}`,
+    [farmId, listed(notices.flatMap((notice) => Object.values(notice.askedBy ?? {}).flat()))],
   );
-  const over = new Set(rows.filter((row) => row.lambed > 0 && row.waiting === 0).map((row) => `${row.ewe_id} ${row.day}`));
-  return notices.filter((notice) => forEach(notice, (ewe) => over.has(`${ewe} ${notice.day}`)));
+  return notices.filter((notice) =>
+    forEach(notice, (ewe, entries) => {
+      const asked = rows.filter((row) => row.ewe_id === ewe && row.day === notice.day && entries.includes(row.id));
+      return asked.some((row) => row.status === "lambed") && !asked.some((row) => row.status === "mated" || row.status === "pregnant");
+    }),
+  );
 }
 
 type Act = { id: string; day: string; at: string };
@@ -108,7 +129,7 @@ type Plan = { id: string; every_days: number | null; first_due_on: string };
 // notification was over. That day was either the one after the act before, or the first of all, by
 // the days the entry has now. They can have been changed since: then the act was noted before the
 // notification was over. One that was put off, or that nobody wants any more, is not done on its
-// old day by what is done later.
+// old day by what is done later. Or the task that somebody had planned of it for that very day is done.
 async function finished(database: Rows, farmId: string, notices: readonly Notice[]): Promise<Notice[]> {
   if (notices.length === 0) {
     return [];
@@ -123,10 +144,18 @@ async function finished(database: Rows, farmId: string, notices: readonly Notice
      where farm_id = ? and item_id ${isIn} and kind = 'done' and deleted_at is null group by item_id, done_on order by done_on`,
     [farmId, ids],
   );
+  const tasks = await database.all<Pick<Act, "id" | "day">>(
+    `select planned_item_id as id, due_on as day from ${farmsRows("farm_tasks")}
+     where farm_id = ? and planned_item_id ${isIn} and planned_act = 'done' and completed_at is not null and deleted_at is null`,
+    [farmId, ids],
+  );
   return notices.filter((notice) => {
     const plan = plans.find((one) => one.id === notice.details.id);
     const days = acts.filter((act) => act.id === notice.details.id);
     const next = days.findIndex((act) => act.day >= since(notice));
+    if (plan && tasks.some((task) => task.id === plan.id && task.day === notice.day)) {
+      return true;
+    }
     if (!plan || next < 0) {
       return false;
     }

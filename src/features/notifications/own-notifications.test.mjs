@@ -16,7 +16,8 @@ import { en } from "../../lib/i18n/locales/en.ts";
 import { fr } from "../../lib/i18n/locales/fr.ts";
 import { changeRow } from "../../lib/sync/local-changes.ts";
 import { addTask, addUpkeep, createFarm, done, newServer, openPhone, removeMember } from "../../lib/sync/testing/phone-and-server.mjs";
-import { completeTask, correctTask, createTask, noPlan, readBoard, removeTask } from "../tasks/task-records.ts";
+import { careKey, careToCheck, latestOfEachCare, readHealth } from "../sheep/health-records.ts";
+import { completeTask, correctTask, createTask, itemsOf, noPlan, readBoard, removeTask } from "../tasks/task-records.ts";
 import { noticeWordsIn } from "./notification-words.ts";
 import { afterQuiet, daysPlanned, differences, longestLate, markOf, mostOwn, plannedReminders, plannedSummaries } from "./own-notifications.ts";
 import { choose, readPreferences, toPreferences, usual } from "./preference-records.ts";
@@ -324,6 +325,22 @@ describe("both sides together", () => {
   });
 });
 
+// By the card of each animal on the phone: the last event of that product that names that day, or, where
+// somebody has to check it, the one before it that does as well. And the matings that a lambing is expected of.
+async function entriesThatAsk(database, farmId, board, item) {
+  if (item.kind === "lambing") {
+    const lambings = itemsOf(board).filter((one) => one.source === "lambing" && one.day === item.day);
+    return lambings.map(({ ewe, matingId }) => `${ewe.id}/${matingId}`);
+  }
+  const product = careKey({ kind: item.details.care, title: item.details.title });
+  return Promise.all(
+    item.animals.map(async (animal) => {
+      const events = latestOfEachCare(await readHealth(database, farmId, animal)).filter((event) => careKey(event) === product && event.nextDueOn === item.day);
+      return `${animal}/${(events.find((event) => !careToCheck(event)) ?? events[0]).id}`;
+    }),
+  );
+}
+
 describe("what a person is to be told of", () => {
   test("is the same list on the phone and on the server, whatever the farm has and whatever they chose", async () => {
     const server = await newServer();
@@ -360,11 +377,16 @@ describe("what a person is to be told of", () => {
           [dayFrom(today, 1), false],
           [dayFrom(today, 6), true],
         ]) {
-          const items = reminderItems(await readBoard(phone.database, farmId, day));
+          const board = await readBoard(phone.database, farmId, day);
+          const items = reminderItems(board);
           const mine = thingsToTell(items, preferences, person, day, ahead);
           const { rows } = await server.query("select private.things_to_tell($1, $2, $3::date, $4) as things", [farmId, person, day, ahead]);
-          // The server says beside a care and the lambings of a day which animals they are for.
-          const forWhom = new Map(items.flatMap((item) => (item.animals === null ? [] : [[item.key, { animals: item.animals.join(" ") }]])));
+          // The server says beside a care and the lambings of a day which animals they are for, and which entry of each asks.
+          const forWhom = new Map();
+          for (const item of items.filter(({ animals }) => animals !== null)) {
+            const asked = await entriesThatAsk(phone.database, farmId, board, item);
+            forWhom.set(item.key, { animals: item.animals.join(" "), asked_by: asked.sort().join(" ") });
+          }
           assert.deepEqual(
             mine.map((thing) => ({ ...thing, ...forWhom.get(thing.key) })),
             rows[0].things,

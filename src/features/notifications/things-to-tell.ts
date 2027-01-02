@@ -77,9 +77,13 @@ export function thingsToTell(items: readonly ReminderItem[], preferences: Prefer
     const weight = priorityOf(item, stage, onDay);
     const priority = weight === "critical" && !preferences.urgent ? "high" : weight;
     const isDated = kind !== "emergency" && kind !== "repair" && day !== null;
-    const last = isDated ? dayAfter(onDay, ahead ? preferences.days[category as DatedCategory] : 0) : null;
+    const isWanted = (about: Category) => {
+      const last = isDated ? dayAfter(onDay, ahead ? preferences.days[about as DatedCategory] : 0) : null;
+      return preferences.about[about] && (last === null || (day ?? "") <= last);
+    };
     const isTheirs = item.person === null || item.person === person;
-    if (isTheirs && (priority === "critical" || (preferences.about[category] && (last === null || (day ?? "") <= last)))) {
+    // A task that is a cleaning or a service as well: whoever wants to hear of either is told, and as many days before.
+    if (isTheirs && (priority === "critical" || isWanted(category) || (details.also !== undefined && isWanted(categoryOf[details.also])))) {
       things.push({ kind, category, key, stage, priority, day, details });
     }
   }

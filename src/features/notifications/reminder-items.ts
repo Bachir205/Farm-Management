@@ -8,7 +8,7 @@
 // (see farmsRows).
 import type { UpkeepKind } from "../farm/upkeep/upkeep-records.ts";
 import { careKey } from "../sheep/health-records.ts";
-import { itemsOf, tasksToDo, type Board, type BoardItem } from "../tasks/task-records.ts";
+import { itemsOf, tasksToDo, type Board, type BoardItem, type Task } from "../tasks/task-records.ts";
 
 export const itemKinds = ["emergency", "care", "lambing", "feed", "supply", "cleaning", "washing", "service", "repair", "task"] as const;
 export type ItemKind = (typeof itemKinds)[number];
@@ -43,6 +43,10 @@ export type ItemDetails = {
   unit?: string;
   // The hour of a task.
   at?: string;
+  // Of a task that was planned for the day on which its entry comes back by itself: it is that cleaning or that service as
+  // well (see planned-work.ts). Which of the two, and the entry.
+  also?: "cleaning" | "service";
+  entry?: string;
 };
 
 export type ReminderItem = {
@@ -69,8 +73,14 @@ export const mostDaysAhead = 14;
 const about = (animals: readonly { id: string }[]) => (animals.length === 1 && animals[0] ? { sheep: animals[0].id } : {});
 const inOrder = (one: string, other: string) => (one < other ? -1 : one > other ? 1 : 0);
 
-// A cleaning or a service, by the kind of its entry.
+// A cleaning or a service, by the kind of its entry; and the key of its turn.
 const dueKinds: Partial<Record<UpkeepKind, "cleaning" | "service">> = { cleaning: "cleaning", equipment: "service" };
+const keyOfTurn = (kind: "cleaning" | "service", entry: string, day: string) => `${kind}:${entry}:${day}`;
+// The same of the turn that a task stands for: what the farm was reminded of before the two were one.
+export function turnKeyOf({ turn, dueOn }: Pick<Task, "turn" | "dueOn">): string | null {
+  const kind = turn && dueKinds[turn.kind];
+  return kind ? keyOfTurn(kind, turn.itemId, dueOn) : null;
+}
 
 type Item = Omit<ReminderItem, "pressing" | "person" | "animals"> & { pressing?: true; animals?: readonly string[] };
 
@@ -139,7 +149,7 @@ function itemOf(item: BoardItem): Item | null {
     return problem && { kind: "repair", key: `repair:${problem.recordId}`, day: problem.day, state: "broken", ...pressing, details: { id, name } };
   }
   const kind = dueKinds[item.kind];
-  return kind === undefined || item.doneToday ? null : { kind, key: `${kind}:${id}:${day}`, day, state: "due", details: { id, name } };
+  return kind === undefined || item.doneToday ? null : { kind, key: keyOfTurn(kind, id, day), day, state: "due", details: { id, name } };
 }
 
 // The lambings of one day are one line, as a care is for all the animals of its day. A ewe
@@ -171,16 +181,20 @@ function lambingsOf(items: readonly BoardItem[]): Item[] {
 
 export function reminderItems(board: Board): ReminderItem[] {
   const items = itemsOf(board);
-  const tasks = tasksToDo(board).map(({ id, title, dueOn, dueAt, isImportant, assignedTo }): ReminderItem => ({
-    kind: "task",
-    key: `task:${id}:${dueOn}`,
-    day: dueOn,
-    state: "due",
-    pressing: isImportant,
-    person: assignedTo,
-    animals: null,
-    details: { id, title, ...(dueAt === null ? {} : { at: dueAt }) },
-  }));
+  const tasks = tasksToDo(board).map(({ id, title, dueOn, dueAt, isImportant, assignedTo, turn }): ReminderItem => {
+    const also = turn && dueKinds[turn.kind];
+    return {
+      kind: "task",
+      key: `task:${id}:${dueOn}`,
+      day: dueOn,
+      state: "due",
+      // A service weighs as much when somebody planned it.
+      pressing: isImportant || also === "service",
+      person: assignedTo,
+      animals: null,
+      details: { id, title, ...(dueAt === null ? {} : { at: dueAt }), ...(also ? { also, entry: turn.itemId } : {}) },
+    };
+  });
   const others = [...items.map(itemOf).filter((item) => item !== null), ...lambingsOf(items)];
   return [...others.map((item) => ({ ...item, pressing: item.pressing ?? false, person: null, animals: item.animals ?? null })), ...tasks];
 }

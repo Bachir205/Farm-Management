@@ -665,7 +665,7 @@ describe("the run of each minute", () => {
     await server.query("update private.notification_people set looked_at = $1, next_at = $1 where farm_id = $2", [at("08:00", "2026-12-14"), poor]);
     await server.query("alter function private.reminder_items(uuid, date, integer) rename to true_items");
     await server.query(`create function private.reminder_items(for_farm uuid, on_day date, ahead integer default 14)
-      returns table (kind text, item_key text, day date, state text, pressing boolean, person uuid, animals uuid[], details jsonb)
+      returns table (kind text, item_key text, day date, state text, pressing boolean, person uuid, animals uuid[], asked_by text, details jsonb)
       language plpgsql stable as $$ begin
         if for_farm = '${poor}' then raise exception 'something is wrong with this farm'; end if;
         return query select * from private.true_items(for_farm, on_day, ahead);

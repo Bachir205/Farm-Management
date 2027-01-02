@@ -27,7 +27,7 @@ import { syncAccount } from "../../lib/sync/sync.ts";
 import { countFeed } from "../farm/feed/feed-records.ts";
 import { correctHealth, readHealth, readHealthEntry, recordHealth, removeHealth } from "../sheep/health-records.ts";
 import { recordLeaving, removeSheep } from "../sheep/sheep-records.ts";
-import { readBoard } from "../tasks/task-records.ts";
+import { itemsOf, readBoard } from "../tasks/task-records.ts";
 import { readOutcomes } from "./notice-outcomes.ts";
 import { readNotices, standingOf } from "./notification-records.ts";
 import { notifiedFarm, owner, worker } from "./testing/notified-farm.mjs";
@@ -362,6 +362,265 @@ describe("the notification of a care", () => {
     for (const person of [owner, worker]) await prefer(person, { health: false });
     await inStep(...phones);
     await everywhere(phones, ["2026-12-15 today: open", "2026-12-15 today: unknown"], "care", "of two animals it does not say which");
+  });
+});
+
+// Which entry of the card asked. An event of September asked for the 15th of December. That day was moved,
+// and somebody entered an old event since that had named the 15th as well: it is no answer to anything.
+describe("what was asked for by one entry of the card", () => {
+  const sept = "2026-09-15";
+  const newDay = "2026-12-17";
+  const cardOf = async (phone, farm, animal) => (await readHealth(phone.db, farm, animal)).map((event) => [event.day, event.nextDueOn]);
+  const dueDays = async (phone, farm) =>
+    itemsOf(await readBoard(phone.db, farm, day))
+      .filter((item) => item.source === "health")
+      .map((item) => [item.day, item.animals.map((animal) => animal.tag)]);
+
+  for (const who of ["owner", "worker"]) {
+    test(`is not done by an older one that is entered since, whoever enters it and takes it back (${who})`, async () => {
+      const found = await aFarm();
+      const { farm, sheep, isDue, begins, inStep, everywhere } = found;
+      const samba = await sheep("014");
+      const asked = await isDue(samba, day, { recorded_on: sept });
+      await begins();
+      const phones = await bothPhones(found);
+      const [mine, theirs] = phones;
+      await everywhere(phones, ["2026-12-15 today: waits"]);
+      assert.deepEqual(await mine.corrects(asked, { nextDueOn: newDay }), ok);
+      assert.deepEqual(await mine.list(), ["2026-12-15 today: unknown"], "at once on the phone that moved it");
+      await inStep(...phones);
+      await everywhere(phones, ["2026-12-15 today: unknown"]);
+
+      const enters = who === "owner" ? mine : theirs;
+      const old = randomUUID();
+      assert.deepEqual(await enters.gives(samba, { id: old, day: "2026-06-15", nextDueOn: day }), ok);
+      assert.deepEqual(await enters.list(), ["2026-12-15 today: unknown"], "nor before it is sent");
+      await inStep(enters, ...phones);
+      await everywhere(phones, ["2026-12-15 today: unknown"]);
+      for (const phone of phones) {
+        assert.deepEqual(await dueDays(phone, farm), [[newDay, ["014"]]], "what is to do is to do on the new day");
+        assert.deepEqual(
+          await cardOf(phone, farm, samba),
+          [
+            [sept, newDay],
+            ["2026-06-15", day],
+          ],
+          "the card has what was entered, and nothing else",
+        );
+      }
+      // Sent again and looked at again, it is the same.
+      await inStep(...phones);
+      await everywhere(phones, ["2026-12-15 today: unknown"]);
+      assert.deepEqual(await removeHealth(enters.db, farm, old), ok);
+      assert.deepEqual(await enters.list(), ["2026-12-15 today: unknown"]);
+      await inStep(enters, ...phones);
+      await everywhere(phones, ["2026-12-15 today: unknown"]);
+      for (const phone of phones) assert.deepEqual(await cardOf(phone, farm, samba), [[sept, newDay]]);
+    });
+
+    test(`is not done by it either when the day is moved in the same moment on the other phone (${who} syncs first)`, async () => {
+      const found = await aFarm();
+      const { farm, sheep, isDue, begins, inStep, nextMorning, everywhere } = found;
+      const samba = await sheep("014");
+      const asked = await isDue(samba, day, { recorded_on: sept });
+      await begins();
+      const phones = await bothPhones(found);
+      const [mine, theirs] = phones;
+      assert.deepEqual(await mine.corrects(asked, { nextDueOn: newDay }), ok);
+      assert.deepEqual(await theirs.gives(samba, { day: "2026-06-15", nextDueOn: day }), ok);
+      await inStep(...(who === "owner" ? phones : [theirs, mine]));
+      await everywhere(phones, ["2026-12-15 today: unknown"]);
+
+      // The day it was moved to has a notification of its own, and that one is done by the care of that day.
+      await nextMorning(...phones);
+      await nextMorning(...phones);
+      const waits = (await mine.list()).filter((line) => line.startsWith(newDay));
+      assert.ok(waits.includes("2026-12-17 today: waits"), waits.join(", "));
+      assert.deepEqual(await theirs.gives(samba, { day: newDay }), ok);
+      await inStep(theirs, mine);
+      for (const phone of phones) {
+        const list = await phone.list();
+        assert.ok(list.includes("2026-12-17 today: done") && list.includes("2026-12-15 today: unknown"), list.join(", "));
+        assert.deepEqual(await dueDays(phone, farm), []);
+      }
+    });
+  }
+
+  // From September to December: the middle is the end of October. What was given nearer to the day is for
+  // that day, however late this phone or the farm hears of it. What is nearer to the care before, or to the
+  // turn after that, may have been something else: nobody says so.
+  for (const [givenOn, expected, why] of [
+    ["2026-12-15", "done", "on its day"],
+    ["2026-12-09", "done", "some days before it, noted without a connection"],
+    ["2026-11-20", "done", "weeks before it, and the farm hears of it now"],
+    ["2026-10-02", "unknown", "two weeks after the one that asked"],
+    ["2027-01-10", "done", "weeks late"],
+    ["2027-03-12", "unknown", "when the next one would have been due"],
+  ]) {
+    test(`is ${expected} by what was given ${why}`, async () => {
+      const found = await aFarm();
+      const { sheep, isDue, begins, inStep, everywhere } = found;
+      const samba = await sheep("014");
+      await isDue(samba, day, { recorded_on: sept });
+      await begins();
+      const phones = await bothPhones(found);
+      const [mine, theirs] = phones;
+      assert.deepEqual(await theirs.gives(samba, { day: givenOn, nextDueOn: "2027-06-15" }), ok);
+      assert.deepEqual(await theirs.list(), [`2026-12-15 today: ${expected}`]);
+      await inStep(theirs, mine);
+      await everywhere(phones, [`2026-12-15 today: ${expected}`]);
+    });
+  }
+
+  test("stays done when somebody enters since what was given in between", async () => {
+    const found = await aFarm();
+    const { sheep, isDue, begins, inStep, everywhere } = found;
+    const samba = await sheep("014");
+    await isDue(samba, day, { recorded_on: sept });
+    await begins();
+    const phones = await bothPhones(found);
+    const [mine, theirs] = phones;
+    assert.deepEqual(await theirs.gives(samba, { nextDueOn: "2027-06-15" }), ok);
+    await inStep(theirs, mine);
+    await everywhere(phones, ["2026-12-15 today: done"]);
+    assert.deepEqual(await mine.gives(samba, { day: "2026-10-02" }), ok);
+    await inStep(mine, theirs);
+    await everywhere(phones, ["2026-12-15 today: done"], "care", "it was given on the day that was asked for");
+  });
+
+  test("is not done by the same care, noted once more by somebody else", async () => {
+    const found = await aFarm();
+    const { sheep, isDue, begins, inStep, everywhere } = found;
+    const samba = await sheep("014");
+    await isDue(samba, day, { recorded_on: sept });
+    await begins();
+    const phones = await bothPhones(found);
+    const [mine, theirs] = phones;
+    // Two people noted the vaccination of September. The word of the second one comes months later, and plans nothing.
+    assert.deepEqual(await theirs.gives(samba, { day: sept }), ok);
+    await inStep(theirs, mine);
+    await everywhere(phones, ["2026-12-15 today: unknown"]);
+  });
+
+  test("goes by the entry that asks now, where a later one asks for the same day, until that one is moved too", async () => {
+    for (const isLookedAt of [true, false]) {
+      const found = await aFarm();
+      const { sheep, isDue, begins, inStep, everywhere, all } = found;
+      const samba = await sheep("014");
+      const first = await isDue(samba, day, { recorded_on: sept });
+      await begins();
+      const phones = await bothPhones(found);
+      const [mine, theirs] = phones;
+      const askedBy = async () => [...new Set((await all("select asked_by from public.notifications where kind = 'care'")).map((row) => row.asked_by))];
+      assert.deepEqual(await askedBy(), [`${samba}/${first}`]);
+      const second = randomUUID();
+      assert.deepEqual(await theirs.gives(samba, { id: second, day: "2026-11-20", nextDueOn: day }), ok);
+      if (isLookedAt) {
+        await inStep(theirs, mine);
+        await everywhere(phones, ["2026-12-15 today: waits"]);
+        assert.deepEqual(await askedBy(), [`${samba}/${second}`]);
+      }
+      assert.deepEqual(await theirs.corrects(second, { nextDueOn: newDay }), ok);
+      await inStep(theirs, mine);
+      // Nobody was vaccinated since. Where the farm never knew that the second one asked for that day, it is
+      // the care that the first one asked for, some weeks early.
+      await everywhere(phones, [`2026-12-15 today: ${isLookedAt ? "unknown" : "done"}`]);
+    }
+  });
+
+  for (const [name, change, expected] of [
+    ["each of them got it", null, "done"],
+    ["one of them was put off, and has an older entry of that day", "historical", "unknown"],
+    ["the entry of one of them was taken back", "takenBack", "unknown"],
+    ["the entry of one of them says another product by now", "another", "unknown"],
+  ]) {
+    test(`of several animals: ${name}: ${expected}`, async () => {
+      const found = await aFarm();
+      const { farm, sheep, isDue, begins, inStep, everywhere } = found;
+      const animals = [await sheep("014"), await sheep("020"), await sheep("031")];
+      const entries = [];
+      for (const animal of animals) entries.push(await isDue(animal, day, { recorded_on: sept }));
+      await begins();
+      const phones = await bothPhones(found);
+      const [mine, theirs] = phones;
+      for (const animal of animals.slice(0, 2)) assert.deepEqual(await theirs.gives(animal), ok);
+      await inStep(theirs, mine);
+      await everywhere(phones, ["2026-12-15 today: waits"], "care", "one of them is still due");
+      if (change === null) assert.deepEqual(await theirs.gives(animals[2]), ok);
+      if (change === "historical") {
+        assert.deepEqual(await mine.corrects(entries[2], { nextDueOn: newDay }), ok);
+        assert.deepEqual(await theirs.gives(animals[2], { day: "2026-06-15", nextDueOn: day }), ok);
+      }
+      if (change === "takenBack") assert.deepEqual(await removeHealth(mine.db, farm, entries[2]), ok);
+      if (change === "another") assert.deepEqual(await mine.corrects(entries[2], { title: "Sheep pox" }), ok);
+      await inStep(mine, theirs);
+      await everywhere(phones, [`2026-12-15 today: ${expected}`]);
+      if (change === null) {
+        // Taken back for one of them, it is to do for that one again.
+        const [event] = (await readHealth(mine.db, farm, animals[1])).filter((one) => one.day === day);
+        assert.deepEqual(await removeHealth(mine.db, farm, event.id), ok);
+        await inStep(mine, theirs);
+        await everywhere(phones, ["2026-12-15 today: open"]);
+      }
+    });
+  }
+
+  test("is of one animal where two of its entries ask for one day, and goes by the one that nobody has to check", async () => {
+    const found = await aFarm();
+    const { farm, sheep, isDue, begins, everywhere, all, told } = found;
+    const samba = await sheep("014");
+    const settled = await isDue(samba, day, { recorded_on: sept });
+    const days = { wasDue: null, nowDue: null, wasUntil: null, nowUntil: null };
+    const review = JSON.stringify({ id: randomUUID(), ...days, wasKind: "vaccination", wasTitle: "PPR", nowKind: null, nowTitle: null });
+    await server.query("update public.sheep_health_records set plan_review = $2 where id = $1", [
+      await isDue(samba, day, { recorded_on: "2026-11-20" }),
+      review,
+    ]);
+    await begins();
+    const phones = await bothPhones(found);
+    await everywhere(phones, ["2026-12-15 today: waits"]);
+    const rows = await all("select animals, asked_by from public.notifications where kind = 'care'");
+    for (const row of rows) assert.deepEqual(row, { animals: samba, asked_by: `${samba}/${settled}` });
+    assert.equal((await told(owner, "kind = 'care'"))[0].details.count, 1);
+    for (const phone of phones) assert.deepEqual(await dueDays(phone, farm), [[day, ["014"]]], "the phone counts it once as well");
+  });
+
+  test("is unknown where it was written down before the app knew what had asked, whatever was given since", async () => {
+    const found = await aFarm();
+    const { sheep, isDue, begins, inStep, everywhere } = found;
+    const samba = await sheep("014");
+    await isDue(samba, day, { recorded_on: sept });
+    await begins();
+    await server.query("update public.notifications set asked_by = null where kind = 'care'");
+    const phones = await bothPhones(found);
+    const [mine, theirs] = phones;
+    await everywhere(phones, ["2026-12-15 today: waits"]);
+    assert.deepEqual(await theirs.gives(samba), ok);
+    await inStep(theirs, mine);
+    await everywhere(phones, ["2026-12-15 today: unknown"]);
+  });
+
+  test("is settled for a ewe by the mating that it was expected of, and not by an older one that is entered since", async () => {
+    const found = await aFarm();
+    const { farm, sheep, begins, inStep } = found;
+    const nogaye = await sheep("E-1");
+    const mating = await addMating(server, owner, farm, nogaye, { mated_on: "2026-07-18", expected_lambing_on: day });
+    await begins();
+    const phones = await bothPhones(found);
+    const change = (id, set, values) => server.query(`update public.sheep_matings set ${set} where id = $1`, [id, ...values]);
+    await change(mating, "expected_lambing_on = $2", ["2026-12-20"]);
+    await inStep(...phones);
+    const ofThatDay = async (phone) => (await phone.list("lambing")).filter((line) => line.startsWith(day));
+    for (const phone of phones) assert.deepEqual(await ofThatDay(phone), ["2026-12-15 today: unknown"]);
+    // Somebody enters what was in the notebook: a mating of before, whose lambs came long ago.
+    const old = await addMating(server, worker, farm, nogaye, {
+      ...{ mated_on: "2026-07-01", expected_lambing_on: day, status: "lambed", lambed_on: "2026-12-01" },
+    });
+    await inStep(...phones);
+    for (const phone of phones) assert.deepEqual(await ofThatDay(phone), ["2026-12-15 today: unknown"]);
+    await change(old, "deleted_at = $2", [at("10:30")]);
+    await inStep(...phones);
+    for (const phone of phones) assert.deepEqual(await ofThatDay(phone), ["2026-12-15 today: unknown"]);
   });
 });
 
